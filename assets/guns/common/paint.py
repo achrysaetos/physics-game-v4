@@ -20,21 +20,36 @@ def bleed(ok):
     return tuple(distance_transform_edt(~ok, return_distances=False, return_indices=True))
 
 
+def around(a):
+    """The eight neighbours of every texel."""
+    return np.stack([np.roll(a, (i, j), (0, 1)) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j])
+
+
 def calm(bev, ok):
     """Rounded normals without the lone texels where the bake met a hair-thin triangle: each such texel takes what
     most of its neighbours say."""
-    around = np.stack([np.roll(bev, (i, j), (0, 1)) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j])
-    there = np.stack([np.roll(ok, (i, j), (0, 1)) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j])
-    around[~there] = np.nan
+    beside = around(bev)
+    beside[~around(ok)] = np.nan
     with np.errstate(all="ignore"), warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        middle = np.nanmedian(around, axis=0)
+        middle = np.nanmedian(beside, axis=0)
     # Whole neighbourhoods that agree with each other but not with the texel. A rounded edge is never that.
-    agree = (np.linalg.norm(around - middle, axis=3) < 0.15).sum(0)
+    agree = (np.linalg.norm(beside - middle, axis=3) < 0.15).sum(0)
     lone = ok & (agree >= 5) & (np.linalg.norm(bev - middle, axis=2) > 0.25)
     out = bev.copy()
     out[lone] = middle[lone]
     print(int(lone.sum()), "lone texels calmed", flush=True)
+    return out
+
+
+def whole(vis, ok):
+    """Convexity and closeness without the false ones along the borders of islands, where the bake looks past the
+    surface it stands on. A real edge shows in the texels beside the border too."""
+    border = ok & ~around(ok).all(0)
+    inner = around(ok & ~border)
+    out = vis.copy()
+    for k in (1, 2):
+        out[..., k][border & inner.any(0) & (~inner | (around(vis[..., k]) > 0.97)).all(0)] = 1
     return out
 
 
@@ -101,7 +116,7 @@ def main():
     ok = ident[..., 2] > 0
     size = ok.shape[0]
     Skin.PART = {n: i + 1 for i, n in enumerate(names)}
-    pos, nrm, bev, vis = m["pos"], m["nrm"], m["bev"], m["vis"]
+    pos, nrm, bev, vis = m["pos"], m["nrm"], m["bev"], whole(m["vis"], ok)
     if hasattr(finish, "TEXELS"):
         # How many texels its finest line covers, by what a texel spans on most of the gun.
         there = ok[:, 1:] & ok[:, :-1]
