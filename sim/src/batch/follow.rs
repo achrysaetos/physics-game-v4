@@ -3,7 +3,7 @@ use super::clips::{mirrored, Clip};
 use super::simd::L;
 use super::*;
 use crate::math::{cos, rot_y, sin, v3, yaw_of, Rng, Q as Quat, PI};
-use crate::person::track::{self, Snap, ACTS, ASK, FELT, OUT, SELF};
+use crate::person::track::{self, Reach, Snap, Way, ACTS, ASK, FELT, OUT, SELF};
 use crate::person::{self, PersonDef};
 use std::sync::Arc;
 
@@ -32,7 +32,7 @@ impl Frame {
 struct Heap { y: f32, tip: Quat, c: [f32; ACTS] }
 
 /// One body in full, for the learned model of the dynamics: root, joints, muscle state, felt extras, costs, command, push, build, clip.
-pub const STATE: usize = 3 + 4 + 3 + 3 + 3 * ACTS + 3 + 36 + COSTS + ACTS + 3 + 21 + JOINTS + 9 + 6 + 1 + 1 + 7 + ACTS + 3 + 1 + AIM;
+pub const STATE: usize = 3 + 4 + 3 + 3 + 3 * ACTS + 3 + 36 + COSTS + ACTS + 3 + 21 + JOINTS + 9 + 6 + 1 + 1 + 7 + ACTS + 3 + 1 + AIM + 5;
 /// Slip, hardest foot load, effort, power, and how hard the head and the trunk were hit.
 pub const COSTS: usize = 6;
 /// Clip frame as the trainer sees it.
@@ -148,9 +148,40 @@ pub enum Lesson {
     Rise,
 }
 
-/// As the game's `Command`, with the time the next one comes.
+/// As the game's `Command`, what it is on its way to, and when the next one comes.
 #[derive(Clone, Copy, Default)]
-struct Ask { vel: [f64; 2], heading: f64, crouch: f64, anchor: [f64; 2], next: f64 }
+struct Ask { vel: [f64; 2], heading: f64, crouch: f64, anchor: [f64; 2], to: Way, next: f64 }
+
+/// Who asks.
+#[derive(Clone, Copy, PartialEq)]
+enum Asker {
+    /// Anything a script might want, running too.
+    Script,
+    /// Hardly anybody, and nobody pushes.
+    Quiet,
+    /// Someone at the keys who wants something else every second.
+    Player,
+}
+
+/// How far the practice goes, for players with a gun, for players with free arms and for scripts: always further than the game.
+const LADEN: Reach = Reach { gain: 3.5, turn: 3.3, lead: 0.7, ahead: 1.6, aside: 1.1, low: 0.85, sink: 2.0 };
+const REACH: [Reach; 3] = [LADEN, Reach { ahead: 3.2, ..LADEN }, Reach { gain: 4.0, turn: 3.5, lead: 0.8, ahead: 3.6, aside: 1.2, low: 1.0, sink: 2.5 }];
+pub fn reach(player: bool, busy: bool) -> &'static Reach { &REACH[if player { !busy as usize } else { 2 }] }
+
+/// What a player at the keys does next, after `examples/player.rs`. Keys go by where the player looks or by the room.
+pub fn fidget(r: &mut Rng, to: &mut Way) {
+    let pace = |r: &mut Rng| match r.f() { x if x < 0.6 => r.range(1.2, 1.8), x if x < 0.8 => r.range(0.3, 1.2), _ => r.range(1.8, 3.2) };
+    let key = |r: &mut Rng, face: f64| { let (a, v) = (face + (r.next() % 8) as f64 * PI / 4.0, pace(r)); [sin(a) * v, cos(a) * v] };
+    match r.next() % 12 {
+        0..=3 => to.0 = key(r, to.1),
+        4 => to.0 = to.0.map(|x| -x),
+        5 | 6 => to.0 = [0.0; 2],
+        7 => to.2 = if to.2 > 0.0 { 0.0 } else { r.range(0.4, 1.0) },
+        8 | 9 => to.1 = r.range(-PI, PI),
+        10 => { let a = r.range(-2.0, 2.0); let (s, c) = (sin(a), cos(a)); to.0 = [to.0[0] * c + to.0[1] * s, to.0[1] * c - to.0[0] * s]; to.1 = wrap(to.1 + a); }
+        _ => { let v = to.0[0].hypot(to.0[1]); if v > 0.0 { let k = pace(r) / v; to.0 = to.0.map(|x| x * k); } else { to.0 = key(r, to.1); } }
+    }
+}
 
 /// Who moves the arms.
 #[derive(Clone, Copy, PartialEq)]
@@ -223,8 +254,7 @@ struct Lane {
     off: f64,
     /// Wants to crawl rather than get up.
     crawls: bool,
-    /// Left alone: nobody pushes, and what is asked seldom changes.
-    quiet: bool,
+    asker: Asker,
 }
 
 pub struct Gym {
@@ -316,7 +346,7 @@ impl Lane {
     fn new(seed: u64) -> Self {
         Lane {
             rng: Rng::new(seed), shape: 0, track: 0, at: 0, turn: 0.0, shift: [0.0; 2], size: 1.0, lift: 0.0, felt: [[0.0; FELT]; RING], yaw: [0.0; RING], root: [V3::ZERO; RING], head: 0, delay: 3, t: 0.0, end: 0.0,
-            next_push: 0.0, push_left: 0.0, push_f: V3::ZERO, push_seg: 3, push_at: V3::ZERO, pushed: V3::ZERO, both: false, held: [0.0; 2], since_push: 9.0, want: [0.0; ACTS], last: [0.0; OUT], last2: [0.0; OUT], strength: [1.0; JOINTS], mu: 0.8, sum: [0.0; INFO], failed: None, ask: Ask::default(), busy: Busy::No, over: [0.0; ACTS], over_to: [0.0; ACTS], bear: [0.0; ACTS], lean: [0.0; ACTS], aim: [0.0; AIM], aim_to: [0.0; 5], over_next: 0.0, jolt: [0.0; ACTS], jolt_left: 0.0, down: None, wall: None, ebb: (1e9, 1.0, 1.0, [1.0; JOINTS]), toll: [0.0; 4], doomed: false, waited: 0.0, off: 0.0, crawls: false, quiet: false,
+            next_push: 0.0, push_left: 0.0, push_f: V3::ZERO, push_seg: 3, push_at: V3::ZERO, pushed: V3::ZERO, both: false, held: [0.0; 2], since_push: 9.0, want: [0.0; ACTS], last: [0.0; OUT], last2: [0.0; OUT], strength: [1.0; JOINTS], mu: 0.8, sum: [0.0; INFO], failed: None, ask: Ask::default(), busy: Busy::No, over: [0.0; ACTS], over_to: [0.0; ACTS], bear: [0.0; ACTS], lean: [0.0; ACTS], aim: [0.0; AIM], aim_to: [0.0; 5], over_next: 0.0, jolt: [0.0; ACTS], jolt_left: 0.0, down: None, wall: None, ebb: (1e9, 1.0, 1.0, [1.0; JOINTS]), toll: [0.0; 4], doomed: false, waited: 0.0, off: 0.0, crawls: false, asker: Asker::Script,
         }
     }
 
@@ -391,9 +421,10 @@ impl Lane {
         self.last2 = [0.0; OUT];
         self.delay = 3;
         self.t = 0.0;
-        self.quiet = g.lesson == Lesson::Obey && self.rng.f() < 0.3;
-        self.end = if self.quiet { self.rng.range(12.0, 25.0) } else { self.rng.range(6.0, 14.0) };
-        self.next_push = if self.quiet { 1e9 } else { self.rng.range(0.5, 3.0) };
+        self.asker = if g.lesson != Lesson::Obey { Asker::Script } else { match self.rng.f() { x if x < 0.2 => Asker::Quiet, x if x < 0.7 => Asker::Player, _ => Asker::Script } };
+        self.end = match self.asker { Asker::Script => self.rng.range(6.0, 14.0), _ => self.rng.range(12.0, 25.0) };
+        let safe = match self.asker { Asker::Quiet => true, Asker::Player => self.rng.f() < 0.6, Asker::Script => false };
+        self.next_push = if safe { 1e9 } else { self.rng.range(0.5, 3.0) };
         self.push_left = 0.0;
         self.since_push = 9.0;
         self.sum = [0.0; INFO];
@@ -406,8 +437,11 @@ impl Lane {
         self.jolt_left = 0.0;
         let sn = snap(b, l, s);
         if heap.is_some() && !g.ways.is_empty() { self.resume(&sn, g, f64::INFINITY); }
-        self.ask.vel = [1.0; 2];
-        self.wish(sn.o[0], yaw_of(sn.pelvis), sn.v);
+        // Half of them are already doing what they are asked, the others are caught in the middle of something else.
+        let (y, mut to) = (yaw_of(sn.pelvis), ([0.0; 2], 0.0, 0.0));
+        to.1 = y;
+        self.ask = Ask { vel: if self.rng.f() < 0.5 { [sn.v.x, sn.v.z] } else { [0.0; 2] }, heading: y, crouch: 0.0, anchor: [sn.o[0].x, sn.o[0].z], to, next: 0.0 };
+        self.wish(sn.o[0], y, sn.v);
         self.down = None;
         self.doomed = false;
         self.wall = None;
@@ -571,7 +605,7 @@ impl Lane {
                 self.over_next = self.t + if r.f() < 0.3 { r.range(3.0, 9.0) } else { r.range(0.4, 3.0) };
                 let k = &g.aims.rows[(r.next() % g.aims.rows.len() as u64) as usize];
                 self.over_to.copy_from_slice(&k[..ACTS]);
-                self.aim_to = [k[ACTS], k[ACTS + 1], k[ACTS + 2], self.ask.heading as f32 + k[ACTS + 3], k[ACTS + 4]];
+                self.aim_to = [k[ACTS], k[ACTS + 1], k[ACTS + 2], self.ask.to.1 as f32 + k[ACTS + 3], k[ACTS + 4]];
             }
         } else if self.busy == Busy::Arms {
             if self.t >= self.over_next {
@@ -638,19 +672,28 @@ impl Lane {
     fn wish(&mut self, at: V3, yaw: f64, speed: V3) {
         let r = &mut self.rng;
         let a = &mut self.ask;
-        a.next = self.t + if self.quiet { r.range(4.0, 15.0) } else { r.range(1.5, 6.0) };
-        a.crouch = if r.f() < 0.3 { r.f().sqrt() } else { 0.0 };
-        let stood = a.vel == [0.0; 2];
-        a.vel = [0.0; 2];
-        a.heading = wrap(yaw + if r.f() < 0.5 { 0.15 * r.normal() } else { r.range(-PI, PI) * r.f() });
+        if self.asker == Asker::Player { a.next = self.t + r.range(0.3, 2.0); return fidget(r, &mut a.to); }
+        a.next = self.t + if self.asker == Asker::Quiet { r.range(4.0, 15.0) } else { r.range(1.5, 6.0) };
+        a.to.2 = if r.f() < 0.3 { r.f().sqrt() } else { 0.0 };
+        let stood = a.to.0 == [0.0; 2];
+        a.to.0 = [0.0; 2];
+        a.to.1 = wrap(yaw + if r.f() < 0.5 { 0.15 * r.normal() } else { r.range(-PI, PI) * r.f() });
         if r.f() < 0.5 {
             let x = r.f();
             let (way, v) = if x < 0.18 { (0.1 * r.normal(), r.range(1.8, 3.6)) } else if x < 0.65 { (0.25 * r.normal(), r.range(0.3, 1.7)) } else { (r.range(-PI, PI), r.range(0.3, 0.9)) };
-            let y = a.heading + way;
-            a.vel = [sin(y) * v, cos(y) * v];
-        } else if !stood || r.f() < 0.3 {
+            let y = a.to.1 + way;
+            a.to.0 = [sin(y) * v, cos(y) * v];
+        } else if a.vel == [0.0; 2] && (!stood || r.f() < 0.3) {
             a.anchor = [at.x + speed.x * 0.35 + 0.05 * r.normal(), at.z + speed.z * 0.35 + 0.05 * r.normal()];
         }
+    }
+
+    /// As far as the body can go along with the wish by the next beat.
+    fn ease(&mut self) {
+        let d = (self.head + RING - self.delay) % RING;
+        let a = &mut self.ask;
+        (a.vel, a.heading, a.crouch) = track::ease(reach(self.asker == Asker::Player, self.busy != Busy::No), (a.vel, a.heading, a.crouch), a.to, self.yaw[d]);
+        if a.vel != [0.0; 2] { a.anchor = track::halt(self.root[d], a.vel); }
     }
 
     fn before(&mut self, a: &[f32], b: &mut Batch, l: usize, g: &Shared) {
@@ -845,11 +888,12 @@ impl Lane {
         let bin = g.tracks[self.track].bin0 + self.at / BIN;
         if over { self.failed = Some((bin, true)); return (if bad { 0.0 } else { rew.max(0.0) as f32 }, if self.doomed { 3 } else if self.busy == Busy::Aiming { 4 } else { 1 }); }
         if self.t >= k.next {
-            let was = self.ask.heading;
+            let was = self.ask.to.1;
             self.wish(sn.o[0], self.yaw[h], sn.v);
             // People turn to face what they aim at.
-            if self.ask.heading != was { self.over_next = self.t; }
+            if self.ask.to.1 != was { self.over_next = self.t; }
         }
+        self.ease();
         (rew.max(-0.5) as f32, if self.t > self.end { 2 } else { 0 })
     }
 
@@ -886,6 +930,7 @@ impl Lane {
         put(&self.wall.map_or([0.0, 0.0, -1e3], |(n, d)| [n.x as f32, n.z as f32, d as f32]));
         put(&[self.down.is_some() as u8 as f32]);
         put(&self.aim);
+        put(&[a.to.0[0] as f32, a.to.0[1] as f32, a.to.1 as f32, a.to.2 as f32, (self.asker == Asker::Player) as u8 as f32]);
         debug_assert_eq!(n, STATE);
     }
 

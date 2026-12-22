@@ -2,6 +2,7 @@
 //! Shared by the game and the sixteen-lane trainer so both feel exactly the same thing.
 use super::{def::*, policy::Policy, Person};
 use crate::{math::*, world::World};
+use parry3d_f64::shape::SharedShape;
 use std::sync::Arc;
 
 pub const ACTS: usize = 47;
@@ -264,54 +265,86 @@ pub struct Life {
     /// For how long it has had nothing to do there, and how far the muscles have let go.
     idle: f64,
     slack: f64,
+    /// What the body has made of the wishes so far: velocity, facing, crouch.
+    eased: Option<Way>,
     /// How far the skills of the floor have taken over.
     low: f64,
     tumble: super::tumble::Tumble,
     /// Stepping round on the spot.
     turns: bool,
-    /// What the body has made of the wishes so far: velocity, facing, crouch.
-    eased: Option<([f64; 2], f64, f64)>,
 }
 
-/// What the present weights can follow without falling (`examples/player.rs`): m/s², rad/s, how far ahead of the hips a
-/// new facing may run, speed ahead with the arms at work and without, speed sideways or backwards, crouch and how fast it
-/// comes. Widen them as training does.
-const GAIN: f64 = 3.0;
-const TURN: f64 = 3.0;
-const LEAD: f64 = 0.6;
-const AHEAD: f64 = 1.3;
-const RUN: f64 = 3.0;
-const ASIDE: f64 = 0.7;
-/// The same for a body thrown off its feet, which does not choose its pace.
+/// How fast wishes may change and how far they may go: m/s², rad/s, how far ahead of the hips a new facing may run,
+/// speed ahead, speed sideways or backwards, crouch and how fast it comes.
+pub struct Reach { pub gain: f64, pub turn: f64, pub lead: f64, pub ahead: f64, pub aside: f64, pub low: f64, pub sink: f64 }
+
+/// What the present weights can follow without falling (`examples/player.rs`). Widen it as training does.
+pub const GAME: Reach = Reach { gain: 3.0, turn: 3.0, lead: 0.6, ahead: 1.3, aside: 0.7, low: 0.5, sink: 1.5 };
+
+/// The same with free arms, which can run.
+pub const FREE: Reach = Reach { ahead: 3.0, ..GAME };
+
+/// The speed aside or backwards of a body thrown off its feet, which does not choose its pace.
 const THROWN: f64 = 1.3;
+
+/// Velocity, facing and crouch.
+pub type Way = ([f64; 2], f64, f64);
+
 /// Speed of the steps that turn someone on the spot.
 const STEPS: f64 = 0.3;
-const LOW: f64 = 0.5;
-const SINK: f64 = 1.5;
 
 /// Nobody can be asked for a step change: speed builds and fades, the hips turn at a rate, and going sideways or
 /// backwards is slower than going ahead. Everything starts on the very next beat.
-fn ease(was: ([f64; 2], f64, f64), vel: [f64; 2], heading: f64, crouch: f64, yaw: f64, busy: bool, thrown: bool) -> ([f64; 2], f64, f64) {
-    let ahead = if busy { AHEAD } else { RUN };
-    let aside = if thrown { THROWN } else { ASIDE };
+pub fn ease(k: &Reach, was: Way, to: Way, yaw: f64) -> Way {
     let near = |a: f64| sin(a).atan2(cos(a));
-    let turn = near(heading - was.1).clamp(-TURN * BEAT, TURN * BEAT);
-    let face = yaw + near(was.1 + turn - yaw).clamp(-LEAD, LEAD);
+    let (vel, heading, crouch) = to;
+    let turn = near(heading - was.1).clamp(-k.turn * BEAT, k.turn * BEAT);
+    let face = yaw + near(was.1 + turn - yaw).clamp(-k.lead, k.lead);
     let v = vel[0].hypot(vel[1]);
     let off = if v > 0.0 { near(vel[0].atan2(vel[1]) - face).abs() } else { 0.0 };
-    let most = (ahead + (aside - ahead) * ((off - 0.5) / 0.6).clamp(0.0, 1.0)) * (1.0 - 0.4 * was.2);
+    let most = (k.ahead + (k.aside - k.ahead) * ((off - 0.5) / 0.6).clamp(0.0, 1.0)) * (1.0 - 0.4 * was.2);
     let to = vel.map(|x| if v > most { x * most / v } else { x });
     let d = [to[0] - was.0[0], to[1] - was.0[1]];
-    let k = (GAIN * BEAT / d[0].hypot(d[1]).max(1e-9)).min(1.0);
-    let low = crouch.min(LOW);
-    ([was.0[0] + d[0] * k, was.0[1] + d[1] * k], face, was.2 + (low - was.2).clamp(-SINK * BEAT, SINK * BEAT))
+    let part = (k.gain * BEAT / d[0].hypot(d[1]).max(1e-9)).min(1.0);
+    let low = crouch.min(k.low);
+    ([was.0[0] + d[0] * part, was.0[1] + d[1] * part], face, was.2 + (low - was.2).clamp(-k.sink * BEAT, k.sink * BEAT))
+}
+
+/// Where a stop from here will end.
+pub fn halt(root: V3, vel: [f64; 2]) -> [f64; 2] { [root.x + vel[0] * 0.2, root.z + vel[1] * 0.2] }
+
+/// People see what stands or lies in their way and slow down before it, or go along it. What is lighter than this gets kicked aside, kg.
+const LIGHT: f64 = 3.2;
+fn heed(p: &Person, w: &World, vel: [f64; 2]) -> [f64; 2] {
+    thread_local!(static ROOM: SharedShape = SharedShape::cylinder(0.76, 0.17));
+    let mut v = v3(vel[0], 0.0, vel[1]);
+    let hips = w.origin(p.seg[PELVIS]);
+    let from = Pose::from_parts(v3(hips.x, p.balance.floor + 0.81, hips.z), Q::IDENTITY);
+    for _ in 0..3 {
+        let speed = v.length();
+        if speed < 0.05 { break; }
+        let (way, far) = (v / speed, 0.4 + 0.2 * speed + 0.2 * speed * speed);
+        let hit = ROOM.with(|room| w.sweep(room, from, way, far, |w, c| {
+            let c = &w.colliders[c as usize];
+            let b = &w.bodies[c.body as usize];
+            if p.seg.contains(&c.body) || (c.body != 0 && b.m < LIGHT) { return true; }
+            let at = w.collider_pose(c) * c.bc - from.translation;
+            (at - way * at.dot(way).clamp(0.0, far)).length() > c.bh.length() + 0.8
+        }));
+        let Some(hit) = hit else { break };
+        let n = v3(hit.normal.x, 0.0, hit.normal.z);
+        if n.length() < 0.3 { break; }
+        let n = n.normalize();
+        let (closing, may) = (-v.dot(n), f64::max(2.2 * (hit.t * -way.dot(n) - 0.12), 0.0));
+        if closing <= may { break; }
+        v += n * (closing - may);
+    }
+    [v.x, v.z]
 }
 
 impl Life {
     pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, lain: 0.0, idle: 0.0, slack: 0.0, low: 0.0, tumble: Default::default(), turns: false, eased: None } }
 
-    /// The velocity it is after at this moment.
-    pub fn going(&self) -> [f64; 2] { self.eased.map_or([0.0; 2], |e| e.0) }
     /// On the way up from the floor, or crawling.
     pub fn rises(&self) -> bool { self.low > 0.3 }
     /// Lying there or on the way up from it.
@@ -340,7 +373,7 @@ impl Life {
         let f = |v: &[f64]| -> [f32; ACTS] { std::array::from_fn(|i| v[i] as f32) };
         let strength: [f32; JOINTS] = std::array::from_fn(|j| ((p.muscles[j].cap_neg + p.muscles[j].cap_pos).element_sum() / 6.0) as f32);
         known(&want, &lag, &f(&p.rest_c), &f(&p.scale), &strength, p.def.height as f32, p.def.mass as f32, (p.vigor * p.strain) as f32, p.tone as f32, &mut o[FELT..SELF]);
-        let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { p.cmd.vel } else { [0.0; 2] };
+        let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { heed(p, w, p.cmd.vel) } else { [0.0; 2] };
         let high = (s.o[0].y - s.floor) / p.leg;
         self.down = floored(self.down, high);
         // The present weights turn the hips over planted feet and stay like that: a few short steps bring the feet round.
@@ -349,10 +382,12 @@ impl Life {
         let feet = [FOOT_L, FOOT_R].map(|f| { let a = p.cmd.heading - yaw_of(w.kin[p.seg[f] as usize].q); sin(a).atan2(cos(a)).abs() }).into_iter().fold(0.0, f64::max);
         self.turns = !self.down && !p.cmd.thrown && vel == [0.0; 2] && (off > 0.7 || feet > 0.8 || self.turns && (off > 0.3 || feet > 0.5));
         let vel = if self.turns { [sin(*yaw), cos(*yaw)].map(|x| x * STEPS) } else { vel };
-        let (vel, heading, crouch) = ease(self.eased.unwrap_or(([0.0; 2], *yaw, 0.0)), vel, p.cmd.heading, p.cmd.crouch, *yaw, busy, p.cmd.thrown);
+        let reach = if busy { GAME } else { FREE };
+        let reach = if p.cmd.thrown { Reach { aside: THROWN, ..reach } } else { reach };
+        let (vel, heading, crouch) = ease(&reach, self.eased.unwrap_or(([0.0; 2], *yaw, 0.0)), (vel, p.cmd.heading, p.cmd.crouch), *yaw);
         self.eased = Some(if self.down { ([0.0; 2], *yaw, 0.0) } else { (vel, heading, crouch) });
         // Coming to a stop, the place to stand is wherever that ends.
-        if vel != [0.0; 2] { p.cmd.anchor = [root.x + vel[0] * 0.2, root.z + vel[1] * 0.2]; }
+        if vel != [0.0; 2] { p.cmd.anchor = halt(*root, vel); }
         let mut wish = Wish { vel, heading, crouch, anchor: p.cmd.anchor, busy, wall: p.drives.wall, down: self.down, held };
         wish.crouch = wish.crouch.max(sink(p.tone));
         self.lain = if self.down { self.lain + BEAT } else { 0.0 };

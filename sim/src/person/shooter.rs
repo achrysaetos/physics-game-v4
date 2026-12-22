@@ -80,7 +80,7 @@ pub struct Shooter {
     pub grasps: Grasps,
     pub(super) chain: [Chain; 2],
     neck: Chain,
-    pub arm: [Plan; 2],
+    arm: [Plan; 2],
     head: Plan,
     /// How far short of its planned place each hand must stay, the arm being as long as it is.
     pub miss: [f64; 2],
@@ -90,6 +90,8 @@ pub struct Shooter {
     felt: Vec<Felt>,
     eyes: (f64, f64),
     pub since_shot: f64,
+    /// Seconds times two that the arms may still sway after a shot or a swing.
+    stir: f64,
     /// What differs from one shot to the next: strength and length of the push against it, and the grip of each hand.
     pub(super) chance: [f64; 4],
     /// Impulse of a shot, N·s, as learned from the ones before.
@@ -136,7 +138,7 @@ impl Shooter {
             jobs: VecDeque::new(), job_t: 0.0, seek: None, low: 0.0, stoop: None, gather: None, stumbles: false, sprawls: false, wound: [false; 2], wary: 0.0, stood: 0.0, lift: None, deep: 0.0, pouch: vec![], loops: vec![], thumb: [0.0; 2], pressed: [0.0; 2], gaze: None,
             grasps: Grasps::new(&shape, &gun), shape, girth: Trunk::girth(p), chain, neck: Chain::new(p, w, CHEST, &[3, 4]),
             arm: [Plan::still(ARM_REST); 2], head: Plan::still([V3::ZERO; MAX]), taken: [0.0; 2], nods: 1.0, miss: [0.0; 2],
-            felt: vec![], eyes: (0.0, 0.0), since_shot: 9.0, chance: [0.0; 4], kick: 4.0, square: p.cmd.heading, hips: p.cmd.heading,
+            felt: vec![], eyes: (0.0, 0.0), since_shot: 9.0, stir: 0.0, chance: [0.0; 4], kick: 4.0, square: p.cmd.heading, hips: p.cmd.heading,
             reach: long(12) + long(11), rng: Rng::new(p.id as u64 * 104_729 + 5), goal: Pose::IDENTITY, gap: Pose::IDENTITY,
         }
     }
@@ -235,7 +237,7 @@ impl Shooter {
         self.aim_at(p, &chest, dt);
         self.correct(w, dt);
         let (yaw, pitch) = self.aim.bore(&mut self.rng, dt);
-        let mut goal = self.stance(p, &chest, yaw, pitch, self.aim.up.x, self.aim.work.x);
+        let mut goal = self.trimmed(self.stance(p, &chest, yaw, pitch, self.aim.up.x, self.aim.work.x));
         if let Some((from, t)) = self.lift.as_mut() {
             *t += dt;
             let u = (*t / 0.8).min(1.0);
@@ -265,6 +267,10 @@ impl Shooter {
         let long = 0.10 * (1.0 + 0.12 * self.chance[1]);
         let t = self.since_shot / long;
         let brace = if t < 1.0 { goal.rotation * V3::Z * (self.kick * (1.0 + 0.22 * self.chance[0]) * (1.0 - cos(2.0 * PI * t)) / long) } else { V3::ZERO };
+        // For a second after a shot or a swing the arms are held against swaying on. Then they only hold still.
+        self.stir = (self.stir - dt / 0.5).max(3.0 * self.aim.eager());
+        if self.since_shot < dt { self.stir = 2.0; }
+        let stirred = self.stir.min(1.0);
         let other = self.hands[0].felt;
         let trunk = Trunk::of(p, w, self.girth);
         for i in 0..2 {
@@ -308,7 +314,7 @@ impl Shooter {
             let eager = if h.on == On::Gun { self.aim.eager() } else { (h.vel.length() / 0.4).min(1.0) };
             let sent = h.sent();
             // On its way a free hand turns as it comes easiest, and its elbow keeps clear of the ribs.
-            let way = if h.on == On::Nothing && matches!(self.jobs.front(), Some(Step::Regrip | Step::Fetch | Step::Pass)) { ((h.goal.translation - h.at.translation).length() / 0.10).min(1.0) } else if matches!(self.jobs.front(), Some(Step::Rise | Step::Pass)) { 1.0 } else { 0.0 };
+            let way = if h.on == On::Nothing && matches!(self.jobs.front(), Some(Step::Regrip | Step::Fetch | Step::Pass | Step::Reach)) { ((h.goal.translation - h.at.translation).length() / 0.10).min(1.0) } else if matches!(self.jobs.front(), Some(Step::Rise | Step::Pass)) { 1.0 } else { 0.0 };
             let way = if self.wound[i] { 1.0 } else { way };
             let tight = self.aim.work.x.max(way);
             let mut to = hand_goal(i, &sent, goal, if h.on == On::Gun { 30.0 } else { 14.0 * (1.0 - 0.95 * way) }, tight);
@@ -334,6 +340,14 @@ impl Shooter {
             let l = self.chain[i].reach(chest, &mut c, &rest, &ease, &to, 2);
             self.arm[i] = self.arm[i].next(&c, ends, dt);
             drive(p, w, &self.chain[i], &self.arm[i], &l, &share, Drive { eager: if h.on == On::Gun { 0.25 } else { 0.8 } * eager, lead: 0.5 + 0.5 * eager, taken: self.taken[i] });
+            // Shoulders that swing past their plan are slowed, or the gun would dip and rise for a second after each shot.
+            if h.on == On::Gun && self.jobs.is_empty() {
+                for n in 0..2 {
+                    let k = self.chain[i].joints[n];
+                    let past = w.joints[p.joint[k] as usize].cdot - self.arm[i].v[n];
+                    p.muscles[k].over -= past.clamp_length_max(1.0) * 0.25 * stirred * self.taken[i];
+                }
+            }
             self.miss[i] = (l.o[3] - sent.translation).length();
             let firm = h.squeeze.max(if busy { 1.2 } else { 0.0 });
             for (n, k) in BRACED.iter().enumerate() {
@@ -343,7 +357,7 @@ impl Shooter {
                 let hard = if h.on == On::Gun && n > 1 { hard * (h.squeeze / 0.4).clamp(0.12, 1.0) } else { hard };
                 m.stiff = V3::splat(hard);
                 // The stretch reflex adds its own share, however hard the muscles are set against each other.
-                m.quick = if self.jobs.is_empty() { 3.0 } else { 6.0 } / hard.max(1.0);
+                m.quick = if self.jobs.is_empty() { 3.0 + 1.5 * stirred } else { 6.0 } / hard.max(1.0);
             }
             // Physiological tremor, strongest where the levers are small.
             p.muscles[self.chain[i].joints[3]].push.y += 0.10 * self.aim.drift[2 + i][1];

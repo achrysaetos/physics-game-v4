@@ -51,6 +51,7 @@ class Shade {
   private static readonly CELL = 0.03;
   private readonly key = new Int32Array(Shade.SIZE);
   private readonly sums = new Float64Array(Shade.SIZE * 3);
+  private readonly wide = new Float64Array(9); private readonly high = new Float64Array(9);
   private readonly a = new THREE.Vector3(); private readonly b = new THREE.Vector3(); private readonly d = new THREE.Vector3();
   private slot(i: number, j: number, add: boolean): number {
     const k = (((i & 0x7fff) << 16) | (j & 0xffff)) + 1;
@@ -60,20 +61,20 @@ class Shade {
   }
   /** `rows` as `FrameInput.clouds`. */
   fill(rows: Float32Array, toward: THREE.Vector3): void {
-    const S = STRIDE.clouds, C = Shade.CELL, { a, b, d, sums } = this;
+    const S = STRIDE.clouds, C = Shade.CELL, { a, b, d, sums, wide, high } = this;
     this.key.fill(0); sums.fill(0);
     d.copy(toward); a.crossVectors(d, Math.abs(d.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : UP).normalize(); b.crossVectors(a, d);
     for (let o = 0; o < rows.length; o += S) {
       const x = rows[o]!, y = rows[o + 1]!, z = rows[o + 2]!, area = rows[o + 9]!, var_ = Math.max((rows[o + 3]! + rows[o + 4]! + rows[o + 5]!) / 3, 1e-8);
       const s = (x * a.x + y * a.y + z * a.z) / C, t = (x * b.x + y * b.y + z * b.z) / C, w = x * d.x + y * d.y + z * d.z;
       const r = Math.min(Math.ceil(1.6 * Math.sqrt(var_) / C + 0.5), 4), i0 = Math.round(s), j0 = Math.round(t), q = 0.5 / (var_ / (C * C) + 0.12);
-      let sum = 0;
-      for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) sum += Math.exp(-q * ((i0 + i - s) ** 2 + (j0 + j - t) ** 2));
-      const each = area / (sum * C * C);
+      let across = 0, along = 0;
+      for (let i = -r; i <= r; i++) { across += wide[i + r] = Math.exp(-q * (i0 + i - s) ** 2); along += high[i + r] = Math.exp(-q * (j0 + i - t) ** 2); }
+      const each = area / (across * along * C * C), w2 = w * w + var_;
       for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) {
-        const m = each * Math.exp(-q * ((i0 + i - s) ** 2 + (j0 + j - t) ** 2)), k = this.slot(i0 + i, j0 + j, true) * 3;
+        const m = each * wide[i + r]! * high[j + r]!, k = this.slot(i0 + i, j0 + j, true) * 3;
         if (k < 0) continue;
-        sums[k]! += m; sums[k + 1]! += m * w; sums[k + 2]! += m * (w * w + var_);
+        sums[k]! += m; sums[k + 1]! += m * w; sums[k + 2]! += m * w2;
       }
     }
   }
