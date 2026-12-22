@@ -242,6 +242,8 @@ impl Instinct {
             let whole = x.entry == 0.0 && x.exit == 0.0;
             let reach = (0..p.harm.spots.len()).filter(|&k| mine(&p.harm.spots[k])).filter_map(|k| self.nearer_hand(p, w, k).map(|h| (h.1, h.0, k))).min_by(|a, b| a.0.total_cmp(&b.0));
             self.wounds += 1;
+            // A hit a finger's width away is another hit.
+            self.rng = Rng::new(self.rng.next() ^ at.x.to_bits().rotate_left(17) ^ at.y.to_bits().rotate_left(31) ^ at.z.to_bits());
             let place = Place::new(p, x.segment, at, n, x.bones.iter().any(|b| b.broken));
             let far = if place.on_leg() || place.part == Part::Hip { 0.025 } else if place.on_arm() { 0.012 } else { 0.0 };
             let hurt = (0.45 + 0.7 * x.pain).min(1.0);
@@ -395,7 +397,7 @@ impl Instinct {
     fn flee(&mut self, p: &mut Person, w: &World, dt: f64) {
         let at = p.com(w).0;
         let sore = self.sore.map_or(0.0, |_| p.harm.pain);
-        p.stand = self.giving.map_or([1.0; 2], |g| g.now(w.tick, w.rates.h));
+        p.stand = self.giving.map_or([1.0; 2], |g| self.posture.legs(g.now(w.tick, w.rates.h)));
         if sore > 0.0 && self.down && self.giving.is_none() { self.giving = Some(Giving { from: w.tick, over: 0.8, left: [0.25; 2] }); }
         if self.giving.map_or(false, |g| w.tick >= g.from) {
             if self.mood != Mood::Wall { self.mood = Mood::Hide; }
