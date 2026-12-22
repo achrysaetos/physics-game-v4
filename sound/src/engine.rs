@@ -96,7 +96,7 @@ impl Engine {
             scale_goal: 1.0,
             now: 0.0,
             map: TimeMap::new(dt, REACH + 0.1),
-            emitters: (0..EMITTERS).map(|_| Emitter::new()).collect(),
+            emitters: (0..EMITTERS).map(|i| Emitter::new(i < MUZZLES)).collect(),
             pools: (0..EMITTERS).map(|_| Pool::new()).collect(),
             tail,
             ear: Ear::new(sr),
@@ -237,9 +237,9 @@ impl Engine {
     }
 
     /// The emitter a sound at `pos` should use, waking or sharing one as needed.
-    pub fn emitter(&mut self, pos: V3, axis: Option<V3>) -> usize {
+    pub fn emitter(&mut self, pos: V3, bore: Option<Bore>) -> usize {
         let pos = if pos.iter().all(|x| x.is_finite()) { self.room.clamp_inside(pos, 0.01) } else { self.me.pos };
-        let range = if axis.is_some() { 0..MUZZLES } else { MUZZLES..EMITTERS };
+        let range = if bore.is_some() { 0..MUZZLES } else { MUZZLES..EMITTERS };
         let near = len(sub(pos, self.me.pos)).max(0.3);
         let mut best = (f32::MAX, range.start);
         let mut idle = None;
@@ -250,24 +250,24 @@ impl Engine {
                 continue;
             }
             let mut err = len(sub(e.pos, pos)) / near;
-            if let (Some(a), Some(b)) = (axis, e.axis) {
-                err += 0.5 * (1.0 - dot(a, b));
+            if let (Some(a), Some(b)) = (bore, e.bore) {
+                err += 0.5 * (1.0 - dot(a.dir, b.dir)) + if a.gun == b.gun { 0.0 } else { 1.0 };
             }
             if err < best.0 {
                 best = (err, i);
             }
         }
-        if best.0 < if axis.is_some() { 0.02 } else { 0.10 } {
+        if best.0 < if bore.is_some() { 0.02 } else { 0.10 } {
             return best.1;
         }
         if let Some(i) = idle {
-            self.emitters[i].wake(pos, axis, &self.map, self.now);
+            self.emitters[i].wake(pos, bore, &self.map, self.now);
             return i;
         }
-        if axis.is_some() {
+        if bore.is_some() {
             let i = range.min_by(|a, b| self.emitters[*a].last_loud.total_cmp(&self.emitters[*b].last_loud)).unwrap();
             self.emitters[i].pos = pos;
-            self.emitters[i].axis = axis;
+            self.emitters[i].bore = bore;
             return i;
         }
         best.1
@@ -434,7 +434,6 @@ impl Engine {
                 continue;
             }
             e.write(b, &self.map, &k);
-            e.inp[..b.n].fill(0.0);
             // A voice still to sound, such as chips in mid-air, keeps its place in the room.
             let held = std::mem::take(&mut e.held);
             if b.t - e.last_loud > REACH {

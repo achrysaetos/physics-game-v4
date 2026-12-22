@@ -3,6 +3,7 @@
 use crate::dsp::*;
 use crate::engine::Engine;
 use crate::room::*;
+use crate::space::Bore;
 use crate::voices::*;
 
 struct Gun {
@@ -27,7 +28,8 @@ const GUNS: [Gun; 3] = [
 
 impl Engine {
     pub(super) fn muzzle(&mut self, t: f64, at: V3, dir: V3, p: [f32; 4], rng: &mut Rng) {
-        let g = &GUNS[(p[0].max(0.0) as usize).min(2)];
+        let gun = (p[0].max(0.0) as usize).min(2);
+        let g = &GUNS[gun];
         let (pe, gas, v) = (p[1].max(1e5), p[2].max(1e-5), p[3].max(30.0));
         let axis = unit(dir, [1.0, 0.0, 0.0]);
         // Blast scaling after Fansler: the length set by how fast energy leaves the bore.
@@ -39,7 +41,7 @@ impl Engine {
         let slow = g.barrel / (pe / 7.0e7).powf(0.25).clamp(0.4, 1.2) / 1000.0;
         let plus = (0.32 * r0 / 344.0 + 0.35 * slow) * rng.range(0.92, 1.08);
         let empty = gas * 0.4 / (pe / 330_000.0 * 0.6 * g.bore * 900.0);
-        let e = self.emitter(at, Some(axis));
+        let e = self.emitter(at, Some(Bore { dir: axis, gun }));
         let k = self.loud(ps);
         let ps = ps * k;
         let lead = (g.barrel / 344.0 - g.barrel / (0.5 * v).max(344.0)).max(0.0) * 0.35;
