@@ -1,5 +1,5 @@
 //! proof POLICY OUT [part ...]: puts all five people through the balance tests in the game's own world, films
-//! them and prints what was measured. Parts: shoves, series, quiet, life, falls, floor, hurt, walls. Films show one person; WHO=p02 picks who.
+//! them and prints what was measured. Parts: shoves, series, quiet, life, falls, floor, armed, hurt, walls. Films show one person; WHO=p02 picks who, ALONE=1 leaves out the others.
 use sim::film::*;
 use sim::math::*;
 use sim::person::{self, *};
@@ -26,16 +26,20 @@ enum Cue {
     Weaken(std::ops::Range<usize>, f64),
     /// Muscle tone falls to this over this many seconds.
     Fade(f64, f64),
+    /// Pistol up and on a point five metres ahead, or down.
+    Aim(f64),
 }
 use Cue::*;
 
 #[derive(Clone)]
 struct Scene { name: String, who: String, secs: f64, cues: Vec<(f64, Cue)>, from: f64, yaw: f64,
     /// Direction to a wall, as for shoves, and its distance from the middle of the body.
-    wall: Option<(f64, f64)> }
+    wall: Option<(f64, f64)>,
+    /// With a pistol in the hands.
+    armed: bool }
 
 #[derive(Default, Clone, Debug)]
-struct Out { sway: f64, slip: f64, react: f64, steps: u32, fell: f64, head: f64, moved: f64, knee: f64, shake: f64, speed: V3, path: f64, off: f64, lying: f64, hip: f64, up: f64 }
+struct Out { sway: f64, slip: f64, react: f64, steps: u32, fell: f64, head: f64, moved: f64, knee: f64, shake: f64, speed: V3, path: f64, off: f64, lying: f64, hip: f64, up: f64, kept: bool }
 
 fn run(pol: &Option<Brain>, s: &Scene, film: bool) -> (Out, Vec<Vec<u8>>) {
     let def: PersonDef = serde_json::from_slice(&std::fs::read(format!("{}/../spec/people/{}.json", env!("CARGO_MANIFEST_DIR"), s.who)).unwrap()).unwrap();
@@ -48,6 +52,7 @@ fn run(pol: &Option<Brain>, s: &Scene, film: bool) -> (Out, Vec<Vec<u8>>) {
     if let Some((from, d)) = s.wall { let (a, r) = (from + s.yaw, d + 0.1); w.add_static_box(v3(2.0, 1.4, 0.1), v3(sin(a) * r, 1.4, cos(a) * r), rot_y(a), c); }
     let id = person::spawn(&mut w, Arc::new(def), V3::ZERO, s.yaw);
     w.people[id].set_brain(pol.clone());
+    if s.armed { sim::play::arm(&mut w, id, 15, 0); }
     let first = s.cues.iter().find(|c| matches!(c.1, Shove(..) | Weaken(..) | Fade(..))).map_or(s.secs, |c| c.0);
     let (mut ahead, mut left, mut rate, mut fade, mut pushes) = (0.0, 0.0, 0.0, None, vec![]);
     let mut f = Film::new(CW, CH, V3::ZERO, V3::ZERO, 0.55);
@@ -66,6 +71,7 @@ fn run(pol: &Option<Brain>, s: &Scene, film: bool) -> (Out, Vec<Vec<u8>>) {
                 Crouch(c) => w.people[id].cmd.crouch = c,
                 Shove(from, j, dur, seg) => { let d = from + s.yaw; pushes.push((t + dur, v3(-sin(d), 0.0, -cos(d)) * (j / dur), seg)); }
                 Weaken(js, x) => for j in js { w.people[id].weaken(j, x); },
+                Aim(raise) => if let Some(q) = w.people[id].shooter.as_mut() { q.order.raise = raise; q.order.target = rot_y(s.yaw) * v3(0.0, 1.3, 5.0); },
                 Fade(to, over) => fade = Some((t, w.people[id].tone, to, over)),
             }
             next += 1;
@@ -89,6 +95,7 @@ fn run(pol: &Option<Brain>, s: &Scene, film: bool) -> (Out, Vec<Vec<u8>>) {
                 for i in 0..5 { let y = v3(0.0, 0.55 * i as f64, 0.0); strip(n - u * 2.0 + y, n + u * 2.0 + y, v3(0.0, 0.012, 0.0)); }
             }
             f.person(&w, &w.people[id], &tris);
+            for g in &w.guns { let p = g.pose(&w); let at = |z: f64, y: f64| p.transform_point(v3(0.0, y, z)); let x = p.rotation * V3::X * 0.014; for (a, b, r) in [(at(-0.05, 0.0), at(0.14, 0.0), p.rotation * V3::Y * 0.016), (at(-0.035, 0.0), at(-0.05, -0.10), p.rotation * V3::Z * 0.018)] { for s in [x, r] { for t in [[a - s, b - s, b + s], [a - s, b + s, a + s]] { f.tri(t, [0.05, 0.05, 0.06], false, 1.0); } } } }
             for &(end, force, seg) in &pushes { if t < end + 0.1 { let at = w.origin(w.people[id].seg[seg]) + v3(0.0, 0.1, 0.0); let d = force.normalize(); f.arrow(at - d * 0.85, d * 0.6, [0.9, 0.1, 0.1]); } }
             frames.push(f.frame().to_vec());
         }
@@ -132,6 +139,7 @@ fn run(pol: &Option<Brain>, s: &Scene, film: bool) -> (Out, Vec<Vec<u8>>) {
         if t > s.secs - 0.5 { o.lying = o.lying.max((0..SEGS).map(|s| k(s).v.length()).sum::<f64>() / SEGS as f64); }
         o.off = sin(h - yaw_of(k(0).q));
     }
+    o.kept = w.people[id].shooter.as_ref().is_some_and(|s| s.gun.is_some());
     o.slip = slid.iter().sum();
     o.knee = knees / shake[1].max(1.0);
     o.shake = shake[0] / shake[1].max(1.0) / 2.0;
@@ -188,15 +196,15 @@ fn main() {
     let pol = if a[1] == "-" { None } else { Some(Brain::read(&std::fs::read(&a[1]).unwrap()).unwrap()) };
     let star = std::env::var("WHO").unwrap_or("p01".into());
     let part = |s: &str| a.len() < 4 || a[3..].iter().any(|x| x == s);
-    let people = ["p01", "p02", "p03", "p04", "p05"];
-    let scene = |name: &str, who: &str, secs: f64, from: f64, cues: Vec<(f64, Cue)>| Scene { name: name.into(), who: who.into(), secs, cues, from, yaw: 0.0, wall: None };
+    let people: Vec<&str> = if std::env::var("ALONE").is_ok() { vec![&star] } else { vec!["p01", "p02", "p03", "p04", "p05"] };
+    let scene = |name: &str, who: &str, secs: f64, from: f64, cues: Vec<(f64, Cue)>| Scene { name: name.into(), who: who.into(), secs, cues, from, yaw: 0.0, wall: None, armed: false };
     std::fs::create_dir_all(&a[2]).unwrap();
     let mm = |x: f64| x * 1000.0;
 
     let table = |name: &str, l: Vec<Scene>, cols: usize, stills: usize| {
-        println!("{:>16} | who | path m | ahead m/s | left m/s | heading off | steps | slip mm | fell s | head m/s | end m/s | up after s", name);
+        println!("{:>16} | who | path m | ahead m/s | left m/s | heading off | steps | slip mm | fell s | head m/s | end m/s | up after s | gun", name);
         let r = all(&pol, &l, |s| s.who == star);
-        for (s, (o, _)) in l.iter().zip(&r) { println!("{:>16} | {} | {:>6.2} | {:>9.2} | {:>8.2} | {:>11.2} | {:>5} | {:>7.0} | {:>6.2} | {:>8.1} | {:>7.2} | {:.1}", s.name, s.who, o.path, o.speed.z, o.speed.x, o.off, o.steps, mm(o.slip), o.fell, o.head, o.lying, o.up); }
+        for (s, (o, _)) in l.iter().zip(&r) { println!("{:>16} | {} | {:>6.2} | {:>9.2} | {:>8.2} | {:>11.2} | {:>5} | {:>7.0} | {:>6.2} | {:>8.1} | {:>7.2} | {:>10.1} | {}", s.name, s.who, o.path, o.speed.z, o.speed.x, o.off, o.steps, mm(o.slip), o.fell, o.head, o.lying, o.up, if !s.armed { "" } else if o.kept { "kept" } else { "lost" }); }
         show(&format!("{}/{name}", a[2]), &r.into_iter().map(|x| x.1).filter(|x| !x.is_empty()).collect::<Vec<_>>(), cols, stills);
     };
     let each = |f: &dyn Fn(&str) -> Vec<Scene>| people.iter().flat_map(|who| f(who)).collect::<Vec<_>>();
@@ -205,7 +213,7 @@ fn main() {
         println!("{:>4} {:>5} {:>4} | sway mm | first ms | trunk deg | steps | moved m | slip mm | fell s | head m/s", "who", "from", "N.s");
         for (from, dir) in [("front", 0.0), ("back", PI), ("left", PI / 2.0)] {
             let mut l = vec![];
-            for who in people { for j in shoves { l.push(scene(&format!("{who} {from:>5} {j:>4}"), who, 7.0, 2.5, vec![(3.0, Shove(dir, j, 0.15, CHEST))])); } }
+            for &who in &people { for j in shoves { l.push(scene(&format!("{who} {from:>5} {j:>4}"), who, 7.0, 2.5, vec![(3.0, Shove(dir, j, 0.15, CHEST))])); } }
             let r = all(&pol, &l, |s| s.who == star);
             for (s, (o, _)) in l.iter().zip(&r) { println!("{} | {:>7.0} | {:>8.0} | {:>9.0} | {:>5} | {:>7.2} | {:>7.0} | {:>6.2} | {:.1}", s.name, mm(o.sway), mm(o.react), o.hip.to_degrees(), o.steps, o.moved, mm(o.slip), o.fell, o.head); }
             let reel: Vec<_> = r.into_iter().map(|x| x.1).filter(|x| !x.is_empty()).collect();
@@ -256,6 +264,17 @@ fn main() {
             scene("crawls", who, 11.0, 0.7, vec![(1.0, Shove(PI, 220.0, 0.2, CHEST)), (1.6, Crouch(1.0)), (3.0, Walk(0.4, 0.0))]),
             scene("legs go, crawls", who, 11.0, 0.7, vec![(1.0, Weaken(13..21, 0.1)), (3.0, Walk(0.35, 0.0))]),
             scene("left leg, crawls", who, 11.0, 0.7, vec![(1.0, Weaken(LEFT_LEG, 0.0)), (3.0, Walk(0.35, 0.0))]),
+        ]), 3, 12);
+    }
+    if part("armed") {
+        let with = |name: &str, who: &str, cues: Vec<(f64, Cue)>| Scene { armed: true, ..scene(name, who, 9.0, 0.7, std::iter::once((0.0, Aim(1.0))).chain(cues).collect()) };
+        table("armed", each(&|who| vec![
+            with("onto the back", who, vec![(1.0, Shove(0.0, 260.0, 0.2, CHEST))]),
+            with("onto the face", who, vec![(1.0, Shove(PI, 260.0, 0.2, CHEST))]),
+            with("onto the right", who, vec![(1.0, Shove(PI / 2.0, 260.0, 0.2, CHEST))]),
+            with("onto the left", who, vec![(1.0, Shove(-PI / 2.0, 260.0, 0.2, CHEST))]),
+            with("tripped", who, vec![(0.3, Walk(1.2, 0.0)), (2.0, Shove(0.0, 70.0, 0.2, FOOT_L)), (2.1, Shove(0.0, 70.0, 0.2, FOOT_R)), (2.4, Walk(0.0, 0.0))]),
+            with("tripped back", who, vec![(0.3, Walk(-0.6, 0.0)), (2.0, Shove(PI, 80.0, 0.2, FOOT_L)), (2.1, Shove(PI, 80.0, 0.2, FOOT_R)), (2.4, Walk(0.0, 0.0))]),
         ]), 3, 12);
     }
     if part("hurt") {

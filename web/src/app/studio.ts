@@ -1,7 +1,7 @@
 import { createRenderer, type CameraState, type RenderOptions, type Vec3 } from '../render';
 import { earPosition } from '../audio/ears';
 import { brain, Game, type Moment, type Spot } from '../sim/game';
-import { DO, type Cue, type Deed } from '../sim/protocol';
+import { DO, type Cue, type Deed, type Stand } from '../sim/protocol';
 import { Crane } from './camera';
 
 type Point = Vec3 | { who: number; seg: number; off?: Vec3 };
@@ -12,6 +12,8 @@ interface Pose { t: number; at: Point; yaw: number; tilt: number; tall: number; 
 /** A scripted scene: everything in simulated seconds since the room was opened. The same take gives the same pictures. */
 export interface Take {
   people?: Spot[];
+  /** Pump guns on stands. Acts name them with `who`, from 0. */
+  stands?: Stand[];
   settle?: number;
   acts: Act[];
   /** The camera moves smoothly from one pose to the next. */
@@ -79,7 +81,7 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
     async open(t, w, h) {
       take = t;
       renderer.resize(w, h, 1);
-      game = await Game.start(base, t.people ?? null, t.settle ?? 1.2, await brain(base));
+      game = await Game.start(base, t.people ?? null, t.settle ?? 1.2, await brain(base), t.stands);
       now = await game.ask({ run: 0 });
       begun = now.tick;
       times = t.stills ? t.stills.map((p) => p.t) : moments(t);

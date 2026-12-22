@@ -19,7 +19,7 @@ import views
 ROOT = Path(__file__).resolve().parents[3]
 HOST = "http://localhost:5990"
 # File of poses, what `examples/poses` calls the scene, and the ms between two frames.
-SCENES = {"cycle": ("cycle", "1"), "last": ("last", "1"), "limp": ("limp", "1"), "fine": ("cycle", "0.1667")}
+SCENES = {"cycle": ("cycle", "1"), "last": ("last", "1"), "limp": ("limp", "1"), "load": ("load", "1"), "short": ("short", "1"), "fine": ("cycle", "0.1667")}
 
 
 def serve():

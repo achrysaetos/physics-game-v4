@@ -146,7 +146,7 @@ impl HandShape {
 /// Both hands on the pistol: pose of each hand's own frame in gun axes, and how its fingers close.
 pub fn grip_pair(hands: &[HandShape; 2], shape: &crate::gun::Shape) -> [(Pose, [Bend; 5]); 2] {
     let g = v3(0.0, 0.95106, 0.30902);
-    let grip = shape.frame[1];
+    let grip = &shape.frame[1];
     let mut solids: Vec<Solid> = shape.frame.iter().enumerate().map(|(i, b)| Solid { at: b.at, half: b.half, round: if i == 1 { 0.012 } else { 0.002 } }).collect();
     let mut out = [(Pose::IDENTITY, LAX); 2];
     for side in [1, 0] {

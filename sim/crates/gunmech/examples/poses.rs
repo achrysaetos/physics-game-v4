@@ -1,6 +1,7 @@
 //! cargo run --release --example poses -- <gun> <scene> <out.json> <ms per frame> : part and round poses of one scene.
-//! Guns: pistol, carbine. Scenes: cycle (magazine half full), last (last round, locks open), limp (a loose hold).
-use gunmech::rig::{Hold, Rig};
+//! Guns: pistol, carbine, shotgun. Scenes: cycle (magazine half full), last (last round, locks open), limp (a loose hold).
+//! The shotgun is pumped after the shot, too short a way in `short`, and takes a shell through its port in `load`.
+use gunmech::rig::{Hold, Pump, Rig, Stroke, Thumb};
 use gunmech::*;
 use glam::{DQuat, DVec3};
 use std::fmt::Write;
@@ -17,6 +18,7 @@ fn main() {
     let live = Round::live(0.3);
     let scene = arg(2);
     let last = scene == "last";
+    let shells = Arc::new(ShotgunSpec::new());
     // The gun, how it is held, the time to show, how far the finger has gone at the start, how fast it moves, where it stops.
     let (gun, firm, ms, pull): (AnyGun, Hold, f64, (f64, f64, f64)) = match arg(1).as_str() {
         "pistol" => {
@@ -29,18 +31,38 @@ fn main() {
             let g = Carbine::new(s.clone(), 7).with_magazine(CarbineMagazine::loaded(&s, if last { 0 } else { 15 }, 3)).with_chambered(live).with_hammer_cocked();
             (g.into(), Hold::SHOULDER, 80.0, (0.0005, 0.12, 0.0046))
         }
+        "shotgun" => {
+            let g = Shotgun::new(shells.clone(), 7).with_shells(if last { 0 } else { 3 }, 3).with_hammer_cocked();
+            if scene == "load" { (g.into(), Hold::SHOULDER, 420.0, (0.0, 0.0, 0.0)) } else { (g.with_chambered(live).into(), Hold::SHOULDER, 420.0, (0.0005, 0.12, 0.006)) }
+        }
         g => panic!("no gun {g}"),
     };
     let cocked = gun.hammer().0 - 0.05;
     let mut rig = Rig::new(gun, if scene == "limp" { Hold::LIMP } else { firm });
     rig.finger.want = 0.0;
-    rig.run(0.05, |_, _, _| {});
+    let mut pump = (rig.gun.kind() == 2).then(|| Pump::new(DVec3::new(0.0, -0.031, 0.2), 120.0));
+    let stroke = Stroke { start: 0.05, depth: if scene == "short" { 0.076 } else { Stroke::PRACTISED.depth }, ..Stroke::PRACTISED };
+    let thumb = Thumb::new(shells, 0.25, 60.0);
+    rig.run(0.05, |r, _, _| if let Some(p) = &mut pump { p.step(r) });
     let mut t0 = None;
+    if scene == "load" {
+        let (at, rot) = thumb.start();
+        rig.gun.offer_round(Round::live(0.9), at, rot, DVec3::Z * 0.2);
+        t0 = Some(0.0);
+    }
     let mut frames = String::new();
     let mut gone: Vec<(DVec3, DQuat, DVec3, DVec3, Round)> = Vec::new();
     let mut k = 0;
-    rig.run(0.2, |r, o, t| {
+    rig.run(0.55, |r, o, t| {
         r.finger.want = (pull.0 + t * pull.1).min(pull.2);
+        if let Some(p) = &mut pump {
+            if scene == "load" {
+                (r.touch.magazine, r.touch.tilt) = r.gun.round_in_port().map_or((DVec3::ZERO, 0.0), |c| thumb.push(&c));
+            } else if let Some(t0) = t0 {
+                p.want = Some(stroke.want(t - t0));
+            }
+            p.step(r);
+        }
         for l in &o.rounds {
             gone.push((r.pos + r.rot * l.pos, r.rot * l.rot, r.rot * l.vel, r.rot * l.ang, l.what));
         }
