@@ -167,6 +167,11 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     if (k && !world.guns.some((g) => g.id === gun)) return;
     const art = await loadGlb(`${base}guns/${file}.glb`);
     ['live', 'empty'].forEach((n, spent) => { const node = art?.getObjectByName(`round_${name}_${n}`); if (node) register(ROUND_STEPS.map((_, far) => `round:${2 * k + spent}@${far}`), node, id('brass'), Kind.Round, () => Cls.Std); });
+    const wad = art?.getObjectByName(`round_${name}_wad`);
+    if (!wad) return;
+    // It flies with its base in front and its petals trailing.
+    const turned = new THREE.Group().add(wad); wad.rotation.y = Math.PI; wad.position.z = 0.0195; turned.updateMatrixWorld(true);
+    register([...ROUND_STEPS.map((_, far) => `round:6@${far}`), 'bullet:whole:185'], turned, id('shell'), Kind.Round, () => Cls.Std);
   }));
   if (!poses.has('round:1@0')) {
     const profile = [[0, -0.0095], [0.0048, -0.0095], [0.0049, -0.0085], [0.0042, -0.0082], [0.0049, -0.0072], [0.0048, 0.0095], [0.0044, 0.0095], [0.0044, -0.006], [0, -0.006]];
@@ -181,10 +186,6 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     const g = instanced(mergeVertices(new THREE.LatheGeometry(p.map(([x, y]) => new THREE.Vector2(x, y)), 20).rotateX(Math.PI / 2)));
     poses.register(`bullet:${spent ? 'spent' : 'whole'}:${cal}`, [factory.batch(g, { mat: id('copper'), color: [0.72, 0.42, 0.28], rough: 0.28, metal: 1, twoSided: true }, { kind: 'instanced', object: Kind.Round })]);
   }
-
-  // The wad of a shotgun shell, plug first and petals open behind.
-  const wad = instanced(mergeVertices(new THREE.LatheGeometry([[0, 0.0195], [0.0092, 0.0195], [0.0092, 0.0055], [0.0202, -0.0187]].map(([x, y]) => new THREE.Vector2(x, y)), 20).rotateX(Math.PI / 2)));
-  poses.register('bullet:whole:185', [factory.batch(wad, { mat: id('shell'), color: [0.62, 0.60, 0.56], rough: 0.6, twoSided: true }, { kind: 'instanced', object: Kind.Round })]);
 
   const specs = await Promise.all(world.people.map(personSpec));
   const art = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadGlb(`${base}people/${p}.glb`)] as const)));

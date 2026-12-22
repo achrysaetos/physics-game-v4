@@ -11,8 +11,9 @@ const HAND: f64 = 1.3;
 const RISE: f64 = 0.2;
 const BELOW: f64 = 0.05;
 
+/// The arm at the fore-end. Without a stroke to make it holds it forward.
 #[derive(Clone)]
-struct Arm { stroke: Stroke, most: f64, since: u64, z: f64, v: f64 }
+struct Arm { stroke: Option<Stroke>, most: f64, since: u64, z: f64, v: f64 }
 
 #[derive(Clone, Copy)]
 enum Shell {
@@ -49,15 +50,18 @@ impl Stand {
         Stand { gun, until: 0, since: 0, arm: None, shell: None, thumb: Thumb::new(Arc::new(ShotgunSpec::new()), 0.25, 60.0) }
     }
 
-    /// Squeeze the trigger, and let go of it after this many seconds.
+    /// Squeeze the trigger with a hand on the fore-end, and let go of the trigger after this many seconds.
     pub fn squeeze(&mut self, w: &World, seconds: f64) {
+        if self.arm.is_none() { self.take(w, None, 120.0); }
         self.since = w.tick;
         self.until = w.tick + (seconds / w.rates.h) as u64;
     }
 
     /// One stroke of the fore-end by an arm that pulls and pushes with `most` newtons at most.
-    pub fn pump(&mut self, w: &World, stroke: Stroke, most: f64) {
-        let (z, v) = w.guns[self.gun].mech.worked();
+    pub fn pump(&mut self, w: &World, stroke: Stroke, most: f64) { self.take(w, Some(stroke), most); }
+
+    fn take(&mut self, w: &World, stroke: Option<Stroke>, most: f64) {
+        let (z, v) = self.arm.as_ref().map_or(w.guns[self.gun].mech.worked(), |a| (a.z, a.v));
         self.arm = Some(Arm { stroke, most, since: w.tick, z, v });
     }
 
@@ -99,11 +103,11 @@ impl Stand {
             let (t, (z, v)) = (after(a.since), mech.worked());
             // The palm gives a little before the fore-end follows.
             let pull = (a.z - z) * 4.0e4 + (a.v - v) * 120.0;
-            let arm = (3000.0 * (a.stroke.want(t).min(0.002) - a.z) - 45.0 * a.v).clamp(-a.most, a.most);
+            let arm = (3000.0 * (a.stroke.as_ref().map_or(0.0, |s| s.want(t).min(0.002)) - a.z) - 45.0 * a.v).clamp(-a.most, a.most);
             a.v += (arm - pull) / HAND * h;
             a.z += a.v * h;
             touch.slide = Some((V3::Z * pull, V3::Z * (z + 0.205) - V3::Y * 0.0312));
-            if t > a.stroke.seconds() + 0.1 { self.arm = None; }
+            if a.stroke.as_ref().is_some_and(|s| t > s.seconds() + 0.1) { a.stroke = None; }
         }
         match self.shell {
             Some(Shell::Inside) => match mech.round_in_port() {
