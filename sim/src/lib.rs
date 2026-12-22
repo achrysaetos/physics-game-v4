@@ -8,6 +8,7 @@ pub mod debris;
 pub mod events;
 pub mod grid;
 pub mod gun;
+pub mod hand;
 pub mod joint;
 #[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))]
 pub mod learn;
@@ -23,6 +24,7 @@ pub mod film;
 pub mod stage;
 pub mod out;
 pub mod play;
+pub mod rods;
 pub mod scene;
 pub mod four;
 pub mod gas;

@@ -37,5 +37,9 @@ void main() {
   }
   float fade = smoothstep(1.0, 0.7, max(far.x, max(far.y, far.z)));
   float v = mix(open, open * keyed, key.w);
+#ifdef OUTSIDE
+  // Under an open sky light comes in from every side, and limbs that lie over one another do not shade twice.
+  if (outdoors(p)) v = pow(v, 0.65);
+#endif
   o = vec4(mix(1.0, max(v, 0.06), fade));
 }

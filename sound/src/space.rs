@@ -1,24 +1,40 @@
-//! Where sound goes: image sources, two ears, and the diffuse tail.
+//! Where sound goes from its source: straight to two ears, off walls and boards as from a mirror,
+//! and into the room (`field.rs`).
 //!
-//! Each emitter writes its dry signal, split into four bands, to a ring. A reflection is a
-//! pair of reads (one per ear) with a gain per band. Bands are fixed in heard frequency, so
-//! at 1/100 speed the same four bands sit a hundred times higher in simulated frequency and
-//! pick up the absorption that applies there. The head stays at normal speed: interaural
-//! delays are counted in heard frames.
+//! Each emitter writes its dry signal to a ring. A path is a pair of reads (one per ear) that
+//! glide with whoever moves, with a gain per band; the bands are split once, where all paths meet.
+//! Bands are fixed in heard frequency, so at 1/100 speed the same four bands sit a hundred times
+//! higher in simulated frequency and pick up the absorption that applies there. The head stays at
+//! normal speed: interaural delays are counted in heard frames.
 
+use crate::beam::{all_round, beam, LOBES};
 use crate::dsp::*;
-use crate::materials::{air_db_per_m, Materials};
+use crate::field::{store, Field, GATES, NODES};
+use crate::materials::Materials;
 use crate::room::*;
 
+mod outside;
+pub use outside::Outside;
+
 const EDGES: [f32; 3] = [350.0, 1400.0, 5600.0];
-const CENTRES: [f32; 4] = [170.0, 700.0, 2800.0, 10_000.0];
+pub const CENTRES: [f32; 4] = [170.0, 700.0, 2800.0, 10_000.0];
 const RING: usize = 1 << 17;
-pub const REACH: f64 = 0.2;
-const FADE: usize = 1024;
-/// How strongly each band of a muzzle blast follows the bore, as a power of Fansler's
-/// direction law, and that law's mean square over the sphere (one at the side).
-const BEAM: [f32; 4] = [0.35, 0.75, 1.1, 1.35];
-const BEAM_POWER: [f32; 4] = [1.10, 1.53, 2.31, 3.27];
+/// Longest a sound stays in the ring, in simulated seconds.
+pub const REACH: f64 = 0.4;
+/// Frames that paths hold a steady course before they look again at who is where.
+pub const RAMP: usize = 512;
+/// Frames past the end of a ring that repeat its start.
+pub const GUARD: usize = MAX_BLOCK + 24;
+/// What a voice that knows no direction sends into each lobe, per band: Fansler's direction law at
+/// 30, 90 and 150 degrees, bent harder for high bands.
+const PLAIN: [[f32; 4]; LOBES] = [[1.39, 2.02, 2.80, 3.54], [1.0; 4], [0.72, 0.49, 0.36, 0.28]];
+/// The gun an emitter stands for: which way the bore points, and 0 pistol, 1 carbine, 2 shotgun.
+#[derive(Clone, Copy)]
+pub struct Bore {
+    pub dir: V3,
+    pub gun: usize,
+}
+
 const HEAD: f32 = 0.0875;
 
 #[derive(Clone, Copy)]
@@ -27,24 +43,25 @@ pub struct Listener {
     pub fwd: V3,
     pub right: V3,
     pub up: V3,
+    /// A bare microphone in place of a head.
+    pub mic: bool,
 }
 
 impl Listener {
     pub fn new(pos: V3, fwd: V3, up: V3) -> Self {
         let fwd = unit(fwd, [1.0, 0.0, 0.0]);
         let right = unit(cross(fwd, up), [0.0, 0.0, 1.0]);
-        Listener { pos, fwd, right, up: cross(right, fwd) }
+        Listener { pos, fwd, right, up: cross(right, fwd), mic: false }
     }
-    pub fn far_from(&self, o: &Listener) -> bool {
-        len(sub(self.pos, o.pos)) > 0.01 || dot(self.fwd, o.fwd) < 0.9999 || dot(self.up, o.up) < 0.9999
+    /// True when nobody walks or turns from here to there between two reports.
+    pub fn jumps_to(&self, o: &Listener) -> bool {
+        len(sub(self.pos, o.pos)) > 0.6 || dot(self.fwd, o.fwd) < 0.3
     }
-}
-
-#[derive(Clone, Copy)]
-struct Tap {
-    delay: f64,
-    lag: [f32; 2],
-    gain: [[f32; 4]; 2],
+    /// Part of the way to another pose.
+    pub fn toward(&self, o: &Listener, k: f32) -> Listener {
+        let go = |a: V3, b: V3| add(a, mul(sub(b, a), k));
+        Listener { mic: o.mic, ..Listener::new(go(self.pos, o.pos), go(self.fwd, o.fwd), go(self.up, o.up)) }
+    }
 }
 
 /// Head shadow of a rigid sphere (Brown and Duda) plus a coarse outer-ear cue.
@@ -54,6 +71,9 @@ fn head(l: &Listener, d: V3) -> ([f32; 2], [[f32; 4]; 2]) {
     let el = dot(d, l.up).clamp(-1.0, 1.0);
     let mut lag = [0.0; 2];
     let mut gain = [[1.0; 4]; 2];
+    if l.mic {
+        return (lag, gain);
+    }
     for e in 0..2 {
         let c = if e == 0 { -side } else { side };
         let th = c.acos();
@@ -70,630 +90,849 @@ fn head(l: &Listener, d: V3) -> ([f32; 2], [[f32; 4]; 2]) {
     (lag, gain)
 }
 
-pub struct Emitter {
-    ring: Vec<[f32; 4]>,
-    lp: [f32; 3],
-    pub inp: [f32; MAX_BLOCK],
-    pub pos: V3,
-    /// Bore direction for a muzzle, which is louder and brighter to the front.
-    pub axis: Option<V3>,
-    now: Vec<Tap>,
-    next: Vec<Tap>,
-    fade: usize,
-    pub send: [f32; 4],
-    pub live: bool,
-    pub held: bool,
-    pub last_loud: f64,
-    pub placed: bool,
-    seen: Listener,
-    seen_pos: V3,
-    seen_scale: f32,
-    seen_panes: u32,
-    notch: [[f32; 7]; 2],
-}
-
-pub struct Scene<'a> {
+/// All that paths and patches need to know at this moment.
+pub struct Now<'a> {
     pub room: &'a Room,
     pub mats: &'a Materials,
     pub me: Listener,
     pub scale: f32,
     pub sr: f32,
     pub panes: u32,
-    pub tail: f32,
+    /// The listener is somewhere else all at once: go there without gliding.
+    pub snap: bool,
+}
+
+impl Now<'_> {
+    fn dt(&self) -> f64 {
+        (self.scale / self.sr) as f64
+    }
+    /// Most that a delay may change, in seconds per second. Slowed down, a camera that walks goes
+    /// a hundred times faster than anything in the scene, and must not bend its pitch.
+    fn bend(&self) -> f64 {
+        0.06 * self.scale.powf(0.4) as f64
+    }
+}
+
+/// Two ears, four bands, one block.
+pub type Ears = [[[f32; MAX_BLOCK]; 4]; 2];
+
+/// Splits four band signals as they are added up: each edge is crossed twice by a one-pole, which
+/// sums to exactly the input where all bands are alike.
+#[derive(Clone, Copy, Default)]
+pub struct Split([[f32; 3]; 2]);
+
+impl Split {
+    pub fn join(&mut self, x: &[[f32; MAX_BLOCK]; 4], k: &[f32; 3], out: &mut [f32]) {
+        let [mut p, mut q] = self.0;
+        for (i, o) in out.iter_mut().enumerate() {
+            let mut y = x[3][i];
+            for j in 0..3 {
+                p[j] += k[j] * (x[j][i] - x[j + 1][i] - p[j]);
+                q[j] += k[j] * (p[j] - q[j]);
+                y += q[j];
+            }
+            *o += y;
+        }
+        p.iter_mut().chain(&mut q).filter(|z| z.abs() < 1e-15).for_each(|z| *z = 0.0);
+        self.0 = [p, q];
+    }
+}
+
+/// A way from a signal to both ears, gliding between looks at the scene.
+#[derive(Clone, Copy, Default)]
+pub struct Path {
+    /// Delay in simulated seconds, its change per frame.
+    d: f64,
+    dd: f64,
+    /// Extra frames to each ear.
+    lag: [f32; 2],
+    dlag: [f32; 2],
+    g: [[f32; 4]; 2],
+    dg: [[f32; 4]; 2],
+}
+
+impl Path {
+    /// Heads for a delay, a direction and a gain at each ear, to be there after one ramp.
+    pub fn aim(&mut self, s: &Now, d: f64, dir: V3, g: [[f32; 4]; 2], snap: bool) {
+        let (lag, shade) = head(&s.me, dir);
+        let most = s.bend() * s.dt() * RAMP as f64;
+        let to = if snap { d } else { self.d + (d - self.d).clamp(-most, most) };
+        let per = 1.0 / RAMP as f32;
+        let goal = [0, 1].map(|e| [0, 1, 2, 3].map(|b| g[e][b] * shade[e][b]));
+        let lag = lag.map(|x| x * s.sr);
+        if snap {
+            *self = Path { d: to, dd: 0.0, lag, dlag: [0.0; 2], g: goal, dg: [[0.0; 4]; 2] };
+            return;
+        }
+        self.dd = (to - self.d) / RAMP as f64;
+        for e in 0..2 {
+            self.dlag[e] = (lag[e] - self.lag[e]) * per;
+            for b in 0..4 {
+                self.dg[e][b] = (goal[e][b] - self.g[e][b]) * per;
+            }
+        }
+    }
+    fn silent(&self) -> bool {
+        self.g.iter().flatten().all(|g| g.abs() < 1e-7)
+    }
+    /// Reads a block for each ear into the mixers and moves on.
+    pub fn hear(&mut self, ring: &[f32], size: usize, b: &Block, map: &TimeMap, to: &mut [Mixer; 2], ears: &mut Ears) {
+        let n = b.n as f64;
+        let (p, q) = (map.index(b.t - self.d), map.index(b.end() - self.d - self.dd * n));
+        self.d += self.dd * n;
+        let old = map.w as f64 - p > (size - 4 * MAX_BLOCK) as f64;
+        for e in 0..2 {
+            let from = self.lag[e];
+            self.lag[e] += self.dlag[e] * b.n as f32;
+            let g = self.g[e];
+            for k in 0..4 {
+                self.g[e][k] += self.dg[e][k] * b.n as f32;
+            }
+            if !old {
+                let (p, q) = (p - from as f64, q - self.lag[e] as f64);
+                let x = to[e].next(b.n, g, self.dg[e], &mut ears[e]);
+                glide(ring, size, p.min(map.w as f64 - 3.0), (q - p) / n, &mut x[..b.n]);
+            }
+        }
+    }
+}
+
+/// Collects reads and adds them four at a time, which spares most of the loads and stores.
+pub struct Mixer {
+    x: [[f32; MAX_BLOCK]; 4],
+    g: [[f32; 4]; 4],
+    dg: [[f32; 4]; 4],
+    held: usize,
+}
+
+impl Mixer {
+    pub fn new() -> Self {
+        Mixer { x: [[0.0; MAX_BLOCK]; 4], g: [[0.0; 4]; 4], dg: [[0.0; 4]; 4], held: 0 }
+    }
+    fn next(&mut self, n: usize, g: [f32; 4], dg: [f32; 4], out: &mut [[f32; MAX_BLOCK]; 4]) -> &mut [f32; MAX_BLOCK] {
+        if self.held == 4 {
+            self.flush(n, out);
+        }
+        let i = self.held;
+        self.held += 1;
+        (self.g[i], self.dg[i]) = (g, dg);
+        &mut self.x[i]
+    }
+    pub fn flush(&mut self, n: usize, out: &mut [[f32; MAX_BLOCK]; 4]) {
+        for j in self.held..4 {
+            (self.g[j], self.dg[j]) = ([0.0; 4], [0.0; 4]);
+        }
+        if self.held == 0 {
+            return;
+        }
+        self.held = 0;
+        let still = self.dg.iter().flatten().all(|d| *d == 0.0);
+        let [x, y, z, w] = &self.x;
+        for (k, o) in out.iter_mut().enumerate() {
+            let g = [0, 1, 2, 3].map(|j| self.g[j][k]);
+            let d = [0, 1, 2, 3].map(|j| self.dg[j][k]);
+            if still {
+                for i in 0..n {
+                    o[i] += x[i] * g[0] + y[i] * g[1] + z[i] * g[2] + w[i] * g[3];
+                }
+            } else {
+                for i in 0..n {
+                    let t = COUNT[i];
+                    o[i] += x[i] * (g[0] + d[0] * t) + y[i] * (g[1] + d[1] * t) + z[i] * (g[2] + d[2] * t) + w[i] * (g[3] + d[3] * t);
+                }
+            }
+        }
+    }
+}
+
+const COUNT: [f32; MAX_BLOCK] = {
+    let mut a = [0.0; MAX_BLOCK];
+    let mut i = 0;
+    while i < MAX_BLOCK {
+        a[i] = i as f32;
+        i += 1;
+    }
+    a
+};
+
+/// Weights of four neighbours for a point `f` past the second (Lagrange).
+#[inline(always)]
+fn cubic(f: f32) -> [f32; 4] {
+    let (a, b, c) = (f + 1.0, f - 1.0, f - 2.0);
+    [-f * b * c / 6.0, 0.5 * a * b * c, -0.5 * a * f * c, a * f * b / 6.0]
+}
+
+/// Reads a ring from position `p` on, `step` frames per frame.
+pub fn glide(ring: &[f32], size: usize, p: f64, step: f64, out: &mut [f32]) {
+    const HOP: usize = 16;
+    if (step - 1.0).abs() > 0.03 {
+        for (i, o) in out.iter_mut().enumerate() {
+            *o = read_frac(ring, size - 1, p + step * i as f64, step);
+        }
+        return;
+    }
+    // The weights go along straight lines between points at most a seventh of a frame apart.
+    let slip = (step - 1.0).abs();
+    if slip < 0.0011 {
+        weigh::<128>(ring, size, p, step, out);
+    } else if slip < 0.0045 {
+        weigh::<32>(ring, size, p, step, out);
+    } else {
+        weigh::<HOP>(ring, size, p, step, out);
+    }
+}
+
+#[inline(always)]
+fn weigh<const HOP: usize>(ring: &[f32], size: usize, p: f64, step: f64, out: &mut [f32]) {
+    for (j, o) in out.chunks_mut(HOP).enumerate() {
+        let n = o.len();
+        let from = p + step * (j * HOP) as f64;
+        let slip = (step - 1.0) * HOP as f64;
+        let base = (from + 0.5 * slip).floor();
+        let f = (from - base) as f32;
+        let (c, e) = (cubic(f), cubic(f + slip as f32));
+        let d = [0, 1, 2, 3].map(|k| (e[k] - c[k]) * (1.0 / HOP as f32));
+        let at = (base as usize).wrapping_sub(1) & (size - 1);
+        let x = &ring[at..at + n + 3];
+        let (w, x, y, z) = (&x[..n], &x[1..n + 1], &x[2..n + 2], &x[3..n + 3]);
+        for i in 0..n {
+            let t = COUNT[i];
+            o[i] = w[i] * (c[0] + d[0] * t) + x[i] * (c[1] + d[1] * t) + y[i] * (c[2] + d[2] * t) + z[i] * (c[3] + d[3] * t);
+        }
+    }
+}
+
+/// Where an image stands.
+#[derive(Clone, Copy, PartialEq)]
+enum Via {
+    /// Mirrored so many times in each pair of walls; none at all is the source itself.
+    Walls([i8; 3]),
+    /// Mirrored in a standing board or pane.
+    Board(usize),
+}
+
+struct Image {
+    via: Via,
+    lobe: usize,
+    /// Gain per band of all that it met on the way, but distance and air.
+    loss: [f32; 4],
+    path: Path,
+    fresh: bool,
+    leaving: bool,
+}
+
+/// What an emitter gives to a patch or to the late field: a delay and a gain, which move only for
+/// a while after the emitter has looked around.
+#[derive(Clone, Copy)]
+struct Send<const B: usize> {
+    d: f64,
+    dd: f64,
+    to: f64,
+    g: [f32; B],
+    dg: [f32; B],
+    goal: [f32; B],
+    left: usize,
+    /// The lobe it takes from, or the gate it goes to.
+    lobe: usize,
+}
+
+impl<const B: usize> Send<B> {
+    const NONE: Self = Send { d: 0.0, dd: 0.0, to: 0.0, g: [0.0; B], dg: [0.0; B], goal: [0.0; B], left: 0, lobe: 0 };
+
+    fn aim(&mut self, s: &Now, d: f64, g: [f32; B], snap: bool) {
+        // Whole frames, so that a thing at rest needs no interpolation.
+        let d = (d / s.dt()).round() * s.dt();
+        let most = s.bend() * s.dt() * RAMP as f64;
+        if snap {
+            (self.d, self.g) = (d, g);
+        }
+        (self.to, self.goal, self.left) = (self.d + (d - self.d).clamp(-most, most), g, RAMP);
+        self.dd = (self.to - self.d) / RAMP as f64;
+        for b in 0..B {
+            self.dg[b] = (g[b] - self.g[b]) / RAMP as f32;
+        }
+    }
+    fn give(&mut self, ring: &[f32], b: &Block, map: &TimeMap, out: &mut [[f32; MAX_BLOCK]]) {
+        let n = b.n;
+        let (g, dg) = (self.g, self.dg);
+        let (p, q) = (map.index(b.t - self.d), map.index(b.end() - self.d - self.dd * n as f64));
+        self.d += self.dd * n as f64;
+        for k in 0..B {
+            self.g[k] += self.dg[k] * n as f32;
+        }
+        if self.left > 0 {
+            self.left = self.left.saturating_sub(n);
+            if self.left == 0 {
+                (self.d, self.dd, self.g, self.dg) = (self.to, 0.0, self.goal, [0.0; B]);
+            }
+        }
+        if g.iter().chain(&self.g).all(|g| *g == 0.0) || map.w as f64 - p > (RING - 4 * MAX_BLOCK) as f64 {
+            return;
+        }
+        let step = (q - p) / n as f64;
+        let mut y = [0.0f32; MAX_BLOCK];
+        let x = if (step - 1.0).abs() < 1e-6 && (p - p.round()).abs() < 0.02 {
+            let i = p.round() as usize & (RING - 1);
+            &ring[i..i + n]
+        } else {
+            glide(ring, RING, p, step, &mut y[..n]);
+            &y[..n]
+        };
+        for k in 0..B {
+            let (g, dg, out) = (g[k], dg[k], &mut out[k][..n]);
+            if dg == 0.0 {
+                out.iter_mut().zip(x).for_each(|(o, x)| *o += x * g);
+            } else {
+                out.iter_mut().zip(x).zip(&COUNT).for_each(|((o, x), t)| *o += x * (g + dg * t));
+            }
+        }
+    }
+}
+
+/// Times from the source, in mean flights between walls, at which the late field is topped up.
+const STEPS: [f32; GATES] = [0.6, 1.5, 3.5, 8.0];
+
+pub struct Emitter {
+    /// One ring for a thing that sounds the same all round, three for a muzzle.
+    rings: Vec<Vec<f32>>,
+    lp: [[f32; 3]; LOBES],
+    /// What leaves in every direction, in pascal at 1 m.
+    pub inp: [f32; MAX_BLOCK],
+    /// Muzzles only: what leaves to the front, the side and the rear (0 to 60, 60 to 120 and 120 to
+    /// 180 degrees from the bore), in pascal at 1 m in the middle of each. Adds to `inp`.
+    pub lobes: [[f32; MAX_BLOCK]; LOBES],
+    /// Where it should be, and where it is heard while it glides there.
+    pub pos: V3,
+    at: V3,
+    pub bore: Option<Bore>,
+    /// The straight way first.
+    images: Vec<Image>,
+    walls: [Send<1>; NODES],
+    late: [[Send<4>; STEPS.len()]; LOBES],
+    left: i64,
+    pub live: bool,
+    pub held: bool,
+    pub last_loud: f64,
+    placed: bool,
+    /// Longest delay in use.
+    span: f64,
+    seen: V3,
+    seen_at: V3,
+    seen_scale: f32,
+    seen_panes: u32,
+    split: [Split; 2],
+    notch: [[f32; 2]; 2],
+    /// By how much the ways into the room are shortened. Settled once: nobody hears a wash shift.
+    lead: f32,
 }
 
 impl Emitter {
-    pub fn new() -> Self {
-        let l = Listener::new([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    pub fn new(muzzle: bool) -> Self {
         Emitter {
-            ring: vec![[0.0; 4]; RING + MAX_BLOCK],
-            lp: [0.0; 3],
+            rings: vec![vec![0.0; RING + GUARD]; if muzzle { LOBES } else { 1 }],
+            lp: [[0.0; 3]; LOBES],
             inp: [0.0; MAX_BLOCK],
+            lobes: [[0.0; MAX_BLOCK]; LOBES],
             pos: [0.0; 3],
-            axis: None,
-            now: Vec::with_capacity(100),
-            next: Vec::with_capacity(100),
-            fade: 0,
-            send: [0.0; 4],
+            at: [0.0; 3],
+            bore: None,
+            images: Vec::with_capacity(80),
+            walls: [Send::NONE; NODES],
+            late: [[Send::NONE; STEPS.len()]; LOBES],
+            left: 0,
             live: false,
             held: false,
             last_loud: 0.0,
             placed: false,
-            seen: l,
-            seen_pos: [0.0; 3],
+            span: REACH,
+            seen: [0.0; 3],
+            seen_at: [0.0; 3],
             seen_scale: 0.0,
             seen_panes: 0,
-            notch: [[0.0; 7]; 2],
+            split: [Split::default(); 2],
+            notch: [[0.0; 2]; 2],
+            lead: 0.0,
         }
     }
 
-    pub fn wake(&mut self, pos: V3, axis: Option<V3>, map: &TimeMap, t: f64) {
+    pub fn wake(&mut self, pos: V3, bore: Option<Bore>, map: &TimeMap, t: f64) {
         let from = map.index(t - REACH) as u64;
         let count = (map.w.saturating_sub(from) as usize + 8).min(RING);
-        for k in 0..count {
-            self.ring[(map.w as usize).wrapping_sub(k + 1) & (RING - 1)] = [0.0; 4];
+        for ring in &mut self.rings {
+            for k in 0..count {
+                ring[(map.w as usize).wrapping_sub(k + 1) & (RING - 1)] = 0.0;
+            }
+            ring.copy_within(..GUARD, RING);
         }
-        let head = self.ring[..MAX_BLOCK].to_vec();
-        self.ring[RING..].copy_from_slice(&head);
-        self.lp = [0.0; 3];
+        self.lp = [[0.0; 3]; LOBES];
         self.pos = pos;
-        self.axis = axis;
+        self.at = pos;
+        self.bore = bore;
         self.live = true;
-        self.placed = false;
         self.last_loud = t;
-        self.now.clear();
-        self.next.clear();
-        self.fade = 0;
-        self.notch = [[0.0; 7]; 2];
+        self.split = [Split::default(); 2];
+        self.notch = [[0.0; 2]; 2];
+        self.leap();
     }
 
+    /// Forgets every course: the next look at the scene places all anew.
+    pub fn leap(&mut self) {
+        self.placed = false;
+        self.at = self.pos;
+        self.images.clear();
+        self.left = 0;
+    }
+
+    /// Takes the block the voices wrote, and leaves the inputs empty.
     pub fn write(&mut self, b: &Block, map: &TimeMap, k: &[f32; 3]) {
-        let mut peak = 0.0f32;
-        for i in 0..b.n {
-            let x = self.inp[i];
-            peak = peak.max(x.abs());
-            for j in 0..3 {
-                self.lp[j] += k[j] * (x - self.lp[j]);
+        let n = b.n;
+        let mut peak = self.inp[..n].iter().fold(0.0f32, |a, x| a.max(x.abs()));
+        if self.rings.len() == 1 {
+            store(&mut self.rings[0], RING, map.w as usize, &self.inp[..n]);
+        } else {
+            let mut plain = 0.0;
+            if peak > 0.0 || self.lp.iter().flatten().any(|x| *x != 0.0) {
+                plain = 1.0;
             }
-            let f = [self.lp[0], self.lp[1] - self.lp[0], self.lp[2] - self.lp[1], x - self.lp[2]];
-            let at = (map.w as usize + i) & (RING - 1);
-            self.ring[at] = f;
-            if at < MAX_BLOCK {
-                self.ring[RING + at] = f;
+            for (q, ring) in self.rings.iter_mut().enumerate() {
+                let x = &mut self.lobes[q];
+                peak = x[..n].iter().fold(peak, |a, x| a.max(x.abs()));
+                if plain > 0.0 {
+                    let (lp, g) = (&mut self.lp[q], &PLAIN[q]);
+                    for i in 0..n {
+                        let mut y = self.inp[i] * g[3];
+                        for j in 0..3 {
+                            lp[j] += k[j] * (self.inp[i] - lp[j]);
+                            y += lp[j] * (g[j] - g[j + 1]);
+                        }
+                        x[i] += y;
+                    }
+                    lp.iter_mut().filter(|x| x.abs() < 1e-15).for_each(|x| *x = 0.0);
+                }
+                store(ring, RING, map.w as usize, &x[..n]);
+                x[..n].fill(0.0);
             }
         }
+        self.inp[..n].fill(0.0);
         if peak > 1e-6 {
             self.last_loud = b.end();
         }
-        for j in 0..3 {
-            if self.lp[j].abs() < 1e-15 {
-                self.lp[j] = 0.0;
-            }
-        }
     }
 
-    pub fn stale(&self, s: &Scene) -> bool {
-        self.fade == 0
-            && (!self.placed
-                || s.me.far_from(&self.seen)
-                || len(sub(self.pos, self.seen_pos)) > 0.01
-                || (s.scale / self.seen_scale - 1.0).abs() > 0.04
-                || s.panes != self.seen_panes)
+    /// True once the last echo of what it sent has been handed on.
+    pub fn done(&self, t: f64) -> bool {
+        t - self.last_loud > self.span
     }
 
-    pub fn place(&mut self, s: &Scene) {
-        let taps = self.taps(s);
-        self.seen = s.me;
-        self.seen_pos = self.pos;
+    pub fn fresh(&self) -> bool {
+        !self.placed
+    }
+    pub fn stale(&self, s: &Now) -> bool {
+        len(sub(s.me.pos, self.seen)) > 0.05
+            || len(sub(self.at, self.seen_at)) > 0.05
+            || (s.scale / self.seen_scale - 1.0).abs() > 0.04
+            || s.panes != self.seen_panes
+    }
+
+    /// Time by which every path is shortened: far or slowed sound is not to trail its picture.
+    fn shift(&self, s: &Now, straight: f32) -> f32 {
+        (straight / C - (0.04 + 0.26 * s.scale) * s.scale).max(0.0)
+    }
+
+    /// Chooses the images worth hearing and works out what stands in their way, then what the room
+    /// is owed beyond them.
+    pub fn look(&mut self, s: &Now, field: &Field) {
+        let snap = !self.placed || s.snap;
+        self.placed = true;
+        self.seen = s.me.pos;
+        self.seen_at = self.at;
         self.seen_scale = s.scale;
         self.seen_panes = s.panes;
-        if self.placed {
-            self.next = taps;
-            self.fade = FADE;
+        let (room, w) = (s.room, &field.bands);
+        let me = room.clamp_inside(s.me.pos, 0.05);
+        let src = room.clamp_inside(self.at, 0.01);
+        let straight = len(sub(src, me)).max(0.12);
+        let shift = self.shift(s, straight);
+        let muzzle = self.bore.is_some();
+
+        let mut list: Vec<(Via, [f32; 4], f32)> = Vec::with_capacity(160);
+        // All that the first walls return before the time `soon`, mirrored or not.
+        let soon = STEPS[1] * field.hop * C;
+        let mut early = [0.0f32; 4];
+        let weight = |g: &[f32; 4], r: f32| (0..4).map(|b| (g[b] * (-w.air[b] * r).exp()).powi(2)).sum::<f32>() / (r * r);
+        if room.open {
+            list.push((Via::Walls([0, -1, 0]), w.mirror[2], 1.0));
         } else {
-            self.now = taps;
-            self.placed = true;
+            let deep = if muzzle { 3i32 } else { 2 };
+            let far = if muzzle { 9i32 } else { 5 };
+            for nx in -far..=far {
+                for ny in -far..=far {
+                    for nz in -far..=far {
+                        let n = [nx, ny, nz];
+                        let order: i32 = n.iter().map(|k| k.abs()).sum();
+                        let flutter = n.iter().filter(|k| **k != 0).count() == 1;
+                        if order == 0 || (order > 3 && !flutter) {
+                            continue;
+                        }
+                        let via = Via::Walls([nx as i8, ny as i8, nz as i8]);
+                        let r = len(sub(mirrored(room, via, src), me));
+                        let (mut g, mut all) = ([1.0f32; 4], [1.0f32; 4]);
+                        for a in 0..3 {
+                            let k = n[a];
+                            let (more, less) = ((k.abs() + 1) / 2, k.abs() / 2);
+                            let (lo, hi) = if k > 0 { (less, more) } else { (more, less) };
+                            for b in 0..4 {
+                                g[b] *= w.mirror[2 * a][b].powi(lo) * w.mirror[2 * a + 1][b].powi(hi);
+                                all[b] *= w.back[2 * a][b].powi(lo) * w.back[2 * a + 1][b].powi(hi);
+                            }
+                        }
+                        if r < soon {
+                            (0..4).for_each(|b| early[b] += all[b] * (-2.0 * w.air[b] * r).exp() / (r * r));
+                        }
+                        if order > deep && !flutter {
+                            continue;
+                        }
+                        for b in 0..4 {
+                            g[b] *= (-w.thicket[b] * r).exp();
+                        }
+                        let p = weight(&g, r) * straight * straight;
+                        if ((r / C - shift) as f64) < REACH - 0.01 && p > 1e-6 {
+                            list.push((via, g, p));
+                        }
+                    }
+                }
+            }
+        }
+        // What is heard already stays unless clearly outdone.
+        for l in list.iter_mut().filter(|l| self.images.iter().any(|i| !i.leaving && i.via == l.0)) {
+            l.2 *= 1.4;
+        }
+        list.sort_by(|a, b| b.2.total_cmp(&a.2));
+        list.truncate(if muzzle { 40 } else { 12 });
+        for l in list.iter_mut() {
+            let open = clear_way(s, l.0, src, me, &w.f);
+            (0..4).for_each(|b| l.1[b] *= open[b]);
+        }
+        list.insert(0, (Via::Walls([0; 3]), room.obstruct(me, src, &w.f, s.mats, None), 0.0));
+        if !room.open {
+            list.extend(boards(s, src, me, &w.f));
+        }
+
+        for i in self.images.iter_mut() {
+            if !i.leaving {
+                match list.iter().find(|l| l.0 == i.via) {
+                    Some(l) => i.loss = l.1,
+                    None => i.leaving = true,
+                }
+            }
+        }
+        for (via, loss, _) in &list {
+            if !self.images.iter().any(|i| !i.leaving && i.via == *via) {
+                self.images.push(Image { via: *via, lobe: LOBES, loss: *loss, path: Path::default(), fresh: true, leaving: false });
+            }
+        }
+        // The straight way keeps the first place, whatever comes and goes.
+        if let Some(i) = self.images.iter().position(|i| !i.leaving && i.via == Via::Walls([0; 3])) {
+            self.images.swap(0, i);
+        }
+        self.steer(s, field, snap);
+        if snap || (shift - self.lead).abs() > 0.5 * field.hop {
+            self.lead = shift;
+        }
+        if !room.open {
+            self.owe(s, field, src, me, early, snap);
         }
     }
 
-    fn taps(&mut self, s: &Scene) -> Vec<Tap> {
-        let room = s.room;
-        let f: [f32; 4] = CENTRES.map(|c| c / s.scale);
-        let air: [f32; 4] = f.map(|f| air_db_per_m(f) * 0.115_13);
-        let mut wall = [[0.0f32; 4]; 6];
-        for (i, w) in wall.iter_mut().enumerate() {
-            *w = f.map(|f| room.mirror(i, f));
-        }
-        let me = room.clamp_inside(s.me.pos, 0.05);
-        let src = room.clamp_inside(self.pos, 0.01);
+    /// What goes to the patches, and what the late field needs on top of images and patches for the
+    /// room to return as much as its volume and absorption say, at every moment from the first echo on.
+    fn owe(&mut self, s: &Now, field: &Field, src: V3, me: V3, early: [f32; 4], snap: bool) {
+        let shift = self.lead;
+        let w = &field.bands;
+        let edge = STEPS.map(|k| k * field.hop);
+        let slot = |t: f32| edge.iter().rposition(|e| t >= *e).unwrap_or(0);
         let straight = len(sub(src, me)).max(0.12);
-        let shift = (straight / C - 0.04 * s.scale).max(0.0);
-        let size = sub(room.hi, room.lo);
-        let mut out = Vec::with_capacity(100);
-        let mut early = [0.0f32; 4];
+        let mut done = [[0.0f32; 4]; STEPS.len()];
+        for i in self.images.iter().skip(1).filter(|i| !i.leaving) {
+            let r = len(sub(place(s.room, i.via, src), me));
+            for b in 0..4 {
+                done[slot(r / C)][b] += (i.loss[b] * (-w.air[b] * r).exp() / r).powi(2);
+            }
+        }
+        let mut first = f32::MAX;
+        for i in 0..NODES {
+            let p = &field.patches[i];
+            let to = sub(p.c, src);
+            let r = len(to).max(0.1);
+            let falls = p.seen_from(src);
+            let open = s.room.obstruct(src, add(p.c, mul(p.n, 0.05)), &w.f, s.mats, None);
+            let (mut lobe, mut g) = (0, open[1] * (-w.air[1] * r).exp());
+            if let Some(a) = self.bore {
+                let (l, k) = beam(a.gun, dot(a.dir, unit(to, a.dir)), w.f[1]);
+                (lobe, g) = (l, g * k);
+            }
+            first = first.min(r / C);
+            let out = len(sub(p.c, me)) / C;
+            for b in 0..4 {
+                done[slot(r / C + out)][b] += falls * open[b].powi(2) * w.spread[p.face][b] * field.seen[i] / (std::f32::consts::PI * p.area);
+            }
+            let x = &mut self.walls[i];
+            if x.lobe != lobe && !snap {
+                x.g = [0.0];
+            }
+            x.lobe = lobe;
+            x.aim(s, (r / C - shift).max(0.0) as f64, [falls.sqrt() * g], snap);
+        }
+        let mut level = [0.0f32; 4];
+        for k in 0..STEPS.len() {
+            // Sound takes `reach` from the patches to the ears, so it has to be on its way before.
+            let start = (edge[k] - 0.4 * field.reach).max(first);
+            let mut g = [0.0f32; 4];
+            for b in 0..4 {
+                let rate = w.decay[b];
+                let from = edge[k].max(straight / C);
+                let to = if k + 1 < STEPS.len() { edge[k + 1].max(from) } else { f32::MAX };
+                let mut whole = 4.0 * std::f32::consts::PI * C / s.room.volume / rate * ((-rate * from).exp() - (-rate * to).exp());
+                let mut lacks = whole - done[k][b];
+                if k == 0 {
+                    // So soon it is known which walls have answered; no mean over all places is needed.
+                    whole = whole.max(1e-9);
+                    lacks = (early[b] - done[k][b]).min(whole);
+                }
+                let share = if whole > 1e-12 { (lacks / whole).clamp(0.0, 1.0) } else { 0.0 };
+                let more = (share - level[b]).max(0.0);
+                level[b] += more;
+                g[b] = (more * (-rate * start).exp()).sqrt() * w.lift[b];
+            }
+            for q in 0..self.rings.len() {
+                let to = match self.bore {
+                    Some(a) => [0, 1, 2, 3].map(|b| g[b] * all_round(a.gun, w.f[b])[q]),
+                    None => g,
+                };
+                // Apart in time, so that lobes that carry the same wave add as energy.
+                let d = (start - shift).max(0.0) + 0.21 * q as f32 * field.hop;
+                self.late[q][k].aim(s, d as f64, to, snap);
+                self.late[q][k].lobe = (q + k) % GATES;
+            }
+        }
+        self.span = self.images.iter().map(|i| i.path.d).fold((edge[STEPS.len() - 1] + field.hop) as f64, f64::max) + 0.01;
+    }
 
-        let mut push = |img: V3, mut g: [f32; 4], leave: V3, out: &mut Vec<Tap>| {
+    /// Sets every path's course for the next few milliseconds.
+    fn steer(&mut self, s: &Now, field: &Field, snap: bool) {
+        self.left = RAMP as i64;
+        let (room, w) = (s.room, &field.bands);
+        let me = room.clamp_inside(s.me.pos, 0.05);
+        let src = room.clamp_inside(self.at, 0.01);
+        let straight = len(sub(src, me)).max(0.12);
+        let shift = self.shift(s, straight);
+        self.images.retain(|i| !(i.leaving && i.path.silent()));
+        let mut handed = Vec::new();
+        for i in self.images.iter_mut() {
+            let img = place(room, i.via, src);
             let to = sub(img, me);
             let r = len(to).max(0.12);
             let dir = unit(to, s.me.fwd);
-            for b in 0..4 {
-                g[b] *= (-air[b] * r).exp() / r;
-            }
-            if let Some(ax) = self.axis {
-                let c = dot(ax, leave);
-                let d = (0.78 * c + (1.0 - 0.6084 * (1.0 - c * c)).sqrt()) / 0.626;
-                for (b, e) in BEAM.iter().enumerate() {
-                    g[b] *= d.powf(*e);
+            let mut g = [0, 1, 2, 3].map(|b| i.loss[b] * (-w.air[b] * r).exp() / r);
+            let mut lobe = 0;
+            if let Some(a) = self.bore {
+                let mut leave = mul(dir, -1.0);
+                match i.via {
+                    Via::Walls(n) => (0..3).filter(|k| n[*k] % 2 != 0).for_each(|k| leave[k] = -leave[k]),
+                    Via::Board(k) => {
+                        let n = board_normal(room, k);
+                        leave = sub(leave, mul(n, 2.0 * dot(leave, n)));
+                    }
                 }
-            }
-            let (lag, h) = head(&s.me, dir);
-            let gain = [0, 1].map(|e| [0, 1, 2, 3].map(|b| g[b] * h[e][b]));
-            let peak = gain.iter().flatten().fold(0.0f32, |a, b| a.max(*b));
-            let first = out.is_empty();
-            if !first {
+                let c = dot(a.dir, leave);
                 for b in 0..4 {
-                    early[b] += g[b] * g[b];
+                    let (l, k) = beam(a.gun, c, w.f[b]);
+                    (lobe, g[b]) = (l, g[b] * k);
                 }
             }
-            if first || peak * straight > 2e-3 {
-                let delay = (r / C - shift).max(0.0) as f64;
-                if first || delay < REACH - 0.01 {
-                    out.push(Tap { delay, lag, gain });
+            let d = (r / C - shift).max(0.0) as f64;
+            if i.leaving {
+                g = [0.0; 4];
+            } else if i.lobe != lobe {
+                if !i.fresh {
+                    // The way out has crossed into another lobe: one fades as the other comes up.
+                    handed.push(Image { path: i.path, via: i.via, lobe: i.lobe, loss: i.loss, fresh: false, leaving: true });
+                    i.path.g = [[0.0; 4]; 2];
                 }
+                i.lobe = lobe;
             }
-        };
-
-        let direct = room.obstruct(me, src, &f, s.mats, None);
-        push(src, direct, unit(sub(me, src), [1.0, 0.0, 0.0]), &mut out);
-
-        if room.open {
-            let img = [src[0], -src[1], src[2]];
-            let d = unit(sub(me, img), [0.0, 1.0, 0.0]);
-            push(img, wall[2], [d[0], -d[1], d[2]], &mut out);
-            self.send = [0.0; 4];
-            return out;
+            if i.fresh && !snap {
+                i.path.aim(s, d, dir, [[0.0; 4]; 2], true);
+            }
+            i.path.aim(s, d, dir, [g; 2], snap);
+            i.fresh = false;
         }
-
-        let deep = if self.axis.is_some() { 3 } else { 2 };
-        let far = if self.axis.is_some() { 9 } else { 5 };
-        for nx in -deep..=deep {
-            for ny in -far..=far {
-                for nz in -far..=far {
-                    let n: [i32; 3] = [nx, ny, nz];
-                    let order: i32 = n.iter().map(|k| k.abs()).sum();
-                    let flutter = nx == 0 && (ny == 0 || nz == 0);
-                    if order == 0 || (order > deep && !flutter) {
-                        continue;
-                    }
-                    let mut g = [1.0f32; 4];
-                    let mut img = [0.0; 3];
-                    for a in 0..3 {
-                        let k = n[a];
-                        let x = src[a] - room.lo[a];
-                        let odd = k.rem_euclid(2) == 1;
-                        img[a] = room.lo[a] + k as f32 * size[a] + if odd { size[a] - x } else { x };
-                        let (more, less) = ((k.abs() + 1) / 2, k.abs() / 2);
-                        let (lo, hi) = if k > 0 { (less, more) } else { (more, less) };
-                        for b in 0..4 {
-                            g[b] *= wall[2 * a][b].powi(lo) * wall[2 * a + 1][b].powi(hi);
-                        }
-                    }
-                    let r = len(sub(img, me));
-                    if (r / C - shift) as f64 > REACH - 0.01 || g[1] / r * straight < 1.5e-3 {
-                        continue;
-                    }
-                    let mut p = me;
-                    let mut d = unit(sub(img, me), [1.0, 0.0, 0.0]);
-                    let mut left = r;
-                    for hop in 0..order + 1 {
-                        let mut t = left;
-                        let mut hit = 3;
-                        if hop < order {
-                            for a in 0..3 {
-                                if d[a].abs() > 1e-6 {
-                                    let e = if d[a] > 0.0 { room.hi[a] } else { room.lo[a] };
-                                    let u = (e - p[a]) / d[a];
-                                    if u < t && u > 1e-6 {
-                                        t = u;
-                                        hit = a;
-                                    }
-                                }
-                            }
-                        }
-                        let q = add(p, mul(d, t));
-                        if order <= 3 {
-                            let o = room.obstruct(p, q, &f, s.mats, None);
-                            for b in 0..4 {
-                                g[b] *= o[b];
-                            }
-                        }
-                        left -= t;
-                        p = q;
-                        if hit < 3 {
-                            d[hit] = -d[hit];
-                        }
-                    }
-                    push(img, g, mul(d, -1.0), &mut out);
-                }
-            }
+        for mut i in handed {
+            let to = sub(place(room, i.via, src), me);
+            i.path.aim(s, i.path.d, unit(to, s.me.fwd), [[0.0; 4]; 2], false);
+            self.images.push(i);
         }
-
-        let mut faces = 0;
-        for (i, b) in room.blockers.iter().enumerate() {
-            let k = (0..3).min_by(|&x, &y| b.h[x].total_cmp(&b.h[y])).unwrap();
-            let (u, v) = ((k + 1) % 3, (k + 2) % 3);
-            if 4.0 * b.h[u] * b.h[v] < 0.7 || !room.standing(b) || faces >= 6 {
-                continue;
-            }
-            let side = |p: V3| dot(sub(p, b.c), b.ax[k]);
-            let (ds, dl) = (side(src), side(me));
-            if ds * dl <= 0.0 || ds.abs() < b.h[k] || dl.abs() < b.h[k] {
-                continue;
-            }
-            let face = b.h[k] * ds.signum();
-            let img = sub(src, mul(b.ax[k], 2.0 * (ds - face)));
-            let t = (dl - face) / ((dl - face) + (ds - face));
-            let hit = add(me, mul(sub(img, me), t));
-            let h = sub(hit, b.c);
-            if dot(h, b.ax[u]).abs() > b.h[u] || dot(h, b.ax[v]).abs() > b.h[v] {
-                continue;
-            }
-            let mat = &s.mats.list[b.mat];
-            let mass = mat.rho * 2.0 * b.h[k];
-            let o1 = room.obstruct(me, hit, &f, s.mats, Some(i));
-            let o2 = room.obstruct(hit, src, &f, s.mats, Some(i));
-            let g = [0, 1, 2, 3].map(|q| {
-                let z = f[q] * mass / 131.0;
-                z / (1.0 + z * z).sqrt() * 0.92 * o1[q] * o2[q]
-            });
-            push(img, g, unit(sub(hit, src), [1.0, 0.0, 0.0]), &mut out);
-            faces += 1;
-        }
-
-        // The strongest arrivals carry the place; the rest is dense enough to belong to the tail.
-        let keep = if self.axis.is_some() { 44 } else { 14 };
-        if out.len() > keep {
-            let size = |t: &Tap| t.gain.iter().flatten().map(|g| g * g).sum::<f32>();
-            out[1..].sort_by(|a, b| size(b).total_cmp(&size(a)));
-            for t in out.drain(keep..) {
-                for b in 0..4 {
-                    early[b] = (early[b] - 0.5 * (t.gain[0][b].powi(2) + t.gain[1][b].powi(2))).max(0.0);
-                }
-            }
-        }
-
-        for b in 0..4 {
-            let t60 = room.rt60(f[b]);
-            let all_round = if self.axis.is_some() { BEAM_POWER[b] } else { 1.0 };
-            let whole = 312.0 * t60 / room.volume * all_round * (-13.8 * straight / C / t60).exp();
-            let want = (whole - early[b]).max(0.4 * whole);
-            self.send[b] = (want * 13.8 * s.tail / t60).sqrt();
-        }
-        out
     }
 
-    /// Adds this emitter at both ears and feeds the tail.
-    pub fn hear(&mut self, b: &Block, map: &TimeMap, acc: &mut [[[f32; 4]; MAX_BLOCK]; 2], near: &mut [[[f32; 4]; MAX_BLOCK]; 2], sr: f32) {
-        if self.fade == 0 {
-            read_taps(&self.ring, map, b, &self.now, sr, near, acc);
+    /// Adds this emitter at both ears, on the patches and in the late field.
+    pub fn hear(&mut self, b: &Block, map: &TimeMap, s: &Now, field: &mut Field, mix: &mut [Mixer; 2], near: &mut Ears, rest: &mut Ears) {
+        if self.left <= 0 {
+            // No faster than a walk, or a ringing thing would bend its pitch as it is handed about.
+            let step = sub(self.pos, self.at);
+            let most = 2.0 * RAMP as f32 * s.dt() as f32 / len(step).max(1e-6);
+            self.at = add(self.at, mul(step, most.min(0.4)));
+            self.steer(s, field, false);
+        }
+        self.left -= b.n as i64;
+        for (k, i) in self.images.iter_mut().enumerate() {
+            let ring = &self.rings[i.lobe.min(self.rings.len() - 1)];
+            if k == 0 {
+                // The straight way goes through the outer ear, by itself.
+                let mut one = [Mixer::new(), Mixer::new()];
+                i.path.hear(ring, RING, b, map, &mut one, near);
+                one.iter_mut().zip(near.iter_mut()).for_each(|(m, o)| m.flush(b.n, o));
+            } else {
+                i.path.hear(ring, RING, b, map, mix, rest);
+            }
+        }
+        if s.room.open {
             return;
         }
-        for (taps, w0, dw) in [(&self.now, self.fade as f32 / FADE as f32, -1.0 / FADE as f32), (&self.next, 1.0 - self.fade as f32 / FADE as f32, 1.0 / FADE as f32)] {
-            let mut first = [[[0.0f32; 4]; MAX_BLOCK]; 2];
-            let mut rest = [[[0.0f32; 4]; MAX_BLOCK]; 2];
-            read_taps(&self.ring, map, b, taps, sr, &mut first, &mut rest);
-            for (from, to) in [(&first, &mut *near), (&rest, &mut *acc)] {
-                for e in 0..2 {
-                    for (i, (o, x)) in to[e][..b.n].iter_mut().zip(&from[e]).enumerate() {
-                        let w = (w0 + dw * i as f32).clamp(0.0, 1.0);
-                        for k in 0..4 {
-                            o[k] += x[k] * w;
-                        }
-                    }
-                }
-            }
+        for (x, to) in self.walls.iter_mut().zip(field.inbox.iter_mut()) {
+            x.give(&self.rings[x.lobe], b, map, std::slice::from_mut(to));
         }
-        self.fade = self.fade.saturating_sub(b.n);
-        if self.fade == 0 {
-            std::mem::swap(&mut self.now, &mut self.next);
+        for (ring, late) in self.rings.iter().zip(&mut self.late) {
+            late.iter_mut().for_each(|x| x.give(ring, b, map, &mut field.late[x.lobe]));
         }
     }
 
-    /// Outer-ear notch on the direct sound: rises from about 6 to 11 kHz with elevation.
-    pub fn outer_ear(&mut self, near: &mut [[[f32; 4]; MAX_BLOCK]; 2], n: usize, sr: f32, out: &mut [[f32; MAX_BLOCK]; 2]) {
-        let d = unit(sub(self.pos, self.seen.pos), self.seen.fwd);
-        let el = dot(d, self.seen.up).clamp(-1.0, 1.0).asin();
+    /// Adds the direct sound through the outer ear, whose notch rises from about 6 to 11 kHz with elevation.
+    pub fn outer_ear(&mut self, near: &mut Ears, n: usize, s: &Now, k: &[f32; 3], out: &mut [[f32; MAX_BLOCK]; 2]) {
+        let d = unit(sub(self.at, s.me.pos), s.me.fwd);
+        let el = dot(d, s.me.up).clamp(-1.0, 1.0).asin();
         for e in 0..2 {
-            let f = (7600.0 + 2700.0 * el + if e == 0 { 260.0 } else { -260.0 }).clamp(5200.0, 0.44 * sr);
-            let w = 2.0 * std::f32::consts::PI * f / sr;
+            let f = (7600.0 + 2700.0 * el + if e == 0 { 260.0 } else { -260.0 }).clamp(5200.0, 0.44 * s.sr);
+            let w = 2.0 * std::f32::consts::PI * f / s.sr;
             let (sn, cs) = w.sin_cos();
-            let (depth, q) = (0.30f32, 2.6f32);
+            let (depth, q) = (if s.me.mic { 1.0 } else { 0.30 }, 2.6f32);
             let al = sn / (2.0 * q);
             let a0 = 1.0 + al;
             let z = &mut self.notch[e];
             let co = [(1.0 + al * depth) / a0, -2.0 * cs / a0, (1.0 - al * depth) / a0, -2.0 * cs / a0, (1.0 - al) / a0];
+            let mut x = [0.0f32; MAX_BLOCK];
+            self.split[e].join(&near[e], k, &mut x[..n]);
             for i in 0..n {
-                let x: f32 = near[e][i].iter().sum();
-                let y = co[0] * x + z[0];
-                z[0] = co[1] * x - co[3] * y + z[1];
-                z[1] = co[2] * x - co[4] * y;
+                let y = co[0] * x[i] + z[0];
+                z[0] = co[1] * x[i] - co[3] * y + z[1];
+                z[1] = co[2] * x[i] - co[4] * y;
                 out[e][i] += y;
-                near[e][i] = [0.0; 4];
             }
-            for v in z.iter_mut().take(2) {
-                if v.abs() < 1e-15 {
-                    *v = 0.0;
-                }
-            }
-        }
-    }
-
-    pub fn feed(&self, b: &Block, map: &TimeMap, wait: f64, out: &mut [f32; MAX_BLOCK]) {
-        let d = self.now.first().map(|t| t.delay).unwrap_or(0.0) + wait;
-        let s = map.span(b, d);
-        for i in 0..b.n {
-            let k = (s.i0 + s.step * i as f64) as usize & (RING - 1);
-            let v = &self.ring[k];
-            out[i] += v[0] * self.send[0] + v[1] * self.send[1] + v[2] * self.send[2] + v[3] * self.send[3];
+            z.iter_mut().filter(|v| v.abs() < 1e-15).for_each(|v| *v = 0.0);
+            near[e].iter_mut().for_each(|x| x[..n].fill(0.0));
         }
     }
 
     pub fn tap_count(&self) -> usize {
-        self.now.len() + if self.fade > 0 { self.next.len() } else { 0 }
-    }
-    pub fn loudness(&self) -> f32 {
-        self.now.first().map(|t| t.gain[0][1].max(t.gain[1][1])).unwrap_or(0.0)
+        self.images.len()
     }
 }
 
-type Ears = [[[f32; 4]; MAX_BLOCK]; 2];
-
-/// Adds what every tap reads. The first tap is the direct sound and is kept apart.
-fn read_taps(ring: &[[f32; 4]], map: &TimeMap, b: &Block, taps: &[Tap], sr: f32, near: &mut Ears, acc: &mut Ears) {
-    let Some((direct, rest)) = taps.split_first() else { return };
-    for e in 0..2 {
-        let place = |t: &Tap| {
-            let s = map.span(b, t.delay);
-            let i0 = s.i0 - (t.lag[e] * sr).round() as f64;
-            let heard = map.w as f64 - i0 <= (RING - 2 * MAX_BLOCK) as f64;
-            heard.then_some((i0, s, t.gain[e]))
-        };
-        let slice = |i0: f64| {
-            let at = i0 as usize & (RING - 1);
-            &ring[at..at + b.n]
-        };
-        if let Some((i0, s, g)) = place(direct) {
-            if s.whole {
-                add_one(&mut near[e][..b.n], slice(i0), &g);
-            } else {
-                add_between(&mut near[e][..b.n], ring, i0, s.step, &g);
-            }
+fn mirrored(room: &Room, via: Via, src: V3) -> V3 {
+    let Via::Walls(n) = via else { return src };
+    [0, 1, 2].map(|a| {
+        let (k, size, x) = (n[a] as i32, room.hi[a] - room.lo[a], src[a] - room.lo[a]);
+        if room.open {
+            return if k == 0 { src[a] } else { -src[a] };
         }
-        // Four reads share one pass over the output, which spares most of the loads and stores.
-        let mut held: [(f64, [f32; 4]); 4] = [(0.0, [0.0; 4]); 4];
-        let mut n = 0;
-        let dst = &mut acc[e][..b.n];
-        for t in rest {
-            let Some((i0, s, g)) = place(t) else { continue };
-            if !s.whole {
-                add_between(dst, ring, i0, s.step, &g);
-                continue;
-            }
-            held[n] = (i0, g);
-            n += 1;
-            if n == 4 {
-                add_four(dst, held.map(|h| slice(h.0)), &held.map(|h| h.1));
-                n = 0;
-            }
-        }
-        for h in &held[..n] {
-            add_one(dst, slice(h.0), &h.1);
-        }
-    }
+        room.lo[a] + k as f32 * size + if k.rem_euclid(2) == 1 { size - x } else { x }
+    })
 }
 
-#[inline(always)]
-fn add_one(dst: &mut [[f32; 4]], src: &[[f32; 4]], g: &[f32; 4]) {
-    for (o, x) in dst.iter_mut().zip(src) {
-        for k in 0..4 {
-            o[k] += x[k] * g[k];
-        }
-    }
+fn board_normal(room: &Room, i: usize) -> V3 {
+    let b = &room.blockers[i];
+    b.ax[b.thin_axis()]
 }
 
-#[inline(always)]
-fn add_four(dst: &mut [[f32; 4]], src: [&[[f32; 4]]; 4], g: &[[f32; 4]; 4]) {
-    let n = dst.len();
-    let [p, q, r, s] = src.map(|x| &x[..n]);
-    for i in 0..n {
-        for k in 0..4 {
-            dst[i][k] += p[i][k] * g[0][k] + q[i][k] * g[1][k] + r[i][k] * g[2][k] + s[i][k] * g[3][k];
-        }
-    }
+fn place(room: &Room, via: Via, src: V3) -> V3 {
+    let Via::Board(i) = via else { return mirrored(room, via, src) };
+    let (b, n) = (&room.blockers[i], board_normal(room, i));
+    let off = dot(sub(src, b.c), n);
+    sub(src, mul(n, 2.0 * (off - b.h[b.thin_axis()] * off.signum())))
 }
 
-#[inline(always)]
-fn add_between(dst: &mut [[f32; 4]], ring: &[[f32; 4]], i0: f64, step: f64, g: &[f32; 4]) {
-    let base = i0.floor();
-    let at = base as usize;
-    let lead = i0 - base;
-    for (n, o) in dst.iter_mut().enumerate() {
-        let p = lead + step * n as f64;
-        let i = p as usize;
-        let f = (p - i as f64) as f32;
-        let (a, c) = (&ring[(at + i) & (RING - 1)], &ring[(at + i + 1) & (RING - 1)]);
-        for k in 0..4 {
-            o[k] += (a[k] + (c[k] - a[k]) * f) * g[k];
+/// What boards and pillars leave of a reflection, followed back from the ear wall by wall.
+fn clear_way(s: &Now, via: Via, src: V3, me: V3, f: &[f32; 4]) -> [f32; 4] {
+    let mut g = [1.0f32; 4];
+    let Via::Walls(n) = via else { return g };
+    let order: i32 = n.iter().map(|k| k.abs() as i32).sum();
+    let img = mirrored(s.room, via, src);
+    let (mut p, mut d, mut left) = (me, unit(sub(img, me), [1.0, 0.0, 0.0]), len(sub(img, me)));
+    if order > 3 {
+        return g;
+    }
+    for hop in 0..=order {
+        let (mut t, mut hit) = (left, 3);
+        for a in (0..3).filter(|a| hop < order && d[*a].abs() > 1e-6) {
+            let e = if s.room.open { 0.0 } else if d[a] > 0.0 { s.room.hi[a] } else { s.room.lo[a] };
+            let u = (e - p[a]) / d[a];
+            if u < t && u > 1e-6 {
+                (t, hit) = (u, a);
+            }
+        }
+        let q = add(p, mul(d, t));
+        let o = s.room.obstruct(p, q, f, s.mats, None);
+        (0..4).for_each(|b| g[b] *= o[b]);
+        left -= t;
+        p = q;
+        if hit < 3 {
+            d[hit] = -d[hit];
         }
     }
+    g
 }
 
-const LINES: usize = 32;
-const LINE_RING: usize = 1 << 18;
-
-/// Diffuse tail: thirty-two delay lines through an orthogonal mix, each losing per pass
-/// exactly what its length costs at the room's decay time in that band.
-pub struct Tail {
-    rings: Vec<Vec<f32>>,
-    full: [f64; LINES],
-    tau: [f64; LINES],
-    lp: [[f32; LINES]; 3],
-    g: [[f32; LINES]; 4],
-    side_lp: f32,
-    scale: f32,
-    pub wait: f64,
-    last_loud: f64,
-}
-
-impl Tail {
-    pub fn new() -> Self {
-        Tail {
-            rings: (0..LINES).map(|_| vec![0.0; LINE_RING + MAX_BLOCK]).collect(),
-            full: [0.03; LINES],
-            tau: [0.03; LINES],
-            lp: [[0.0; LINES]; 3],
-            g: [[0.0; LINES]; 4],
-            side_lp: 0.0,
-            scale: 0.0,
-            wait: 0.01,
-            last_loud: 0.0,
+/// Images in the boards, panes and doors that stand in the room.
+fn boards(s: &Now, src: V3, me: V3, f: &[f32; 4]) -> Vec<(Via, [f32; 4], f32)> {
+    let mut out = Vec::new();
+    for (i, b) in s.room.blockers.iter().enumerate() {
+        let k = b.thin_axis();
+        let (u, v) = ((k + 1) % 3, (k + 2) % 3);
+        if 4.0 * b.h[u] * b.h[v] < 0.5 || !s.room.standing(b) || out.len() >= 6 {
+            continue;
         }
+        let side = |p: V3| dot(sub(p, b.c), b.ax[k]);
+        let (ds, dl) = (side(src), side(me));
+        if ds * dl <= 0.0 || ds.abs() < b.h[k] || dl.abs() < b.h[k] {
+            continue;
+        }
+        let face = b.h[k] * ds.signum();
+        let img = place(s.room, Via::Board(i), src);
+        let (a, c) = ((dl - face).abs(), (ds - face).abs());
+        let hit = add(me, mul(sub(img, me), a / (a + c)));
+        let h = sub(hit, b.c);
+        // A board mirrors as far as it covers the first Fresnel zone around the point of reflection.
+        let far = len(sub(img, me));
+        let cover = f.map(|f| {
+            let zone = (C / f * far * a * c / (a + c).powi(2)).sqrt().max(0.01);
+            let part = |x: f32, h: f32| {
+                let s = |z: f32| 1.0 / (1.0 + (-3.0 * z).exp());
+                s((h - x) / zone) - s((-h - x) / zone)
+            };
+            part(dot(h, b.ax[u]), b.h[u]) * part(dot(h, b.ax[v]), b.h[v])
+        });
+        if cover[1].max(cover[2]) < 0.05 {
+            continue;
+        }
+        let mass = s.mats.list[b.mat].rho * 2.0 * b.h[k];
+        let o1 = s.room.obstruct(me, hit, f, s.mats, Some(i));
+        let o2 = s.room.obstruct(hit, src, f, s.mats, Some(i));
+        let g = [0, 1, 2, 3].map(|q| {
+            let z = f[q] * mass / 131.0;
+            z / (1.0 + z * z).sqrt() * 0.92 * cover[q] * o1[q] * o2[q]
+        });
+        out.push((Via::Board(i), g, 0.0));
     }
-    pub fn size_to(&mut self, room: &Room) {
-        // Together a little over a second in the shop, so modes overlap and none rings alone.
-        let hop = (room.mean_free_path() / C) as f64;
-        for (i, t) in self.full.iter_mut().enumerate() {
-            let jitter = ((i * 13 % 32) as f64 / 32.0 - 0.5) * 0.03;
-            *t = (1.15 * 5.2f64.powf(i as f64 / 31.0 + jitter) * hop).max(0.0034 + 0.0002 * i as f64);
-        }
-        self.wait = hop * 0.55;
-        self.scale = 0.0;
-    }
-    pub fn total(&self) -> f32 {
-        self.full.iter().sum::<f64>() as f32
-    }
-    pub fn clear(&mut self) {
-        self.rings.iter_mut().for_each(|r| r.fill(0.0));
-        self.lp = [[0.0; LINES]; 3];
-        self.side_lp = 0.0;
-    }
-    pub fn run(&mut self, b: &Block, map: &TimeMap, room: &Room, scale: f32, k: &[f32; 3], inp: &[f32; MAX_BLOCK], sr: f32, out: &mut [[f32; MAX_BLOCK]; 2]) {
-        if (self.scale / scale - 1.0).abs() > 0.03 {
-            self.scale = scale;
-            let room_for = (LINE_RING - 4 * MAX_BLOCK) as f64 * b.dt;
-            for i in 0..LINES {
-                let folds = (self.full[i] / room_for).ceil().max(1.0);
-                self.tau[i] = self.full[i] / folds;
-            }
-            for q in 0..4 {
-                let t60 = room.rt60(CENTRES[q] / scale) as f64;
-                for i in 0..LINES {
-                    self.g[q][i] = 10f64.powf(-3.0 * self.tau[i] / t60) as f32;
-                }
-            }
-        }
-        let peak = inp[..b.n].iter().fold(0.0f32, |a, x| a.max(x.abs()));
-        if peak > 1e-9 {
-            self.last_loud = b.t;
-        } else if b.t - self.last_loud > 0.15 {
-            self.skip(b, map);
-            return;
-        }
-        let mut read = [[0.0f32; LINES]; MAX_BLOCK];
-        for i in 0..LINES {
-            let s = map.span(b, self.tau[i]);
-            if s.whole {
-                let at = s.i0 as usize & (LINE_RING - 1);
-                for (r, x) in read[..b.n].iter_mut().zip(&self.rings[i][at..at + b.n]) {
-                    r[i] = *x;
-                }
-            } else {
-                for (j, r) in read[..b.n].iter_mut().enumerate() {
-                    r[i] = read_frac(&self.rings[i], LINE_RING - 1, s.i0 + s.step * j as f64, s.step);
-                }
-            }
-        }
-        let ks = pole(430.0, 1.0 / sr);
-        let mut top = 0.0f32;
-        let mut lp = self.lp;
-        let mut d = [[0.0f32; LINES]; 4];
-        for i in 0..LINES {
-            for q in 0..3 {
-                d[q][i] = self.g[q][i] - self.g[q + 1][i];
-            }
-            d[3][i] = self.g[3][i];
-        }
-        for (j, v) in read[..b.n].iter_mut().enumerate() {
-            for q in 0..3 {
-                for i in 0..LINES {
-                    lp[q][i] += k[q] * (v[i] - lp[q][i]);
-                }
-            }
-            for i in 0..LINES {
-                v[i] = lp[0][i] * d[0][i] + lp[1][i] * d[1][i] + lp[2][i] * d[2][i] + v[i] * d[3][i];
-            }
-            let (mut mid, mut side) = (0.0, 0.0);
-            for c in v.chunks_exact(4) {
-                mid += c[0] - c[1] + c[2] - c[3];
-                side += c[0] + c[1] - c[2] - c[3];
-            }
-            self.side_lp += ks * (side - self.side_lp);
-            let s = (side - self.side_lp) * 0.125;
-            let m = mid * 0.125;
-            top = top.max(m.abs());
-            out[0][j] += m + s;
-            out[1][j] += m - s;
-            hadamard(v);
-            let x = inp[j] * 0.176_78;
-            for (i, y) in v.iter_mut().enumerate() {
-                *y += if i & 8 == 0 { x } else { -x };
-            }
-        }
-        self.lp = lp;
-        // One line at a time: rings of equal size would fight over the same cache sets.
-        let at = map.w as usize & (LINE_RING - 1);
-        for (i, ring) in self.rings.iter_mut().enumerate() {
-            for (j, v) in read[..b.n].iter().enumerate() {
-                let q = (at + j) & (LINE_RING - 1);
-                ring[q] = v[i];
-                if q < MAX_BLOCK {
-                    ring[LINE_RING + q] = v[i];
-                }
-            }
-        }
-        if top > 1e-7 {
-            self.last_loud = b.t;
-        }
-    }
-    fn skip(&mut self, b: &Block, map: &TimeMap) {
-        for r in self.rings.iter_mut() {
-            for j in 0..b.n {
-                let at = (map.w as usize + j) & (LINE_RING - 1);
-                r[at] = 0.0;
-                if at < MAX_BLOCK {
-                    r[LINE_RING + at] = 0.0;
-                }
-            }
-        }
-    }
-}
-
-#[inline(always)]
-fn hadamard(v: &mut [f32; LINES]) {
-    let mut h = LINES / 2;
-    while h > 0 {
-        let mut i = 0;
-        while i < LINES {
-            for j in i..i + h {
-                let (a, b) = (v[j], v[j + h]);
-                v[j] = a + b;
-                v[j + h] = a - b;
-            }
-            i += 2 * h;
-        }
-        h /= 2;
-    }
-    v.iter_mut().for_each(|x| *x *= 0.176_776_7);
+    out
 }
 
 pub fn band_poles(sr: f32) -> [f32; 3] {

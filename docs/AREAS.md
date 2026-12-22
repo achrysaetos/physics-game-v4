@@ -18,18 +18,28 @@ At most 40 MB for the street and 25 MB for the yard, no file above 25 MB.
 | File | What |
 |---|---|
 | `area.json` | the layout, below. Written by `assets/world/build.py`, never by hand |
-| `static.glb` | everything fixed. Nodes are `<cut>__<look>__<cell>`, cells about 8 m wide so that far ones can be coarse or left out. `uv` tiles, `uv1` is the light map, `color` a tint, as in `room.glb` |
+| `static.glb` | everything fixed. Nodes are `<cut>__<look>__<cell>`, cells about 8 m wide so that far ones can be coarse or left out. `uv` tiles, `uv1` is the light map, `color` a tint, as in `room.glb`. Nothing in it is see-through or two-sided unless the look's name says `alpha`. Its pictures are 1024 by 1024, five looks at most 2048 |
+| `fixed.glb` | the area's fixed things, same names, no `uv1`: light comes from the grid. Their looks begin with `t_`, and `static.glb` leaves those out |
 | `props.glb` | one node a prop mesh, as the shop's |
 | `tex/<name>_{d,n,o}.webp` | colour, normal, and occlusion/roughness/metal in r/g/b |
 | `light/` | `lightmap.exr` and `grid.bin` as the shop's, `light.json` with the grid's `cells`, `origin` and `step` |
-| `far/` | what is seen past the built part: a sky strip and plain, already lit houses |
+| `far/` | what is seen past the built part. `far.json` names a `sky` in two bands, each with the elevations it covers in degrees and the azimuth of the sun in its middle, and `houses`, a mesh whose picture is already lit. All hold the fourth root of radiance / 12 in units of the shop's sky scan, one of which is 11 kilonits |
 
 `area.json` has the fields of `spec/room.json` (`solids`, `panes`, `props`, `spawns`, `look` on solids and panes) and these:
 
 - `replaces`: ids of solids, or how they begin, that this area stands in for. The street takes the shop's own `pavement`, `kerb` and `road`; the yard takes the passage's gate.
+- `drops`: `cuts` of an area that is open already whose drawing goes with them: the yard takes the passage's gate away.
 - `needs`: areas that have to be open first.
 - `cuts`: groups of solids that are lifted out of the camera's way together, each with its box `lo`, `hi`, the height `down` it is cut to, and `with` where it goes with one of the shop's walls.
-- `sound`: the air out there, as a box and what each of its six sides is made of; `null` is open air.
+- `sound`: the air out there, as a box and what each of its six sides is made of; `null` is open air. `also` lists more such boxes, for a passage or a yard beside it; where two touch and one is open, sound goes through.
+
+## What it may cost
+
+On an M1 MacBook Air the shop alone just reaches 60 pictures a second at the lowest quality level, and drawing its surfaces takes 13 ms whatever the resolution (measured 2026-12-22). So triangles and draw calls decide. A round in the street has to cost no more than one in the shop:
+
+- the street's buildings and ground have about 80,000 triangles in all, its things 60,000, and under 50 draw calls are in view;
+- of the place the shooter is not in, only what shows through the windows and doors is drawn;
+- upper windows are plain reflecting surfaces until something hits them.
 
 ## How it joins the shop
 
@@ -42,6 +52,10 @@ At most 40 MB for the street and 25 MB for the yard, no file above 25 MB.
 - The junction is a raised crossing: footway -0.02, channel -0.045, crown 0. The walking body falls over a step up of 80 mm or more and manages 40 always. Anything it has to climb needs a slope no steeper than about 1 in 9.
 - The passage climbs from the street to y = 1.0, level with the landing inside the fire door.
 - The shop's doors are solids that do not open yet, so for now a round with an area starts outside.
+
+## Building it
+
+From `assets/world`, with Blender's Python: `build.py street` writes the layout, `street_art.py` the shapes and `static.glb`, `sky.py` the sky, `far.py 24` the far houses, `light.py street` the baked light (all of these need the mesh of `street_art.py`, and `far.py` and `light.py` the sky). `view.py 24 960 front down north` renders it with the shop behind its windows; look at those before looking at the game. The yard has `build.py yard`, `yard_art.py`, `light.py yard`.
 
 ## Who does what
 

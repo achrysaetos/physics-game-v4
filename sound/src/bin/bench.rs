@@ -1,5 +1,6 @@
 //! Prints what the engine makes of a room and what the worst case costs.
 //! bench [room.json] [events.bin]
+//! bench room.json --area area.json    the same crowd five metres further west, in the street
 //!
 //! With a second path, writes the full-speed event list for bench_wasm.mjs: a time in f64 and
 //! 16 f32 for each.
@@ -25,6 +26,16 @@ fn main() {
     }
     for (label, scale) in [("full speed", 1.0), ("1/100 speed", 0.01)] {
         cost(&mut e, label, scale);
+    }
+    if let Some(p) = std::env::args().nth(3) {
+        let text = std::fs::read_to_string(&p).unwrap_or_else(|x| panic!("{p}: {x}"));
+        let start = Instant::now();
+        e.set_area(0, &text).unwrap_or_else(|x| panic!("{p}: {x}"));
+        println!("{p} opened in {:.0} ms", start.elapsed().as_secs_f64() * 1e3);
+        for (label, scale) in [("in the street, full speed", 1.0), ("in the street, 1/100 speed", 0.01)] {
+            cost(&mut e, label, scale);
+        }
+        return;
     }
     if let Some(p) = std::env::args().nth(2) {
         let mut out = Vec::new();
@@ -94,7 +105,9 @@ fn cost(e: &mut Engine, label: &str, scale: f32) {
     let heard = 6.0f64;
     let list = busy_scene(e, e.now, heard * scale as f64);
     let n = list.len();
-    for (t, v) in list {
+    let west = if e.outside.is_some() { 5.0 } else { 0.0 };
+    for (t, mut v) in list {
+        v[6] -= west;
         e.schedule(t, v);
     }
     let frames = (heard * 48_000.0) as usize / 128;
@@ -104,7 +117,7 @@ fn cost(e: &mut Engine, label: &str, scale: f32) {
     let start = busy();
     for i in 0..frames {
         let a = i as f32 * 0.002;
-        e.set_listener([-1.0 + a.sin(), 1.8, 1.5 + 0.8 * a.cos()], [a.cos(), -0.4, a.sin()], [0.0, 1.0, 0.0]);
+        e.set_listener([-1.0 - west + a.sin(), 1.8, 1.5 + 0.8 * a.cos()], [a.cos(), -0.4, a.sin()], [0.0, 1.0, 0.0]);
         let s = Instant::now();
         e.render(&mut l, &mut r);
         let d = s.elapsed().as_secs_f64();

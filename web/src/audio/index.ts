@@ -3,14 +3,20 @@
  *
  *   const sound = await createSound();
  *   sound.setRoom(room);
- *   sound.setProps(placed.props);               // body ids, in the order of room.json `props`
+ *   sound.setAreas(areas);                      // places open beside the shop, if any
+ *   sound.setProps(placed.props);               // body ids, in the order of room.json `props`, then of each area's
  *   sound.nameGunSounds(-1, pistol.sounds);     // spec/pistol.json
  *   ...each drawn frame: sound.frame(input, camera, speed);
  *
  * The browser keeps sound off until the first click or key. The engine wakes itself then.
  */
 import type { CameraState, FrameInput, RoomSpec, Vec3 } from '../render/frame';
+import type { AreaAir, AreaSpec } from '../world/area';
+import { airOf, beyond, shopAir, soundOf } from './areas';
+import { earPosition } from './ears';
 import processorSource from './processor.js?raw';
+
+export { earPosition };
 
 const EVENT = 16;
 const PANE = 8;
@@ -70,26 +76,11 @@ export async function createSound(options: SoundOptions = {}): Promise<Sound> {
   }
 }
 
-/**
- * Where the ears are for a camera: on the line from the focus back to the camera, as far off as
- * the picture is tall there. Zooming in brings them closer although the camera stays put.
- */
-export function earPosition(camera: CameraState, size: Vec3 | null): [number, number, number] {
-  const back = [0, 1, 2].map((k) => camera.position[k]! - camera.target[k]!);
-  const reach = Math.hypot(...back) || 1;
-  const depth = camera.focus ?? reach;
-  const seen = 2 * depth * Math.tan(camera.fovY / 2);
-  const off = Math.min(depth, Math.max(0.35, 0.9 * seen));
-  const ear = [0, 1, 2].map((k) => camera.position[k]! + (back[k]! / reach) * (off - depth)) as [number, number, number];
-  if (!size) return ear;
-  const pad = 0.25;
-  const hold = (v: number, lo: number, hi: number) => Math.min(hi - pad, Math.max(lo + pad, v));
-  return [hold(ear[0], -size[0] / 2, size[0] / 2), hold(ear[1], 0, size[1]), hold(ear[2], -size[2] / 2, size[2] / 2)];
-}
-
 export class Sound {
   stats: SoundStats = { load: 0, voices: 0, dropped: 0 };
   private size: Vec3 | null = null;
+  private air: readonly AreaAir[] = [];
+  private inside = -1;
   private speed = 1;
   private time = NaN;
   private gone = new Set<number>();
@@ -122,7 +113,14 @@ export class Sound {
     this.send({ call: 'set_room', text: new TextEncoder().encode(JSON.stringify({ size, solids, panes, props })) });
   }
 
-  /** `bodies[i]` is the id that events use for `room.props[i]`. */
+  /** Places open beside the shop, in the order they were joined to it. After `setRoom`; their panes and props go on counting where the shop's end. */
+  setAreas(areas: readonly AreaSpec[]): void {
+    this.air = airOf(areas);
+    const encoder = new TextEncoder();
+    areas.forEach((a, slot) => this.send({ call: 'set_area', args: [slot], text: encoder.encode(JSON.stringify(soundOf(a))) }));
+  }
+
+  /** `bodies[i]` is the id that events use for `room.props[i]`, and past those for the props of the areas. */
   setProps(bodies: ArrayLike<number>): void {
     for (let i = 0; i < bodies.length; i++) this.send({ call: 'set_prop', args: [bodies[i]!, i] });
   }
@@ -130,6 +128,7 @@ export class Sound {
   /** Voices follow the build. The number of people also changes how long the room rings. */
   setPeople(people: readonly PersonBuild[]): void {
     this.send({ call: 'set_people', args: [people.length] });
+    this.inside = people.length;
     for (const p of people) this.send({ call: 'set_person', args: [p.id, p.height, p.mass, p.sex === 'f' ? 1 : 0] });
   }
 
@@ -139,13 +138,14 @@ export class Sound {
     for (const s of sounds) this.send({ call: 'set_gun_sound', args: [gun, s.id], text: encoder.encode(s.name) });
   }
 
-  /** One call per drawn frame. `speed` is simulated seconds per second, 0 when time stands still. */
-  frame(input: FrameInput, camera: CameraState, speed: number): void {
+  /** One call per drawn frame. `speed` is simulated seconds per second, 0 when time stands still. The ears stay in the air around `by`. */
+  frame(input: FrameInput, camera: CameraState, speed: number, by?: Vec3): void {
     const from = input.time - input.dt;
     if (input.time < this.time || from > this.time + 0.1) this.reset();
     this.time = input.time;
     this.setTimeScale(input.paused ? 0 : speed);
-    this.listen(camera);
+    this.listen(camera, by);
+    if (this.air.length && this.size) this.crowd(input.people, shopAir(this.size));
     for (let i = 0; i * PANE < input.panes.length; i++) {
       if (input.panes[i * PANE] === PANE_GONE && !this.gone.has(i)) this.setPane(i, true);
     }
@@ -160,10 +160,16 @@ export class Sound {
     this.send({ call: 'push', args: [copy.length / EVENT, t0, t1], events: copy }, [copy.buffer]);
   }
 
-  listen(camera: CameraState): void {
+  /** Only those inside soak up the shop's echo. */
+  private crowd(people: FrameInput['people'], shop: AreaAir): void {
+    const n = people.filter(({ bones: b }) => beyond(shop, [b[0]!, b[1]!, b[2]!]) < 0).length;
+    if (n !== this.inside) this.send({ call: 'set_people', args: [(this.inside = n)] });
+  }
+
+  listen(camera: CameraState, by?: Vec3): void {
     if (!this.running) return;
     const { position: p, target: t } = camera;
-    this.send({ call: 'set_listener', args: [...earPosition(camera, this.size), t[0] - p[0], t[1] - p[1], t[2] - p[2], 0, 1, 0] });
+    this.send({ call: 'set_listener', args: [...earPosition(camera, this.size, this.air, by), t[0] - p[0], t[1] - p[1], t[2] - p[2], 0, 1, 0] });
   }
 
   setPane(index: number, broken: boolean): void {

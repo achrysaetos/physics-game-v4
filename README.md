@@ -21,16 +21,17 @@ npm run preview    # then open the address it prints
 |---|---|
 | W A S D | walk; Shift to hurry, C to crouch |
 | Pointer, click | aim at that exact point, fire |
-| R | reload, or clear a jam |
-| G | drop the gun, or pick the nearest one up |
-| F and drag | pull a person or a thing by the point under the pointer |
-| V | shove what is under the pointer |
-| Right drag, wheel | orbit and tilt, zoom |
-| Space, full stop | hold time, then go on a step at a time |
+| R, G | reload or clear a jam; drop the gun or pick the nearest one up |
+| F and drag | take hold of a person or a thing by the point under the pointer and pull; Shift lifts |
+| V | push what is under the pointer; the longer you hold it, the harder |
+| Right drag, or two fingers | turn and tilt the view |
+| Wheel, or pinch | zoom to the point under the pointer, from the whole room to the ejection port |
+| Middle drag, or Shift with either | move the view |
+| Space | hold time, and let it go |
+| Comma, full stop | one picture back or on while time is held; slower or faster while it runs |
 | 1 to 7 | full speed down to a hundredth |
-| Left, right | run the last ten seconds back and forth, from any side |
+| Left, right | wind the last ten seconds back and forth, Shift quicker; Space then plays from there, and whatever you do starts a new story |
 | O | show the forces |
-| B | your own shooter gets a small hidden push when he loses his balance, at most 15% of his weight and drawn in white with O. This switches it off or on |
 | N | reset the room |
 | H | the list of keys |
 
@@ -45,6 +46,8 @@ node tools/capture.mjs takes/shove.mjs out        # one person shoved harder and
 node tools/capture.mjs takes/wall.mjs out         # through a sheet of plasterboard into someone behind it
 node tools/capture.mjs takes/panic.mjs out        # the whole room under fire
 node tools/play.mjs out                           # the real app, played with mouse and keys
+node tools/session.mjs sessions/point.mjs out     # the same on a clock of its own: a film as a fast machine would show it, and checks of aim, view and time
+node tools/rewind.mjs                             # looks back over ten seconds in every way and compares
 node tools/speed.mjs                              # what the simulation costs per picture
 ```
 

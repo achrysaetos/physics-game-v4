@@ -23,7 +23,7 @@ def spec(id):
     m = importlib.import_module(id); R = m.build(); j = SP.SHOP.spec(R); ids = [x['id'] for k in ('solids', 'panes', 'props') for x in j[k]]; twice = {i for i in ids if ids.count(i) > 1} if len(set(ids)) < len(ids) else set()
     assert not twice, f'used twice: {sorted(twice)[:9]}'
     head = dict(id=id, **m.META, cuts=cuts(R)); head.update(spawns=m.spawns()) if hasattr(m, 'spawns') else None
-    return R, {**{k: SP.SHOP._r(v) for k, v in head.items()}, 'solids': j['solids'], 'panes': [{**q, 'look': p.get('look', p['mat'])} for q, p in zip(j['panes'], R.panes)], 'props': j['props']}
+    return R, {**{k: SP.SHOP._r(v) for k, v in head.items()}, 'solids': j['solids'], 'panes': [{**q, 'look': p.get('look', p['mat']), **{k: SP.SHOP._r(p[k]) for k in ('corners', 'film') if k in p}} for q, p in zip(j['panes'], R.panes)], 'props': j['props']}
 
 
 def dump(j):

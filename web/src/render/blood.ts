@@ -119,7 +119,7 @@ export class Blood {
     });
     this.bare = todo.length === 0;
     this.table.upload();
-    const U = this.step.material.uniforms, M = this.unwrap.uniforms;
+    const U = this.step.material.uniforms, M = this.unwrap.uniforms, flowing: { t: (typeof todo)[number]; steps: number; step: number; inflow: number }[] = [];
     for (const t of todo) {
       const p = this.patches.get(t.patch)!;
       if (t.fresh) {
@@ -131,21 +131,24 @@ export class Blood {
           this.scene.children = [mesh]; r.render(this.scene, this.camera);
         }
       }
-      if (t.fresh || f.time < p.time - 1e-6) {
+      // Going back, it is grown again once it is a tenth of its age too old, not for every picture.
+      if (t.fresh || f.time < p.time - 0.1 * t.age - 1e-6) {
         r.setRenderTarget(this.frame(this.now, t.patch)); r.clear(true, false, false);
         p.time = f.time - t.age; p.lost = 0;
       }
       const behind = f.time - p.time, pairs = Math.min(Math.floor(behind / PAIR + 1e-3), LONGEST);
       if (pairs < 1) continue;
       const long = pairs === LONGEST ? behind / LONGEST : PAIR;
-      U.uPerson!.value = t.person; U.uWhich!.value = t.which; U.uStep!.value = long / 2; U.uInflow!.value = Math.max(t.lost - p.lost, 0) / (pairs * 2);
-      (U.uOrigin!.value as THREE.Vector2).set((t.patch % GRID) * TEXELS, Math.floor(t.patch / GRID) * TEXELS);
-      this.frame(this.now, t.patch); this.frame(this.next, t.patch);
-      for (let k = 0; k < pairs; k++) {
-        U.uState!.value = this.now.texture; this.step.run(r, this.next);
-        U.uState!.value = this.next.texture; this.step.run(r, this.now);
-      }
+      flowing.push({ t, steps: pairs * 2, step: long / 2, inflow: Math.max(t.lost - p.lost, 0) / (pairs * 2) });
       p.time += pairs * long; p.lost = t.lost;
+    }
+    // Every wound takes its step before any takes the next, because turning from one texture to the other is what costs.
+    for (let k = 0, most = Math.max(0, ...flowing.map((w) => w.steps)); k < most; k++) for (const { t, steps, step, inflow } of flowing) {
+      if (k >= steps) continue;
+      const [from, to] = k % 2 ? [this.next, this.now] : [this.now, this.next];
+      U.uPerson!.value = t.person; U.uWhich!.value = t.which; U.uStep!.value = step; U.uInflow!.value = inflow; U.uState!.value = from.texture;
+      (U.uOrigin!.value as THREE.Vector2).set((t.patch % GRID) * TEXELS, Math.floor(t.patch / GRID) * TEXELS);
+      this.step.run(r, this.frame(to, t.patch));
     }
   }
 }

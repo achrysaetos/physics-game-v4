@@ -43,10 +43,23 @@ pub struct Body {
     /// Pose when it last started to look still.
     pub was: (V3, Q),
     pub group: u32,
+    /// Small and loose: moved in longer steps than the rest, see `World::solve`.
+    pub easy: bool,
     pub colliders: Vec<u32>,
     pub alive: bool,
     pub lin_damp: f64,
     pub ang_damp: f64,
+}
+
+impl Body {
+    /// Where `r`, from the centre of mass in body axes, lies along the longest axis: -1 at one end, 1 at the other.
+    /// The length is that of the box with the same mass and inertia.
+    pub fn along(&self, r: V3) -> f64 {
+        let i = v3(self.inertia.x_axis.x, self.inertia.y_axis.y, self.inertia.z_axis.z);
+        let half = [i.y + i.z - i.x, i.z + i.x - i.y, i.x + i.y - i.z].map(|s| (1.5 * s.max(0.0) / self.m).sqrt());
+        let k = (0..3).fold(0, |a, b| if half[b] > half[a] { b } else { a });
+        (r[k] / half[k].max(1e-4)).clamp(-1.0, 1.0)
+    }
 }
 
 /// A turned part lying about: cartridge, case, screw. Axis is the shape's local +Y.
@@ -83,6 +96,10 @@ pub struct Collider {
     pub slab: bool,
     /// How much harder than its material alone: bone close under the skin.
     pub firm: f64,
+    /// Thin and alone, so that `rods` finds its contacts.
+    pub rod: bool,
+    /// Extra rolling drag as a length in metres, for a thread that has to climb over every grain of the floor.
+    pub drag: f64,
     /// Something else answers for it when a bullet comes.
     pub ghost: bool,
     pub alive: bool,

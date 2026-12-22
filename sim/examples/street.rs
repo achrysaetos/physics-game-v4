@@ -126,18 +126,18 @@ fn smoke(ids: &[&str], what: &str, secs: f64) {
     let mut cost = 0.0;
     for k in 0..=(secs * 2.0) as u64 {
         let (mut sum, mut at, mut sq, mut dust) = (0.0, V3::ZERO, 0.0, 0.0);
-        for c in &p.world.gas.clouds { sum += c.area; at += c.now(&p.world) * c.area; if c.of != sim::gas::SMOKE { dust += c.area; } }
+        for c in &p.world.gas.clouds { sum += c.area; at += c.now(p.world.tick, p.world.rates.h).0 * c.area; if c.of != sim::gas::SMOKE { dust += c.area; } }
         let at = at / f64::max(sum, 1e-12);
-        for c in &p.world.gas.clouds { sq += c.area * ((c.now(&p.world) - at).length_squared() + c.spread.trace()); }
+        for c in &p.world.gas.clouds { sq += c.area * ((c.now(p.world.tick, p.world.rates.h).0 - at).length_squared() + c.spread.trace()); }
         // Optical depth looking straight down through the middle of each, and the most of it that lies under the ground.
         let mut deep = 0.0f64;
-        for q in p.world.gas.clouds.iter().map(|c| c.now(&p.world)) {
-            let t: f64 = p.world.gas.clouds.iter().map(|c| { let (x, s) = (c.now(&p.world) - q, c.spread.0); let v = (s[0] + s[2]) * 0.5; c.area / (2.0 * PI * v) * exp(-0.5 * (x.x * x.x + x.z * x.z) / v) }).sum();
+        for q in p.world.gas.clouds.iter().map(|c| c.now(p.world.tick, p.world.rates.h).0) {
+            let t: f64 = p.world.gas.clouds.iter().map(|c| { let (x, s) = (c.now(p.world.tick, p.world.rates.h).0 - q, c.spread.0); let v = (s[0] + s[2]) * 0.5; c.area / (2.0 * PI * v) * exp(-0.5 * (x.x * x.x + x.z * x.z) / v) }).sum();
             deep = deep.max(t);
         }
-        let under: f64 = p.world.gas.clouds.iter().filter(|c| { let q = c.now(&p.world); p.world.air.outside(q).is_some_and(|o| o.ground(q.x, q.z).is_some_and(|g| q.y < g - 0.02 && g < 1.2)) }).map(|c| c.area).sum::<f64>() / f64::max(sum, 1e-12);
+        let under: f64 = p.world.gas.clouds.iter().filter(|c| { let q = c.now(p.world.tick, p.world.rates.h).0; p.world.air.outside(q).is_some_and(|o| o.ground(q.x, q.z).is_some_and(|g| q.y < g - 0.02 && g < 1.2)) }).map(|c| c.area).sum::<f64>() / f64::max(sum, 1e-12);
         let (mut go, mut air) = (V3::ZERO, V3::ZERO);
-        for c in &p.world.gas.clouds { go += c.v * c.area / f64::max(sum, 1e-12); air += p.world.air.at(c.now(&p.world)) * c.area / f64::max(sum, 1e-12); }
+        for c in &p.world.gas.clouds { go += c.v * c.area / f64::max(sum, 1e-12); air += p.world.air.at(c.now(p.world.tick, p.world.rates.h).0) * c.area / f64::max(sum, 1e-12); }
         println!("{:4.1} s: {:4} clouds, {:3} of them banks, goes {:5.2} {:5.2} {:5.2} in {:5.2} {:5.2}, {:.4} m2 ({:.4} dust), middle ({:6.2} {:5.2} {:6.2}), {:.2} m wide, thickest {:.4}, {:.0}% under, {:.2} ms", k as f64 * 0.5, p.world.gas.clouds.len(), p.world.gas.clouds.iter().filter(|c| c.bank).count(), go.x, go.y, go.z, air.x, air.z, sum, dust, at.x, at.y, at.z, (sq / f64::max(sum, 1e-12) / 3.0).sqrt(), deep, under * 100.0, cost);
         if p.world.gas.clouds.is_empty() && k > 1 { break; }
         let t = std::time::Instant::now();
@@ -272,7 +272,7 @@ fn flee(ids: &[&str], runs: usize, secs: f64) {
         let at = world.people[p].com(&world).0;
         for nerve in [0.3, 0.8] {
             let t = std::time::Instant::now();
-            let way = sim::person::escape::escape(&world, at, gun, 0.0, nerve, &mut sim::math::Rng::new(3)).unwrap_or_default();
+            let way = sim::person::escape::escape(&world, at, gun, 0.0, nerve, &[], &mut sim::math::Rng::new(3)).unwrap_or_default();
             let ms = t.elapsed().as_secs_f64() * 1e3;
             let e = way.turns.last().map_or(at, |t| v3(t[0], 0.0, t[1]));
             println!("plan from {:.1} {:.1} by {:?}: hidden {:?}, {ms:.1} ms", at.x, at.z, way.turns.iter().map(|t| t.map(|x| (x * 10.0).round() / 10.0)).collect::<Vec<_>>(), [0.55, 0.9, 1.25].map(|h| !sim::person::escape::seen(&world, gun, v3(e.x, h, e.z))));
@@ -381,7 +381,6 @@ fn fetch(ids: &[&str]) {
             let mut g = Play::new(w);
             let to = at + q * v3(0.0, 0.25, 5.0);
             let raise = std::env::var("RAISE").map_or(1.0, |v| v.parse().unwrap());
-            if std::env::var("NOHELP").is_ok() { g.world.people[p].steady = None; }
             g.input(Input { kind: input::AIM, a: [p as f64, to.x, to.y, to.z, raise, 0.0, 0.0, 0.0] });
             g.run(3000);
             g.input(Input { kind: input::DROP, a: [p as f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] });

@@ -39,12 +39,12 @@ export const FACE: readonly RegExp[] = [/lid|blink/i, /jaw|mouth_?open/i, /grima
 
 const specFiles = import.meta.glob<PersonSpec>('../../../spec/people/*.json', { import: 'default' });
 const personSpec = async (id: string): Promise<PersonSpec | null> => (await specFiles[`../../../spec/people/${id}.json`]?.()) ?? null;
-const cutOf = (v: unknown): CutGroup | null => (typeof v === 'string' && v !== 'none' ? (v as CutGroup) : null);
+const cutOf = (m: THREE.Mesh): CutGroup | null => { const v = extra(m, 'cut'); return extra(m, 'look') === 'column' ? 'column' : typeof v === 'string' && v !== 'none' ? (v as CutGroup) : null; };
 
-/** What a slice through each material shows, and how many metres one picture of it covers. */
-const CORES: Record<string, readonly [string, number, number]> = {
+/** What a slice through each material shows, and how many metres one picture of it covers in x and z. The last is true where the picture lies on its side. */
+const CORES: Record<string, readonly [string, number, number, boolean?]> = {
   core_concrete: ['core_concrete', 0.6, 0.6], core_brick: ['core_brick', 0.9, 0.45], core_plaster: ['core_plaster', 0.5, 0.5], core_gypsum: ['core_gypsum', 0.25, 0.25], core_drywall: ['core_gypsum', 0.25, 0.25],
-  core_endgrain: ['core_endgrain', 0.4, 0.1], core_pine: ['core_endgrain', 0.4, 0.1], core_plywood: ['ply_edge', 0.5, 0.072], core_mineral_wool: ['mineral_wool', 0.6, 0.6], core_steel: ['aluminium', 0.5, 0.5],
+  core_endgrain: ['core_endgrain', 0.4, 0.1], core_pine: ['core_endgrain', 0.4, 0.1], along_pine: ['timber', 1.2, 2.4, true], core_plywood: ['ply_edge', 0.5, 0.072], core_mineral_wool: ['mineral_wool', 0.6, 0.6], core_steel: ['aluminium', 0.5, 0.5],
   core_aluminium: ['aluminium', 0.5, 0.5], core_tile: ['core_gypsum', 0.25, 0.25], core_polymer: ['grime', 0.4, 0.4], core_cardboard: ['cardboard', 0.5, 0.5],
 };
 
@@ -60,13 +60,13 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   const matId = new Map(world.materials.map((m, i) => [m.id, i]));
   const id = (m: unknown) => matId.get(String(m)) ?? 0;
   const batches: Batch[] = [];
-  const [roomArt, propArt, light] = await Promise.all([loadGlb(`${base}room/room.glb`), loadGlb(`${base}room/props.glb`), loadBake(`${base}room/light/`)]);
+  const [roomArt, light, ...propArt] = await Promise.all([loadGlb(`${base}room/room.glb`), loadBake(`${base}room/light/`), loadGlb(`${base}room/props.glb`), ...(world.areas ?? []).map((a) => loadGlb(`${a.base}props.glb`))]);
   await ready;
   const textured = (root: THREE.Object3D | null) => !!root && meshes(root).some((m) => m.geometry.hasAttribute('uv'));
 
   const slices = new Map(await Promise.all([...new Set(Object.values(CORES).map((c) => c[0]))].map(async (n) => [n, await loadTexture(`${base}room/tex/${n}_d.webp`, true)] as const)));
   const cut = (group: CutGroup | null, core: string): Pick<Surface, 'cut' | 'cutMap'> => {
-    const c = group ? CORES[core] : undefined, map = c && slices.get(c[0]), cutMap = map && { map, metres: [c[1], c[2]] as const };
+    const c = group ? CORES[core] : undefined, map = c && slices.get(c[0]), cutMap = map && { map, metres: [c[1], c[2]] as const, turned: !!c[3] };
     return { cut: group, ...(cutMap ? { cutMap } : {}) }; };
 
   const details = new Map(await Promise.all([...['concrete', 'brick', 'plaster', 'paper'].map((n) => ['room', n]), ...['denim', 'flannel', 'fleece', 'canvas', 'skin'].map((n) => ['people', n])].map(async ([dir, n]) => [n!, await loadTexture(`${base}${dir}/tex/detail_${n}.webp`, false)] as const)));
@@ -83,12 +83,12 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
       if (extra(m, 'pane')) continue;
       const material = Array.isArray(m.material) ? m.material[0]! : m.material;
       const look = surfaceOf(material, id(extra(m, 'mat')), Cls.Std);
-      const b = factory.batch(coarsen(m.geometry), { ...look, ...detail(material), ...cut(cutOf(extra(m, 'cut')), String(extra(m, 'core') ?? `core_${extra(m, 'mat')}`)), lightMap: light?.map ?? null, lightMapScale: 1000 }, { kind: 'static' }, { cube: !!look.alpha });
+      const b = factory.batch(coarsen(m.geometry), { ...look, ...detail(material), ...cut(cutOf(m), String(extra(m, 'core') ?? `core_${extra(m, 'mat')}`)), lightMap: light?.map ?? null, lightMapScale: 1000 }, { kind: 'static' }, { cube: !!look.alpha });
       b.mesh.matrix.copy(m.matrixWorld); b.mesh.matrixWorld.copy(m.matrixWorld);
       batches.push(b);
       if (look.alpha) continue;
       m.geometry.computeBoundingSphere(); at.copy(m.geometry.boundingSphere!.center).applyMatrix4(m.matrixWorld);
-      const key = `${cutOf(extra(m, 'cut'))}|${Math.floor(at.x / 4)}|${look.twoSided ? 2 : 1}`, list = pieces.get(key) ?? [];
+      const key = `${cutOf(m)}|${Math.floor(at.x / 4)}|${look.twoSided ? 2 : 1}`, list = pieces.get(key) ?? [];
       pieces.set(key, list); list.push({ geometry: m.geometry, matrix: m.matrixWorld });
     }
     for (const [key, parts] of pieces) batches.push(factory.batch(silhouette(parts, 0.003), { mat: 0, twoSided: key.endsWith('2') }, { kind: 'static' }, { seen: false, sun: false }));
@@ -96,7 +96,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     batches.push(factory.batch(c.geometry, { mat: id(c.material), ...blockoutLook(c.material), dust: 0.25, ...cut(c.cut, `core_${c.material}`), ...(c.grain ? { grain: c.grain } : {}) }, { kind: 'static' }));
 
   for (const c of roomCaps(world.room)) {
-    const b = factory.batch(c.geometry, { ...blockoutLook(c.material), procedural: false, mat: id(c.material), ...cut(c.cut, `core_${c.material}`), cutWith: c.cutWith }, { kind: 'static' }, { sun: false, cube: false });
+    const b = factory.batch(c.geometry, { ...blockoutLook(c.material), procedural: false, mat: id(c.material), ...cut(c.cut, c.core), cutWith: c.cutWith }, { kind: 'static' }, { sun: false, cube: false });
     b.mesh.frustumCulled = false; batches.push(b);
   }
 
@@ -107,6 +107,8 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   const leans = (mesh: string, parts: readonly THREE.BufferGeometry[]): Leaning | null => {
     const homes = world.room.props.filter((p) => p.mesh === mesh);
     const walls = homes.map((p): CutGroup | null => {
+      // What stands upright by itself stays when the wall behind it goes.
+      if (new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(...p.quat)).y > 0.999) return null;
       box.makeEmpty(); pose.compose(new THREE.Vector3(...p.pos), new THREE.Quaternion(...p.quat), new THREE.Vector3(1, 1, 1));
       for (const g of parts) { const v = g.getAttribute('position'), at = new THREE.Vector3(); for (let i = 0; i < v.count; i++) box.expandByPoint(at.fromBufferAttribute(v, i).applyMatrix4(pose)); }
       if (box.min.y > 0.05 || box.max.y < 0.6) return null;
@@ -129,7 +131,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     ]);
   };
   for (const name of new Set(world.bodyMeshes)) {
-    const p = props.get(name), mat = p?.mat ?? 'steel', node = propArt?.getObjectByName(name);
+    const p = props.get(name), mat = p?.mat ?? 'steel', node = propArt.map((a) => a?.getObjectByName(name)).find(Boolean);
     const stand = propGeometry(p?.shapes ?? []);
     capsuleOf.set(name, capsule(stand));
     if (node && textured(node)) register([`body:${name}`], node, id(mat), Kind.Prop, () => Cls.Std);
@@ -150,7 +152,8 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
       register([key], node, id('steel'), Kind.Gun, () => Cls.Std);
     });
   }));
-  await Promise.all([['round9', '9mm'], ['round556', '556'], ['round12', '12ga']].map(async ([file, name], k) => {
+  await Promise.all([['round9', '9mm', 'pistol'], ['round556', '556', 'carbine'], ['round12', '12ga', 'shotgun']].map(async ([file, name, gun], k) => {
+    if (k && !world.guns.some((g) => g.id === gun)) return;
     const art = await loadGlb(`${base}guns/${file}.glb`);
     ['live', 'empty'].forEach((n, spent) => { const node = art?.getObjectByName(`round_${name}_${n}`); if (node) register(ROUND_STEPS.map((_, far) => `round:${2 * k + spent}@${far}`), node, id('brass'), Kind.Round, () => Cls.Std); });
   }));

@@ -54,6 +54,9 @@ vec3 evalLight(Pixel s, vec3 l, vec3 e, float shadow, float edge) {
     d = D_Aniso(max(a / k, 0.002), max(a * k, 0.002), dot(t, h), dot(bt, h), nh);
   } else d = D_GGX(a2, nh);
   vec3 F = F_Schlick(s.f0, vh);
+#ifdef OUTSIDE
+  F = mix(s.f0, F, grazed(s.p, s.rough));
+#endif
   vec2 ab = envBrdf(s.rough, s.nv);
   vec3 ms = 1.0 + s.f0 * (1.0 / max(ab.x + ab.y, 0.05) - 1.0);
   c += d * V_Smith(a2, s.nv, nls) * F * ms;
@@ -85,16 +88,28 @@ vec2 openness(float z, vec3 n, float nv) {
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   float depth = texelFetch(gDepth, px, 0).r;
+#ifdef OUTSIDE
+  if (depth >= 1.0 && uOut > 0.5) { vec3 v = normalize(worldAt(vUv, 0.5) - uCam), q = uCam - v * uCam.y / min(v.y, -1e-3);
+    // Roads go on past the built street. The one that runs along the sun's own heading lies in its light, the others in the shade.
+    oColor = vec4(distance(q, uCam) < 200.0 ? 0.08 / PI * (giIrradiance(uGi, q, vec3(0.0, 1.0, 0.0)) + uSunE * uSunDir.y * smoothstep(-32.0, -34.0, q.x) * (1.0 + 6.0 * exp(-4.0 * acos(clamp(dot(vec3(v.x, -v.y, v.z), uSunDir), -1.0, 1.0))))) : openSky(v) + sunDisc(v), 1.0); return;
+  }
+#endif
   if (depth >= 1.0) { oColor = vec4(uBackdrop * (0.55 + 0.9 * vUv.y), 1.0); return; }
   vec4 g0 = texelFetch(gAlbedo, px, 0), g1 = texelFetch(gNormal, px, 0), g3 = texelFetch(gIndirect, px, 0), g4 = texelFetch(gParams, px, 0);
   Pixel s;
   s.p = worldAt(vUv, depth);
   s.n = octDecode(g1.xy); s.rough = g1.z; s.metal = g1.w;
   s.albedo = g0.rgb * g0.rgb; s.cls = int(g0.a * 255.0 + 0.5);
+#ifdef OUTSIDE
+  if (s.cls == CLASS_FAR && uDebug == 0) { oColor = vec4(farLight(s.albedo), 1.0); return; }
+#endif
   if (s.cls == CLASS_CUT && uDebug == 0) {
     // The slice is a drawing, not a surface in the room: even light, dim enough to frame the picture. A stud's end that met the cut wall takes the light beside it.
     bool met = s.n.y < 0.7 && all(lessThan(abs(s.p.xz), 0.5 * uRoom.xz + mix(vec2(-0.001), vec2(0.006), step(0.7, abs(s.n.xz)))));
     vec3 e = met ? 0.6 * giIrradiance(uGi, s.p, s.n) : luma(uSkyE) * vec3(1.12, 0.98, 0.78) * PI * (0.03 + 0.04 * s.n.y);
+#ifdef OUTSIDE
+    if (!met) e *= 1.0 + 3.5 * uOut;
+#endif
     oColor = vec4(mix(vec3(luma(s.albedo)), s.albedo, met ? 1.0 : 0.7) * e / PI, 1.0); return;
   }
   s.v = normalize(uCam - s.p); s.nv = clamp(dot(s.n, s.v), 1e-3, 1.0);
@@ -112,10 +127,21 @@ void main() {
     vec3 flat3 = faceNormal(s.p, depth, s.n);
     e = g3.rgb * clamp(giIrradiance(uGi, s.p, s.n) / max(giIrradiance(uGi, s.p, flat3), vec3(1e-5)), 0.5, 2.0);
     ao = pow(ao, 0.9);
+#ifdef OUTSIDE
+  } else e = giIrradiance(uGi, s.p, s.n);
+#else
   } else e = s.p.x < OUTDOORS ? uSkyE * 0.55 * PI * (0.6 + 0.4 * s.n.y) : giIrradiance(uGi, s.p, s.n);
+#endif
   vec3 flash = vec3(0.0);
   if (uFlashOn > 0.0) {
     e += giIrradiance(uFlashGi, s.p, s.n);
+#ifdef OUTSIDE
+    // Outdoors only the ground under the flash throws anything back.
+    if (outdoors(s.p) && s.p.y > 0.0) {
+      vec3 g = vec3(uFlashPos.x, 0.0, uFlashPos.z) - s.p; float far2 = dot(g, g) + sq(uFlashPos.y), far = sqrt(far2);
+      e += uFlashI * 0.3 * max(dot(s.n, g) / far, 0.1) * (s.p.y / far) / far2;
+    }
+#endif
     vec3 d = uFlashPos - s.p; float r2 = dot(d, d), r = sqrt(r2); vec3 l = d / r;
     // The gas is centimetres across, so its shadows have soft edges. The light is gone before other frames could smooth
     // out noise: where the first taps do not agree, many more settle it.

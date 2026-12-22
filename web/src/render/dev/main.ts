@@ -5,16 +5,18 @@ import type { Batch } from '../surfaces';
 import { levelsOf, pickLevel } from '../lod';
 import { TIERS } from '../quality';
 import { draw } from '../sun';
-import { createRenderer, type CameraState, type DebugView, type FrameInput, type RenderOptions, type ScarView, type ShardDef } from '../index';
+import { createRenderer, type CameraState, type DebugView, type FrameInput, type RenderOptions, type ScarView, type ShardDef, type Vec3 } from '../index';
 import { gunMoment, gunView } from './guns';
-import { fixture, mockFrame, mockOverlay, model, near, placed, scene, views, world } from './mock';
+import { openAreas } from '../../world/area';
+import { fixture, mockFrame, mockOverlay, model, near, openMock, placed, scene, views, world } from './mock';
 
 interface Shot { name: string; png: string }
 declare global { interface Window { shoot: (query: string) => Promise<Shot[]> } }
 
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const page = new URLSearchParams(location.search);
-const renderer = createRenderer(canvas, page.get('assets') ?? './assets/', { compress: page.has('press'), rehearse: page.has('rehearse'), ...(page.has('budget') ? { budget: Number(page.get('budget')) } : {}) });
+const renderer = createRenderer(canvas, page.get('assets') ?? './assets/', { compress: page.get('press') === 'halve' ? 'halve' : page.has('press') ? 'pack' : 'none', rehearse: page.has('rehearse'), outside: page.has('world'), ...(page.has('budget') ? { budget: Number(page.get('budget')) } : {}) });
+if (page.has('world')) openMock(await openAreas(page.get('world')!.split(',')));
 /** `~x_y_z_yaw_tilt_tall`: the app's own camera, as takes give it. */
 const craned = (name: string): CameraState | null => {
   if (!name.startsWith('~')) return null;
@@ -58,7 +60,27 @@ async function setup(q: URLSearchParams): Promise<RenderOptions> {
   return { ev: Number(q.get('ev') ?? 9.9), haze: Number(q.get('haze') ?? 1), detail: Number(q.get('detail') ?? 1), ...(q.has('debug') ? { debug: q.get('debug') as DebugView } : {}) };
 }
 
-/** Renders each named view. `warm` plays that many frames up to the moment, `samples` averages the frozen moment. */
+/** Looks for pixels that are not numbers in what `n` frames leave behind. One is enough for a black square. */
+function bad(n: number, play: (i: number) => void): void {
+  const own = renderer as unknown as Record<'g' | 'aoRaw' | 'ao' | 'lit' | 'ssr' | 'hdr' | 'air', THREE.WebGLRenderTarget>;
+  const parts = [['normals', own.g, 1], ['movement', own.g, 2], ['baked light', own.g, 3], ['corner shade', own.aoRaw, 0], ['corner shade, filtered', own.ao, 0], ['light', own.lit, 0], ['reflections', own.ssr, 0], ['air', own.air, 0], ['picture', own.hdr, 0]] as const;
+  for (let i = 0; i < n; i++) {
+    play(i);
+    for (const [name, rt, k] of parts) {
+      const data = new Uint16Array(rt.width * rt.height * 4), at: string[] = []; let count = 0;
+      renderer.three.readRenderTargetPixels(rt, 0, 0, rt.width, rt.height, data, undefined, k);
+      for (let j = 0; j < data.length; j++) if ((data[j]! & 0x7c00) === 0x7c00) { count++; if (at.length < 4) at.push(`${(j >> 2) % rt.width}, ${rt.height - 1 - Math.floor((j >> 2) / rt.width)} channel ${j & 3}`); }
+      if (!count) continue;
+      const id = new Uint16Array(4), [x, y] = at[0]!.split(/[ ,]+/).map(Number) as [number, number], k2 = own.g.width / rt.width;
+      renderer.three.readRenderTargetPixels(own.g, x * k2, own.g.height - 1 - y * k2, 1, 1, id, undefined, 2);
+      const [kind, index] = [THREE.DataUtils.fromHalfFloat(id[2]!), THREE.DataUtils.fromHalfFloat(id[3]!)];
+      console.log(`frame ${i}: ${count} bad values in ${name} of ${rt.width}x${rt.height}, at ${at.join('; ')}, on a ${['room', 'prop', 'person', 'gun', 'round', 'shard', 'pane'][kind % 16]} ${index + 2048 * Math.floor(kind / 16)}`);
+    }
+  }
+}
+
+/** Renders each named view. `warm` plays that many frames up to the moment, with the camera moving `slide=x_z` metres a frame, every other frame thrice as far;
+ * `samples` averages the frozen moment. */
 window.shoot = async (query) => {
   const q = new URLSearchParams(query), num = (k: string, d: number) => Number(q.get(k) ?? d);
   const options = await setup(q), t = num('t', 2), dt = num('dt', 1 / 60), samples = num('samples', 8), warm = num('warm', 0), shots: Shot[] = [];
@@ -83,7 +105,12 @@ window.shoot = async (query) => {
       console.log(`${name}: main thread ${sorted[sorted.length >> 1]!.toFixed(1)} ms, worst ${sorted.at(-1)!.toFixed(1)}`);
     }
     const t0 = performance.now();
-    for (let i = warm; i >= 0 && warm; i--) renderer.render(before(i), camera(name), options);
+    const slide = (q.get('slide') ?? '0_0').split('_').map(Number) as [number, number];
+    for (let i = warm; i >= 0 && warm; i--) {
+      const c = camera(name), d = i * 2 - (i & 1), back = ([x, y, z]: Vec3): Vec3 => [x - slide[0] * d, y, z - slide[1] * d];
+      renderer.render(before(i), { ...c, position: back(c.position), target: back(c.target) }, options);
+    }
+    if (q.has('bad')) bad(num('bad', 30), (i) => { const c = camera(name), o = (i % 7) * 0.003; renderer.render(before(i), { ...c, position: [c.position[0] + o, c.position[1], c.position[2] - o] }, options); });
     if (samples) renderer.capture(frame, camera(name), { ...options, samples });
     if (scene.has('pick')) for (const [x, y] of [[0.5, 0.5], [0.3, 0.6], [0.7, 0.4]] as const) console.log(name, x, y, JSON.stringify(renderer.pick(x * innerWidth, y * innerHeight)));
     shots.push({ name: cams.length ? String(k) : name.replaceAll('/', '~'), png: canvas.toDataURL('image/png') });
@@ -100,6 +127,24 @@ window.shoot = async (query) => {
       console.log(costs.sort((x, y) => y.ms - x.ms).slice(0, 24).map((c) => `${c.ms.toFixed(0)} ms ${c.what}`).join('\n'));
     }
     if (q.has('memory')) console.log(memory());
+    if (q.has('calls')) {
+      // What one frame of play asks of the browser, part by part.
+      const gl = renderer.three.getContext() as unknown as Record<string, unknown>, clock = renderer.clock, tally = new Map<string, Map<string, number>>(), own: string[] = [];
+      let part = 'setup';
+      const mark = clock.mark.bind(clock); clock.mark = (n) => { part = n; mark(n); };
+      for (const k in gl) {
+        const f = gl[k]; if (typeof f !== 'function') continue;
+        const group = k.startsWith('uniform') ? 'uniforms' : /^(draw(Arrays|Elements)|bindTexture|useProgram|bindVertexArray|bindFramebuffer|bufferSubData|bufferData|texSubImage|texImage|clear$|readPixels|getError)/.exec(k)?.[0] ?? 'other';
+        own.push(k); gl[k] = (...x: unknown[]) => { const t = tally.get(part) ?? tally.set(part, new Map()).get(part)!; t.set(group, (t.get(group) ?? 0) + 1); return (f as (...y: unknown[]) => unknown).apply(gl, x); };
+      }
+      renderer.render(before(0), camera(name), options); renderer.render(before(0), camera(name), options);
+      const kinds = new Map<string, [number, number, Set<string>]>();
+      for (const b of (renderer as unknown as { batches: Batch[] }).batches) if (b.gbuffer && !b.hidden) {
+        const k = `${b.placement.kind} ${(b.placement as { object?: number }).object ?? ''} ${b.gbuffer.id && b.surface.map?.name}/${b.surface.mat}/${b.surface.lightMap?.uuid.slice(0, 4)}/${b.cut}/${b.surface.color ?? ''}/${b.surface.rough ?? ''}/${b.surface.grain ?? ''}/${b.surface.map?.uuid.slice(0, 4)}/${b.surface.alpha ?? ''}/${b.surface.normalScale ?? ''}`, was = kinds.get(k) ?? [0, 0, new Set<string>()];
+        was[0]++; was[1] += (b.level?.count ?? b.mesh.geometry.index?.count ?? 0) / 3; was[2].add(b.mesh.geometry.attributes.position!.count + (b.sun ? 's' : '-') + ((b.mesh.geometry as THREE.InstancedBufferGeometry).instanceCount ?? 0)); kinds.set(k, was);
+      }
+      console.log([...kinds].sort((x, y) => y[1][0] - x[1][0]).map(([k, c]) => `${c[0]} draws ${Math.round(c[1])} tris ${k} ${[...c[2]].slice(0, 8).join(' ')}`).join('\n'));
+    }
     if (q.has('meter')) { const d = new Float32Array(4); renderer.three.readRenderTargetPixels((renderer as unknown as { meters: THREE.WebGLRenderTarget[] }).meters[1]!, 0, 0, 1, 1, d); console.log(`${name}: lens opened by ${d[0]!.toFixed(2)} stops, light ${d[1]!.toFixed(2)}`); }
     if (q.has('tally')) {
       // Where the triangles are.

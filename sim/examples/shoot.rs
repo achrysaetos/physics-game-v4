@@ -1,5 +1,5 @@
 //! shoot DRILL OUT [slow]: a person runs a drill with the pistol. Writes OUT.mp4 when OUT is not "-", and OUT.csv with a trace.
-//! Env: FPS (film frames a second of film time), FROM and TO (seconds filmed), VIEW side|front|back|hands|over, W, H.
+//! WX, WZ walk while drilling. Env: FPS (film frames a second of film time), FROM and TO (seconds filmed), VIEW side|front|back|hands|over, W, H.
 use sim::gun::gunmech::Mechanism;
 use sim::film::{art::Art, Film};
 use sim::math::*;
@@ -30,6 +30,10 @@ fn drill(name: &str) -> Drill {
         "drop" => Drill { end: 3.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |_| false, acts: &[(1.0, Act::Drop)], rounds: 16, firm: |_| 1.0 },
         // Lets it fall, then fetches it from wherever it came to lie. GX, GZ, GY and GS lay it down elsewhere, turned, on its left side (-1) or right (1).
         "fetch" => Drill { end: 11.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| (10.0..10.1).contains(&t), acts: &[(1.0, Act::Drop), (2.2, Act::Fetch(0))], rounds: 16, firm: |_| 1.0 },
+        // The same from a bench.
+        "bench" => Drill { end: 9.0, trigger: |t| (8.0..8.1).contains(&t), ..drill("fetch") },
+        // Swings the barrel into a door post and pulls the trigger there, then swings back.
+        "door" => Drill { end: 5.0, raise: |_| 1.0, target: |t| if (1.0..3.0).contains(&t) { v3(6.0, 1.45, 3.0) } else { v3(-1.0, 1.45, 7.0) }, trigger: |t| (2.4..2.5).contains(&t) || (4.4..4.5).contains(&t), acts: &[], rounds: 16, firm: |_| 1.0 },
         n => panic!("no drill {n}"),
     }
 }
@@ -47,11 +51,19 @@ fn main() {
     let mut w = World::new(serde_json::from_str(include_str!("../../spec/materials.json")).unwrap());
     let c = w.mat("concrete");
     w.add_static_box(v3(6.0, 0.1, 6.0), v3(0.0, -0.1, 0.0), Q::IDENTITY, c);
+    // What stands in the way: half size and middle.
+    let props: Vec<(V3, V3)> = match a[1].as_str() {
+        "door" => vec![(v3(0.05, 1.05, 0.06), v3(0.38, 1.05, 0.62))],
+        "bench" => vec![(v3(0.7, 0.40, 0.3), v3(0.0, 0.40, 1.15))],
+        _ => vec![],
+    };
+    let wood = w.mat("pine");
+    for &(half, at) in &props { w.add_static_box(half, at, Q::IDENTITY, wood); }
     let who = std::env::var("WHO").unwrap_or("shooter".into());
     let def: PersonDef = serde_json::from_slice(&std::fs::read(format!("{root}/../spec/people/{}.json", who)).unwrap()).unwrap();
     let id = person::spawn(&mut w, Arc::new(def), V3::ZERO, 0.0);
-    // The learned body, with BRAIN=1 while a gun is held too, or the stepping controller alone with BRAIN=0.
-    if env("BRAIN", 2.0) > 0.0 { w.people[id].set_brain(Brain::read(&std::fs::read(format!("{root}/../web/public/assets/brain.bin")).unwrap())); if let Some(l) = w.people[id].life.as_mut() { l.unarmed = env("BRAIN", 2.0) == 2.0; } }
+    // The learned body, or the stepping controller with BRAIN=0.
+    if env("BRAIN", 1.0) > 0.0 { w.people[id].set_brain(Brain::read(&std::fs::read(format!("{root}/../web/public/assets/brain.bin")).unwrap())); }
     let s = Arc::new(gunmech::Spec::pistol());
     let mech = gunmech::Pistol::new(s.clone(), 1).with_magazine(gunmech::Magazine::loaded(&s, drill(&a[1]).rounds, 1)).with_chambered(gunmech::Round::live(0.3)).with_hammer_cocked();
     let g = sim::gun::add(&mut w, mech, v3(0.0, 1.5, 0.5), Q::IDENTITY);
@@ -92,6 +104,9 @@ fn main() {
                 "back" => (v3(0.9, 1.9, -2.2), v3(0.0, 1.2, 0.4), 0.8),
                 "hands" => (gun + v3(0.55, 0.15, 0.12), gun + v3(0.0, -0.03, 0.0), 0.5),
                 "right" => (gun + v3(-0.6, 0.12, 0.05), gun + v3(0.0, -0.03, -0.02), 0.5),
+                "thumbs" => (gun + v3(0.24, 0.10, 0.10), gun + v3(0.0, -0.03, -0.03), 0.6),
+                "port" => (gun + v3(-0.24, 0.06, 0.10), gun + v3(0.0, -0.03, -0.02), 0.6),
+                "above" => (gun + v3(0.05, 0.28, -0.05), gun + v3(0.0, -0.03, -0.02), 0.6),
                 "over" => (ch_ + v3(-0.35, 0.45, -0.7), ch_ + v3(0.0, 0.2, 1.0), 0.8),
                 "low" => (v3(2.4, 0.9, 1.2), v3(0.0, 0.7, 0.3), 0.8),
                 "upper" => (v3(1.5, 1.6, 0.6), v3(0.0, 1.35, 0.3), 0.62),
@@ -102,16 +117,19 @@ fn main() {
             let art = art.as_ref().unwrap();
             f.body(&w, &p, art, &[]);
             f.arms(&w, art);
+            for &(half, at) in &props { f.slab(half, at, [0.55, 0.42, 0.29]); }
             out.as_mut().unwrap().stdin.as_mut().unwrap().write_all(f.frame()).unwrap();
         }
-        if a[1] == "fetch" && std::env::var("GX").is_ok() && (t - 1.6).abs() < 0.5 / hz {
+        if (a[1] == "bench" || a[1] == "fetch" && std::env::var("GX").is_ok()) && (t - 1.6).abs() < 0.5 / hz {
             let b = w.guns[g].body;
             let q = rot_y(env("GY", 0.0)) * qexp(V3::Z * (0.5 * PI * env("GS", 1.0)));
             let com = w.bodies[b as usize].com;
             w.wake(b);
             let k = &mut w.kin[b as usize];
-            (k.q, k.rot, k.x, k.v, k.w) = (q, M3::from_quat(q), v3(env("GX", 0.0), env("HIGH", 0.0) + 0.03, env("GZ", 0.0)) + q * com, V3::ZERO, V3::ZERO);
+            (k.q, k.rot, k.x, k.v, k.w) = (q, M3::from_quat(q), v3(env("GX", -0.1), if a[1] == "bench" { 0.83 } else { 0.03 }, env("GZ", 1.05)) + q * com, V3::ZERO, V3::ZERO);
         }
+        // WX and WZ walk that fast from the first second to the fourth.
+        if (env("WX", 0.0) != 0.0 || env("WZ", 0.0) != 0.0) && [1.0, 4.0].iter().any(|at| (t - at).abs() < 0.5 / hz) { let on = if t < 2.0 { 1.0 } else { 0.0 }; w.people[id].cmd.vel = [env("WX", 0.0) * on, env("WZ", 0.0) * on]; }
         w.step();
         if env("DBG", 0.0) > 0.0 && i % 600 == 0 { let p = &w.people[id]; let h = w.origin(p.seg[HEAD]).y / p.def.joint(HEAD).y; if h < 0.7 && p.shooter.as_ref().unwrap().stoop.is_none() { println!("   DOWN {t:.2} {h:.2} heading {:.2} yaw {:.2}", p.cmd.heading, yaw_of(w.kin[p.seg[0] as usize].q)); } }
         if env("FALL", 0.0) > 0.0 && t > env("FALL", 0.0) { let k = &w.kin[w.guns[g].body as usize]; let m = &w.guns[g].mech; println!("{t:.5} y {:.4} v {:.2?} w {:.1?} slide {:.2} trig {:.3} hammer {:.3}", k.x.y, k.v.to_array(), k.w.to_array(), m.worked().0 * 1e3, pull(m), m.hammer().0); }

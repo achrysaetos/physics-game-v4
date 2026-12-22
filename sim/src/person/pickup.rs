@@ -67,6 +67,18 @@ impl Shooter {
         p.cmd.vel = [0.0; 2];
     }
 
+    /// Off the feet or out of reach: stand up, step back into place and get down once more.
+    fn again(&mut self, p: &mut Person, w: &mut World) {
+        let Some(s) = self.seek.as_mut() else { return };
+        if s.tries > 1 { self.give_up(p, w); return; }
+        s.tries += 1;
+        (s.face, s.rest) = (None, None);
+        self.low = 0.0;
+        self.job_t = 0.0;
+        if self.jobs.front() == Some(&Step::Take) { self.jobs.push_front(Step::Down); }
+        self.jobs.push_front(Step::Go);
+    }
+
     /// An arm with nothing to do while the body is bent over hangs from its shoulder.
     pub(super) fn hang(&mut self, p: &Person, w: &World, i: usize) {
         if self.stoop.is_none() || self.hands[i].on != On::Nothing { return; }
@@ -108,7 +120,9 @@ impl Shooter {
                 let off = turn(best - straight);
                 let face = s.face.filter(|_| (gun.translation - s.from).length() < 0.05).unwrap_or(straight + off - off.clamp(-0.7, 0.7));
                 let q = rot_y(face);
-                let spot = flat(at) - q * v3(0.30 * side, 0.0, 0.20);
+                // At arm's length from a bench, right over what lies on the floor.
+                let ahead = 0.20 + 0.27 * ((at.y - p.balance.floor - 0.3) / 0.4).clamp(0.0, 1.0);
+                let spot = flat(at) - q * v3(0.30 * side, 0.0, ahead);
                 let d = spot - flat(com.0);
                 let near = d.length();
                 // A walk runs out over a third of a second: it is let go where that ends on the spot.
@@ -130,7 +144,7 @@ impl Shooter {
                 p.cmd.heading = if near > 1.0 { yaw_of_dir(d) } else { face };
                 // In reach of an arm that hangs beside the knee.
                 let l = rot_y(-yaw_of(w.kin[p.seg[0] as usize].q)) * (flat(at) - flat(com.0));
-                let there = (l.x * side - 0.31).abs() < 0.10 && (l.z - 0.17).abs() < 0.12 && turned < 0.5 && flat(com.1).length() < 0.12;
+                let there = (l.x * side - 0.31).abs() < 0.10 && (l.z - ahead + 0.03).abs() < 0.12 && turned < 0.5 && flat(com.1).length() < 0.12;
                 if there || (t > 5.0 && near < 0.3) {
                     self.stoop = Stoop::begin(p, w, i);
                     if self.stoop.is_some() { self.low = 0.05; p.cmd.vel = [0.0; 2]; self.job_t = 0.0; self.jobs.pop_front(); }
@@ -138,7 +152,7 @@ impl Shooter {
                 if let Some(s) = self.seek.as_mut() { s.vel = p.cmd.vel; s.face = Some(face); s.from = gun.translation; s.rest = rest; }
             }
             Some(Step::Down) => {
-                if self.stoop.is_none() { self.give_up(p, w); return; }
+                if self.stoop.is_none() { self.again(p, w); return; }
                 self.low = Stoop::depth((at.y - w.origin(p.seg[FOOT_L]).y + p.def.joint(FOOT_L).y + 0.50) / p.def.height);
                 for s in [HAND_L, HAND_R] { for s in [s, s - 1] { w.keep_apart(p.seg[s], b); } }
                 self.hands[i].goal = Pose::from_parts(at + V3::Y * 0.10 - grip.rotation * self.shape[i].grip, grip.rotation);
@@ -147,7 +161,7 @@ impl Shooter {
                 if deep > 0.75 * self.low { self.jobs.pop_front(); self.job_t = 0.0; }
             }
             Some(Step::Take) => {
-                if self.stoop.is_none() { self.give_up(p, w); return; }
+                if self.stoop.is_none() { self.again(p, w); return; }
                 let h = &mut self.hands[i];
                 let (d, a) = off(&grip, &hand);
                 h.goal = Pose::from_parts(grip.translation + V3::Y * (1.2 * (flat(grip.translation - h.at.translation).length() - 0.03)).clamp(0.0, 0.10), grip.rotation);
@@ -170,11 +184,7 @@ impl Shooter {
                     self.jobs.pop_front();
                     self.job_t = 0.0;
                 } else if t > 2.5 {
-                    if s.tries > 1 { self.give_up(p, w); return; }
-                    if let Some(s) = self.seek.as_mut() { s.tries += 1; }
-                    self.low = 0.0;
-                    self.job_t = 0.0;
-                    for j in [Step::Down, Step::Go] { if j == Step::Go || self.jobs.front() != Some(&j) { self.jobs.push_front(j); } }
+                    self.again(p, w);
                 }
             }
             _ => self.give_up(p, w),
