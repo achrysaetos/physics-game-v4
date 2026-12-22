@@ -9,7 +9,7 @@
 
 use crate::beam::{all_round, beam, LOBES};
 use crate::dsp::*;
-use crate::field::{store, Field, GATES, NODES};
+use crate::field::{store, Field, NODES};
 use crate::materials::Materials;
 use crate::room::*;
 
@@ -302,7 +302,7 @@ impl Ring {
             *part = any || (*part && k * Self::PART < at);
         }
     }
-    fn silent(&self, p: f64, q: f64) -> bool {
+    pub fn silent(&self, p: f64, q: f64) -> bool {
         let (from, to) = ((p.min(q) as usize - 16) / Self::PART, (p.max(q) as usize + 16) / Self::PART);
         (from..=to).all(|k| !self.loud[k % self.loud.len()])
     }
@@ -483,7 +483,7 @@ impl<const B: usize> Send<B> {
 }
 
 /// Times from the source, in mean flights between walls, at which the late field is topped up.
-const STEPS: [f32; GATES] = [0.6, 1.5, 3.5, 8.0];
+pub const STEPS: [f32; 4] = [0.6, 1.5, 3.5, 8.0];
 
 pub struct Emitter {
     /// One ring for a thing that sounds the same all round, three for a muzzle.
@@ -849,7 +849,7 @@ impl Emitter {
                 // Apart in time, so that lobes that carry the same wave add as energy.
                 let d = (start - shift).max(0.0) + 0.21 * q as f32 * field.hop;
                 self.late[q][k].aim(s, d as f64, to, snap);
-                self.late[q][k].lobe = (q + k) % GATES;
+                self.late[q][k].lobe = q * STEPS.len() + k;
             }
         }
         self.span = self.images.iter().map(|i| i.path.d).fold((edge[STEPS.len() - 1] + field.hop) as f64, f64::max) + 0.01;
