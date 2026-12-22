@@ -6,7 +6,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 
 const { chromium } = createRequire(import.meta.url)(path.join(execSync('npm root -g').toString().trim(), 'playwright'));
-const [out = '/tmp/play', scale = '0.5'] = process.argv.slice(2), port = 6000 + (process.pid % 2000);
+const [out = '/tmp/play', scale = '0.5'] = process.argv.slice(2), port = 7200 + (process.pid % 700);
 mkdirSync(out, { recursive: true });
 const server = await createServer({ root: path.resolve(import.meta.dirname, '..'), logLevel: 'error', cacheDir: `/tmp/vite-${port}`, server: { host: '127.0.0.1', port, hmr: false, watch: null } });
 await server.listen();
