@@ -329,6 +329,7 @@ impl Person {
                 for s in 0..SEGS { self.load[s] = self.load_acc[s] / n / self.weight; self.load_acc[s] = 0.0; }
                 self.load_n = 0;
                 self.balance.floor = self.balance.feel_floor(self, w);
+                self.drives.wall = self.wall(w);
                 l.beat(self, w);
             }
             self.life = Some(l);

@@ -23,7 +23,9 @@ const RING: usize = 6;
 struct Frame { root: [f32; 3], yaw: f32, up: [f32; 3], tip: [f32; 4], vel: [f32; 3], spin: f32, c: [f32; ACTS], keys: [[f32; 3]; KEYS.len()], contact: [f32; 4] }
 
 /// One body in full, for the learned model of the dynamics: root, joints, muscle state, felt extras, costs, command, push, build, clip.
-pub const STATE: usize = 3 + 4 + 3 + 3 + 3 * ACTS + 3 + 36 + 4 + ACTS + 3 + 21 + JOINTS + 9 + 6 + 1 + 1 + 7 + ACTS;
+pub const STATE: usize = 3 + 4 + 3 + 3 + 3 * ACTS + 3 + 36 + COSTS + ACTS + 3 + 21 + JOINTS + 9 + 6 + 1 + 1 + 7 + ACTS + 3 + 1;
+/// Slip, hardest foot load, effort, power, and how hard the head and the trunk were hit.
+pub const COSTS: usize = 6;
 /// Clip frame as the trainer sees it.
 pub const ROW: usize = 3 + 1 + 3 + 3 + 1 + ACTS + 4 + 24;
 
@@ -41,6 +43,10 @@ pub struct Task {
     /// Chance that a body's arms are busy with something else, and jolts per second.
     pub arms: f64,
     pub jolt: f64,
+    /// Chance that a push is one nobody could stand up to, that a leg, a joint or all strength goes during a life, and that a wall is near.
+    pub fell: f64,
+    pub fade: f64,
+    pub wall: f64,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -97,6 +103,13 @@ struct Lane {
     over_next: f64,
     jolt: [f32; ACTS],
     jolt_left: f64,
+    /// Seconds since going down, or none.
+    down: Option<f64>,
+    /// Points with n . p > d are in the room.
+    wall: Option<(V3, f64)>,
+    /// When strength starts to go, over how long, what is left of tone and of each joint.
+    ebb: (f64, f64, f64, [f32; JOINTS]),
+    toll: [f32; 4],
 }
 
 pub struct Gym {
@@ -181,7 +194,7 @@ impl Lane {
     fn new(seed: u64) -> Self {
         Lane {
             rng: Rng::new(seed), shape: 0, track: 0, at: 0, turn: 0.0, shift: [0.0; 2], size: 1.0, lift: 0.0, felt: [[0.0; FELT]; RING], yaw: [0.0; RING], root: [V3::ZERO; RING], head: 0, delay: 3, t: 0.0, end: 0.0,
-            next_push: 0.0, push_left: 0.0, push_f: V3::ZERO, push_seg: 3, push_at: V3::ZERO, pushed: V3::ZERO, held: [0.0; 2], since_push: 9.0, want: [0.0; ACTS], last: [0.0; OUT], last2: [0.0; OUT], strength: [1.0; JOINTS], mu: 0.8, sum: [0.0; INFO], failed: None, ask: Ask::default(), busy: false, over: [0.0; ACTS], over_to: [0.0; ACTS], over_next: 0.0, jolt: [0.0; ACTS], jolt_left: 0.0,
+            next_push: 0.0, push_left: 0.0, push_f: V3::ZERO, push_seg: 3, push_at: V3::ZERO, pushed: V3::ZERO, held: [0.0; 2], since_push: 9.0, want: [0.0; ACTS], last: [0.0; OUT], last2: [0.0; OUT], strength: [1.0; JOINTS], mu: 0.8, sum: [0.0; INFO], failed: None, ask: Ask::default(), busy: false, over: [0.0; ACTS], over_to: [0.0; ACTS], over_next: 0.0, jolt: [0.0; ACTS], jolt_left: 0.0, down: None, wall: None, ebb: (1e9, 1.0, 1.0, [1.0; JOINTS]), toll: [0.0; 4],
         }
     }
 
@@ -248,6 +261,32 @@ impl Lane {
         self.jolt_left = 0.0;
         let sn = snap(b, l, s);
         self.wish(sn.o[0], yaw_of(sn.pelvis), sn.v);
+        self.down = None;
+        self.wall = None;
+        b.set_plane(l, 1, [0.0; 3], -1e3);
+        b.tone.set(l, 1.0);
+        self.ebb = (1e9, 1.0, 1.0, self.strength);
+        if g.lesson == Lesson::Obey {
+            let r = &mut self.rng;
+            if r.f() < k.wall {
+                let y = if r.f() < 0.5 { yaw_of(sn.pelvis) + 0.4 * r.normal() } else { r.range(-PI, PI) };
+                let n = v3(sin(y), 0.0, cos(y));
+                // No part of the body starts inside it.
+                let near = (0..SEGS).map(|i| sn.o[i].dot(n)).fold(f64::INFINITY, f64::min) - 0.17;
+                let d = near - 0.8 * r.f() * r.f();
+                self.wall = Some((n, d));
+                b.set_plane(l, 1, f3(n), d as f32);
+            }
+            if r.f() < k.fade {
+                self.ebb.0 = r.range(0.3, 5.0);
+                self.ebb.1 = 0.2 * crate::math::exp(r.f() * 3.4);
+                match r.next() % 5 {
+                    0 | 1 => self.ebb.2 = if r.f() < 0.5 { 0.0 } else { r.range(0.1, 0.8) },
+                    2 => { let (a, left) = (if r.f() < 0.5 { 13 } else { 17 }, r.range(0.0, 0.3) as f32); self.ebb.3[a..a + 4].fill(left); self.ebb.1 = 0.1; }
+                    _ => { for _ in 0..1 + r.next() % 3 { self.ebb.3[(r.next() % JOINTS as u64) as usize] = r.range(0.0, 0.6) as f32; } self.ebb.1 *= 0.5; }
+                }
+            }
+        }
         self.head = 0;
         let mut o = [0f32; FELT];
         let yaw = track::feel(&sn, &mut o);
@@ -341,17 +380,23 @@ impl Lane {
         }
         for (i, k) in [0, 1, 2, 0].into_iter().enumerate() { b.brace[i].set(l, track::brace(a[ACTS + k])); }
         let k = g.task;
-        if self.t > self.next_push && self.push_left <= 0.0 && k.push > 0.0 {
+        if self.t > self.ebb.0 && self.t < self.ebb.0 + self.ebb.1 + 0.04 {
+            let x = ((self.t - self.ebb.0) / self.ebb.1).min(1.0);
+            b.tone.set(l, (1.0 + (self.ebb.2 - 1.0) * x) as f32);
+            for j in 0..JOINTS { let v = self.strength[j] + (self.ebb.3[j] - self.strength[j]) * x as f32; b.cap[j].set(l, v); if x >= 1.0 { self.strength[j] = v; } }
+        }
+        if self.t > self.next_push && self.push_left <= 0.0 && (k.push > 0.0 || k.fell > 0.0) {
             let r = &mut self.rng;
             let m = s.mass as f64 / 75.0;
             let dir = r.range(-PI, PI);
-            let j = k.push * m * r.range(0.05, 1.0) * if r.f() < 0.3 { 0.4 } else { 1.0 };
+            let hard = r.f() < k.fell;
+            let j = m * if hard { r.range(120.0, 330.0) } else { k.push * r.range(0.05, 1.0) * if r.f() < 0.3 { 0.4 } else { 1.0 } };
             let dur = if r.f() < 0.35 { r.range(0.02, 0.08) } else { r.range(0.1, 0.4) };
             self.push_left = dur;
             self.push_f = v3(sin(dir), r.range(-0.15, 0.15), cos(dir)) * (j / dur);
             self.push_seg = [3, 3, 3, 2, 0, 0, 7, 11, 5, 14, 18][(r.next() % 11) as usize];
             // Recoil in the hands.
-            if self.busy && r.f() < 0.5 {
+            if self.busy && !hard && r.f() < 0.5 {
                 self.push_seg = if r.f() < 0.5 { HAND_L } else { HAND_R };
                 self.push_left = r.range(0.01, 0.03);
                 let y = self.yaw[self.head] + r.range(-0.7, 0.7);
@@ -467,6 +512,7 @@ impl Lane {
         let slip = feet.iter().map(|&i| b.sums.slip[i].get(l)).sum::<f32>() / n;
         let hit = feet.iter().map(|&i| b.sums.peak[i].get(l)).fold(0.0, f32::max);
         let (effort, power) = (b.sums.effort.get(l) / n, b.sums.power.get(l) / n);
+        self.toll = [slip, hit, effort, power];
         let (mut rate, mut jerk) = (0f32, 0f32);
         for i in 0..OUT { rate += (a[i] - self.last[i]).powi(2); jerk += (a[i] - 2.0 * self.last[i] + self.last2[i]).powi(2); }
         self.last2 = self.last;
@@ -474,18 +520,23 @@ impl Lane {
         let step = if still { [FOOT_L, FOOT_R].iter().map(|&i| { let v = b.v[i].get(l); (v[0] * v[0] + v[2] * v[2]).sqrt() }).sum::<f32>() } else { 0.0 };
         let (rv, rw, rh, rt) = (x(4.0 * dv.length_squared()), x(1.5 * ew * ew), x(60.0 * eh * eh), x(6.0 * lean));
         let rew = 0.35 * rv + 0.2 * rw + 0.2 * rh + 0.25 * rt - 0.35 * slip as f64 - 0.05 * (hit - 2.0).clamp(0.0, 3.0) as f64 - g.task.effort * (0.01 * effort + 0.01 * power) as f64 - 0.001 * rate.min(60.0) as f64 - 0.05 * step as f64;
-        let trunk = [0, 1, 2, 3, 4, 5].iter().any(|&i| sn.load[i] > 0.05);
+        // A wall may carry the trunk; the floor may not.
+        let trunk = [0, 1, 2, 3, 4, 5].iter().any(|&i| b.sums.floor[i].get(l) / n > 0.05);
         let bad = b.broken(l);
-        let fell = bad || trunk || eh < -0.3 * s.leg as f64 || sn.o[5].y < sn.o[0].y + 0.05;
-        for (i, v) in [rew, dv.length(), ey.abs(), eh.abs(), lean, step as f64, slip as f64, effort as f64, power as f64, rate as f64, jerk as f64, hit as f64, if still { e.length() } else { 0.0 }, 1.0].into_iter().enumerate() { self.sum[i] += v as f32; }
+        let mut over = bad;
+        match &mut self.down {
+            None => if trunk || sn.o[0].y < 0.4 * s.leg as f64 { self.down = Some(0.0); self.end = self.t + self.rng.range(2.0, 6.0); },
+            Some(d) => { *d += 0.02; over |= self.t > self.end; }
+        }
+        if self.down.is_none() { for (i, v) in [rew, dv.length(), ey.abs(), eh.abs(), lean, step as f64, slip as f64, effort as f64, power as f64, rate as f64, jerk as f64, hit as f64, if still { e.length() } else { 0.0 }, 1.0].into_iter().enumerate() { self.sum[i] += v as f32; } }
         let bin = g.tracks[self.track].bin0 + self.at / BIN;
-        if fell { self.failed = Some((bin, true)); return (if bad { 0.0 } else { rew.max(0.0) as f32 }, 1); }
+        if over { self.failed = Some((bin, true)); return (if bad { 0.0 } else { rew.max(0.0) as f32 }, 1); }
         if self.t >= k.next { self.wish(sn.o[0], self.yaw[h], sn.v); }
         (rew.max(-0.5) as f32, if self.t > self.end { 2 } else { 0 })
     }
 
     /// `cost` is slip, hit, effort and power of the step just made.
-    fn state(&self, b: &Batch, l: usize, g: &Shared, act: &[f32], cost: [f32; 4], over: f32, o: &mut [f32]) {
+    fn state(&self, b: &Batch, l: usize, g: &Shared, act: &[f32], cost: [f32; COSTS], over: f32, o: &mut [f32]) {
         let s = &g.shapes[self.shape];
         let sn = snap(b, l, s);
         let mut n = 0;
@@ -506,12 +557,15 @@ impl Lane {
         let k = match self.push_seg { 0 => 0, 2 | 3 => 1, 5 => 2, 7 | HAND_L => 3, 11 | HAND_R => 4, 14 => 5, _ => 6 };
         p[k * 3..k * 3 + 3].copy_from_slice(&f3(self.pushed / (s.mass as f64 * 9.81 * 0.02)));
         put(&p);
-        put(&self.strength);
+        let strength: [f32; JOINTS] = std::array::from_fn(|j| b.cap[j].get(l));
+        put(&strength);
         put(&[(s.height - 1.72) * 5.0, (s.mass / (s.height * s.height) - 24.0) * 0.15, b.vigor.get(l), b.tone.get(l), self.mu, self.held[0], self.held[1], self.size as f32, s.leg]);
         put(&[self.track as f32, self.at as f32, self.turn as f32, self.shift[0] as f32, self.shift[1] as f32, self.lift as f32, over, self.shape as f32]);
         let a = &self.ask;
         put(&[a.vel[0] as f32, a.vel[1] as f32, a.heading as f32, a.crouch as f32, a.anchor[0] as f32, a.anchor[1] as f32, self.busy as u32 as f32]);
         put(&self.over);
+        put(&self.wall.map_or([0.0, 0.0, -1e3], |(n, d)| [n.x as f32, n.z as f32, d as f32]));
+        put(&[self.down.is_some() as u8 as f32]);
         debug_assert_eq!(n, STATE);
     }
 
@@ -522,14 +576,15 @@ impl Lane {
         for i in 0..FELT { obs[i] = self.felt[d][i] + noise * self.rng.normal() as f32; }
         let mut lag = [0f32; ACTS];
         for (i, &(j, x)) in s.act.iter().enumerate() { lag[i] = b.lag[j].at(x).get(l); }
-        track::known(&self.want, &lag, &s.rest_c, &s.scale, &self.strength, s.height, s.mass, b.vigor.get(l), b.tone.get(l), &mut obs[FELT..SELF]);
+        track::known(&self.want, &lag, &s.rest_c, &s.scale, &std::array::from_fn::<f32, JOINTS, _>(|j| b.cap[j].get(l)), s.height, s.mass, b.vigor.get(l), b.tone.get(l), &mut obs[FELT..SELF]);
         let (root, yaw) = (self.root[d], self.yaw[d]);
         let back = rot_y(-yaw);
         let mut n = SELF;
         if g.lesson == Lesson::Obey {
             let k = &self.ask;
             obs[n..].fill(0.0);
-            track::asked(k.vel, k.heading, k.crouch, k.anchor, self.busy, root, yaw, &mut obs[n..n + ASK]);
+            let wall = self.wall.map_or([0.0, 0.0, track::NEAR], |(n, d)| [-n.x, -n.z, n.dot(root) - d]);
+            track::asked(&track::Wish { vel: k.vel, heading: k.heading, crouch: k.crouch, anchor: k.anchor, busy: self.busy, wall, down: self.down.is_some(), held: self.held.map(|x| x as f64) }, root, yaw, &mut obs[n..n + ASK]);
         } else { for k in AHEAD {
             let f = &g.tracks[self.track].f[self.at + k];
             let (p, y) = self.goal(f);
@@ -573,7 +628,7 @@ impl Gym {
         }
         let mut g = Gym {
             blocks: (0..n / L).map(|i| (Batch::new(Rates::at(hz)), (0..L).map(|l| Lane::new(seed.wrapping_mul(7919).wrapping_add((i * L + l) as u64 * 104729))).collect())).collect(),
-            shapes, tracks, task: Task { push: 0.0, vary: 0.3, hurt: 0.0, load: 0.0, effort: 1.0, hop: 0.1, arms: 0.0, jolt: 0.0 }, lesson: Lesson::Follow, threads, fail: vec![0.1; bins.len()], cum: vec![], bins, steps: 0,
+            shapes, tracks, task: Task { push: 0.0, vary: 0.3, hurt: 0.0, load: 0.0, effort: 1.0, hop: 0.1, arms: 0.0, jolt: 0.0, fell: 0.0, fade: 0.0, wall: 0.0 }, lesson: Lesson::Follow, threads, fail: vec![0.1; bins.len()], cum: vec![], bins, steps: 0,
         };
         g.weigh();
         let (shapes, tracks, task, cum, bins) = (&g.shapes, &g.tracks, g.task, &g.cum, &g.bins);
@@ -618,7 +673,11 @@ impl Gym {
                             let (was, clip) = (e.sum, (e.track, e.at));
                             let (rw, dn) = e.after(a, b, l, sh);
                             let hopped = dn == 0 && (e.track, e.at) != (clip.0, clip.1 + 1);
-                            let cost = [6, 11, 7, 8].map(|i| e.sum[i] - was[i]);
+                            let hard = |s: &[usize]| s.iter().map(|&i| b.sums.peak[i].get(l)).fold(0.0, f32::max);
+                            // Falls hit a hundred times harder than steps; the model is taught the logarithm.
+                            let soft = f32::ln_1p;
+                            let cost = if sh.lesson == Lesson::Obey { e.toll } else { [6, 11, 7, 8].map(|i| e.sum[i] - was[i]) };
+                            let cost = [cost[0], cost[1], cost[2], cost[3], soft(hard(&[4, 5])), soft(hard(&[0, 1, 2, 3]))];
                             r[i] = rw;
                             d[i] = dn;
                             inf[i * INFO..(i + 1) * INFO].copy_from_slice(&e.sum);
@@ -693,21 +752,28 @@ impl Gym {
     }
 }
 
-pub const BUILD: usize = SEGS * 7 + 36 + 4 * JOINTS;
-/// Segment of each sole corner: four under the foot, two at the front of the toes, then the other side.
-pub const CORNER: [usize; 12] = [FOOT_L, FOOT_L, FOOT_L, FOOT_L, TOES_L, TOES_L, FOOT_R, FOOT_R, FOOT_R, FOOT_R, TOES_R, TOES_R];
+pub const BUILD: usize = SEGS * 7 + 3 * DOTS + 4 * JOINTS;
+/// Points of the skin that meet the floor or a wall first, by segment and the way they face: four corners under a
+/// foot and two under its toes, the other side, then hips, back, head, elbows, hands and knees.
+pub const DOTS: usize = 28;
+pub const DOT: [(usize, [f32; 3]); DOTS] = {
+    const L: f32 = -1.0;
+    let (a, b, c, d) = ([L, 0.0, L], [1.0, 0.0, L], [L, 0.0, 1.0], [1.0, 0.0, 1.0]);
+    let (fwd, back, left, right, tip, knee) = ([0.0, 0.0, 1.0], [0.0, 0.0, L], [1.0, 0.0, 0.0], [L, 0.0, 0.0], [0.0, L, 0.0], [0.0, 0.6, 1.0]);
+    [(16, a), (16, b), (16, c), (16, d), (17, a), (17, b), (20, a), (20, b), (20, c), (20, d), (21, a), (21, b),
+     (0, back), (0, fwd), (0, left), (0, right), (3, back), (3, fwd), (5, back), (5, fwd), (5, left), (5, right),
+     (8, [0.0, 1.0, L]), (12, [0.0, 1.0, L]), (9, tip), (13, tip), (15, knee), (19, knee)]
+};
 
 pub fn build(s: &Shape) -> Vec<f32> {
     let mut o: Vec<f32> = s.off.iter().chain(&s.com).flatten().copied().collect();
     o.extend(s.m.iter().map(|m| m / s.mass));
-    for (i, &g) in CORNER.iter().enumerate() {
-        // Hull points are about the centre of mass; corners are wanted from the joint.
+    for (i, &(g, way)) in DOT.iter().enumerate() {
+        // Hull points are about the centre of mass; these are wanted from the joint.
         let p: Vec<[f32; 3]> = s.hull[g].iter().map(|h| [0, 1, 2].map(|k| h[k] + s.com[g][k])).collect();
-        let low = p.iter().map(|q| q[1]).fold(f32::INFINITY, f32::min);
-        let k = i % 6;
-        let (sx, sz) = (if k % 2 == 0 { -1.0 } else { 1.0 }, if k / 2 == 0 { -1.0 } else { 1.0 });
-        let best = p.iter().filter(|q| q[1] < low + 0.012).max_by(|a, b| (a[0] * sx + a[2] * sz * 1.5).total_cmp(&(b[0] * sx + b[2] * sz * 1.5))).unwrap();
-        o.extend(best);
+        let low = if i < 12 { p.iter().map(|q| q[1]).fold(f32::INFINITY, f32::min) + 0.012 } else { f32::INFINITY };
+        let far = |q: &[f32; 3]| q[0] * way[0] + q[1] * way[1] + q[2] * way[2] * if i < 12 { 1.5 } else { 1.0 };
+        o.extend(p.iter().filter(|q| q[1] < low).max_by(|a, b| far(a).total_cmp(&far(b))).unwrap());
     }
     for f in s.f { let n = f.iter().map(|x| x * x).sum::<f32>().sqrt(); o.extend(f.map(|x| x / n)); }
     assert_eq!(o.len(), BUILD);
@@ -715,7 +781,7 @@ pub fn build(s: &Shape) -> Vec<f32> {
 }
 
 /// Pelvis height over leg length when standing, and the share of it a full crouch takes away.
-pub const HIP: f64 = 0.97;
+pub const HIP: f64 = 0.99;
 pub const CROUCH: f64 = 0.38;
 
 pub fn arm(j: usize) -> bool { (6..14).contains(&(j + 1)) }
@@ -738,45 +804,4 @@ fn weights(s: &Shape) -> [f64; ACTS] {
     }
     let t: f64 = w.iter().sum();
     w.map(|x| x / t * 4.0)
-}
-
-mod abi {
-    use super::*;
-    use std::slice::{from_raw_parts as rd, from_raw_parts_mut as wr};
-
-    #[no_mangle]
-    pub unsafe extern "C" fn follow_new(n: usize, threads: usize, hz: f64, seed: u64, clips: *const u8, len: usize, weight: *const f32, mats: *const u8, mlen: usize) -> *mut Gym {
-        let c = super::super::clips::read(rd(clips, len));
-        let m: Vec<crate::body::Material> = serde_json::from_slice(rd(mats, mlen)).expect("materials.json");
-        Box::into_raw(Box::new(Gym::new(n, threads, hz, seed, &c, rd(weight, c.len()), &m)))
-    }
-    #[no_mangle]
-    pub unsafe extern "C" fn follow_dims(out: *mut usize) { wr(out, 7).copy_from_slice(&[OBS, PRI, OUT, INFO, SELF, STATE, ROW]); }
-    #[no_mangle]
-    pub unsafe extern "C" fn follow_rows(g: *mut Gym, rows: *mut f32, at: *mut u32, axes: *mut f32) -> usize {
-        let (r, a) = (*g).rows();
-        if !rows.is_null() {
-            wr(rows, r.len()).copy_from_slice(&r);
-            wr(at, a.len()).copy_from_slice(&a);
-            for (o, x) in wr(axes, 5 * ACTS).chunks_mut(ACTS).zip((*g).axes()) { o.copy_from_slice(&x); }
-        }
-        a.len() - 1 + (r.len() / ROW << 16)
-    }
-    #[no_mangle]
-    pub unsafe extern "C" fn follow_task(g: *mut Gym, t: *const f32) {
-        let t = rd(t, 8);
-        (*g).task = Task { push: t[0] as f64, vary: t[1] as f64, hurt: t[2] as f64, load: t[3] as f64, effort: t[4] as f64, hop: t[5] as f64, arms: t[6] as f64, jolt: t[7] as f64 };
-    }
-    #[no_mangle]
-    pub unsafe extern "C" fn follow_observe(g: *mut Gym, obs: *mut f32, pri: *mut f32) { let n = (*g).blocks.len() * L; (*g).observe(wr(obs, n * OBS), wr(pri, n * PRI)); }
-    #[no_mangle]
-    pub unsafe extern "C" fn follow_step(g: *mut Gym, act: *const f32, obs: *mut f32, pri: *mut f32, rew: *mut f32, done: *mut u8, last: *mut f32, info: *mut f32, state: *mut f32) {
-        let n = (*g).blocks.len() * L;
-        (*g).step(rd(act, n * OUT), wr(obs, n * OBS), wr(pri, n * PRI), wr(rew, n), wr(done, n), wr(last, n * PRI), wr(info, n * INFO), wr(state, n * STATE));
-    }
-    #[no_mangle]
-    pub unsafe extern "C" fn follow_worst(g: *mut Gym) {
-        let w = (*g).worst();
-        println!("  hardest: {}", w.iter().take(12).map(|(n, f)| format!("{n} {f:.2}")).collect::<Vec<_>>().join(", "));
-    }
 }

@@ -1,5 +1,5 @@
 //! A record of plain arithmetic on sixteen samples at once, so that slopes can be taken back through it.
-use super::follow::CORNER;
+use super::follow::{DOT, DOTS};
 use super::simd::*;
 use super::{FOOT_L, FOOT_R, HAND_L, HAND_R, JOINTS, PARENT, SEGS};
 
@@ -171,7 +171,7 @@ impl Swing {
 }
 
 /// The bones of sixteen bodies.
-pub struct Rig { pub off: [V; SEGS], pub com: [V; SEGS], pub m: [F; SEGS], pub sole: [V; 12], pub f: [Q; JOINTS], pub place: [[Option<usize>; 3]; JOINTS] }
+pub struct Rig { pub off: [V; SEGS], pub com: [V; SEGS], pub m: [F; SEGS], pub dot: [V; DOTS], pub f: [Q; JOINTS], pub place: [[Option<usize>; 3]; JOINTS] }
 
 #[inline(always)] fn put3(o: &mut [F], i: usize, v: V) { o[i] = v.x; o[i + 1] = v.y; o[i + 2] = v.z; }
 #[inline(always)] fn rot(q: Q, v: V) -> V { let u = V { x: q.x, y: q.y, z: q.z }; let c = u.cross(v) * F::of(2.0); v + c * q.w + u.cross(c) }
@@ -187,12 +187,13 @@ fn rot_back(q: Q, v: V, g: V) -> Q {
 
 impl Rig {
     pub const COM: usize = 0;
-    pub const SOLES: usize = 3;
+    /// Points of the skin.
+    pub const DOTS: usize = 3;
     /// Feet and hands.
-    pub const ENDS: usize = 39;
+    pub const ENDS: usize = Rig::DOTS + 3 * DOTS;
     /// Chest up, chest forward, head up.
-    pub const GEO: usize = 51;
-    pub const OUT: usize = 60;
+    pub const GEO: usize = Rig::ENDS + 12;
+    pub const OUT: usize = Rig::GEO + 9;
     const MORE: usize = 4 * JOINTS + 4 * SEGS;
 
     fn lay(&self, q: &[F], c: &[F], out: &mut [F; Rig::OUT + Rig::MORE]) {
@@ -213,7 +214,7 @@ impl Rig {
         let mut com = V::ZERO;
         for s in 0..SEGS { com += (o[s] + rot(r[s], self.com[s])) * self.m[s]; }
         put3(out, Rig::COM, com);
-        for (i, &g) in CORNER.iter().enumerate() { put3(out, Rig::SOLES + 3 * i, o[g] + rot(r[g], self.sole[i])); }
+        for (i, &(g, _)) in DOT.iter().enumerate() { put3(out, Rig::DOTS + 3 * i, o[g] + rot(r[g], self.dot[i])); }
         for (i, g) in [FOOT_L, FOOT_R, HAND_L, HAND_R].into_iter().enumerate() { put3(out, Rig::ENDS + 3 * i, o[g]); }
         let (y, z) = (V::of(0.0, 1.0, 0.0), V::of(0.0, 0.0, 1.0));
         put3(out, Rig::GEO, rot(r[3], y)); put3(out, Rig::GEO + 3, rot(r[3], z)); put3(out, Rig::GEO + 6, rot(r[5], y));
@@ -227,7 +228,7 @@ impl Rig {
         let mut gr = [Q { x: F::ZERO, y: F::ZERO, z: F::ZERO, w: F::ZERO }; SEGS];
         let com = g3(d, Rig::COM);
         for s in 0..SEGS { let g = com * self.m[s]; go[s] += g; addq(&mut gr[s], rot_back(r(s), self.com[s], g)); }
-        for (i, &s) in CORNER.iter().enumerate() { let g = g3(d, Rig::SOLES + 3 * i); go[s] += g; addq(&mut gr[s], rot_back(r(s), self.sole[i], g)); }
+        for (i, &(s, _)) in DOT.iter().enumerate() { let g = g3(d, Rig::DOTS + 3 * i); go[s] += g; addq(&mut gr[s], rot_back(r(s), self.dot[i], g)); }
         for (i, s) in [FOOT_L, FOOT_R, HAND_L, HAND_R].into_iter().enumerate() { go[s] += g3(d, Rig::ENDS + 3 * i); }
         let (y, z) = (V::of(0.0, 1.0, 0.0), V::of(0.0, 0.0, 1.0));
         for (i, s, a) in [(0, 3, y), (3, 3, z), (6, 5, y)] { let g = g3(d, Rig::GEO + i); addq(&mut gr[s], rot_back(r(s), a, g)); }

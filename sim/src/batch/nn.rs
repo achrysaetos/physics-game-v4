@@ -163,6 +163,21 @@ impl Net {
 
     pub fn dims(&self) -> Vec<usize> { let mut d = vec![self.l[0].ni]; d.extend(self.l.iter().map(|l| l.no)); d }
 
+    /// The same network with inputs added at the end, which count for nothing yet.
+    pub fn grow(&mut self, ni: usize) {
+        let l = &mut self.l[0];
+        if ni <= l.ni { return; }
+        let pi = ni.next_multiple_of(32);
+        for a in [&mut l.w, &mut l.m, &mut l.v] { let mut n = vec![0f32; pi * l.po]; for r in 0..l.no { n[r * pi..][..l.ni].copy_from_slice(&a[r * l.pi..][..l.ni]); } *a = n; }
+        (l.fwd, l.bwd) = (vec![BLANK; pi * l.po / 512], vec![BLANK; pi * l.po / 512]);
+        (l.ni, l.pi) = (ni, pi);
+        let n = &mut self.norm;
+        for (a, x) in [(&mut n.mean, 0.0), (&mut n.var, 1.0)] { a.resize(ni, x); }
+        n.m.resize(ni, 0.0); n.k.resize(ni, 1.0);
+        n.settle();
+        self.pack();
+    }
+
     fn pack(&mut self) {
         for l in &mut self.l {
             let (pi, po) = (l.pi, l.po);
