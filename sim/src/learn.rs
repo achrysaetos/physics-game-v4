@@ -12,7 +12,7 @@ pub const AGO: [usize; 4] = [6, 3, 1, 0];
 const KEEP: usize = 7;
 /// Coordinates of hands and forearm roll are left out: the captures are poor there.
 const STILL: usize = 65;
-pub const STYLE: usize = AGO.len() * STILL + 2;
+pub const STYLE: usize = AGO.len() * STILL + 3;
 pub const EXTRA: usize = 48;
 pub const PRIV: usize = OBS + FRAME + EXTRA;
 pub const INFO: usize = 20;
@@ -37,8 +37,21 @@ const STILL0: Still = Still { o: [V3::ZERO; SEGS], q: Q::IDENTITY, c: [V3::ZERO;
 
 fn judged(act: &[(usize, usize)]) -> Vec<(usize, usize)> { act.iter().copied().filter(|&(j, k)| !matches!(j + 1, HAND_L | HAND_R) && !(matches!(j + 1, 8 | 12) && k == 2)).collect() }
 
-/// Four poses seen from where the last one stands and faces, then whether it should be calm and how tall.
-fn style(p: [&Still; 4], leg: f64, seen: &[(usize, usize)], calm: bool, tall: f64, out: &mut [f32]) {
+/// Whether each number of the prior's view belongs to an arm.
+fn style_arms(seen: &[(usize, usize)]) -> Vec<bool> {
+    let mut m = vec![];
+    for _ in AGO {
+        m.extend([false; 9]);
+        m.extend(seen.iter().map(|&(j, _)| (5..13).contains(&j)));
+        for hand in [false, false, true, true, false] { m.extend([hand; 3]); }
+    }
+    m.extend([false; 3]);
+    m
+}
+
+/// Four poses seen from where the last one stands and faces, then whether it should be calm, how tall, and whether
+/// the arms are busy with something the examples know nothing about, which hides them.
+fn style(p: [&Still; 4], leg: f64, seen: &[(usize, usize)], calm: bool, tall: f64, busy: bool, out: &mut [f32]) {
     let now = p[3];
     let turn = rot_y(-yaw_of(now.q));
     let base = v3(now.o[0].x, 0.0, now.o[0].z);
@@ -47,11 +60,12 @@ fn style(p: [&Still; 4], leg: f64, seen: &[(usize, usize)], calm: bool, tall: f6
     let mut put = |x: f64| { out[n] = x as f32; n += 1; };
     for s in p {
         for v in [turn * (s.o[0] - base) * l, turn * (s.q * V3::Y), turn * (s.q * V3::Z)] { for x in v.to_array() { put(x); } }
-        for &(j, k) in seen { put(s.c[j][k]); }
-        for i in [FOOT_L, FOOT_R, HAND_L, HAND_R, HEAD] { for x in (turn * (s.o[i] - base) * l).to_array() { put(x); } }
+        for &(j, k) in seen { put(if busy && (5..13).contains(&j) { 0.0 } else { s.c[j][k] }); }
+        for i in [FOOT_L, FOOT_R, HAND_L, HAND_R, HEAD] { for x in (turn * (s.o[i] - base) * l).to_array() { put(if busy && matches!(i, HAND_L | HAND_R) { 0.0 } else { x }); } }
     }
     put(if calm { 1.0 } else { 0.0 });
     put((tall - 1.0) * 3.0);
+    put(if busy { 1.0 } else { 0.0 });
 }
 
 fn style_mirror(seen: &[(usize, usize)]) -> Vec<(usize, f32)> {
@@ -70,6 +84,7 @@ fn style_mirror(seen: &[(usize, usize)]) -> Vec<(usize, f32)> {
     }
     m.push((AGO.len() * STILL, 1.0));
     m.push((AGO.len() * STILL + 1, 1.0));
+    m.push((AGO.len() * STILL + 2, 1.0));
     m
 }
 
@@ -114,13 +129,27 @@ impl Clips {
     }
 
     fn style(&self, i: usize, seen: &[(usize, usize)], out: &mut [f32]) {
-        style(AGO.map(|a| &self.still[i - 2 * a]), self.leg, seen, self.calm[i], self.tall[i], out);
+        style(AGO.map(|a| &self.still[i - 2 * a]), self.leg, seen, self.calm[i], self.tall[i], false, out);
     }
 }
 
 struct Body { shape: Shape, build: Build }
 
 struct Shove { left: f64, force: V3, seg: usize, at: V3 }
+
+/// An injury waiting to happen: share of strength left in each joint, and what the tone falls to over how long.
+#[derive(Clone, Copy)]
+struct Injury { at: f64, cap: [f32; JOINTS], tone: f64, over: f64 }
+const UNHURT: Injury = Injury { at: 1e9, cap: [1.0; JOINTS], tone: 1.0, over: 1.0 };
+
+/// Someone else moving the arms: aiming, lowering, reloading, as far as legs and trunk can tell.
+#[derive(Clone, Copy)]
+struct Script { from: [f32; ACT], to: [f32; ACT], start: f64, over: f64, next: f64, shots: u32, next_shot: f64, kick: f64 }
+const SCRIPT0: Script = Script { from: [0.0; ACT], to: [0.0; ACT], start: 0.0, over: 0.3, next: 0.0, shots: 0, next_shot: 1e9, kick: 0.0 };
+
+/// Where a person would like the hands or the whole body to go because of a drive.
+#[derive(Clone, Copy, Default)]
+struct Urge { from: f64, until: f64, seg: usize, at: V3, hand: usize, held: bool }
 
 struct Env {
     rng: Rng,
@@ -146,9 +175,26 @@ struct Env {
     fallen: bool,
     down: f64,
     air: [f64; 2],
-    limp_at: f64,
-    limp_t: f64,
+    harm: Injury,
+    script: Script,
+    /// Direction towards a wall in world x, z, and the plane's distance from the origin along it.
+    wall: Option<(V3, f64)>,
+    guard: Urge,
+    dread: Urge,
+    grab: Urge,
     sum: [f32; INFO],
+}
+
+impl Env {
+    /// Strength left in the legs, 0 to 1, counting tone: what standing has to work with.
+    fn legs(&self, b: &Batch, l: usize) -> f64 {
+        let side = |r: std::ops::Range<usize>| r.clone().map(|j| b.cap[j].get(l) as f64).fold(1.0, f64::min);
+        (0.5 * (side(13..16) + side(17..20)) * b.tone.get(l) as f64).clamp(0.0, 1.0)
+    }
+    fn hurt(&self) -> bool { self.t > self.harm.at }
+    fn busy(&self) -> bool { self.d.arm_taken != [0.0; 2] || self.d.guard_w > 0.0 || self.d.grab_w > 0.0 || self.d.fear > 0.3 }
+    /// Room between the pelvis and the wall's surface.
+    fn gap(&self) -> f64 { self.wall.map_or(9.0, |(n, d)| d - self.snap.o[0].dot(n)) }
 }
 
 struct Pod { b: Box<Batch>, env: Vec<Env> }
@@ -200,7 +246,7 @@ impl Env {
     fn new(seed: u64) -> Self {
         Env {
             rng: Rng::new(seed), body: 0, mind: Mind::new(DELAY), d: Drives::default(), snap: SNAP0, past: [STILL0; KEEP], ago: 0, t: 0.0, end: 0.0, lvl: 0.0, next_cmd: 0.0, next_push: 0.0, shoves: vec![],
-            since_push: 9.0, since_cmd: 0.0, drift: V3::ZERO, a1: [0.0; ORDERS], a2: [0.0; ORDERS], mu: 0.7, noise: 0.0, fallen: false, down: 0.0, air: [0.0; 2], limp_at: 1e9, limp_t: 1.0, sum: [0.0; INFO],
+            since_push: 9.0, since_cmd: 0.0, drift: V3::ZERO, a1: [0.0; ORDERS], a2: [0.0; ORDERS], mu: 0.7, noise: 0.0, fallen: false, down: 0.0, air: [0.0; 2], harm: UNHURT, script: SCRIPT0, wall: None, guard: Urge::default(), dread: Urge::default(), grab: Urge::default(), sum: [0.0; INFO],
         }
     }
 
@@ -213,8 +259,14 @@ impl Env {
         b.load(l, shape, [mu, mu * 0.75, mu * 0.8]);
         b.vigor.set(l, (1.0 + k.vary * r.range(-0.25, 0.2)) as f32);
         self.d = Drives::default();
-        if r.f() < k.hurt { for _ in 0..1 + r.next() % 2 { let j = (r.next() % JOINTS as u64) as usize; b.cap[j].set(l, r.range(0.0, 0.8) as f32); } }
-        if r.f() < k.load { for (i, h) in [HAND_L, HAND_R].into_iter().enumerate() { if r.f() < 0.7 { let m = r.range(0.3, 4.0); b.add_mass(l, h, m as f32); self.d.carried[i] = m; } } }
+        self.script = SCRIPT0;
+        if r.f() < k.arms {
+            // A weapon: in both hands, or in one while the other arm stays the person's own.
+            let m = r.range(0.7, 4.2);
+            if r.f() < 0.75 { self.d.arm_taken = [1.0; 2]; let q = r.range(0.2, 0.6); self.d.carried = [m * q, m * (1.0 - q)]; } else { let i = (r.f() < 0.7) as usize; self.d.arm_taken[i] = 1.0; self.d.carried[i] = m.min(1.6); }
+            self.script.kick = m.min(2.0) * r.range(1.0, 4.0);
+        } else if r.f() < k.load { for i in 0..2 { if r.f() < 0.7 { self.d.carried[i] = r.range(0.3, 4.0); } } }
+        for (i, h) in [HAND_L, HAND_R].into_iter().enumerate() { if self.d.carried[i] > 0.0 { b.add_mass(l, h, self.d.carried[i] as f32); } }
         let yaw = r.range(-PI, PI);
         let mut walking = None;
         let floor_start = k.play_falls > 0.5 && r.f() < k.down && !clips.usable[1].is_empty();
@@ -244,6 +296,16 @@ impl Env {
             b.place(l, shape, &p, &n, 1.0 / 60.0);
         }
         b.tone.set(l, 1.0);
+        self.wall = None;
+        let r = &mut self.rng;
+        if r.f() < k.wall {
+            let a = r.range(-PI, PI);
+            let n = v3(sin(a), 0.0, cos(a));
+            let reach = (0..SEGS).flat_map(|i| shape.hull[i].iter().map(move |h| (i, h))).map(|(i, h)| (d3(b.x[i].get(l)) + { let q = b.q[i].get(l); Q::from_xyzw(q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64) } * d3(*h)).dot(n)).fold(-9.0, f64::max);
+            let d = reach + 0.01 + r.f() * r.f() * 1.2;
+            b.set_plane(l, 1, f3(-n), -d as f32);
+            self.wall = Some((n, d));
+        }
         self.mind = Mind::new((DELAY as i64 + if r.f() < 0.5 { 0 } else if r.f() < 0.5 { 1 } else { -1 }) as usize);
         self.noise = 0.02 * k.vary;
         snap(b, l, shape, &mut self.snap, 1.0);
@@ -264,10 +326,45 @@ impl Env {
         self.down = 0.0;
         self.air = [0.0; 2];
         self.sum = [0.0; INFO];
-        self.limp_at = if r.f() < k.limp { r.range(0.5, 6.0) } else { 1e9 };
-        self.limp_t = pow(30.0, r.f()) * 0.2;
+        self.harm = UNHURT;
+        if r.f() < k.hurt {
+            self.harm.at = r.range(0.3, 6.0);
+            let left = |r: &mut Rng, hi: f64| if r.f() < 0.35 { 0.0 } else { r.range(0.0, hi) as f32 };
+            match r.next() % 10 {
+                0..=3 => for _ in 0..1 + r.next() % 2 { self.harm.cap[(r.next() % JOINTS as u64) as usize] = left(r, 0.7); },
+                4..=6 => { let j = if r.f() < 0.5 { 13 } else { 17 }; let x = left(r, 0.6); for i in j..j + 4 { self.harm.cap[i] = x; } }
+                7 => { let x = left(r, 0.5); for i in 13..21 { self.harm.cap[i] = x; } }
+                8 => { let j = if r.f() < 0.5 { 5 } else { 9 }; let x = left(r, 0.6); for i in j..j + 4 { self.harm.cap[i] = x; } }
+                _ => { let x = 0.2 + 0.5 * r.f() as f32; for i in 0..5 { self.harm.cap[i] = x; } }
+            }
+        }
+        if r.f() < k.limp {
+            self.harm.at = r.range(0.3, 6.0);
+            self.harm.over = pow(30.0, r.f()) * 0.2;
+            self.harm.tone = if r.f() < 0.8 { 0.0 } else { r.range(0.1, 0.6) };
+        }
+        self.guard = Urge { until: -1.0, ..Default::default() };
+        self.dread = self.guard;
+        self.grab = self.guard;
+        if r.f() < k.drives {
+            let from = if self.harm.at < 9.0 { self.harm.at + 0.15 } else { r.range(0.3, 4.0) };
+            let until = from + r.range(2.0, 8.0);
+            match r.next() % 4 {
+                0 | 1 => {
+                    // A place on the front, sides or back that the other hand can reach.
+                    let seg = [0, 1, 2, 3, 3, 4, 5, 6, 7, 10, 11, 14, 18][(r.next() % 13) as usize];
+                    let h = d3(shape.hull[seg][(r.next() % shape.hull[seg].len() as u64) as usize]);
+                    let hand = match seg { 6..=9 => 1, 10..=13 => 0, 14 => 0, 18 => 1, _ => (h.x < 0.0) as usize };
+                    self.guard = Urge { from, until, seg, at: h, hand, held: false };
+                }
+                2 => { let a = r.range(-PI, PI); self.dread = Urge { from, until, at: v3(sin(a), r.range(0.3, 1.0), cos(a)), ..Default::default() }; }
+                _ => { let a = r.range(-1.9, 1.9) + yaw; self.grab = Urge { from, until, at: v3(sin(a), 0.0, cos(a)) * r.range(0.25, 0.75) + v3(0.0, r.range(0.55, 1.5), 0.0), ..Default::default() }; }
+            }
+        }
         self.drift = ground(build, &self.snap).vel;
         self.command(k);
+        self.script.next = 0.0;
+        self.script.to[..].copy_from_slice(&self.a1[..ACT]);
         if let Some(v) = walking {
             let r = &mut self.rng;
             if r.f() < 0.6 { self.d.vel = [v.x, v.z]; self.d.heading = yaw_of(self.snap.q[0]); self.d.crouch = 0.0; self.next_cmd = r.range(1.5, 5.0); }
@@ -277,9 +374,10 @@ impl Env {
     }
 
     fn command(&mut self, k: &Task) {
+        let lame = self.hurt();
         let r = &mut self.rng;
         let yaw = yaw_of(self.snap.q[0]);
-        if r.f() < k.still {
+        if r.f() < k.still.max(if lame { 0.75 } else { 0.0 }) {
             self.d.vel = [0.0; 2];
             if self.t == 0.0 { self.d.heading = yaw; } else if r.f() < 0.35 { self.d.heading += k.turn * r.range(-1.6, 1.6); }
         } else {
@@ -291,6 +389,12 @@ impl Env {
             self.d.vel = [s * sin(g), s * cos(g)];
         }
         self.d.crouch = if r.f() < 0.2 { k.crouch * r.f() } else { 0.0 };
+        if let Some((n, d)) = self.wall {
+            // Nobody means to walk into a wall.
+            let v = v3(self.d.vel[0], 0.0, self.d.vel[1]);
+            let toward = v.dot(n);
+            if toward > 0.0 && d - self.snap.o[0].dot(n) < 0.5 + 2.0 * toward { let v = v - n * toward; self.d.vel = [v.x, v.z]; }
+        }
         self.next_cmd = self.t + r.range(2.0, 7.0);
         self.since_cmd = 0.0;
     }
@@ -310,6 +414,83 @@ impl Env {
         if j * share > 6.0 { self.since_push = 0.0; }
     }
 
+    /// Injuries, borrowed arms, recoil and drives as they stand now. Returns the orders that really go out.
+    fn life(&mut self, b: &mut Batch, l: usize, body: &Body, a: &[f32]) -> [f32; ORDERS] {
+        let mut a: [f32; ORDERS] = a.try_into().unwrap();
+        let (t, dt) = (self.t, 1.0 / THINK_HZ);
+        if t > self.harm.at {
+            let h = self.harm;
+            if t - dt <= h.at {
+                for j in 0..JOINTS { b.cap[j].set(l, h.cap[j]); }
+                self.next_cmd = self.next_cmd.min(t + self.rng.range(0.2, 1.2));
+                // Whatever did this also gave a small knock.
+                if self.rng.f() < 0.6 { let d = self.rng.range(-PI, PI); let seg = [0, 1, 2, 3, 3, 6, 10, 14, 15, 18, 19][(self.rng.next() % 11) as usize]; self.shoves.push(Shove { left: 0.01, force: v3(sin(d), 0.0, cos(d)) * (self.rng.range(1.0, 7.0) / 0.01), seg, at: V3::ZERO }); }
+            }
+            if h.tone < 1.0 { b.tone.set(l, (1.0 + (h.tone - 1.0) * ((t - h.at) / h.over).min(1.0)) as f32); }
+        }
+        if self.d.arm_taken != [0.0; 2] {
+            let r = &mut self.rng;
+            let c = &mut self.script;
+            if t >= c.next {
+                c.from = std::array::from_fn(|i| self.a1[i]);
+                let wide = r.f() < 0.25;
+                let even = r.f() < 0.6;
+                for (i, &(j, x)) in body.build.act.iter().enumerate() {
+                    if !(5..13).contains(&j) { continue; }
+                    let (lo, hi) = (body.shape.lo[j][x] as f64, body.shape.hi[j][x] as f64);
+                    let rest = body.build.rest_c[i];
+                    let want = if wide { r.range(lo + 0.15 * (hi - lo), hi - 0.15 * (hi - lo)) } else {
+                        rest + match ((j - 5) % 4, x) { (0, _) => r.range(-0.15, 0.2), (1, 0) => r.range(0.4, 1.5), (1, 1) => r.range(-0.4, 0.3), (1, _) => r.range(-0.7, 0.7), (2, 0) => r.range(-0.1, 1.2), (2, _) => r.range(-0.8, 0.8), _ => r.range(-0.3, 0.3) }
+                    };
+                    c.to[i] = ((want.clamp(lo, hi) - rest) / body.build.scale[i]).clamp(-3.0, 3.0) as f32;
+                    if even && j >= 9 { c.to[i] = c.to[body.build.act.iter().position(|&y| y == (j - 4, x)).unwrap()]; }
+                }
+                c.start = t;
+                c.over = r.range(0.15, 0.8);
+                c.next = t + c.over + r.range(0.3, 4.0);
+                if r.f() < 0.5 { c.shots = 1 + (r.next() % 6) as u32; c.next_shot = t + c.over + r.range(0.0, 0.6); }
+            }
+            let g = ((t - c.start) / c.over).min(1.0);
+            let g = (g * g * (3.0 - 2.0 * g)) as f32;
+            for (i, &(j, _)) in body.build.act.iter().enumerate() {
+                let arm = match j { 5..=8 => 0, 9..=12 => 1, _ => continue };
+                if self.d.arm_taken[arm] > 0.0 { a[i] = c.from[i] + (c.to[i] - c.from[i]) * g; }
+            }
+            a[ACT + 3] = 0.8;
+            if c.shots > 0 && t > c.next_shot {
+                // Recoil pushes back along the forearm and up.
+                c.shots -= 1;
+                c.next_shot = t + if r.f() < 0.4 { r.range(0.07, 0.15) } else { r.range(0.2, 0.9) };
+                for i in 0..2 { if self.d.arm_taken[i] > 0.0 {
+                    let (h, e) = ([HAND_L, HAND_R][i], [8, 12][i]);
+                    let back = (self.snap.o[e] - self.snap.o[h]).normalize_or_zero();
+                    let share = if self.d.arm_taken == [1.0; 2] { 0.5 } else { 1.0 };
+                    self.shoves.push(Shove { left: 0.012, force: (back + v3(0.0, r.range(0.0, 0.4), 0.0)) * (c.kick * share * r.range(0.8, 1.2) / 0.012), seg: h, at: V3::ZERO });
+                } }
+            }
+        }
+        let on = |u: &Urge| t > u.from && t < u.until;
+        self.d.guard_w = if on(&self.guard) { 1.0 } else { 0.0 };
+        self.d.fear = if on(&self.dread) { self.dread.at.y } else { 0.0 };
+        self.d.threat = [self.dread.at.x, self.dread.at.z];
+        self.d.grab_w = if on(&self.grab) { 1.0 } else { 0.0 };
+        self.d.grab = self.grab.at;
+        if self.d.grab_w == 0.0 { self.d.holding = [0.0; 2]; self.grab.held = false; }
+        else if !self.grab.held {
+            for (i, h) in [HAND_L, HAND_R].into_iter().enumerate() {
+                if !self.grab.held && self.d.arm_taken[i] == 0.0 && self.d.carried[i] == 0.0 && (self.snap.com[h] - self.grab.at).length() < 0.07 { self.grab.held = true; self.grab.hand = i; self.d.holding[i] = 1.0; }
+            }
+        }
+        a
+    }
+
+    /// Room between a hand and what the drives want it on, in metres.
+    fn reach(&self, u: &Urge) -> f64 {
+        let hand = |i: usize| self.snap.com[[HAND_L, HAND_R][i]];
+        if u.seg == usize::MAX { return 0.0; }
+        (hand(u.hand) - self.d.guard).length()
+    }
+
     /// Runs the outside forces of the next `dt` seconds into the solver.
     fn forces(&mut self, b: &mut Batch, l: usize, dt: f64) -> bool {
         let mut any = false;
@@ -318,17 +499,26 @@ impl Env {
             let f = s.force * (s.left / dt).clamp(0.0, 1.0);
             let q = b.q[s.seg].get(l);
             let at = Q::from_xyzw(q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64) * s.at;
-            b.force[s.seg].set(l, f3(f));
-            b.torque[s.seg].set(l, f3(at.cross(f)));
+            b.force[s.seg].set(l, f3(f + d3(b.force[s.seg].get(l))));
+            b.torque[s.seg].set(l, f3(at.cross(f) + d3(b.torque[s.seg].get(l))));
             s.left -= dt;
             any = true;
         }
         self.shoves.retain(|s| s.left > -2.0 * dt);
+        if self.grab.held {
+            // A hand closed round something gives way like flesh and lets go when it is pulled too hard.
+            let h = [HAND_L, HAND_R][self.grab.hand];
+            let f = (self.grab.at - d3(b.x[h].get(l))) * 2500.0 - d3(b.v[h].get(l)) * 60.0;
+            let m = f.length();
+            if m > 900.0 { self.grab.held = false; self.grab.until = self.t; self.d.holding = [0.0; 2]; } else { let had = b.force[h].get(l); b.force[h].set(l, f3(f * (500.0 / m).min(1.0) + d3(had))); any = true; }
+        }
         any
     }
 
     fn observe(&mut self, b: &Batch, l: usize, bodies: &[Body], obs: &mut [f32], pri: &mut [f32]) {
         let build = &bodies[self.body].build;
+        if self.guard.until > 0.0 { let u = &self.guard; self.d.guard = self.snap.com[u.seg] + self.snap.q[u.seg] * u.at; }
+        self.d.wall = match self.wall { Some((n, _)) if self.gap() < 1.2 => [n.x, n.z, self.gap()], _ => [0.0; 3] };
         self.mind.observe(build, &self.snap, &self.d, &|j| b.cap[j].get(l) as f64, b.vigor.get(l) as f64, b.tone.get(l) as f64, &|j, k| b.lag[j].at(k).get(l) as f64, &mut obs[..OBS]);
         pri[..OBS].copy_from_slice(obs);
         pri[OBS..OBS + FRAME].copy_from_slice(self.mind.frames.last().unwrap());
@@ -360,6 +550,14 @@ impl Env {
         put(self.air[0]);
         put(self.air[1]);
         put((self.next_push - self.t).clamp(-1.0, 3.0));
+        put((self.harm.at - self.t).clamp(-1.0, 1.0));
+        put(self.legs(b, l));
+        put(self.hurt() as u8 as f64);
+        put(self.gap().min(1.5));
+        put((self.script.next_shot - self.t).clamp(-0.5, 1.0) * self.d.arm_taken[1]);
+        put(self.script.kick * 0.2);
+        for u in [&self.guard, &self.dread, &self.grab] { put((u.until - self.t).clamp(-1.0, 3.0)); }
+        put(self.mu * 0.75);
         debug_assert!(n <= EXTRA);
     }
 }
@@ -375,8 +573,10 @@ impl Pod {
     fn step(&mut self, bodies: &[Body], clips: &Clips, seen: &[(usize, usize)], k: &Task, ticks: usize, act: &[f32], obs: &mut [f32], pri: &mut [f32], rew: &mut [f32], done: &mut [u8], sty: &mut [f32], ok: &mut [u8], last: &mut [f32], info: &mut [f32]) {
         let b = &mut self.b;
         let dt = 1.0 / THINK_HZ;
+        let mut sent = [[0f32; ORDERS]; L];
         for (l, e) in self.env.iter_mut().enumerate() {
-            let a = &act[l * ORDERS..(l + 1) * ORDERS];
+            let a = &e.life(b, l, &bodies[e.body], &act[l * ORDERS..(l + 1) * ORDERS]);
+            sent[l] = *a;
             let build = &bodies[e.body].build;
             e.mind.last.copy_from_slice(a);
             for x in e.mind.last.iter_mut() { *x = x.clamp(-3.0, 3.0); }
@@ -384,12 +584,12 @@ impl Pod {
             for (i, g) in [(0, 0), (1, 3), (2, 1), (3, 2)] { b.brace[g].set(l, brace(a, i) as f32); }
             if e.t > e.next_cmd { e.command(k); }
             if e.t > e.next_push && k.push > 0.0 { e.shove(k, build.mass); }
-            if e.t > e.limp_at { b.tone.set(l, (1.0 - (e.t - e.limp_at) / e.limp_t).max(0.0) as f32); }
         }
         let mut slip = [0f64; L];
         let mut hit = [[0f64; SEGS]; L];
         let (mut effort, mut power) = ([0f64; L], [0f64; L]);
         let mut load = [[0f64; SEGS]; L];
+        let mut floor = [[0f64; SEGS]; L];
         for _ in 0..2 {
             b.clear_sums();
             let mut any = false;
@@ -401,6 +601,9 @@ impl Pod {
             for (l, e) in self.env.iter_mut().enumerate() {
                 let body = &bodies[e.body];
                 snap(b, l, &body.shape, &mut e.snap, n);
+                for s in 0..SEGS { floor[l][s] += b.sums.floor[s].get(l) as f64 / n * 0.5; }
+                // The grip on a weapon is not a touch the balance needs to know about.
+                for (i, h) in [HAND_L, HAND_R].into_iter().enumerate() { if e.d.arm_taken[i] > 0.0 { e.snap.load[h] = 0.0; } }
                 e.mind.feel(frame(&body.build, &e.snap));
                 for s in [FOOT_L, TOES_L, FOOT_R, TOES_R] { slip[l] += b.sums.slip[s].get(l) as f64 / n * 0.5; }
                 for s in 0..SEGS { hit[l][s] = hit[l][s].max(b.sums.peak[s].get(l) as f64); load[l][s] += e.snap.load[s] * 0.5; }
@@ -412,7 +615,7 @@ impl Pod {
             let e = &mut self.env[l];
             let body = &bodies[e.body];
             let (build, s) = (&body.build, &e.snap);
-            let a = &act[l * ORDERS..(l + 1) * ORDERS];
+            let a = &sent[l];
             e.t += dt;
             e.since_push += dt;
             e.since_cmd += dt;
@@ -439,12 +642,15 @@ impl Pod {
             e.a2 = e.a1;
             e.a1.copy_from_slice(a);
             let feet = [load[FOOT_L] + load[TOES_L], load[FOOT_R] + load[TOES_R]];
-            let calm = still && e.since_push > 2.0 && e.since_cmd > 1.5 && eh < 0.03 && !e.fallen;
+            let legs = e.legs(b, l);
+            let whole = !e.hurt() || (e.harm.tone == 1.0 && e.harm.cap.iter().all(|c| *c > 0.6));
+            let away = -v3(e.d.threat[0], 0.0, e.d.threat[1]).dot(e.drift) * (e.d.fear > 0.0) as u8 as f64;
+            let calm = still && e.since_push > 2.0 && e.since_cmd > 1.5 && eh < 0.03 && !e.fallen && legs > 0.8 && e.d.fear == 0.0 && e.d.grab_w == 0.0;
             let mut steps = 0.0;
             for i in 0..2 {
                 if feet[i] < 0.02 { e.air[i] += dt; } else {
                     // Lifting a foot costs a little, so a sway is worth trying first. While walking it costs nothing.
-                    if e.air[i] > 0.0 && still { steps += 1.0; }
+                    if e.air[i] > 0.0 && still && whole && e.d.fear == 0.0 { steps += 1.0; }
                     e.air[i] = 0.0;
                 }
             }
@@ -456,12 +662,21 @@ impl Pod {
             // Knees and elbows live at one end of their range; that end is not a strain.
             for j in [14usize, 18, 7, 11] { over -= (body.shape.lo[j][0] as f64 + 0.08 - s.c[j].x).max(0.0); }
             let bang = hit[l][FOOT_L].max(hit[l][FOOT_R]) + hit[l][TOES_L].max(hit[l][TOES_R]);
-            let trunk = [0usize, 1, 2, 3, 4, 5, 14, 18].iter().any(|&i| load[i] > 0.02);
+            let trunk = [0usize, 1, 2, 3, 4, 5, 14, 18].iter().any(|&i| floor[l][i] > 0.02);
             let fell = trunk || h < 0.45;
             if fell { e.fallen = true; }
+            // What the drives are worth: a hand on the wound, distance from what frightens, a hold on something solid.
+            let near = |d: f64| 0.55 * exp(-pow(d / 0.12, 2.0)) + 0.25 * exp(-d / 0.5);
+            let mut urge = 0.0;
+            if e.d.guard_w > 0.0 && e.d.arm_taken[e.guard.hand] == 0.0 { let g = Urge { hand: e.guard.hand, ..e.guard }; urge += near((e.reach(&g) - 0.05).max(0.0)); }
+            if e.d.grab_w > 0.0 { let d = (0..2).filter(|&i| e.d.arm_taken[i] == 0.0).map(|i| (s.com[[HAND_L, HAND_R][i]] - e.d.grab).length()).fold(2.0, f64::min); urge += if e.grab.held { 1.0 } else { near(d) }; }
+            // Weak legs near a wall: back or side against it, chest up, sliding rather than dropping.
+            if let (Some((n, d)), true) = (e.wall, legs < 0.6) { let c = d - s.o[CHEST].dot(n); urge += 0.6 * exp(-pow((c - 0.16).max(0.0) / 0.2, 2.0)) * r_up / 0.8; }
             let mut r;
             if !e.fallen {
-                r = 0.3 + 1.0 * r_vel + 0.4 * r_head + 0.4 * r_h + 0.3 * r_up
+                let r_vel = r_vel * (1.0 - e.d.fear) + e.d.fear * (away / 1.3).clamp(-0.5, 1.0);
+                let r_h = r_h.max(1.0 - legs / 0.8).min(1.0);
+                r = urge + 0.3 + 1.0 * r_vel + 0.4 * r_head * (1.0 - e.d.fear) + 0.4 * r_h + 0.3 * r_up
                     - k.slip * slip[l] - 0.15 * (bang - 1.8).clamp(0.0, 4.0) - k.effort * (0.05 * effort[l] + 0.10 * power[l])
                     - k.smooth * (0.010 * rate.min(60.0) + 0.006 * jerk.min(120.0)) - 0.5 * over.min(1.5)
                     - k.calm * (0.35 * lifted + 0.10 * lean + 0.8 * foot_v) - 0.25 * steps;
@@ -470,17 +685,18 @@ impl Pod {
                 let mut care = 6.0 * (hit[l][HEAD] - 0.15).max(0.0) + 2.0 * (hit[l][4] - 0.2).max(0.0);
                 for i in 0..4 { care += 0.5 * (hit[l][i] - 1.0).max(0.0); }
                 let moving = (0..SEGS).map(|i| s.v[i].length().min(2.0)).sum::<f64>() / SEGS as f64;
-                r = -k.care * 0.4 * care.min(6.0) - k.smooth * (0.010 * rate.min(60.0) + 0.006 * jerk.min(120.0)) - 0.03 * effort[l] - 0.5 * over.min(1.5) - if e.down > 1.2 { 0.4 * moving } else { 0.0 };
+                r = -k.care * 0.4 * care.min(6.0) - k.smooth * (0.010 * rate.min(60.0) + 0.006 * jerk.min(120.0)) - 0.03 * effort[l] - 0.5 * over.min(1.5) + 0.5 * urge
+                    + if e.d.fear > 0.0 { 0.5 * (away / 0.35).clamp(0.0, 1.0) } else if e.down > 1.2 { -0.4 * moving } else { 0.0 };
             }
             let broken = b.broken(l) || !r.is_finite();
             if broken { r = -2.0; }
-            let end = broken || (e.fallen && (k.play_falls < 0.5 || e.down > 3.5));
+            let end = broken || (e.fallen && (k.play_falls < 0.5 || e.down > if e.d.fear > 0.0 { 7.0 } else { 3.5 }));
             let cut = !end && e.t > e.end;
             for (i, x) in [r, r_vel, r_head, r_h, r_up, slip[l], effort[l], power[l], rate, jerk, bang, steps, lifted, foot_v, over, calm as u8 as f64, e.fallen as u8 as f64, hit[l][HEAD], h, 1.0].into_iter().enumerate() { e.sum[i] += x as f32; }
             rew[l] = r as f32;
             done[l] = if end { 1 } else if cut { 2 } else { 0 };
-            ok[l] = (e.ago >= KEEP && !e.fallen && !broken) as u8 + if e.since_push < 1.5 { 2 } else { 0 };
-            style(AGO.map(|x| &e.past[KEEP - 1 - x]), build.leg, seen, calm, tall, &mut sty[l * STYLE..(l + 1) * STYLE]);
+            ok[l] = (e.ago >= KEEP && !e.fallen && !broken && whole) as u8 + if e.since_push < 1.5 { 2 } else { 0 };
+            style(AGO.map(|x| &e.past[KEEP - 1 - x]), build.leg, seen, calm, tall, e.busy(), &mut sty[l * STYLE..(l + 1) * STYLE]);
             info[l * (INFO + 1)..(l + 1) * (INFO + 1) - 1].copy_from_slice(&e.sum);
             info[(l + 1) * (INFO + 1) - 1] = e.lvl as f32;
             let (o, p) = (&mut obs[l * OBS..(l + 1) * OBS], &mut pri[l * PRIV..(l + 1) * PRIV]);
@@ -555,6 +771,9 @@ mod abi {
         let n = g.pods.len() * L;
         g.step(rd(act, n * ORDERS), wr(obs, n * OBS), wr(pri, n * PRIV), wr(rew, n), wr(done, n), wr(sty, n * STYLE), wr(ok, n), wr(last, n * PRIV), wr(info, n * (INFO + 1)));
     }
+    /// Which numbers of a style row belong to the arms.
+    #[no_mangle]
+    pub unsafe extern "C" fn school_style_arms(g: *const School, out: *mut u8) { for (i, x) in style_arms(&(*g).seen).into_iter().enumerate() { *out.add(i) = x as u8; } }
     /// The prior's examples: one row for every usable upright frame.
     #[no_mangle]
     pub unsafe extern "C" fn school_examples(g: *const School, out: *mut f32, frame: *mut u32) {

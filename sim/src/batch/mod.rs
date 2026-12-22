@@ -172,6 +172,8 @@ pub struct Sums {
     /// Outside force on each segment as a share of body weight, mean when divided by `steps`.
     pub load: [F; SEGS],
     pub peak: [F; SEGS],
+    /// The part of `load` that the first plane, the floor, carries.
+    pub floor: [F; SEGS],
     /// Sliding speed of each segment's contact, weighted by its load share.
     pub slip: [F; SEGS],
     /// Squared share of available muscle torque in use, summed over joints, and power given out over weight.
@@ -221,7 +223,7 @@ pub struct Batch {
     pub sums: Sums,
 }
 
-const SUMS: Sums = Sums { steps: 0.0, load: [F::ZERO; SEGS], peak: [F::ZERO; SEGS], slip: [F::ZERO; SEGS], effort: F::ZERO, power: F::ZERO, push: V::ZERO };
+const SUMS: Sums = Sums { steps: 0.0, load: [F::ZERO; SEGS], peak: [F::ZERO; SEGS], floor: [F::ZERO; SEGS], slip: [F::ZERO; SEGS], effort: F::ZERO, power: F::ZERO, push: V::ZERO };
 
 impl Batch {
     pub fn new(rates: Rates) -> Box<Self> {
@@ -328,7 +330,7 @@ impl Batch {
             p.lt = off.keep3(p.lt); p.d = off.keep3(p.d); p.ls = off.keep(p.ls); p.da = off.keep(p.da); p.touching = p.touching.and(off);
         }
         for t in self.touch.iter_mut() { t.ln = off.keep(t.ln); t.on = t.on.and(off); }
-        for x in self.sums.load.iter_mut().chain(self.sums.slip.iter_mut()).chain(self.sums.peak.iter_mut()) { *x = off.keep(*x); }
+        for x in self.sums.load.iter_mut().chain(self.sums.slip.iter_mut()).chain(self.sums.peak.iter_mut()).chain(self.sums.floor.iter_mut()) { *x = off.keep(*x); }
         self.sums.effort = off.keep(self.sums.effort);
         self.sums.power = off.keep(self.sums.power);
         self.sums.push = off.keep3(self.sums.push);
@@ -838,6 +840,7 @@ impl Batch {
         p.ls = on.keep(p.ls);
         let share = j * (1.0 / hs) / self.weight;
         self.sums.load[s] += share;
+        if pl == 0 { self.sums.floor[s] += share; }
         self.sums.peak[s] = self.sums.peak[s].max(share);
         self.sums.slip[s] += share.min(F::of(1.5)) * vt.len().min(F::of(3.0));
         let k = F::of(1.0 / hs) / self.weight;

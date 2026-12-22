@@ -4,7 +4,7 @@ body moves in the game is the small network this writes; the motion clips are on
 RUSTFLAGS="-C target-cpu=native" cargo build --release --lib        (its own target dir)
 python learn.py --run NAME [--from other/last.pt] [--set push=100 crouch=0.5 ...]
 Checkpoints every few minutes and resumes by itself when started again with the same --run."""
-import argparse, ctypes, json, os, struct, sys, time
+import argparse, ctypes, json, os, shutil, struct, sys, time
 # Idle torch workers must sleep while the solver runs, and big buffers must be reused rather than returned.
 ENV = dict(OMP_WAIT_POLICY='PASSIVE', GOMP_SPINCOUNT='2000', MALLOC_MMAP_MAX_='0', MALLOC_TRIM_THRESHOLD_='100000000000', MALLOC_TOP_PAD_='268435456')
 if __name__ == '__main__' and os.environ.get('OMP_WAIT_POLICY') != 'PASSIVE':
@@ -45,7 +45,11 @@ class School:
         frame = torch.zeros(nex, dtype=torch.int32)
         self.lib.school_examples(self.g, self.p(self.examples), self.p(frame))
         clip = np.searchsorted(np.cumsum(ln), frame.numpy(), side='right')
-        calm = self.examples[:, -2].numpy() > 0.5
+        self.calm = self.ns - 3
+        calm = self.examples[:, self.calm].numpy() > 0.5
+        arms = np.zeros(self.ns, np.uint8)
+        self.lib.school_style_arms(self.g, arms.ctypes.data_as(vp))
+        self.arms = torch.from_numpy(arms > 0)
         w = np.array([WEIGHT.get(names[c], 1.0) for c in clip]) * np.where(calm, 1, 1)
         # Half of the lessons are about standing calmly.
         w = np.where(calm, 0.5 * w / w[calm].sum(), 0.5 * w / w[~calm].sum())
@@ -105,6 +109,24 @@ class Agent(nn.Module):
         self.register_buffer('rs', torch.tensor(1.0))
 
 
+def revive(net, norm, opt, n):
+    """Inputs a lesson never used are still at their random start and would shout once they come alive, so mute them."""
+    w = net[0].weight
+    fresh = (opt.state[w]['exp_avg_sq'].abs().sum(0) == 0) | (norm.var < 1e-4)
+    w.data[:, fresh] = 0
+    norm.var[norm.var < 1e-4] = 1.0
+    if fresh.any(): print(f'{fresh.sum().item()} new inputs of {n}', flush=True)
+
+
+def load(module, state):
+    own = module.state_dict()
+    for k, v in state.items():
+        if v.shape == own[k].shape: own[k].copy_(v)
+        else:
+            own[k].zero_()
+            own[k][tuple(slice(0, n) for n in v.shape)] = v
+
+
 def export(ag, path):
     lin = [m for m in ag.pi if isinstance(m, nn.Linear)]
     with open(path + '.tmp', 'wb') as f:
@@ -155,6 +177,7 @@ def main():
     ag = Agent(g, a.hid, a.vhid, a.std)
     disc, dn = mlp([g.ns, 256, 128, 1], 1.0), Norm(g.ns)
     dn.update(g.examples)
+    dn.mean[-1], dn.var[-1] = 0.5, 0.25
     actor = [*ag.pi.parameters(), ag.log_std]
     opt = torch.optim.Adam(actor, 3e-4, eps=1e-5)
     vopt = torch.optim.Adam(ag.v.parameters(), 7e-4, eps=1e-5)
@@ -163,9 +186,11 @@ def main():
     src = out + '/last.pt' if os.path.exists(out + '/last.pt') else a.src
     if src:
         c = torch.load(src, weights_only=False)
-        ag.load_state_dict(c['ag']); disc.load_state_dict(c['disc'])
+        load(ag, c['ag']); load(disc, c['disc'])
         it, total, lr = c['it'], c['total'], c['lr']
-        for o, k in ((opt, 'opt'), (vopt, 'vopt'), (dopt, 'dopt')): o.load_state_dict(c[k])
+        for o, k in ((opt, 'opt'), (vopt, 'vopt')): o.load_state_dict(c[k])
+        if c['disc']['0.weight'].shape[1] == g.ns: dopt.load_state_dict(c['dopt'])
+        if src != out + '/last.pt': revive(ag.pi, ag.no, opt, 'the controller'); revive(ag.v, ag.npv, vopt, 'the critic')
         a.level = [max(0, c['lvl'] - 0.25), min(1, c['lvl'] + 0.25)]
         if src != out + '/last.pt' and a.std > 0: ag.log_std.data.clamp_(min=float(np.log(a.std)))
         print('from', src, f'{total/1e6:.0f}M', flush=True)
@@ -179,7 +204,7 @@ def main():
     (oi, os_), (ai, as_), (si, ss) = g.mo, g.ma, g.ms
     replay, ends, style_mean = [], [], 0.3
     log = open(out + '/log.txt', 'a')
-    t0, saved = time.time(), time.time()
+    t0 = saved = kept = time.time()
     if not src: ag.no.update(g.obs); ag.npv.update(g.pri)
     while time.time() - t0 < a.minutes * 60:
         tick = time.time()
@@ -268,6 +293,9 @@ def main():
                 fake, real = pool[torch.randint(len(pool), (n,))], g.examples[torch.multinomial(g.example_w, n, replacement=True)]
                 flip = torch.rand(n, 1) < 0.5
                 real = torch.where(flip, real[:, si] * ss, real)
+                hide = torch.rand(n, 1) < fake[:, -1].mean().clamp(0.02, 0.98)
+                real = torch.where(hide & g.arms, 0.0, real)
+                real[:, -1:] = hide.float()
                 x = (dn(real) + 0.03 * torch.randn(n, g.ns)).requires_grad_(True)
                 dr, df = disc(x), disc(dn(fake) + 0.03 * torch.randn(n, g.ns))
                 gp = torch.autograd.grad(dr.sum(), x, create_graph=True)[0].pow(2).sum(-1).mean()
@@ -281,7 +309,7 @@ def main():
             n = np.maximum(e[:, 19], 1)
             m = (e[:, :19] * 1.0).sum(0) / n.sum()
             lvl = e[:, 20].mean()
-            c = bs[..., -2] > 0.5
+            c = bs[..., g.calm] > 0.5
             s = (f'{it} {total/1e6:.1f}M {(time.time()-t0)/60:.0f}min fps {T*N/(time.time()-tick):.0f} sim {T*N/sim_t:.0f} roll {roll_t:.2f} of {time.time()-tick:.2f} | lvl {lvl:.2f} fell {e[:,-1].mean():.2f} len {n.mean()/30:.1f}s | rew {m[0]:.2f} vel {m[1]:.2f} head {m[2]:.2f} h {m[3]:.2f}({m[18]:.2f}) up {m[4]:.2f} '
                  f'slip {m[5]:.3f} eff {m[6]:.2f} pow {m[7]:.2f} rate {m[8]:.1f} jerk {m[9]:.1f} bang {m[10]:.2f} steps {m[11]*30:.2f}/s lift {m[12]:.3f} footv {m[13]:.3f} over {m[14]:.2f} calm {m[15]:.2f} | '
                  f'style {style_mean:.2f} calm {style[c & ok].mean().item() if (c & ok).any() else 0:.2f} D {dr.mean().item():.2f}/{df.mean().item():.2f} | kl {kl:.3f}/{len(kls)} lr {lr:.1e} std {ag.log_std.exp().mean():.3f} vl {np.mean(vls):.3f} V {ag.rm:.2f}+-{ag.rs:.2f}')
@@ -292,6 +320,11 @@ def main():
             torch.save(dict(ag=ag.state_dict(), disc=disc.state_dict(), opt=opt.state_dict(), vopt=vopt.state_dict(), dopt=dopt.state_dict(), lvl=lvl, it=it, total=total, lr=lr, hid=a.hid), out + '/new.pt')
             os.replace(out + '/new.pt', out + '/last.pt')
             export(ag, out + '/last.bin')
+            if time.time() - kept > 900 and os.path.isdir('/mnt/project-files/body'):
+                kept = time.time()
+                keep = f'/mnt/project-files/body/a/{a.run}'
+                os.makedirs(keep, exist_ok=True)
+                for x in ('last.pt', 'last.bin', 'log.txt', 'args.json'): shutil.copy(f'{out}/{x}', keep + '/')
             if total // 25e6 != (total - T * N * 50) // 25e6: export(ag, out + f'/{int(total/1e6)}M.bin')
 
 
