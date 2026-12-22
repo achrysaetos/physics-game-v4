@@ -65,6 +65,7 @@ export function mockFrame(time: number, dt: number): FrameInput {
   add(pose(spawns.shooter.pos, spawns.shooter.yaw, { 1: ax(1, 0, 0, 0.05), 7: mul(ax(0, 1, 0, -1.25), ax(0, 0, 1, 0.72)), 8: ax(0, 1, 0, -0.35), 11: mul(ax(0, 1, 0, 1.25), ax(0, 0, 1, -0.72)), 12: ax(0, 1, 0, 0.35) }, rest('p01')), 0.8);
   add(pose(spawns.people[0]!.pos, spawns.people[0]!.yaw, { 1: ax(1, 0, 0, 0.03 + sway), 7: down, 11: downR }, rest('p02')));
   add(pose([2.9, 0, -0.4], 1.9, { 0: ax(1, 0, 0, 0.1), 7: down, 11: downR, 14: ax(1, 0, 0, -0.25), 18: ax(1, 0, 0, 0.2) }, rest('p03')));
+  if (scene.has('run')) people[1] = { ...people[1]!, bones: pose([4.8 - (time % 3) * 1.6, 0, 0.1], -Math.PI / 2, { 7: ax(1, 0, 0, Math.sin(time * 9)), 11: ax(1, 0, 0, -Math.sin(time * 9)), 14: ax(1, 0, 0, -Math.sin(time * 9) * 0.6), 18: ax(1, 0, 0, Math.sin(time * 9) * 0.6) }, rest('p02')) };
   // Lying on his back.
   add(pose([0.4, 0, 0.2], 0.7, { 7: down, 14: ax(0, 0, 1, 0.15), 15: ax(1, 0, 0, 0.5) }, rest('p04'), 0.86, ax(1, 0, 0, -Math.PI / 2)));
 
@@ -131,6 +132,7 @@ export const views: Record<string, CameraState> = {
   cases: orbit([-3.7, 0.02, 1.2], -40, 26, 3, 9, 4),
   tile: orbit([1.7, 1.1, -3.7], 25, 22, 9, 16),
   door: orbit([5.4, 1.8, -2.9], -60, 14, 9, 14),
+  run: orbit([3.6, 1.0, 0.1], -10, 18, 13, 13, 4),
   port: orbit([-3.7, 0.1, 1.2], -40, 30, 3, 8),
 };
 

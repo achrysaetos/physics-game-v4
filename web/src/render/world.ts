@@ -3,6 +3,7 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CutGroup, WorldDefs } from './frame';
 import { bake, classify, extra, loadGlb, meshes, surfaceOf } from './art';
 import { blockoutLook, propGeometry, roomChunks } from './blockout';
+import type { BloodMesh } from './blood';
 import { u } from './gl';
 import { BONE_NAMES, EYE_BONES, hullPerson, type PersonSpec } from './people';
 import { Cls, instanced, Kind, type Batch, type Surface, type SurfaceFactory } from './surfaces';
@@ -15,6 +16,7 @@ export interface Loaded {
   capsules: (PropCapsule | null)[];
   /** Blend shape weights of each person, in the order `FACE`. */
   faces: THREE.IUniform<number[]>[];
+  blood: Map<number, BloodMesh[]>;
 }
 /** Blend shapes this renderer drives, by the names it accepts in the GLB. */
 export const FACE: readonly RegExp[] = [/lid|blink/i, /jaw|mouth_?open/i, /grimace|pain/i];
@@ -80,18 +82,19 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
 
   const specs = await Promise.all(world.people.map(personSpec));
   const art = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadGlb(`${base}people/${p}.glb`)] as const)));
+  const blood = new Map<number, BloodMesh[]>();
   const faces = world.people.map(() => u([0, 0, 0, 0, 0, 0, 0, 0]));
   world.people.forEach((name, person) => {
     const root = art.get(name), spec = specs[person];
-    if (root) batches.push(...skinned(root, person, factory, id, faces[person]!));
+    if (root) { const list: BloodMesh[] = []; blood.set(person, list); batches.push(...skinned(root, person, factory, id, faces[person]!, list)); }
     else if (spec) batches.push(factory.batch(hullPerson(spec), { mat: id('cloth'), ...blockoutLook('cloth'), cls: Cls.Cloth, sheen: 0.4 }, { kind: 'skinned', person }));
   });
 
   batches.push(...poses.batches());
-  return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces };
+  return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood };
 }
 
-function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>): Batch[] {
+function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[]): Batch[] {
   const list = meshes(root), side = Math.ceil(Math.sqrt(list.length));
   return list.map((o, i) => {
     const m = o as THREE.SkinnedMesh, material = Array.isArray(m.material) ? m.material[0]! : m.material;
@@ -108,7 +111,11 @@ function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, 
       g.setAttribute('skinIndex', new THREE.BufferAttribute(idx, 4));
       g.setAttribute('skinWeight', new THREE.BufferAttribute(w, 4));
     }
-    const surface: Surface = { ...surfaceOf(material, id(cls === Cls.Skin ? 'skin' : 'cloth'), cls), bloodTile: [(i % side) / side, Math.floor(i / side) / side, 1 / side] };
+    const surface = surfaceOf(material, id(cls === Cls.Skin ? 'skin' : 'cloth'), cls);
+    if (cls !== Cls.Eye && cls !== Cls.Hair && g.hasAttribute('uv')) {
+      const tile = [(i % side) / side, Math.floor(i / side) / side, 1 / side] as const;
+      surface.bloodTile = tile; blood.push({ geometry: g, tile, skin: cls === Cls.Skin });
+    }
     const morph = morphs(m, face);
     if (morph) surface.morph = morph;
     return factory.batch(g, surface, { kind: 'skinned', person });

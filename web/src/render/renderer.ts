@@ -21,10 +21,12 @@ import type { CameraState, CutGroup, DebugView, FrameInput, PickResult, RenderOp
 import { STRIDE } from './frame';
 
 import { Air } from './air';
+import { Blood } from './blood';
 import { Flash } from './flash';
 import { Glass } from './glass';
 import { ProbeGi } from './gi';
 import { MarkTable } from './marks';
+import { Meter } from './meter';
 import { Reflections } from './reflections';
 import { Overlay } from './overlay';
 import { Shards } from './shards';
@@ -56,6 +58,8 @@ const DEBUG: Record<DebugView, number> = { albedo: 1, normal: 2, rough: 3, irrad
 export function createRenderer(canvas: HTMLCanvasElement, assetsBase: string): Renderer {
   return new ShopRenderer(canvas, assetsBase);
 }
+
+function blank(): THREE.Texture { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true; return t; }
 
 class ShopRenderer implements Renderer {
   readonly three: THREE.WebGLRenderer;
@@ -97,12 +101,14 @@ class ShopRenderer implements Renderer {
   private readonly pickRt = target(2, 1, [{ type: THREE.FloatType, filter: THREE.NearestFilter }]);
   private readonly pickPass: Pass;
   private readonly skeletons = new Skeletons();
+  private readonly blood = new Blood(this.skeletons.uniform, blank());
   private faces: THREE.IUniform<number[]>[] = [];
   private readonly mirrors = new Reflections();
   private readonly probesU = this.mirrors.uniforms;
   private readonly debug = u(0);
   private readonly out = u(new THREE.Vector2());
   private frame = 0;
+  private readonly meter = new Meter();
   private reset = true;
   private lastTime = NaN;
   private lastEv = 0;
@@ -132,7 +138,7 @@ class ShopRenderer implements Renderer {
     this.lightU.uGi!.value = this.gi.sun.texture;
     this.lightU.uFlashGi!.value = this.gi.flash.texture;
 
-    this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, () => u<THREE.Texture | null>(this.blank()));
+    this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, (p) => this.blood.uniform(p));
     this.haze = new Air(this.lightU, this.tex, this.flash.uniforms, this.out);
     this.glass = new Glass(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.sun);
     this.occluders = new Occluders(this.lightU, this.tex);
@@ -158,12 +164,6 @@ class ShopRenderer implements Renderer {
     this.physics = new Overlay(this.view.uniforms, this.tex, this.out);
     this.pickPass = new Pass('pick', glsl(pickFs), { ...this.view.uniforms, ...this.tex, uAt: u(new THREE.Vector2()) });
     this.resize(canvas.width || 1280, canvas.height || 800);
-  }
-
-  private blankTex: THREE.Texture | null = null;
-  private blank(): THREE.Texture {
-    if (!this.blankTex) { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true; this.blankTex = t; }
-    return this.blankTex;
   }
 
   resize(width: number, height: number, scale = 1): void {
@@ -199,7 +199,7 @@ class ShopRenderer implements Renderer {
     this.reset = true;
   }
 
-  resetHistory(): void { this.reset = true; this.view.reset(); this.prev = null; this.skeletons.forget(); }
+  resetHistory(): void { this.reset = true; this.frame = 0; this.view.reset(); this.prev = null; this.skeletons.forget(); }
 
   private setWorld(world: WorldDefs): void {
     this.world = world;
@@ -230,6 +230,7 @@ class ShopRenderer implements Renderer {
       if (this.world !== world) return;
       this.fixed = loaded.batches; this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces;
       this.skeletons.setPeople(loaded.specs);
+      this.blood.setPeople(loaded.specs, loaded.blood);
       this.occluders.setWorld(loaded.specs, loaded.capsules);
       this.reset = true; this.giDirty = this.mirrorsDirty = true;
       this.settled();
@@ -286,6 +287,7 @@ class ShopRenderer implements Renderer {
     this.uploadPoses(frame);
     this.skeletons.update(frame.people, paused);
     this.occluders.update(frame);
+    this.blood.update(r, frame);
     frame.people.forEach((p, i) => { const f = this.faces[i]; if (f) for (let k = 0; k < 3; k++) f.value[k] = p.face[k] ?? 0; });
 
     const shutter = options.shutter ?? 0.5;
@@ -319,6 +321,7 @@ class ShopRenderer implements Renderer {
 
     this.post(now.texture, paused ? 0 : shutter);
     if (options.overlay) this.physics.draw(r, options.overlay);
+    if (options.perf) this.meter.show(r, this.w, this.h); else this.meter.hide();
     this.reset = false;
     this.lastTime = frame.time;
     this.remember(frame);
