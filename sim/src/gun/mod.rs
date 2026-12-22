@@ -230,12 +230,17 @@ impl Gun {
         debug_assert!((h - gunmech::DT).abs() < 1e-12, "the mechanism runs at the 6000 Hz base step");
 
         // What presses on the slide from outside reaches the body through its contact already; the mechanism is
-        // told so that a muzzle pushed into a wall drives the slide back.
+        // told so that a muzzle pushed into a wall drives the slide back. A floor that stops the slide has only the slide
+        // to stop: the rest of the gun runs on until the springs or the stops take hold of it.
+        let (_, runs) = self.mech.worked();
+        let light = 1.0 / self.mech.heft() - k.im;
         let mut push = V3::ZERO;
         for &i in &w.active {
-            let p = &w.pairs[i as usize];
-            if !p.touching { continue; }
+            let p = &mut w.pairs[i as usize];
             let sign = if p.a == self.body && self.slide.contains(&p.ca) { -1.0 } else if p.b == self.body && self.slide.contains(&p.cb) { 1.0 } else { continue };
+            let along = p.n.dot(k.rot.z_axis) * sign;
+            (p.runs, p.light) = (along * runs, along * along * light);
+            if !p.touching { continue; }
             push += (p.n * p.load() + p.drag()) * (sign / h);
         }
         let push = back * push;

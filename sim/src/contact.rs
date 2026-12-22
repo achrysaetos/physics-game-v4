@@ -44,6 +44,10 @@ pub struct Pair {
     pub hz: f64,
     /// Overlap is undone no faster than this, m/s.
     pub push: f64,
+    /// Where one side is a part that runs in the body it belongs to, as a slide on its gun: how fast that part closes in
+    /// (with a minus) or gives way on its own, and how much easier than the whole body it is pushed, 1/kg.
+    pub runs: f64,
+    pub light: f64,
     /// Rolling resistance length in metres; 0 for things that do not roll.
     pub crr: f64,
     pub round: bool,
@@ -109,7 +113,7 @@ impl Pair {
             key, ca, cb, a: a.body, b: b.body, ma: a.mat, mb: b.mat,
             mu: (ma.mu * mb.mu).sqrt(), cling: 1.0,
             rest, ends, push: if a.rod || b.rod { 0.4 } else { 3.0 },
-            hz: (ma.hz * a.firm).min(mb.hz * b.firm),
+            hz: (ma.hz * a.firm).min(mb.hz * b.firm), runs: 0.0, light: 0.0,
             crr: match (round, ma.hz.min(mb.hz) < 60.0) { (true, true) => 0.002, (true, false) => 0.00011 + 0.8 / ma.hz.min(mb.hz).powi(2) + crimp, (false, true) => 0.004, _ => 0.0 } + a.drag + b.drag,
             round, n: V3::Y, t1: V3::X, t2: V3::Z, pts: ArrayVec::new(), flat: None, lt: V3::ZERO, d: V3::ZERO, ls: 0.0, da: 0.0, ca_r: V3::ZERO, cb_r: V3::ZERO, kt: 1.0, ks: 1.0, patch: 0.0, lr: V3::ZERO, kr: 0.0,
             fresh: true, touching: false, since: 1.0, give: 0.0, hit_t: -1.0, hit_j: 0.0, hit_v: 0.0, slide_n: 0.0, slide_v: 0.0, pace: 1.0, man: vec![],
@@ -395,32 +399,36 @@ impl Pair {
             self.land(a, b, h);
             total = self.pts.iter().map(|p| p.ln).sum();
         }
+        let (runs, light) = (self.runs, self.light);
+        let mut sum = if light > 0.0 { self.load() } else { 0.0 };
         for p in self.pts.iter_mut().filter(|_| !landing) {
-            let vn = (b.v + b.w.cross(p.rb) - a.v - a.w.cross(p.ra)).dot(n);
+            let vn = (b.v + b.w.cross(p.rb) - a.v - a.w.cross(p.ra)).dot(n) + runs + light * sum;
+            let kn = p.kn + light;
             let old = p.ln;
             if p.sep > 0.0 {
                 // Not touching yet. Arrive exactly at the surface, or bounce off it if the pair is hard.
                 let reach = p.sep / h;
-                let x = if vn < -reach && vn < -0.06 && p.rest > 0.08 { -(vn + p.rest * vn) / p.kn } else { -(vn + reach) / p.kn };
+                let x = if vn < -reach && vn < -0.06 && p.rest > 0.08 { -(vn + p.rest * vn) / kn } else { -(vn + reach) / kn };
                 p.ln = (old + x).max(0.0);
                 if x > 0.0 && old == 0.0 { self.hit_v = self.hit_v.max(-vn); }
             } else {
-                let s = soft(p.kn, self.hz, 1.0, h);
+                let s = soft(kn, self.hz, 1.0, h);
                 let bias = (s.beta * p.sep).max(-self.push);
                 if !p.touching && vn < -0.06 {
                     self.hit_v = self.hit_v.max(-vn);
                     if p.rest > 0.08 {
-                        let x = -(vn + p.rest * vn) / p.kn;
+                        let x = -(vn + p.rest * vn) / kn;
                         p.ln = (old + x).max(0.0);
                     } else {
-                        p.ln = (old - (vn + bias + s.gamma * old) / (p.kn + s.gamma)).max(0.0);
+                        p.ln = (old - (vn + bias + s.gamma * old) / (kn + s.gamma)).max(0.0);
                     }
                 } else {
-                    p.ln = (old - (vn + bias + s.gamma * old) / (p.kn + s.gamma)).max(0.0);
+                    p.ln = (old - (vn + bias + s.gamma * old) / (kn + s.gamma)).max(0.0);
                 }
             }
             let dl = p.ln - old;
             if dl != 0.0 {
+                sum += dl;
                 let j = n * dl;
                 a.v -= j * a.im;
                 b.v += j * b.im;
