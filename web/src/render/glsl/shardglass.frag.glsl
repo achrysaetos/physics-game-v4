@@ -27,6 +27,7 @@ float splits(vec2 q, float px) {
 void main() {
   float zs = texelFetch(gDepth, ivec2(gl_FragCoord.xy), 0).r;
   float here = dot(vPos - uCam, uCamFwd);
+  if (cutDown(vPos, 0.2)) discard;
   if (zs < 1.0 && linearDepth(zs) < here - 0.0015) discard;
   vec3 v = normalize(vPos - uCam), n = normalize(vNormal);
   float nv = saturate(-dot(v, n)), F = 0.04 + 0.96 * pow(1.0 - nv, 5.0), front = step(vHome.x, -5.5);

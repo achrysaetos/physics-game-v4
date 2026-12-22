@@ -79,13 +79,39 @@ pub struct Harm {
     pub oxygen: f64,
     /// 1 awake to 0 out.
     pub awake: f64,
-    /// Breathing: phase 0..1, flow in L/s (out is positive), hold in s.
-    phase: f64,
+    /// The breath they are on, and how much of the first gasping after a hit is left.
+    breath: Breath,
+    fresh: f64,
+    /// Set by whoever knows what they feel, 0 to 1.
+    pub fright: f64,
+    /// Flow in L/s, out is positive.
     pub air: f64,
     /// Litres in the lungs above what rests there.
     pub fill: f64,
+    /// For how much longer the throat stays shut, s.
     hold: f64,
     rng: Rng,
+}
+
+/// One breath: how far it has got, in, out and the rest after it, all in s. `litres` go in, or out once it turns.
+#[derive(Clone, Copy, Debug)]
+struct Breath { at: f64, inn: f64, out: f64, rest: f64, litres: f64, turned: bool, snag: Option<(f64, f64)> }
+
+impl Breath {
+    fn over(&self) -> bool { self.at >= self.inn + self.out + self.rest }
+
+    /// L/s at this moment, out is positive.
+    fn flow(&self) -> f64 {
+        if self.at < self.inn { -self.litres / self.inn * swell(self.at / self.inn, 0.20) }
+        else if self.at < self.inn + self.out { self.litres / self.out * swell((self.at - self.inn) / self.out, 0.12) } else { 0.0 }
+    }
+}
+
+fn ease(a: f64, b: f64, x: f64) -> f64 { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+
+/// Air flows quickly at once, evenly, then runs out. Mean 1 over `u` 0 to 1, up at `rise`.
+fn swell(u: f64, rise: f64) -> f64 {
+    ease(0.0, rise, u) * exp(-(u - 0.55).max(0.0) / 0.45) * (1.0 - ease(0.92, 1.0, u)) / (0.82 - 0.5 * rise)
 }
 
 impl Harm {
@@ -100,11 +126,12 @@ impl Harm {
             for p in &def.hulls[NAMES[s]] { let p = arr(*p) - joint[s]; lo = lo.min(p); hi = hi.max(p); }
             boxes[s] = (lo, hi);
         }
-        let mut rng = Rng::new(id as u64 * 104_729 + 5);
+        let mut rng = Rng::new(id as u64 * 104_729 + 5 + std::env::var("BR").map_or(0, |x| x.parse::<u64>().unwrap()));
         Harm {
             inside: Arc::new(Anatomy::new(&joint, &tip, &boxes)), openings: vec![], record: vec![], spots: vec![], left: [[V3::ONE; 2]; JOINTS], shock: vec![],
             grip_left: [1.0; 2], grip_shock: [(0.0, 0); 2], lost: 0.0, flow: 0.0, heart: false, brain: false, lungs: 1.0, winded: 0.0, pain: 0.0, ache: 0.0, effort: 0.08,
-            pressure: 1.0, oxygen: 1.0, awake: 1.0, phase: rng.f(), air: 0.0, fill: 0.0, hold: 0.0, rng,
+            pressure: 1.0, oxygen: 1.0, awake: 1.0, breath: Breath { at: 0.0, inn: 0.0, out: 0.0, rest: 4.0 * rng.f(), litres: 0.0, turned: true, snag: None },
+            fresh: 0.0, fright: 0.0, air: 0.0, fill: 0.0, hold: 0.0, rng,
         }
     }
 
@@ -150,7 +177,28 @@ impl Harm {
         self.pain = self.pain.max(w.pain);
         self.ache = self.ache.max(w.pain * if w.entry > 0.0 { 0.8 } else { 0.2 });
         self.winded = (self.winded + w.winded).min(1.0);
-        self.hold = self.hold.max(2.6 * w.winded);
+        // The throat shuts on whatever is in the lungs, and what is there comes out first.
+        if w.pain > 0.15 || w.winded > 0.0 {
+            self.hold = self.hold.max(2.6 * w.winded).max((0.2 + 0.6 * w.pain) * self.rng.range(0.6, 1.4));
+            self.breath = Breath { at: 0.0, inn: 0.0, out: self.rng.range(0.22, 0.5), rest: 0.0, litres: self.fill.max(0.1), turned: true, snag: None };
+            self.fresh = self.fresh.max((1.6 * w.pain).max(w.winded).min(1.0));
+        }
+    }
+
+    /// The next breath. At rest one is much like another; pain, fright and work make them uneven.
+    fn inhale(&mut self) -> Breath {
+        let upset = (self.pain * self.awake).max(self.winded).max(0.6 * self.fright);
+        let uneven = if self.awake < 0.3 { 0.45 } else { (0.05 + 0.3 * (self.effort - 0.2).max(0.0) + 0.35 * upset).min(0.45) };
+        let mut vary = |by: f64| exp(by * self.rng.normal().clamp(-2.0, 2.0));
+        let (pace, depth, pause) = (vary(uneven), vary(uneven), vary(2.0 * uneven));
+        let rate = (13.0 + 24.0 * self.effort + 10.0 * self.winded + 14.0 * self.pain.max(0.75 * self.fright)) * if self.awake < 0.3 { 0.35 } else { 1.0 };
+        let long = 60.0 / rate * pace * (1.0 - 0.6 * self.fresh);
+        // A longer breath is a deeper one.
+        let litres = (0.5 + 1.6 * self.effort) * (0.5 + 0.5 * self.lungs) * (1.0 - 0.35 * self.pain) * depth * pace.sqrt() * (1.0 - 0.4 * self.fresh);
+        let rest = 0.18 * (1.0 - self.effort);
+        let inn = 0.38 * long;
+        let snag = (self.rng.f() < 0.3 * upset * self.awake).then(|| (inn * self.rng.range(0.25, 0.75), self.rng.range(0.1, 0.4)));
+        Breath { at: 0.0, inn, out: (0.62 - rest) * long, rest: rest * long * pause, litres, turned: false, snag }
     }
 
     pub fn pallor(&self) -> f64 { ((self.lost / 1600.0).min(1.0) * 0.7 + 0.5 * (1.0 - self.pressure)).min(1.0) }
@@ -257,7 +305,6 @@ impl Person {
         let volume = 70.0 * self.def.mass;
         let gone = g.lost / volume;
         g.lost += g.flow / 60.0 * dt * g.pressure * (1.0 - gone).max(0.0);
-        let ease = |a: f64, b: f64, x: f64| { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
         let want = if g.heart { 0.12 } else { 1.0 - 0.9 * ease(0.18, 0.45, gone) };
         g.pressure += (want - g.pressure) * dt / if g.heart { 1.8 } else { 4.0 };
         let feed = (g.pressure - 0.45) / 0.55 * (0.4 + 0.6 * g.lungs);
@@ -368,20 +415,18 @@ impl Person {
         let goal = (0.07 + power / 550.0 + 0.25 * g.pain + 0.4 * (1.0 - g.lungs)).min(1.0);
         g.effort += (goal - g.effort) * dt / if goal < g.effort { 25.0 } else if g.pain > 0.1 { 2.5 } else { 7.0 };
         let alive = g.oxygen > 0.02 && !(g.brain && g.awake <= 0.0);
-        g.hold = (g.hold - dt).max(0.0);
-        if g.hold > 0.0 || !alive { g.air *= exp(-dt / 0.08); } else {
-            let rate = (13.0 + 24.0 * g.effort + 10.0 * g.winded) / 60.0 * if g.awake < 0.3 { 0.35 } else { 1.0 };
-            let litres = (0.5 + 1.6 * g.effort) * (0.5 + 0.5 * g.lungs) * (1.0 - 0.35 * g.pain);
-            g.phase += dt * rate;
-            if g.phase >= 1.0 { g.phase -= 1.0; g.phase *= g.rng.range(0.6, 1.0); }
-            // Breathing in takes about two fifths of the cycle and is stronger, then out, then a short rest.
-            let rest = 0.18 * (1.0 - g.effort);
-            let inn = 0.38;
-            let out = 1.0 - inn - rest;
-            g.air = if g.phase < inn { -litres * rate * PI / (2.0 * inn) * sin(PI * g.phase / inn) }
-                else if g.phase < inn + out { litres * rate * PI / (2.0 * out) * sin(PI * (g.phase - inn) / out) } else { 0.0 };
+        if !alive { g.air += (g.fill / 0.7 - g.air) * dt / 0.08; }
+        else if g.hold > 0.0 { g.hold -= dt; g.air *= exp(-dt / 0.03); }
+        else {
+            g.fresh = (g.fresh - dt / 2.5).max(0.0);
+            g.breath.at += dt;
+            if g.breath.over() { g.breath = g.inhale(); }
+            let b = &mut g.breath;
+            if !b.turned && b.at >= b.inn { b.turned = true; b.litres = g.fill.max(0.0); }
+            if let Some((at, long)) = b.snag { if b.at > at { b.snag = None; g.hold = long; } }
+            g.air = b.flow();
         }
-        g.fill += (-g.air - g.fill / 6.0) * dt;
+        g.fill -= g.air * dt;
         if w.record_events && g.air.abs() > 0.02 {
             let head = self.seg[HEAD];
             let k = &w.kin[head as usize];

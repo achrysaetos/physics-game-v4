@@ -117,11 +117,11 @@ def vertex_normals(v, f):
     return out / np.maximum(length, 1e-30)[:, None] * np.minimum(size / np.maximum(length, 1e-30), 2.0)[:, None]
 
 
-def extrude(v, f, wall, centre=0.0):
-    """A sheet of the given wall (scalar or per vertex) around the triangles; centre=0.5 puts it all inside the normals."""
+def extrude(v, f, wall):
+    """A sheet of the given wall (scalar or per vertex) around the triangles."""
     n = vertex_normals(v, f)
     w = np.broadcast_to(np.asarray(wall, float), len(v))[:, None]
-    low, high = v - n * w * (0.5 + centre), v + n * w * (0.5 - centre)
+    low, high = v - n * w * 0.5, v + n * w * 0.5
     return np.vstack([low, high]), prisms(f, f + len(v))
 
 

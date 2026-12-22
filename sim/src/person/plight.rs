@@ -19,7 +19,7 @@ impl Giving {
             Part::Chest => (0.92, 3.6),
             Part::Belly => (0.96, 2.2),
             Part::Hip => (0.96, if at.deep { 0.5 } else { 2.4 }),
-            Part::Shoulder => (0.66, 2.6),
+            Part::Shoulder => (0.85, 1.9),
             Part::Arm | Part::Hand => (0.12, 6.0),
             Part::Thigh => if at.deep { (0.98, 0.35) } else { (0.75, 4.0) },
             Part::Shin => if at.deep { (0.92, 0.5) } else { (0.5, 4.0) },
@@ -260,6 +260,25 @@ impl Posture {
         stand.map(|s| s.max(k))
     }
 
+    /// The free leg `l` goes down to where the weight is headed, `at` over the floor, as far as `share` says.
+    pub fn step(&mut self, p: &mut Person, w: &World, l: usize, at: V3, share: f64, dt: f64) {
+        let j = 13 + 4 * l;
+        let now = [w.joints[p.joint[j] as usize].c, w.joints[p.joint[j + 1] as usize].c, w.joints[p.joint[j + 2] as usize].c, V3::ZERO];
+        if share < 0.15 { self.laid[l] = now; }
+        let hips = Pose::from_parts(w.origin(p.seg[PELVIS]), w.kin[p.seg[PELVIS] as usize].q);
+        let g = Goal { point: V3::ZERO, at: v3(at.x, p.balance.floor + 0.06, at.z), q: Q::IDENTITY, w_at: 12.0, w_q: V3::ZERO, elbow: V3::ZERO, clear: V3::ZERO, short: 0.0 };
+        // A knee that is a little soft takes the weight better than a straight one.
+        let soft = [V3::new(0.25, 0.0, 0.0), V3::new(0.45, 0.0, 0.0), V3::ZERO, V3::ZERO];
+        let mut c = self.laid[l];
+        self.legs[l].reach(&hips, &mut c, &soft, &[0.4, 0.3, 1.0, 0.0], &g, 3);
+        for k in 0..3 {
+            self.laid[l][k] += (c[k] - self.laid[l][k]).clamp(V3::splat(-10.0 * dt), V3::splat(10.0 * dt));
+            let m = &mut p.muscles[j + k];
+            m.over = self.laid[l][k];
+            m.over_w = V3::splat(share);
+        }
+    }
+
     /// `fold` is the trunk's pose while on the feet, if it has one. Someone who `slides` pushes the back against the wall behind while the knees give.
     #[allow(clippy::too_many_arguments)]
     pub fn hold(&mut self, p: &mut Person, w: &World, at: Option<&Place>, fold: Option<[V3; JOINTS]>, down: bool, slides: bool, startled: f64, pain: f64, dt: f64, rng: &mut Rng) {
@@ -331,7 +350,7 @@ impl Posture {
                 // For a moment the pain decides what the trunk does, whatever that does to the balance.
                 let bent = 0.62 + 0.30 * startled;
                 let mut g = fold.unwrap_or([V3::ZERO; JOINTS]);
-                for j in TRUNK { g[j] *= 1.0 + wave(j, 0.16); g[j] += v3(wave(j, 0.045), wave(j + 1, 0.04), wave(j + 2, 0.05)) * pain; }
+                for j in TRUNK { g[j] *= 1.0 + wave(j, 0.16); g[j] += v3(wave(j, 0.08), wave(j + 1, 0.06), wave(j + 2, 0.06)) * pain; }
                 // Nobody on their feet lets the trunk hang over to one side for long, least of all on the way down a wall.
                 let tilt = (w.kin[p.seg[CHEST] as usize].q * V3::Y).dot(flat(w.kin[p.seg[PELVIS] as usize].q * V3::X).normalize_or_zero());
                 let tilt = tilt.clamp(-0.7, 0.7) - if slides { 0.0 } else { tilt.clamp(-0.3, 0.3) };
@@ -371,7 +390,9 @@ impl Posture {
                 m.over_w = V3::splat(self.share[j]);
                 continue;
             }
-            self.c[j] += (goal[j] - self.c[j]).clamp(V3::splat(-pace * dt), V3::splat(pace * dt));
+            // Coming up out of a fold hurts and takes its time, going down into one does not.
+            let back = if j < 13 && !down { v3(0.4, pace, pace) } else { V3::splat(pace) };
+            self.c[j] += (goal[j] - self.c[j]).clamp(-back * dt, V3::splat(pace * dt));
             m.over = self.c[j];
             m.over_w = V3::splat(self.share[j]);
         }
