@@ -152,7 +152,7 @@ impl Engine {
             bursts: Vec::with_capacity(MAX_BURSTS),
             crackles: Vec::with_capacity(12),
             grounds: Vec::with_capacity(32),
-            bodies: Vec::with_capacity(MAX_BODIES),
+            bodies: Vec::with_capacity(2 * MAX_BODIES),
             showers: Vec::with_capacity(MAX_SHOWERS),
             knocks: Vec::with_capacity(MAX_KNOCKS),
             panels: Vec::with_capacity(MAX_PANELS),
@@ -405,7 +405,7 @@ impl Engine {
         self.panels.push(Panel::new(key, e, leaves, self.dt()));
         self.panels.len() - 1
     }
-    /// Finds the ringing body for `key` or makes one, evicting the quietest when full.
+    /// Finds the ringing body for `key` or makes one.
     pub fn body(&mut self, key: u64, pos: V3, make: impl FnOnce(&Engine, &mut Rng) -> (Vec<Mode>, f32)) -> usize {
         self.ringing(key, pos, |e, rng, em, seed| {
             let (modes, hold) = make(e, rng);
@@ -425,13 +425,16 @@ impl Engine {
         }
         let seed = mix(self.seed ^ mix(key));
         let body = make(self, &mut Rng::new(seed), e, seed);
-        if self.bodies.len() >= MAX_BODIES {
+        self.bodies.push(body);
+        self.bodies.len() - 1
+    }
+    /// Lets the quietest bodies go. Only between blocks, when nobody holds the number of one and all have been heard.
+    fn thin_out(&mut self) {
+        while self.bodies.len() > MAX_BODIES {
             let i = (0..self.bodies.len()).min_by(|a, b| self.bodies[*a].level.total_cmp(&self.bodies[*b].level)).unwrap();
             self.stats.dropped += self.bodies[i].sounding() as usize;
             self.bodies.swap_remove(i);
         }
-        self.bodies.push(body);
-        self.bodies.len() - 1
     }
 
     pub fn render(&mut self, l: &mut [f32], r: &mut [f32]) {
@@ -477,6 +480,7 @@ impl Engine {
             }
         }
         self.voices(&b);
+        self.thin_out();
         let bare: Option<Vec<f32>> = self.dry.then(|| (0..n).map(|i| self.emitters.iter().map(|e| e.inp[i]).sum()).collect());
         self.hear(&b, l, r);
         if let Some(x) = bare {
