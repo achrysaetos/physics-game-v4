@@ -87,6 +87,17 @@ def quadratic(x, t):
     return np.vstack([x, 0.5 * (x[u[:, 0]] + x[u[:, 1]])]), np.hstack([t, len(x) + inv.reshape(-1, 6)])
 
 
+def bend(x, t, axis):
+    """Moves the middle nodes of edges out to the mean distance of their ends from the axis."""
+    across = [i for i in range(3) if i != axis]
+    r = lambda i: np.hypot(*x[i][:, across].T)
+    for k, (a, b) in enumerate(EDGES):
+        mid, i = np.unique(t[:, 4 + k], return_index=True)
+        want, now = 0.5 * (r(t[i, a]) + r(t[i, b])), r(mid)
+        near = (now > 0.9 * want) & (now > 0)
+        x[np.ix_(mid[near], across)] *= (want[near] / now[near])[:, None]
+
+
 def shapes(l):
     n = np.hstack([l * (2 * l - 1), 4 * l[:, EDGES[:, 0]] * l[:, EDGES[:, 1]]])
     dl = np.zeros((len(l), 10, 4))
@@ -157,7 +168,7 @@ def assemble(x, t, mat, stiff, rho):
 
 
 def modes(x, t, mat, stiff, rho, count, guess=300.0):
-    """The first `count` elastic modes: Hz and mass-normalised shapes (nodes, 3, modes)."""
+    """About the first `count` elastic modes: Hz and mass-normalised shapes (nodes, 3, modes)."""
     k, m = assemble(x, t, mat, stiff, rho)
     big = sp.kron(m, sp.eye(3), format="csr")
     shift = (2 * np.pi * guess) ** 2
@@ -170,9 +181,11 @@ def modes(x, t, mat, stiff, rho, count, guess=300.0):
         f.free()
     o = np.argsort(w)
     hz = np.sqrt(np.maximum(w[o], 0)) / (2 * np.pi)
-    if hz[5] > 0.05 * hz[6]:
-        raise RuntimeError(f"not six rigid modes: {hz[:9]}")
-    return hz[6:], v[:, o[6:]].reshape(len(x), 3, -1), float(m.sum())
+    # Pieces that only touch along a line swing on it; such hinges ring no more than the six rigid motions do.
+    loose = int((hz < 0.01 * guess).sum())
+    if loose < 6 or loose > 12:
+        raise RuntimeError(f"{loose} motions without stiffness: {hz[:14]}")
+    return hz[loose:], v[:, o[loose:]].reshape(len(x), 3, -1), float(m.sum())
 
 
 def outside(t):
