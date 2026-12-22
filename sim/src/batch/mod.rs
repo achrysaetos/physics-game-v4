@@ -2,7 +2,10 @@
 //! `World`, in f32, each person alone among up to `PLANES` flat surfaces. Needs AVX-512:
 //! build with RUSTFLAGS="-C target-cpu=native". Knows nothing of rewards or observations.
 pub mod clips;
+pub mod dream;
 pub mod follow;
+pub mod nn;
+pub mod tape;
 pub mod simd;
 
 use crate::math::{self, V3};
@@ -210,7 +213,7 @@ pub struct Batch {
     /// Where the nervous system wants each joint, and the same after activation lag.
     pub want: [V; JOINTS], pub lag: [V; JOINTS],
     /// Left leg, trunk, arms, right leg.
-    pub brace: [F; 4], brace_lag: [F; 4],
+    pub brace: [F; 4], pub brace_lag: [F; 4],
     pub cap: [F; JOINTS],
     pub tired_neg: [V; JOINTS], pub tired_pos: [V; JOINTS],
     pub tone: F, pub vigor: F, pub reflex_gain: f32,
