@@ -270,6 +270,8 @@ pub struct Life {
     /// How far the skills of the floor have taken over.
     low: f64,
     tumble: super::tumble::Tumble,
+    /// Stepping round on the spot.
+    turns: bool,
 }
 
 /// How fast wishes may change and how far they may go: m/s², rad/s, how far ahead of the hips a new facing may run,
@@ -287,6 +289,9 @@ const THROWN: f64 = 1.3;
 
 /// Velocity, facing and crouch.
 pub type Way = ([f64; 2], f64, f64);
+
+/// Speed of the steps that turn someone on the spot.
+const STEPS: f64 = 0.3;
 
 /// Nobody can be asked for a step change: speed builds and fades, the hips turn at a rate, and going sideways or
 /// backwards is slower than going ahead. Everything starts on the very next beat.
@@ -338,7 +343,7 @@ fn heed(p: &Person, w: &World, vel: [f64; 2]) -> [f64; 2] {
 }
 
 impl Life {
-    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, lain: 0.0, idle: 0.0, slack: 0.0, low: 0.0, tumble: Default::default(), eased: None } }
+    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, lain: 0.0, idle: 0.0, slack: 0.0, low: 0.0, tumble: Default::default(), turns: false, eased: None } }
 
     /// On the way up from the floor, or crawling.
     pub fn rises(&self) -> bool { self.low > 0.3 }
@@ -371,6 +376,12 @@ impl Life {
         let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { heed(p, w, p.cmd.vel) } else { [0.0; 2] };
         let high = (s.o[0].y - s.floor) / p.leg;
         self.down = floored(self.down, high);
+        // The present weights turn the hips over planted feet and stay like that: a few short steps bring the feet round.
+        let off = p.cmd.heading - *yaw;
+        let off = sin(off).atan2(cos(off)).abs();
+        let feet = [FOOT_L, FOOT_R].map(|f| { let a = p.cmd.heading - yaw_of(w.kin[p.seg[f] as usize].q); sin(a).atan2(cos(a)).abs() }).into_iter().fold(0.0, f64::max);
+        self.turns = !self.down && !p.cmd.thrown && vel == [0.0; 2] && (off > 0.7 || feet > 0.8 || self.turns && (off > 0.3 || feet > 0.5));
+        let vel = if self.turns { [sin(*yaw), cos(*yaw)].map(|x| x * STEPS) } else { vel };
         let reach = if busy { GAME } else { FREE };
         let reach = if p.cmd.thrown { Reach { aside: THROWN, ..reach } } else { reach };
         let (vel, heading, crouch) = ease(&reach, self.eased.unwrap_or(([0.0; 2], *yaw, 0.0)), (vel, p.cmd.heading, p.cmd.crouch), *yaw);
