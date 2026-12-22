@@ -94,7 +94,7 @@ void main() {
     // room's own corners already, so the screen's occlusion only has to add what moves.
     vec3 flat3 = faceNormal(s.p, depth, s.n);
     e = g3.rgb * clamp(giIrradiance(uGi, s.p, s.n) / max(giIrradiance(uGi, s.p, flat3), vec3(1e-5)), 0.5, 2.0);
-    ao = pow(ao, 0.6);
+    ao = pow(ao, 0.9);
   } else e = s.p.x < OUTDOORS ? uSkyE * 0.55 * PI * (0.6 + 0.4 * s.n.y) : giIrradiance(uGi, s.p, s.n);
   vec3 flash = vec3(0.0);
   if (uFlashOn > 0.0) {

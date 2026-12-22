@@ -188,13 +188,13 @@ class ShopRenderer implements Renderer {
     this.lightU.uFlashGi!.value = this.gi.flash.texture;
 
     this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, (p) => this.blood.uniform(p), this.press);
-    this.haze = new Air(this.lightU, this.tex, this.flash.uniforms, this.out);
+    this.haze = new Air(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.out);
     this.glass = new Glass(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.sun);
     this.occluders = new Occluders(this.lightU, this.tex);
     this.lightU.uSunGlass!.value = this.glass.map.texture;
     const all = { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU, uDebug: this.debug, uOutSize: this.out };
     this.pass = {
-      ao: new Pass('ao', glsl(aoFs), { ...all, uRadius: u(0.42) }),
+      ao: new Pass('ao', glsl(lightChunk, aoFs), { ...all, uRadius: u(0.42) }),
       aoFilter: new Pass('ao-filter', glsl(aoFilterFs), all),
       sunMask: new Pass('sun-mask', glsl(lightChunk, faceChunk, sunMaskFs), all),
       sunFilter: new Pass('sun-filter', glsl(sunFilterFs), { ...all, uRaw2: t(), uStride: u(new THREE.Vector2()) }),
@@ -447,7 +447,7 @@ class ShopRenderer implements Renderer {
     clock.mark('composite');
     this.pass.composite.run(r, this.hdr);
     clock.mark('glass, dust');
-    if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.shards.glass(), this.rafts.mesh, this.glass.mesh, this.haze.grains]);
+    if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.shards.glass(), this.rafts.mesh, this.glass.mesh, ...this.haze.grains]);
 
     clock.mark('anti-aliasing');
     const [now, last] = this.history;
