@@ -206,10 +206,10 @@ impl Breath {
         let open = (effort * 1.5 - 0.15 + pain * 0.8 + (self.depth - 0.7).max(0.0)).clamp(0.0, 1.0);
         self.shape(b, span, going_out, open, (u / self.depth).clamp(0.02, 1.3));
         // 25 dB SPL at rest and about 52 dB panting, at one metre.
-        let hiss = 1.0e-3 * self.depth.powf(1.75) * (u / self.depth) * (1.0 + 0.4 * pain) * if going_out { 0.8 + 0.6 * open } else { 1.0 - 0.15 * open };
-        let deep = 1.0e-3 * self.depth.powf(1.75);
+        let hiss = 0.8e-3 * self.depth.powf(1.75) * (u / self.depth) * (1.0 + 0.4 * pain) * if going_out { 0.8 + 0.6 * open } else { 1.0 - 0.15 * open };
+        let deep = 0.8e-3 * self.depth.powf(1.75);
         let speaks = self.voice_now(b.t);
-        let loud = if self.raw { 1.0 } else { law((3.0 * deep).max(0.02).max(2.0 * speaks.map_or(0.0, |c| c.0.pa))) };
+        let loud = if self.raw { 1.0 } else { law((3.0 * deep).max(0.03).max(2.0 * speaks.map_or(0.0, |c| c.0.pa))) };
         self.wet(b, span, u, wet, loud, out);
 
         let (mut f0, mut pa, mut hard) = (self.base, 0.0, 0.0);
