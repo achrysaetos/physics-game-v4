@@ -92,11 +92,13 @@ fn nothing_vanishes_at_once() {
 #[test]
 fn haze_beside_walls_is_kept_and_stays_a_number() {
     let mut w = shop();
-    run(&mut w, 0.02);
+    // The air looks where the walls are when something first moves it.
+    w.air.push(V3::new(0.0, 1.4, 0.0), V3::X * 0.1, 0.3);
+    run(&mut w, 0.034);
     let mut r = failure::Rng::new(3);
     let mut given = 0.0;
     for _ in 0..20_000 {
-        let p = V3::new(r.range(-5.9, 5.9), r.range(0.05, 3.1), r.range(-3.9, 3.9));
+        let p = V3::new(r.range(-5.9, 5.9), r.range(0.05, 3.1), r.range(-3.99, 3.99));
         w.air.soak(p, 1e-6, r.range(0.0, 0.3));
         given += 1e-6;
     }
