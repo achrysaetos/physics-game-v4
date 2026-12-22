@@ -326,7 +326,7 @@ fn flee(ids: &[&str], runs: usize, secs: f64) {
         let was: Vec<V3> = who.iter().map(|&p| w.people[p].com(&w).0).collect();
         let eye = was[0] + v3(0.0, 0.5, 0.0);
         let mut low = vec![None; who.len()];
-        let mut far = vec![0.0f64; who.len()];
+        let (mut far, mut past) = (vec![0.0f64; who.len()], vec![0.0f64; who.len()]);
         let mut worst = 0.0f64;
         for t in 0..(secs * 60.0) as u64 {
             if t % 40 == 0 && t < 200 {
@@ -340,14 +340,15 @@ fn flee(ids: &[&str], runs: usize, secs: f64) {
             worst = worst.max(c.elapsed().as_secs_f64() * 1e3);
             for (i, &p) in who.iter().enumerate() {
                 let (q, x) = (&w.people[p], w.kin[w.people[p].seg[0] as usize].x);
-                far[i] = far[i].max(q.cmd.vel[0].hypot(q.cmd.vel[1]));
-                if low[i].is_none() && w.under(x, 3.0).is_none_or(|g| x.y - g < 0.32 * q.leg) { low[i] = Some(t as f64 / 60.0); }
+                past[i] += (q.com(&w).1.length() - past[i]) * 0.05;
+                far[i] = far[i].max(past[i]);
+                if low[i].is_none() && w.under(x, 3.0).is_none_or(|g| x.y - g < 0.32 * q.leg) { low[i] = Some((t as f64 / 60.0, past[i])); }
             }
         }
         for (i, &p) in who.iter().enumerate().skip(1) {
             let (q, c) = (&w.people[p], w.people[p].com(&w).0);
             let hid = [0.0, 0.35].map(|h| !sim::person::escape::seen(&w, eye, c + v3(0.0, h, 0.0)));
-            println!("{k} {}: from {:.1} {:.1} to {:.1} {:.1} {:.1}, {:.1} m from the gun before, {:.1} after, belly {} chest {}, ran {:.1} m/s, {}{}", q.def.id, was[i].x, was[i].z, c.x, c.y, c.z, (was[i] - eye).length(), (c - eye).length(), if hid[0] { "hidden" } else { "seen" }, if hid[1] { "hidden" } else { "seen" }, far[i], q.instinct.as_ref().map_or(String::new(), |d| d.tell(q, &w).split(' ').last().unwrap().to_string()), low[i].map_or(String::new(), |t| format!(", FELL at {t:.1} s")));
+            println!("{k} {}: from {:.1} {:.1} to {:.1} {:.1} {:.1}, {:.1} m from the gun before, {:.1} after, belly {} chest {}, ran {:.1} m/s, {}{}", q.def.id, was[i].x, was[i].z, c.x, c.y, c.z, (was[i] - eye).length(), (c - eye).length(), if hid[0] { "hidden" } else { "seen" }, if hid[1] { "hidden" } else { "seen" }, far[i], q.instinct.as_ref().map_or(String::new(), |d| d.tell(q, &w).split(' ').last().unwrap().to_string()), low[i].map_or(String::new(), |(t, v)| format!(", went down at {t:.1} s from {v:.1} m/s")));
         }
         println!("{k} worst picture {worst:.1} ms");
     }
