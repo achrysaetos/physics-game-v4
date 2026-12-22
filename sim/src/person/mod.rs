@@ -24,6 +24,7 @@ pub mod shooter;
 pub mod steady;
 pub mod stoop;
 pub mod track;
+pub mod tumble;
 
 use crate::body::*;
 use crate::joint::*;

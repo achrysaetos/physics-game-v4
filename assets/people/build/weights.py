@@ -43,6 +43,10 @@ def parents():
     return out
 
 
+def unit(a):
+    return a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-12)
+
+
 def limb(v, a, b):
     """Position of points along a bone: 0 at joint a, 1 at joint b."""
     d = b - a
@@ -108,7 +112,42 @@ def body(form):
                 out[:, IX[f"finger_{s}_{f}_{j}"]] = x
                 fing += x
         out[:, IX[f"hand_{s}"]] = np.maximum(W[f"hand_{s}"] - fing, 0)
+        knuckles(v, out, J[f"hand_{s}"], form.fingers[s], s, k)
     return out / np.maximum(out.sum(1, keepdims=True), 1e-9)
+
+
+def knuckles(v, W, wrist, fingers, s, k):
+    """Shares the back of the hand out to the four fingers, so that they fold at the knuckles and not where they part."""
+    four = FING[1:]
+    q = {f: np.asarray(fingers[f], float) for f in four}
+    hand = IX[f"hand_{s}"]
+    old = np.stack([sum(W[:, IX[f"finger_{s}_{f}_{j}"]] for j in range(3)) for f in four], 1)
+    near = (W[:, hand] + old.sum(1) > .01) & (np.linalg.norm(v - wrist, axis=1) < .16 * k)
+    x = v[near]
+    over = unit(np.cross(q["index"][0] - wrist, q["little"][0] - wrist))
+    along, aside = [], []
+    for f in four:
+        a, b, c = wrist, q[f][0], q[f][1]
+        u = unit(c - b)
+        s_ = (x - b) @ u
+        # before the knuckle the ray runs to the wrist, past it along the finger
+        lat = unit(np.cross(over, np.where(s_[:, None] > 0, u, unit(b - a))))
+        along.append(s_)
+        aside.append(np.abs(((x - b) * lat).sum(1)))
+    along, aside = np.stack(along, 1), np.stack(aside, 1)
+    whose = np.exp(-(aside / (.0052 * k)) ** 2 / 2) + 1e-12
+    whose /= whose.sum(1, keepdims=True)
+    known = old[near].sum(1, keepdims=True)
+    whose = whose * (1 - known) + old[near]
+    bent = smooth(along, -.009 * k, .010 * k) * (1 - smooth(aside, .012 * k, .024 * k) * (1 - known))
+    free = W[near, hand] + known[:, 0]                                  # what the thumb and the wrist leave
+    share = np.maximum(whose * bent * free[:, None], old[near] * bent)
+    share /= np.maximum(share.sum(1) / np.maximum(free, 1e-9), 1)[:, None]
+    at = np.flatnonzero(near)
+    for i, f in enumerate(four):
+        js = [IX[f"finger_{s}_{f}_{j}"] for j in range(3)]
+        W[at, js[0]] = np.maximum(share[:, i] - W[at, js[1]] - W[at, js[2]], 0)
+    W[at, hand] = np.maximum(free - sum(W[at, IX[f"finger_{s}_{f}_{j}"]] for f in four for j in range(3)), 0)
 
 
 # which body parts may drive each piece of clothing

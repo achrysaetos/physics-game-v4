@@ -6,7 +6,7 @@ use crate::materials::{Family, Mat};
 use crate::objects::*;
 use crate::room::*;
 use crate::voices::*;
-use super::{key, soft, PAIR, PERSON};
+use super::{hash_place, key, soft, PAIR, PERSON};
 
 impl Engine {
     #[allow(clippy::too_many_arguments)]
@@ -57,7 +57,7 @@ impl Engine {
         if hard {
             let lent = contact_time(mass.min(3.0), 0.02, 4e6, v).max(len * 0.5);
             if other_id > 0 {
-                self.knock_loose(t, other_id, &other, other_mat, mass, j * 0.3, lent, at, rng);
+                self.knock_loose(t, other_id, &other, other_mat, mass, j * 0.3, lent, at, hash_place(at), rng);
             } else if other.family != Family::Stone {
                 self.knock_fixed(t, &other, other_mat, j * 0.6, lent, at, rng);
             }

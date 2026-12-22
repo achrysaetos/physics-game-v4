@@ -247,7 +247,7 @@ impl Debris {
         if let Some(p) = hit {
             let m = 1.0 / c.im;
             let other = c.near.iter().map(|&k| &w.colliders[k as usize]).find(|k| k.body == p.body).map_or(c.mat, |k| k.mat);
-            if m * p.vn0 * p.vn0 > 2e-5 { w.events.push(Event::new(IMPACT, w.tick, PIECE_ID + id, p.body, c.mat, other, c.x + p.r, p.n, [p.jn, -p.vn0, m, 0.002])); }
+            if m * p.vn0 * p.vn0 > 2e-5 { w.events.push(Event::new(IMPACT, w.tick, PIECE_ID + id, p.body, c.mat, other, c.x + p.r, p.n, [p.jn, -p.vn0, m, 0.0])); }
             self.landed.push((id, 0.5 * m * p.vn0 * p.vn0));
         }
         grit > 0.0
