@@ -39,7 +39,8 @@ impl Default for Plan {
 /// Clips that need furniture or that a calm grown-up would not produce.
 const SKIP: &[&str] = &["13_01", "143_18", "113_15", "139_05", "111_36", "111_37", "111_29", "111_30", "77_19", "77_20", "77_22", "139_19", "139_20", "139_22", "105_24", "105_26", "105_16", "140_06", "140_07",
     "40_10", "BentKnees_FW", "Stiff_ID", "Neutral_FR", "Rushed_FW", "Rushed_TR1", "82_10", "StartStop_ID", "131_09", "131_10", "131_11", "131_12", "131_13", "131_14"];
-const FLOOR: &[&str] = &["90_16", "90_17", "90_18", "140_01", "140_02", "140_03", "140_04", "140_08", "140_09", "139_16", "139_17", "139_18", "111_03", "133_01"];
+const FLOOR: &[&str] = &["140_01", "140_02", "140_03", "140_04", "140_08", "140_09", "139_16", "139_17", "139_18", "111_03", "133_01"];
+const FALLS: &[&str] = &["90_16", "90_17", "90_18"];
 const WEIGHT: &[(&str, f32)] = &[("137_28", 2.0), ("77_02", 3.0), ("113_21", 2.0), ("111_28", 2.0), ("40_11", 0.7), ("Neutral_ID", 2.0)];
 
 fn words(b: &[u8]) -> Vec<f32> { b.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect() }
@@ -57,7 +58,7 @@ fn clips(path: &str) -> (Vec<String>, Vec<f32>, Vec<u32>, Vec<u32>) {
         if SKIP.contains(&name.as_str()) { continue; }
         o.1.extend(words(body));
         o.2.push(n as u32);
-        o.3.push(FLOOR.contains(&name.as_str()) as u32);
+        o.3.push(if FALLS.contains(&name.as_str()) { 2 } else { FLOOR.contains(&name.as_str()) as u32 });
         o.0.push(name);
     }
     o
@@ -121,7 +122,11 @@ struct Worker {
 
 struct Mirror { o: Vec<(usize, f32)>, a: Vec<(usize, f32)>, s: Vec<(usize, f32)>, arms: Vec<bool> }
 
-struct Prior { examples: Vec<[f32; STYLE]>, cum: Vec<f32> }
+/// Recorded frames by what they are examples of, each kind with its running share.
+struct Prior { kinds: [(Vec<[f32; STYLE]>, Vec<f32>); 3] }
+impl Prior {
+    fn any(&self, kind: usize, r: &mut Rng) -> &[f32; STYLE] { let (x, cum) = &self.kinds[kind]; let u = r.f() as f32; &x[cum.partition_point(|c| *c < u).min(x.len() - 1)] }
+}
 
 #[inline(always)] fn mask(b: &[u8; L], f: impl Fn(u8) -> bool) -> M { let mut m = 0u16; for l in 0..L { m |= (f(b[l]) as u16) << l; } M(m) }
 fn blocks(n: usize) -> Vec<F> { vec![F::ZERO; n] }
@@ -347,22 +352,22 @@ impl Worker {
     fn compare(&mut self, disc: &Net, prior: &Prior, m: &Mirror, threads: usize, g: &mut Grad) -> [f64; 2] {
         // Steps: 0 recorded, 1 practised, 2 and 3 recorded moved up and down the slope.
         let total = (NB * L * threads) as f32;
-        let mut busy = 0.0;
+        // Every practised row is met by a recorded one of the same kind.
+        let mut like = vec![(0usize, false); NB * L];
         let mut rows = vec![[0f32; STYLE]; L];
         let mut out = [0.0; 2];
         for q in 0..NB {
-            for r in rows.iter_mut() { *r = self.replay[(self.rng.next() % self.replay.len() as u64) as usize]; busy += r[STYLE - 1]; }
+            for (l, r) in rows.iter_mut().enumerate() { *r = self.replay[(self.rng.next() % self.replay.len() as u64) as usize]; like[q * L + l] = (if r[LOW] > 0.5 { 2 } else { (r[CALM] > 0.5) as usize }, r[STYLE - 1] > 0.5); }
             let mut x = blocks(STYLE);
             turn_in(std::array::from_fn(|l| &rows[l][..]), &mut x);
             let s = disc.slot(&mut self.look, 1, q);
             for j in 0..STYLE { s[j] = disc.scaled(j, x[j]) + rough(&mut self.rng); }
         }
-        let share = (busy / (NB * L) as f32).clamp(0.02, 0.98) as f64;
         for q in 0..NB {
-            for r in rows.iter_mut() {
-                let u = self.rng.f() as f32;
-                let e = &prior.examples[prior.cum.partition_point(|c| *c < u).min(prior.examples.len() - 1)];
-                let (flip, hide) = (self.rng.f() < 0.5, self.rng.f() < share);
+            for (l, r) in rows.iter_mut().enumerate() {
+                let (kind, hide) = like[q * L + l];
+                let e = prior.any(kind, &mut self.rng);
+                let flip = self.rng.f() < 0.5;
                 *r = if flip { std::array::from_fn(|j| e[m.s[j].0] * m.s[j].1) } else { *e };
                 if hide { for j in 0..STYLE { if m.arms[j] { r[j] = 0.0; } } }
                 r[STYLE - 1] = hide as u8 as f32;
@@ -454,7 +459,8 @@ impl Mind {
         let x = words(&b);
         let z = |i: usize| x[8 + i * OUT..8 + (i + 1) * OUT].to_vec();
         let cap = 3e7;
-        Mind { rm: x[0], rs: x[1], lr: x[2], it: x[3] as u32, total: x[4] as f64 * 1e6, lvl: x[5], usual: x[6], std: z(0), sm: z(1), sv: z(2), pi: dream::Mind::load(&mut f), vf: Net::load(&mut f, cap), disc: Net::load(&mut f, cap) }
+        let disc = |n: Net| if n.dims()[0] == STYLE { n } else { Net::new(&[STYLE, 256, 128, 1], 1.0, cap, &mut Rng::new(5)) };
+        Mind { rm: x[0], rs: x[1], lr: x[2], it: x[3] as u32, total: x[4] as f64 * 1e6, lvl: x[5], usual: x[6], std: z(0), sm: z(1), sv: z(2), pi: dream::Mind::load(&mut f), vf: Net::load(&mut f, cap), disc: disc(Net::load(&mut f, cap)) }
     }
     /// Adam on the spread of the orders.
     fn spread(&mut self, g: &[f32], least: f32) {
@@ -489,19 +495,20 @@ pub fn teach(a: Plan) {
     let mats = serde_json::from_str(include_str!("../../spec/materials.json")).unwrap();
     let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let mut school = School::new(a.envs, a.hz, a.seed + clock % 100_000, mats, &raw, &len, &kind);
-    for (k, v) in [("push", 150.0), ("speed", 1.3), ("turn", 1.0), ("crouch", 0.6), ("vary", 1.0), ("still", 0.5), ("clip_start", 0.6), ("effort", 1.0), ("smooth", 1.0), ("slip", 1.0), ("calm", 1.0), ("care", 1.0)] { school.task.set(k, v); }
+    for (k, v) in [("push", 150.0), ("speed", 1.3), ("turn", 1.0), ("crouch", 0.6), ("vary", 1.0), ("still", 0.5), ("clip_start", 0.6), ("effort", 1.0), ("smooth", 1.0), ("slip", 1.0), ("calm", 1.0), ("care", 1.0), ("rise", 0.6), ("crawl", 0.4)] { school.task.set(k, v); }
     for (k, v) in &a.knobs { school.task.set(k, *v); }
-    let (examples, frame, calm) = school.examples();
+    let (examples, frame, kinds) = school.examples();
     let mut ends = vec![];
     len.iter().fold(0, |s, n| { ends.push(s + n); s + n });
-    let w: Vec<f32> = frame.iter().map(|f| { let n = &names[ends.partition_point(|e| e <= f)]; WEIGHT.iter().find(|x| x.0 == n).map_or(1.0, |x| x.1) }).collect();
-    // Half of the lessons are about standing calmly.
-    let sum = |c: bool| w.iter().zip(&calm).filter(|x| *x.1 == c).map(|x| *x.0 as f64).sum::<f64>();
-    let (still, busy) = (sum(true), sum(false));
-    let mut c = 0.0;
-    let cum = w.iter().zip(&calm).map(|(w, k)| { c += 0.5 * *w as f64 / if *k { still } else { busy }; c as f32 }).collect();
-    println!("{} clips, {} examples, {:.2} calm", names.len(), examples.len(), calm.iter().filter(|x| **x).count() as f64 / calm.len() as f64);
-    let prior = Prior { examples, cum };
+    let mut prior = Prior { kinds: Default::default() };
+    for ((x, f), &k) in examples.into_iter().zip(&frame).zip(&kinds) {
+        let n = &names[ends.partition_point(|e| e <= f)];
+        let c = prior.kinds[k].1.last().unwrap_or(&0.0) + WEIGHT.iter().find(|x| x.0 == n).map_or(1.0, |x| x.1);
+        prior.kinds[k].0.push(x);
+        prior.kinds[k].1.push(c);
+    }
+    for k in &mut prior.kinds { let all = *k.1.last().unwrap(); for c in &mut k.1 { *c /= all; } }
+    println!("{} clips, examples: {:?} living, calm, on the floor", names.len(), prior.kinds.each_ref().map(|k| k.0.len()));
     let (o, x) = mirrors(school.act());
     let mirror = Mirror { o, a: x, s: school.style_mirror(), arms: school.style_arms() };
 
@@ -520,10 +527,11 @@ pub fn teach(a: Plan) {
     {
         let z = &mut m.disc.norm;
         for j in 0..STYLE {
-            let (s, q) = prior.examples.iter().step_by(7).fold((0f64, 0f64), |a, x| (a.0 + x[j] as f64, a.1 + (x[j] as f64).powi(2)));
-            let n = prior.examples.len().div_ceil(7) as f64;
-            z.mean[j] = s / n;
-            z.var[j] = (q / n - z.mean[j] * z.mean[j]).max(0.0);
+            // Each kind counts the same, however many frames there are of it.
+            let (mut s, mut q) = (0.0, 0.0);
+            for (x, _) in &prior.kinds { let n = 3.0 * x.len() as f64; for r in x { s += r[j] as f64 / n; q += (r[j] as f64).powi(2) / n; } }
+            z.mean[j] = s;
+            z.var[j] = (q - s * s).max(0.0);
         }
         z.mean[STYLE - 1] = 0.5;
         z.var[STYLE - 1] = 0.25;
@@ -605,9 +613,9 @@ pub fn teach(a: Plan) {
             let steps = life(COUNT).max(1.0);
             let q = |i: usize| life(i) / steps;
             let of = |i: usize, j: usize| life(i) / life(j).max(1e-9);
-            let line = format!("{} {:.1}M {:.0}min {:.0}k/s {:.2?} of {:.2}s | lvl {:.2} fell {:.2} len {:.1}s | rew {:.2} vel {:.2} head {:.2} h {:.2}({:.2}) up {:.2} slip {:.3} eff {:.2} pow {:.2} rate {:.1} jerk {:.1} bang {:.2} over {:.2} | still {:.2}: calm {:.2} steps {:.2}/s lift {:.3} footv {:.3} | going {:.2}: vel {:.2} along {:.2} | off {:.3} away {:.2} | down {:.2} head {:.1} | style {:.2} calm {:.2} D {:.2}/{:.2} | kl {:.3}/{} lr {:.1e} std {:.3} vl {:.3} V {:.2}+-{:.2}",
+            let line = format!("{} {:.1}M {:.0}min {:.0}k/s {:.2?} of {:.2}s | lvl {:.2} fell {:.2} len {:.1}s | rew {:.2} vel {:.2} head {:.2} h {:.2}({:.2}) up {:.2} slip {:.3} eff {:.2} pow {:.2} rate {:.1} jerk {:.1} bang {:.2} over {:.2} | still {:.2}: calm {:.2} steps {:.2}/s lift {:.3} footv {:.3} | going {:.2}: vel {:.2} along {:.2} | off {:.3} away {:.2} | down {:.2} head {:.1} up {:.0}% crawl {:.2} | style {:.2} calm {:.2} D {:.2}/{:.2} | kl {:.3}/{} lr {:.1e} std {:.3} vl {:.3} V {:.2}+-{:.2}",
                 m.it, m.total / 1e6, t0.elapsed().as_secs_f64() / 60.0, n / secs / 1e3, laps, secs, m.lvl, life(INFO + 1) / many, steps / many / 50.0,
-                q(0), q(1), q(2), q(3), q(18), q(4), q(5), q(6), q(7), q(8), q(9), q(10), q(14), 1.0 - q(GOING), q(15), q(11) * 50.0, q(12), q(13), q(GOING), of(GOING + 1, GOING), of(GOING + 2, GOING), { let o = ws.iter().fold([0.0, 1e-9], |a, w| [a[0] + w.off[0], a[1] + w.off[1]]); (o[0] / o[1]).sqrt() }, q(16), q(GOING + 3), of(GOING + 5, GOING + 4),
+                q(0), q(1), q(2), q(3), q(18), q(4), q(5), q(6), q(7), q(8), q(9), q(10), q(14), 1.0 - q(GOING), q(15), q(11) * 50.0, q(12), q(13), q(GOING), of(GOING + 1, GOING), of(GOING + 2, GOING), { let o = ws.iter().fold([0.0, 1e-9], |a, w| [a[0] + w.off[0], a[1] + w.off[1]]); (o[0] / o[1]).sqrt() }, q(16), q(GOING + 3), of(GOING + 5, GOING + 4), 100.0 * of(GOING + 7, GOING + 6), of(GOING + 9, GOING + 8),
                 m.usual, z[2] / z[3].max(1.0), d[0], d[1], kl, kls.len(), m.lr, m.std.iter().map(|x| x.exp()).sum::<f32>() / OUT as f32, e2.iter().sum::<f64>() / e2.len() as f64, m.rm, m.rs);
             println!("{line}");
             writeln!(log, "{line}").unwrap();
