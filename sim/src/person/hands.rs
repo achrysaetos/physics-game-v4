@@ -70,6 +70,9 @@ impl PersonDef {
 pub type Bend = [f64; 4];
 pub const LAX: [Bend; 5] = [[0.10, 0.15, 0.20, 0.0], [0.30, 0.35, 0.20, 0.0], [0.38, 0.42, 0.24, 0.0], [0.42, 0.45, 0.25, 0.0], [0.45, 0.45, 0.25, 0.0]];
 
+/// A finger laid along something.
+pub const STRAIGHT: Bend = [0.0; 4];
+
 pub fn curled(f: usize, curl: f64) -> Bend { let c = CURL[f]; [c[0] * curl, c[1] * curl, c[2] * curl, 0.0] }
 
 impl HandShape {
@@ -106,7 +109,9 @@ impl HandShape {
     fn clearance(&self, f: usize, bend: &Bend, from: usize, at: &Pose, solids: &[Solid]) -> f64 {
         let line = self.finger(f, bend);
         let mut least = f64::INFINITY;
+        // The near half of the first bone lies in the hand itself.
         for k in from..3 { for t in [0.25, 0.5, 0.75, 1.0] {
+            if k == 0 && t < 0.5 { continue; }
             let p = at.transform_point(self.inside(f, &line, k, if k == 2 { t * 0.75 } else { t }));
             for s in solids { least = least.min(s.gap(p) - self.flesh[f][k].1 + GIVE); }
         } }
@@ -148,20 +153,21 @@ impl Solid {
 
 impl HandShape {
     /// Lay a finger with the flesh of its pad round a point of the thing the hand holds, on top of the solids and not in them.
-    pub fn lay(&self, f: usize, at: &Pose, to: V3, solids: &[Solid]) -> Bend {
+    /// `easy` is how it bends if nothing decides otherwise.
+    pub fn lay(&self, f: usize, at: &Pose, to: V3, easy: &Bend, solids: &[Solid]) -> Bend {
         let near: Vec<Solid> = solids.iter().filter(|s| s.gap(to) < 0.08).copied().collect();
         let cost = |b: &Bend| {
             let l = self.finger(f, b);
             // It rests there without pressing.
             let sunk = (GIVE - self.clearance(f, b, 0, at, &near)).max(0.0) / 0.001;
-            let miss = (at.transform_point(self.inside(f, &l, 2, 0.55)) - to).length() / 0.006;
-            sunk * sunk + miss * miss + b[0] * b[0] + b[1] * b[1] + b[2] * b[2] + 2.0 * b[3] * b[3]
+            let miss = (at.transform_point(self.inside(f, &l, 2, 0.6)) - to).length() / 0.006;
+            sunk * sunk + miss * miss + (0..3).map(|k| (b[k] - easy[k]).powi(2)).sum::<f64>() + 2.0 * (b[3] - easy[3]).powi(2)
         };
         let mut best = ([0.1, 0.1, 0.07, 0.0], f64::INFINITY);
         let try_ = |b: Bend, best: &mut (Bend, f64)| { let c = cost(&b); if c < best.1 { *best = (b, c); true } else { false } };
         for i in -5..=5 { for j in -7..=7 { for k in -1..=3 {
             let m = 0.2 * k as f64;
-            try_([0.12 * i as f64, m, 0.7 * m, 0.12 * j as f64], &mut best);
+            try_([easy[0] + 0.12 * i as f64, easy[1] + m, easy[2] + 0.7 * m, 0.12 * j as f64], &mut best);
         } } }
         let mut step = 0.06;
         while step > 0.004 {
@@ -169,7 +175,7 @@ impl HandShape {
             let mut better = false;
             for (n, s) in [(0, 1.0), (0, -1.0), (1, 1.0), (1, -1.0), (2, 1.0), (2, -1.0), (3, 1.0), (3, -1.0)] {
                 let mut c = b;
-                c[n] = (c[n] + s * step).clamp([-0.6, -0.3, -0.35, -0.9][n], [0.8, 0.9, 0.9, 0.9][n]);
+                c[n] = (c[n] + s * step).clamp([-0.6, -0.3, -0.35, -0.9][n], [0.9, 1.4, 0.9, 0.9][n]);
                 better |= try_(c, &mut best);
             }
             if !better { step *= 0.5; }
@@ -221,7 +227,7 @@ pub fn grip_pair(hands: &[HandShape; 2], shape: &crate::gun::Shape) -> [(Pose, [
     for side in [1, 0] {
         let h = &hands[side];
         // Yaw about the grip, then cant in the plane of the gun; the support hand points further down.
-        let (yaw, cant, off, palm) = if side == 1 { (0.25, -0.08, v3(0.0, 0.0, -0.008), V3::X) } else { (0.2, 0.3, v3(0.016, -0.006, 0.005), -V3::X) };
+        let (yaw, cant, off, palm) = if side == 1 { (0.28, -0.121, v3(-0.0047, -0.0026, -0.0105), V3::X) } else { (0.2, 0.3, v3(0.016, -0.006, 0.005), -V3::X) };
         let turn = qexp(V3::X * cant) * qexp(g * -yaw);
         let q = h.facing(turn * g, turn * palm);
         let pose = Pose::from_parts(grip.at.translation + off - q * h.grip, q);
@@ -238,10 +244,10 @@ pub fn grip_pair(hands: &[HandShape; 2], shape: &crate::gun::Shape) -> [(Pose, [
         // The web of the hand folds round the tang. The thumb comes to lie along the frame, clear of the slide.
         let mut beside: Vec<Solid> = solids.iter().enumerate().filter(|s| s.0 != TANG).map(|s| *s.1).collect();
         beside.extend(shape.slide.iter().map(|b| Solid { at: b.at, half: b.half + v3(0.003, 0.002, 0.05), round: 0.002 }));
-        bends[THUMB] = h.lay(THUMB, &pose, if side == 1 { v3(wide + h.flesh[THUMB][2].1 + 0.004, -0.016, ahead(THUMB)) } else { v3(wide + h.flesh[THUMB][2].1, -0.028, ahead(THUMB)) }, &beside);
+        bends[THUMB] = h.lay(THUMB, &pose, if side == 1 { v3(wide + h.flesh[THUMB][2].1 + 0.004, -0.016, ahead(THUMB)) } else { v3(wide + h.flesh[THUMB][2].1, -0.028, ahead(THUMB)) }, &STRAIGHT, &beside);
         if side == 1 {
             // Off the trigger the index finger lies straight along the frame.
-            bends[INDEX] = h.lay(INDEX, &pose, v3(-wide - h.flesh[INDEX][2].1, -0.022, ahead(INDEX)), &beside);
+            bends[INDEX] = h.lay(INDEX, &pose, v3(-wide - h.flesh[INDEX][2].1, -0.022, ahead(INDEX)), &STRAIGHT, &beside);
             // The other hand closes over these fingers.
             for f in [THUMB, 2, 3, 4] {
                 let l = h.finger(f, &bends[f]);
