@@ -199,7 +199,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
 }
 
 /** m a soft armour vest, which only follows the bones, is drawn in front of the sweater under it, which the simulation moves. */
-const VEST_OVER = 0.025;
+const VEST_OVER = 0.008;
 
 function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], folds: Loaded['folds'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>, drapery: Drapery, hang: Hang | null, creases: THREE.Texture | null): Batch[] {
   return meshes(root).flatMap((o) => {
