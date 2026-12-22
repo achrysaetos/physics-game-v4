@@ -1,0 +1,20 @@
+// leaveout.mjs ID MESH: takes the triangles that hidden.py found out of a finished GLB. Vertices stay, so .cage, .hang and .flesh still fit.
+import fs from 'node:fs'; import { createRequire } from 'node:module';
+const require = createRequire(new URL('../../../web/', import.meta.url));
+const { MeshoptDecoder, MeshoptEncoder } = require('meshoptimizer');
+await MeshoptDecoder.ready; await MeshoptEncoder.ready;
+const id = process.argv[2], mesh = process.argv[3], file = new URL(`../../../web/public/assets/people/${id}.glb`, import.meta.url);
+const b = fs.readFileSync(file), n = b.readUInt32LE(12), h = JSON.parse(b.subarray(20, 20 + n).toString()), bin = 20 + n + 8;
+const p = h.meshes.find((m) => m.name === mesh).primitives[0], a = h.accessors[p.indices], bv = h.bufferViews[a.bufferView], x = bv.extensions.EXT_meshopt_compression;
+const out = new Uint8Array(x.count * x.byteStride);
+MeshoptDecoder.decodeGltfBuffer(out, x.count, x.byteStride, b.subarray(bin + x.byteOffset, bin + x.byteOffset + x.byteLength), x.mode, x.filter);
+const t = new Uint16Array(out.buffer);
+const gone = new Set(fs.readFileSync(`/tmp/people/soft/${id}/${mesh}.drop`, 'utf8').trim().split('\n').map((l) => l.trim().split(/\s+/).join()));
+const dead = (i) => gone.has([t[i], t[i + 1], t[i + 2]].sort((a, b) => a - b).join());
+const keep = []; for (let i = 0; i < t.length; i += 3) if (!dead(i)) keep.push(t[i], t[i + 1], t[i + 2]);
+const enc = MeshoptEncoder.encodeGltfBuffer(new Uint8Array(Uint16Array.from(keep).buffer), keep.length, 2, 'TRIANGLES');
+if (enc.length > x.byteLength) throw new Error(`${enc.length} > ${x.byteLength}`);
+b.fill(0, bin + x.byteOffset, bin + x.byteOffset + x.byteLength); enc.forEach((e, i) => { b[bin + x.byteOffset + i] = e; });
+x.byteLength = enc.length; x.count = keep.length; a.count = keep.length; bv.byteLength = keep.length * 2;
+let j = Buffer.from(JSON.stringify(h)); if (j.length > n) throw new Error('header grew'); j = Buffer.concat([j, Buffer.alloc(n - j.length, 32)]); j.copy(b, 20);
+fs.writeFileSync(file, b); console.log(id, t.length / 3, '->', keep.length / 3, 'triangles');
