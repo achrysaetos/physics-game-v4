@@ -1,7 +1,7 @@
 /**
  * Checks what gets out of the way of people who are watched, without a renderer: node tools/aside.mjs
  * People are shot and fall among the furniture while many lenses look on. Things that stand on each other must go together, down to the floor, and not
- * bob; nothing may go from under a person or from the hand; and whoever was hit last is watched, for a while, also when time is wound back.
+ * bob; no wall may stand between a lens and what it looks at, however near the lens is to the wall; nothing may go from under a person or from the hand; and whoever was hit last is watched, for a while, also when time is wound back.
  */
 import { build } from 'vite';
 import { readFileSync } from 'node:fs';
@@ -12,7 +12,7 @@ const load = async (entry) => {
   const [{ output: [{ code }] }] = await build({ configFile: false, logLevel: 'error', build: { write: false, target: 'esnext', lib: { entry: path.join(root, 'web/src', entry), formats: ['es'] } } });
   return import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 };
-const { Engine } = await load('sim/engine.ts'), { Aside } = await load('render/aside.ts'), { Watch } = await load('app/watch.ts');
+const { Engine } = await load('sim/engine.ts'), { Aside } = await load('render/aside.ts'), { Watch } = await load('app/watch.ts'), { between, wallsGone } = await load('render/cutaway.ts');
 globalThis.fetch = async (f) => new Response(read(f));
 const room = JSON.parse(read('spec/room.json')), world = { room, bodyMeshes: room.props.map((p) => p.mesh) }, place = (id) => room.props.findIndex((p) => p.id === id);
 const DT = 1 / 60, ME = { id: 'shooter', at: [-4.6, 0, 0.1], yaw: Math.PI / 2, armed: 15 };
@@ -35,7 +35,7 @@ const lens = (yaw, tilt, tall = 7, at = [-0.2, 1, 0.2]) => {
   const c = Math.cos(tilt), way = [-c * Math.sin(yaw), -Math.sin(tilt), -c * Math.cos(yaw)], r = tall / 2 / Math.tan((13 * Math.PI) / 360);
   return { from: at.map((v, i) => v - way[i] * r), way };
 };
-const { Vector3 } = await import('three');
+const { Box3, Vector3 } = await import('three');
 const eye = (l) => new Vector3(...l.from);
 const missing = (a, p, below = 0) => { const { uGoneAt: { value: at }, uGoneSize: { value: size }, uGoneN: { value: n } } = a.uniforms; for (let i = 0; i < n; i++) { const dx = p[0] - at[i].x, dz = p[2] - at[i].y; if (p[1] > size[i].z && p[1] < size[i].w - below && Math.abs(at[i].z * dx + at[i].w * dz) < size[i].x && Math.abs(at[i].z * dz - at[i].w * dx) < size[i].y) return true; } return false; };
 const fresh = () => { const a = new Aside(); a.setWorld(world); return a; };
@@ -112,6 +112,31 @@ for (const [x, z, what] of [[5, 0.7, 'the bench'], [-0.6, 1.3, 'the table'], [0.
   m = ask({ run: 100 }, [[2, 0, -5, 1, -3, 0]]); look();
   for (let k = 0; k < 120; k++) m = ask({ run: 100 }), look();
   say(!look().includes(2), 'and no more in a story in which nobody shoots him');
+}
+{
+  const [W, H, D] = room.size, R = [W / 2, H, D / 2], any = (a, b) => a + (b - a) * Math.random();
+  const walls = [['west', 0, -1], ['east', 0, 1], ['north', 2, -1], ['south', 2, 1]];
+  const inner = new Box3(new Vector3(1.55, 0, 1), new Vector3(1.65, H, D / 2)), column = new Box3(new Vector3(-1.4, 0, -1.1), new Vector3(-1, H, -0.7));
+  let blocked = 0, stands = 0, jump = 0, hid = 0, n = 0;
+  for (let k = 0; k < 200_000; k++) {
+    const p = [any(-R[0], R[0]), any(0.2, 2), any(-R[2], R[2])], { from } = lens(any(-Math.PI, Math.PI), any(0.05, 1.3), Math.exp(any(Math.log(0.5), Math.log(9))), p), gone = wallsGone(from, room.size);
+    for (const [w, i, side] of walls) {
+      const out = side * from[i] - R[i];
+      if (out > -0.05 && gone[w] < 1) blocked++;
+      if (out < -0.5 - 0.2 * Math.hypot(...from) && gone[w] > 0) stands++;
+    }
+    const by = from.map((v, i) => v + (i === 1 ? 0 : any(-0.02, 0.02))), then = wallsGone(by, room.size);
+    for (const [w, i, side] of walls) if (side * from[i] - R[i] > 0) jump = Math.max(jump, Math.abs(then[w] - gone[w]));
+    // Lenses up to and inside the partition and the column, and somebody well behind them.
+    for (const box of [inner, column]) {
+      const mid = box.getCenter(new Vector3()), turn = any(-0.9, 0.9) + (k & 1 ? Math.PI : 0), far = Math.exp(any(Math.log(0.02), Math.log(20))), c = Math.cos(turn), z = Math.sin(turn);
+      const on = [mid.x, any(0.3, 2), box === inner ? any(1.3, 3.4) : mid.z], eye = [on[0] - c * far, on[1], on[2] - z * far], who = [on[0] + c * 0.8, on[1], on[2] + z * 0.8];
+      n++;
+      if (between(eye, [who], box) < 1) hid++;
+    }
+  }
+  say(!blocked && !stands && !jump, `200000 lenses: a wall that one is at or behind still stands for ${blocked}, wavers for one behind it by ${jump.toFixed(3)}, and is missing for ${stands} far inside`);
+  say(!hid, `the partition and the column stand before ${hid} of ${n} people looked at from up to inside them`);
 }
 console.log(faults ? `${faults} faults` : 'no faults');
 process.exit(faults ? 1 : 0);
