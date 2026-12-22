@@ -33,6 +33,6 @@
  "map": {
   "file": "lightmap.exr",
   "size": 2048,
-  "texelsPerMetre": 66.6
+  "texelsPerMetre": 66.5
  }
 }
