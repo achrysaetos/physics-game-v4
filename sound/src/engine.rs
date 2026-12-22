@@ -55,6 +55,7 @@ pub struct Engine {
     offset: f64,
     synced: bool,
     volume: f32,
+    exposure: f32,
     volume_now: f32,
     mute: f32,
     pub crack_from_muzzle: Vec<(f64, V3)>,
@@ -118,6 +119,7 @@ impl Engine {
             offset: 0.0,
             synced: false,
             volume: 1.0,
+            exposure: 1.0,
             volume_now: 1.0,
             mute: 1.0,
             crack_from_muzzle: Vec::new(),
@@ -129,16 +131,24 @@ impl Engine {
         let people = self.room.people;
         self.room = Room::from_json(json, &self.mats)?;
         self.room.people = people;
-        self.tail.size_to(&self.room);
+        self.settle_in();
         self.panes_stamp += 1;
         for e in &mut self.emitters {
             e.placed = false;
         }
         Ok(())
     }
+    /// Fits the tail to the room, and hearing to how much the room builds up. The loudness law
+    /// sees the source alone; a room that returns more than the shop does is turned down by the same law.
+    fn settle_in(&mut self) {
+        self.tail.size_to(&self.room);
+        let built = |t: f32, v: f32| 312.0 * t / v + 0.11;
+        let over = if self.room.open { 1.0 } else { built(self.room.rt60(700.0), self.room.volume) / built(1.05, 288.0) };
+        self.exposure = over.max(1.0).powf(0.5 * (GAMMA - 1.0));
+    }
     pub fn set_people(&mut self, n: f32) {
         self.room.people = n;
-        self.tail.size_to(&self.room);
+        self.settle_in();
         self.panes_stamp += 1;
     }
     pub fn set_pane(&mut self, i: usize, broken: bool) {
@@ -181,7 +191,7 @@ impl Engine {
             self.offset -= 0.01 * (self.offset - need);
         }
         for r in events.chunks_exact(EVENT) {
-            if r.iter().any(|x| !x.is_finite()) || self.queue.len() >= MAX_QUEUE {
+            if !r.iter().all(|x| x.abs() < 1e9) || self.queue.len() >= MAX_QUEUE {
                 self.stats.dropped += 1;
                 continue;
             }
@@ -219,7 +229,7 @@ impl Engine {
     }
 
     pub fn loud(&self, pa: f32) -> f32 {
-        if self.raw { 1.0 } else { law(pa) }
+        if self.raw { 1.0 } else { law(pa) * self.exposure }
     }
 
     pub fn dt(&self) -> f64 {
@@ -375,6 +385,15 @@ impl Engine {
         let n = b.n;
         self.stats.voices = self.shocks.len() + self.bursts.len() + self.bodies.len() + self.showers.len() + self.scuffs.len() + self.breaths.len();
         let em = &mut self.emitters;
+        let one = |e: usize| [e; 3];
+        let held = (self.shocks.iter().map(|v| one(v.e)))
+            .chain(self.bursts.iter().map(|v| one(v.e)))
+            .chain(self.bodies.iter().map(|v| one(v.e)))
+            .chain(self.whines.iter().map(|v| one(v.e)))
+            .chain(self.scuffs.iter().map(|v| one(v.e)))
+            .chain(self.breaths.iter().map(|v| one(v.e)))
+            .chain(self.showers.iter().map(|v| v.e));
+        held.flatten().for_each(|e| em[e].held = true);
         self.shocks.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
         self.bursts.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
         self.bodies.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
@@ -413,6 +432,12 @@ impl Engine {
             }
             e.write(b, &self.map, &k);
             e.inp[..b.n].fill(0.0);
+            // A voice still to sound, such as chips in mid-air, keeps its place in the room.
+            let held = std::mem::take(&mut e.held);
+            if b.t - e.last_loud > REACH {
+                e.live = held;
+                continue;
+            }
             if !e.placed || (budget > 0 && e.stale(&scene)) {
                 e.place(&scene);
                 budget -= 1;
@@ -423,9 +448,6 @@ impl Engine {
                 e.feed(b, &self.map, self.tail.wait, &mut send);
             }
             self.stats.taps += e.tap_count();
-            if b.t - e.last_loud > REACH {
-                e.live = false;
-            }
         }
         if !self.room.open {
             self.tail.run(b, &self.map, &self.room, self.scale, &k, &send, self.sr, &mut out);

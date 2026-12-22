@@ -10,7 +10,7 @@
 
 use sound::engine::{Engine, EVENT};
 use sound::json::Json;
-use sound::objects::Known;
+use sound::objects::{Inside, Known};
 use sound::score::part_class;
 
 fn main() {
@@ -52,7 +52,7 @@ fn run(from: &str, to: &str) -> Result<(), String> {
             mat: e.mats.id(b.get("mat").str()),
             mass: b.get("mass").f32_or(0.1),
             half: b.get("half").vec3().unwrap_or([0.05; 3]),
-            hollow: b.get("hollow").is_true(),
+            inside: if b.get("hollow").is_true() { Inside::Empty } else { Inside::Solid },
         };
         e.known.insert(b.get("id").f32_or(0.0) as i32, known);
     }

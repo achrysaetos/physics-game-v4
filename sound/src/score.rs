@@ -24,8 +24,8 @@ struct Gun {
 
 const GUNS: [Gun; 3] = [
     Gun { bore: 6.36e-5, barrel: 0.102, calibre: 9.0e-3, bullet_len: 0.0155, jet: 1900.0, hiss: 0.13, boom: 520.0, flash: 0.24 },
-    Gun { bore: 2.55e-5, barrel: 0.368, calibre: 5.7e-3, bullet_len: 0.0230, jet: 3900.0, hiss: 0.40, boom: 400.0, flash: 0.30 },
-    Gun { bore: 2.69e-4, barrel: 0.470, calibre: 18.5e-3, bullet_len: 0.0250, jet: 950.0, hiss: 0.15, boom: 165.0, flash: 0.62 },
+    Gun { bore: 2.55e-5, barrel: 0.368, calibre: 5.7e-3, bullet_len: 0.0230, jet: 3900.0, hiss: 0.40, boom: 430.0, flash: 0.26 },
+    Gun { bore: 2.69e-4, barrel: 0.470, calibre: 18.5e-3, bullet_len: 0.0250, jet: 950.0, hiss: 0.15, boom: 215.0, flash: 0.30 },
 ];
 
 struct Part {
@@ -43,12 +43,13 @@ struct Part {
 }
 
 /// Words in a gun's contact names and the kind of sound each makes. The longest match wins.
-pub const PARTS: [(&str, usize); 42] = [
+pub const PARTS: [(&str, usize); 43] = [
     ("trigger", 0), ("sear", 1), ("hammer", 2), ("striker", 2), ("firing_pin", 2), ("disconnect", 1), ("reset", 1),
     ("rear", 3), ("buffer", 3), ("recoil", 3), ("lock", 4), ("battery", 4), ("forward", 4), ("close", 4), ("extractor", 5), ("eject", 5),
     ("catch", 6), ("slide_stop", 6), ("release", 6), ("mag_latch", 7), ("latch", 7), ("mag_seat", 7), ("mag_catch", 7), ("mag", 8),
     ("follower", 9), ("round", 9), ("feed", 9), ("strip", 9), ("chamber", 9), ("shell", 9), ("pump", 10), ("forend", 10), ("safety", 0), ("cam", 5),
     ("decock", 6), ("lug", 4), ("barrel_stop", 4), ("under_slide", 4), ("case_port", 5), ("magazine", 8), ("magazine_seat", 7), ("magazine_release", 7),
+    ("magazine_latch", 7),
 ];
 
 const SOUNDS: [Part; 11] = [
@@ -90,10 +91,12 @@ const PAIR: u64 = 5;
 
 impl Engine {
     pub fn on_event(&mut self, t: f64, ev: &Event, b: &Block) {
-        let mut h = self.seed;
-        for x in ev {
+        // The same event replayed after a rewind plays the same, however the polls fell.
+        let mut h = mix(self.seed ^ (ev[1] as f64 * 6000.0).round() as i64 as u64);
+        for x in &ev[2..] {
             h = mix(h ^ x.to_bits() as u64);
         }
+        h = mix(h ^ ev[0].to_bits() as u64);
         let mut rng = Rng::new(h);
         let at = [ev[6], ev[7], ev[8]];
         let dir = [ev[9], ev[10], ev[11]];
@@ -132,7 +135,7 @@ impl Engine {
         let (ma, mb) = (self.mats.list[mats.0], self.mats.list[mats.1]);
         if soft(&ma) || soft(&mb) {
             let (soft_side, other, other_id, other_mat) = if soft(&ma) { (mats.0, mb, ids.1, mats.1) } else { (mats.1, ma, ids.0, mats.0) };
-            self.thud(t, soft_side, other, other_id, other_mat, at, j, v, mass, rng, b);
+            self.thud(t, soft_side, other, other_id, other_mat, at, j, v, mass, rng);
             return;
         }
         let stiff = pair_stiffness(&ma, &mb);
@@ -284,7 +287,7 @@ impl Engine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn thud(&mut self, t: f64, mat: usize, other: Mat, other_id: i32, other_mat: usize, at: V3, j: f32, v: f32, mass: f32, rng: &mut Rng, b: &Block) {
+    fn thud(&mut self, t: f64, mat: usize, other: Mat, other_id: i32, other_mat: usize, at: V3, j: f32, v: f32, mass: f32, rng: &mut Rng) {
         let name = self.mats.name(mat);
         let foot = matches!(name, "sole" | "rubber" | "leather") && mass < 6.0;
         let flesh = matches!(name, "cloth" | "skin" | "kevlar");
@@ -336,7 +339,6 @@ impl Engine {
                 self.knock_fixed(t, &other, other_mat, j * 0.6, lent, at, rng);
             }
         }
-        let _ = b;
     }
 
     fn rub(&mut self, t: f64, ids: (i32, i32), mats: (usize, usize), at: V3, p: [f32; 4], rng: &mut Rng) {
@@ -446,8 +448,12 @@ impl Engine {
         let (r1, r2, r3, r4) = (child(1), child(2), child(3), child(4));
         self.add_burst(Burst::new(e, t0, 0.00012, 0.0009 + 1.5 * empty, g.jet * rng.range(0.85, 1.2), 0.42, ps * g.hiss, r1));
         self.add_burst(Burst::new(e, t0, 0.0006, 0.0035 + 3.0 * empty, g.jet * 0.42 * rng.range(0.85, 1.2), 0.5, ps * g.hiss * 0.4, r2));
-        let flash = g.flash * rng.spread(0.35);
-        self.add_burst(Burst::new(e, t0, 0.0011, 0.0065 + 6.0 * plus, g.boom * rng.range(0.85, 1.2), 0.8, ps * 0.6 * flash, r3).low());
+        // The gas mixes with air and burns again a millisecond later: a swell that repeats, with a
+        // rumble that does not.
+        let flash = g.flash * rng.spread(0.14);
+        let swell = 1.2 / g.boom * rng.range(0.92, 1.09);
+        self.add_shock(Shock { e, t0: t0 + 3.5 * plus as f64, p: ps * flash, wave: Wave::Swell { t: swell } });
+        self.add_burst(Burst::new(e, t0, 0.0011, 0.0065 + 6.0 * plus, g.boom * rng.range(0.85, 1.2), 0.8, ps * 0.26 * flash, r3).low());
         self.add_burst(Burst::new(e, t0, 0.004, 0.030, 700.0, 0.4, ps * 0.0035, r4));
 
         let m = v / 344.0;
@@ -660,7 +666,8 @@ impl Engine {
     #[allow(clippy::too_many_arguments)]
     fn rain(&mut self, t: f64, at_e: usize, at: V3, up: f32, count: f32, f: (f32, f32), loss: f32, pa: f32, rng: Rng) {
         let mut r = rng;
-        let k = self.loud(pa);
+        // The loudness a dropped case gets: a law per chip would make forty chips a hammer blow.
+        let k = self.loud(100.0);
         let floor = [at[0], 0.02, at[2]];
         let mut e = [at_e; 3];
         for slot in e.iter_mut().skip(1) {

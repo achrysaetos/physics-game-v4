@@ -1,7 +1,8 @@
 //! Geometry and materials of the space: absorption, decay times, occlusion, reflections.
 
 use crate::json::Json;
-use crate::materials::{absorb_at, air_db_per_m, Materials};
+use crate::materials::{absorb_at, air_db_per_m, Mat, Materials};
+use crate::objects::Known;
 
 pub type V3 = [f32; 3];
 pub const C: f32 = 344.0;
@@ -120,6 +121,8 @@ pub struct Room {
     pub solids: Vec<Slab>,
     pub panes: Vec<Slab>,
     pub broken: Vec<bool>,
+    /// The loose things, in file order.
+    pub props: Vec<Known>,
     pub people: f32,
 }
 
@@ -179,8 +182,11 @@ impl Room {
                 loose_area[k] += s.area() * 0.7 * m.list[s.mat].absorb[k];
             }
         }
+        let mut props = Vec::new();
         for p in j.get("props").arr() {
-            let mat = &m.list[m.id(p.get("mat").str())];
+            let id = m.id(p.get("mat").str());
+            let mat = &m.list[id];
+            props.push(read_prop(p, id, mat));
             for s in p.get("shapes").arr() {
                 let b = s.get("box").floats();
                 if b.len() == 3 {
@@ -200,6 +206,11 @@ impl Room {
             .cloned()
             .collect();
         blockers.extend(panes.iter().filter(|s| inside(s)).cloned());
+        // Channels and skim coats close the slits that the drawings leave beside panels.
+        for b in &mut blockers {
+            let thin = b.thin_axis();
+            (0..3).filter(|&k| k != thin).for_each(|k| b.h[k] += 0.03);
+        }
         let broken = vec![false; panes.len()];
         let s = [size[0], size[1], size[2]];
         Ok(Room {
@@ -214,6 +225,7 @@ impl Room {
             solids,
             panes,
             broken,
+            props,
             people: 2.0,
         })
     }
@@ -268,7 +280,8 @@ impl Room {
             let mid = [0, 1, 2].map(|k| la[k] + (lb[k] - la[k]) * 0.5 * (t0 + t1));
             let straight = len(sub(b, a));
             let mut detour = f32::MAX;
-            for k in 0..3 {
+            let face = |t: f32, k: usize| (la[k] + (lb[k] - la[k]) * t).abs() > s.h[k] - 1e-4;
+            for k in (0..3).filter(|&k| !(face(t0, k) && face(t1, k))) {
                 for sg in [-1.0f32, 1.0] {
                     let mut e = mid;
                     e[k] = sg * (s.h[k] + 0.02);
@@ -337,6 +350,39 @@ impl Room {
             .min_by(|a, b| a.2.total_cmp(&b.2))
             .map(|t| (t.0, t.1))
     }
+}
+
+fn read_prop(p: &Json, id: usize, mat: &Mat) -> Known {
+    let (mut lo, mut hi, mut volume, mut round) = ([f32::MAX; 3], [f32::MIN; 3], 0.0, false);
+    for s in p.get("shapes").arr() {
+        let (b, c) = (s.get("box").floats(), s.get("cyl").floats());
+        let points: Vec<V3> = s.get("hull").arr().iter().filter_map(|v| v.vec3()).collect();
+        let (mid, h, filled) = match (b.len(), c.len()) {
+            (3, _) => ([0.0; 3], [b[0], b[1], b[2]], 1.0),
+            (_, 2) => ([0.0; 3], [c[0], c[1], c[0]], std::f32::consts::FRAC_PI_4),
+            _ if !points.is_empty() => {
+                let least = [0, 1, 2].map(|k| points.iter().fold(f32::MAX, |m, q| m.min(q[k])));
+                let most = [0, 1, 2].map(|k| points.iter().fold(f32::MIN, |m, q| m.max(q[k])));
+                (mul(add(least, most), 0.5), mul(sub(most, least), 0.5), 0.6)
+            }
+            _ => continue,
+        };
+        let ax = axes(&s.get("quat").floats());
+        let mut at = s.get("pos").vec3().unwrap_or([0.0; 3]);
+        for i in 0..3 {
+            at = add(at, mul(ax[i], mid[i]));
+        }
+        for k in 0..3 {
+            let reach = (0..3).map(|i| ax[i][k].abs() * h[i]).sum::<f32>();
+            lo[k] = lo[k].min(at[k] - reach);
+            hi[k] = hi[k].max(at[k] + reach);
+        }
+        round |= c.len() == 2 && c[0] > 0.015;
+        volume += 8.0 * h[0] * h[1] * h[2] * filled;
+    }
+    let mass = p.get("mass").f32_or(0.1);
+    let half = if volume > 0.0 { mul(sub(hi, lo), 0.5) } else { [0.5 * (mass / mat.rho).cbrt(); 3] };
+    Known::weighed(mat, id, mass, half, volume, round)
 }
 
 fn read_solid(s: &Json, m: &Materials) -> Option<Slab> {

@@ -1,7 +1,6 @@
 //! C interface for the AudioWorklet. One engine per instance, plain numbers only.
 
 use crate::engine::{Engine, EVENT};
-use crate::objects::Known;
 use crate::score::part_class;
 
 pub struct Handle {
@@ -68,11 +67,14 @@ pub extern "C" fn sound_set_pane(h: *mut Handle, i: u32, broken: u32) {
 pub extern "C" fn sound_set_listener(h: *mut Handle, px: f32, py: f32, pz: f32, fx: f32, fy: f32, fz: f32, ux: f32, uy: f32, uz: f32) {
     at(h).engine.set_listener([px, py, pz], [fx, fy, fz], [ux, uy, uz]);
 }
-/// Tells the engine what a body is. Without it, mass and material decide.
+/// Ties body `id` in the events to prop `prop` of the room file. Without it, mass and
+/// material decide what a body sounds like. Returns 0 on success.
 #[no_mangle]
-#[allow(clippy::too_many_arguments)]
-pub extern "C" fn sound_set_body(h: *mut Handle, id: i32, mat: u32, mass: f32, hx: f32, hy: f32, hz: f32, hollow: u32) {
-    at(h).engine.known.insert(id, Known { mat: mat as usize, mass, half: [hx, hy, hz], hollow: hollow != 0 });
+pub extern "C" fn sound_set_prop(h: *mut Handle, id: i32, prop: u32) -> i32 {
+    let e = &mut at(h).engine;
+    let Some(known) = e.room.props.get(prop as usize) else { return 1 };
+    e.known.insert(id, *known);
+    0
 }
 #[no_mangle]
 pub extern "C" fn sound_set_person(h: *mut Handle, id: i32, height: f32, mass: f32, female: u32) {

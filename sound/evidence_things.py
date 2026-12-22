@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Renders everything that is not a gunshot and prints what each sound measures.
 
-    /opt/tr/bin/python sound/evidence_things.py [cases] [drops] [people] [bullets] [glass] [breath] [slow] [repeat]
+    /opt/tr/bin/python sound/evidence_things.py [cases] [drops] [people] [bullets] [glass] [breath] [slow] [places] [repeat]
 """
 import sys
 
@@ -163,6 +163,24 @@ def slow():
     print(f"  largest sample step in the 20 ms after time speeds up again {d[int(3.2 * sr):int(3.22 * sr)].max():.4f}, in the second after that {d[int(3.22 * sr):].max():.4f}")
 
 
+def places():
+    print("\n== One 9 mm shot at the west end, five places to stand ==")
+    e = [muzzle(0.1, "9mm", (-4, 1.45, 0.1), (1, 0, 0))]
+    fwd = lambda p: (-4 - p[0], 1.45 - p[1], 0.1 - p[2])
+    spots = [("beside the shooter, 0.8 m", (-4.0, 1.6, 0.9)), ("mid room, 4 m", (0.0, 1.6, 0.6)), ("behind the concrete column", (-0.2, 1.6, -1.35)),
+             ("behind the stud partition", (3.6, 1.6, 3.0)), ("far end by the landing, 9 m", (5.2, 1.6, -1.0))]
+    rows = []
+    for label, p in spots:
+        sr, x = render("place_" + label.split()[-1], e, 1.4, listener=(p, fwd(p)))
+        raw = render("tmp_raw", e, 1.4, listener=(p, fwd(p)), raw=True, tone=False, keep=False)[1]
+        o = onset(raw, sr, 30)
+        p2 = (raw ** 2).sum(1)
+        clarity = 10 * np.log10(p2[o:o + int(0.02 * sr)].sum() / p2[o + int(0.02 * sr):].sum())
+        print(f"  {label:32} heard after {o / sr * 1e3 - 100:5.1f} ms  first 20 ms against the rest {clarity:5.1f} dB  centroid {centroid(x[o:o + int(0.1 * sr)], sr):5.0f} Hz  loud {loudness(x, sr):5.1f}  left-right {10 * np.log10((x[:, 0] ** 2).mean() / (x[:, 1] ** 2).mean()):4.1f} dB")
+        rows.append((label, x))
+    picture("places", rows, sr)
+
+
 def repeat():
     print("\n== Same input, same samples. Another seed, another performance ==")
     e = [muzzle(0.1, "9mm", (-4, 1.45, 0.1), (1, 0, 0))] + drop(0.2, "case", "brass", 0.004, "concrete", (-4, 0, 0.6), 1.2)[0] + step(0.9, 0, np.random.default_rng(1))
@@ -171,5 +189,5 @@ def repeat():
 
 
 if __name__ == "__main__":
-    for name in sys.argv[1:] or ["cases", "drops", "people", "bullets", "glass", "breath", "slow", "repeat"]:
+    for name in sys.argv[1:] or ["cases", "drops", "people", "bullets", "glass", "breath", "slow", "places", "repeat"]:
         globals()[name]()

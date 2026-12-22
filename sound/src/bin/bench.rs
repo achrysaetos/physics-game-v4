@@ -1,8 +1,17 @@
 //! Prints what the engine makes of a room and what the worst case costs.
-//! bench [room.json]
+//! bench [room.json] [events.bin]
+//!
+//! With a second path, writes the full-speed event list for bench_wasm.mjs: a time in f64 and
+//! 16 f32 for each.
 
 use sound::engine::{Engine, EVENT};
 use std::time::Instant;
+
+/// Seconds this thread has spent on a core, so other programs do not count.
+fn busy() -> Option<f64> {
+    let s = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+    Some(s.split_whitespace().next()?.parse::<f64>().ok()? * 1e-9)
+}
 
 fn main() {
     let mut e = Engine::new(1, 48_000.0);
@@ -17,6 +26,14 @@ fn main() {
     for (label, scale) in [("full speed", 1.0), ("1/100 speed", 0.01)] {
         cost(&mut e, label, scale);
     }
+    if let Some(p) = std::env::args().nth(2) {
+        let mut out = Vec::new();
+        for (t, v) in busy_scene(&e, 0.0, 6.0) {
+            out.extend(t.to_le_bytes());
+            v.iter().for_each(|x| out.extend(x.to_le_bytes()));
+        }
+        std::fs::write(&p, out).unwrap_or_else(|x| panic!("{p}: {x}"));
+    }
 }
 
 fn ev(kind: f32, t: f32, a: f32, b: f32, ma: usize, mb: usize, at: [f32; 3], n: [f32; 3], p: [f32; 4]) -> [f32; EVENT] {
@@ -25,17 +42,12 @@ fn ev(kind: f32, t: f32, a: f32, b: f32, ma: usize, mb: usize, at: [f32; 3], n: 
 
 /// A magazine dump on the carbine while the glass partition comes down, forty cases bounce and
 /// roll, two hundred shards land, four people breathe and move, and the camera never stops.
-fn cost(e: &mut Engine, label: &str, scale: f32) {
-    e.reset();
-    e.snap_time_scale(scale);
+fn busy_scene(e: &Engine, base: f64, sim: f64) -> Vec<(f64, [f32; EVENT])> {
     let id = |n: &str| e.mats.id(n);
     let (brass, concrete, glass, cloth, sole, steel) = (id("brass"), id("concrete"), id("glass_tempered"), id("cloth"), id("sole"), id("steel"));
-    let heard = 6.0f64;
-    let sim = heard * scale as f64;
-    let base = e.now;
     let mut list: Vec<(f64, [f32; EVENT])> = Vec::new();
     let mut add = |t: f64, v: [f32; EVENT]| list.push((base + t, v));
-    let mut t = 0.02 * scale as f64;
+    let mut t = sim / 300.0;
     let mut k = 0;
     while t < sim {
         let q = k as f32;
@@ -48,8 +60,8 @@ fn cost(e: &mut Engine, label: &str, scale: f32) {
         k += 1;
     }
     for r in 0..(sim / 1.5).ceil() as usize {
-        add(1.5 * r as f64 * 1.0 + 0.01 * scale as f64, ev(8.0, 0.0, 10.0, 0.0, glass, glass, [-3.0, 1.2, 2.7], [1.0, 0.0, 0.0], [4.8, 0.0, 0.0, 0.0]));
-        add(1.5 * r as f64 + 0.02 * scale as f64, ev(9.0, 0.0, 10.0, 0.0, glass, glass, [-3.0, 1.2, 2.7], [1.0, 0.0, 0.0], [4.8, 6000.0, 0.0, 0.0]));
+        add(1.5 * r as f64 + sim / 600.0, ev(8.0, 0.0, 10.0, 0.0, glass, glass, [-3.0, 1.2, 2.7], [1.0, 0.0, 0.0], [4.8, 0.0, 0.0, 0.0]));
+        add(1.5 * r as f64 + sim / 300.0, ev(9.0, 0.0, 10.0, 0.0, glass, glass, [-3.0, 1.2, 2.7], [1.0, 0.0, 0.0], [4.8, 6000.0, 0.0, 0.0]));
     }
     let steps = (sim * 240.0).ceil() as usize;
     for s in 0..steps {
@@ -73,6 +85,14 @@ fn cost(e: &mut Engine, label: &str, scale: f32) {
             add(t, ev(1.0, t as f32, 1000.0 + (s * 4 + c) as f32, 0.0, glass, concrete, at, [0.0, 1.0, 0.0], [0.006, 5.0, 0.0012, 0.001]));
         }
     }
+    list
+}
+
+fn cost(e: &mut Engine, label: &str, scale: f32) {
+    e.reset();
+    e.snap_time_scale(scale);
+    let heard = 6.0f64;
+    let list = busy_scene(e, e.now, heard * scale as f64);
     let n = list.len();
     for (t, v) in list {
         e.schedule(t, v);
@@ -81,6 +101,7 @@ fn cost(e: &mut Engine, label: &str, scale: f32) {
     let (mut l, mut r) = ([0.0f32; 128], [0.0f32; 128]);
     let (mut worst, mut sum, mut taps, mut voices) = (0.0f64, 0.0f64, 0, 0);
     let mut recent = std::collections::VecDeque::new();
+    let start = busy();
     for i in 0..frames {
         let a = i as f32 * 0.002;
         e.set_listener([-1.0 + a.sin(), 1.8, 1.5 + 0.8 * a.cos()], [a.cos(), -0.4, a.sin()], [0.0, 1.0, 0.0]);
@@ -97,6 +118,9 @@ fn cost(e: &mut Engine, label: &str, scale: f32) {
         voices = voices.max(e.stats.voices);
     }
     let budget = 128.0 / 48_000.0;
+    if let (Some(a), Some(b)) = (start, busy()) {
+        sum = b - a;
+    }
     println!(
         "{label}: {n} events, up to {voices} voices and {taps} reads, average {:.1} % of this core, worst 21 ms {:.1} %",
         100.0 * sum / frames as f64 / budget,

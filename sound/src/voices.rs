@@ -7,10 +7,10 @@ use std::f32::consts::PI;
 pub const MODES: usize = 24;
 pub const GRAINS: usize = 48;
 
+pub const GAMMA: f32 = 0.435;
 /// Loudness law: a source of `pa` pascal at one metre is drawn at K pa^GAMMA of full scale, so
 /// a breath and a rifle fit one output while each waveform stays linear.
 pub fn law(pa: f32) -> f32 {
-    const GAMMA: f32 = 0.435;
     const K: f32 = 0.25;
     K * pa.max(1e-5).powf(GAMMA - 1.0)
 }
@@ -23,6 +23,8 @@ pub enum Wave {
     Crack { t: f32 },
     /// Smooth push of length `t`.
     Push { t: f32 },
+    /// One push and one pull of total length `t`, as from a cloud of gas that burns and shrinks.
+    Swell { t: f32 },
 }
 
 pub struct Shock {
@@ -53,12 +55,16 @@ impl Shock {
                 let u = (t / d as f64).min(1.0);
                 d as f64 * (0.5 * u - (2.0 * std::f64::consts::PI * u).sin() / (4.0 * std::f64::consts::PI))
             }
+            Wave::Swell { t: d } => {
+                let u = (t / d as f64).min(1.0);
+                d as f64 * (1.0 - (2.0 * std::f64::consts::PI * u).cos()) / (2.0 * std::f64::consts::PI)
+            }
         }
     }
     fn length(&self) -> f64 {
         match self.wave {
             Wave::Blast { t, b } => t as f64 * (1.0 + 14.0 / b as f64),
-            Wave::Crack { t } | Wave::Push { t } => t as f64,
+            Wave::Crack { t } | Wave::Push { t } | Wave::Swell { t } => t as f64,
         }
     }
     pub fn render(&mut self, b: &Block, out: &mut [f32]) -> bool {

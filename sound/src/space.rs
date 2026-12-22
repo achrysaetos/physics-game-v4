@@ -82,6 +82,7 @@ pub struct Emitter {
     fade: usize,
     pub send: [f32; 4],
     pub live: bool,
+    pub held: bool,
     pub last_loud: f64,
     pub placed: bool,
     seen: Listener,
@@ -115,6 +116,7 @@ impl Emitter {
             fade: 0,
             send: [0.0; 4],
             live: false,
+            held: false,
             last_loud: 0.0,
             placed: false,
             seen: l,
@@ -372,24 +374,28 @@ impl Emitter {
 
     /// Adds this emitter at both ears and feeds the tail.
     pub fn hear(&mut self, b: &Block, map: &TimeMap, acc: &mut [[[f32; 4]; MAX_BLOCK]; 2], near: &mut [[[f32; 4]; MAX_BLOCK]; 2], sr: f32) {
-        let (w0, dw) = if self.fade > 0 {
-            (self.fade as f32 / FADE as f32, -1.0 / FADE as f32)
-        } else {
-            (1.0, 0.0)
-        };
-        for (i, t) in self.now.iter().enumerate() {
-            let out: &mut _ = if i == 0 { &mut *near } else { &mut *acc };
-            read_tap(&self.ring, map, b, t, sr, w0, dw, out);
+        if self.fade == 0 {
+            read_taps(&self.ring, map, b, &self.now, sr, near, acc);
+            return;
         }
-        if self.fade > 0 {
-            for (i, t) in self.next.iter().enumerate() {
-                let out: &mut _ = if i == 0 { &mut *near } else { &mut *acc };
-                read_tap(&self.ring, map, b, t, sr, 1.0 - w0, -dw, out);
+        for (taps, w0, dw) in [(&self.now, self.fade as f32 / FADE as f32, -1.0 / FADE as f32), (&self.next, 1.0 - self.fade as f32 / FADE as f32, 1.0 / FADE as f32)] {
+            let mut first = [[[0.0f32; 4]; MAX_BLOCK]; 2];
+            let mut rest = [[[0.0f32; 4]; MAX_BLOCK]; 2];
+            read_taps(&self.ring, map, b, taps, sr, &mut first, &mut rest);
+            for (from, to) in [(&first, &mut *near), (&rest, &mut *acc)] {
+                for e in 0..2 {
+                    for (i, (o, x)) in to[e][..b.n].iter_mut().zip(&from[e]).enumerate() {
+                        let w = (w0 + dw * i as f32).clamp(0.0, 1.0);
+                        for k in 0..4 {
+                            o[k] += x[k] * w;
+                        }
+                    }
+                }
             }
-            self.fade = self.fade.saturating_sub(b.n);
-            if self.fade == 0 {
-                std::mem::swap(&mut self.now, &mut self.next);
-            }
+        }
+        self.fade = self.fade.saturating_sub(b.n);
+        if self.fade == 0 {
+            std::mem::swap(&mut self.now, &mut self.next);
         }
     }
 
@@ -440,49 +446,84 @@ impl Emitter {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-#[inline(always)]
-fn read_tap(ring: &[[f32; 4]], map: &TimeMap, b: &Block, t: &Tap, sr: f32, w0: f32, dw: f32, out: &mut [[[f32; 4]; MAX_BLOCK]; 2]) {
-    let s = map.span(b, t.delay);
+type Ears = [[[f32; 4]; MAX_BLOCK]; 2];
+
+/// Adds what every tap reads. The first tap is the direct sound and is kept apart.
+fn read_taps(ring: &[[f32; 4]], map: &TimeMap, b: &Block, taps: &[Tap], sr: f32, near: &mut Ears, acc: &mut Ears) {
+    let Some((direct, rest)) = taps.split_first() else { return };
     for e in 0..2 {
-        let i0 = s.i0 - (t.lag[e] * sr).round() as f64;
-        if (map.w as f64 - i0) > (RING - 2 * MAX_BLOCK) as f64 {
-            continue;
-        }
-        let g = &t.gain[e];
-        let dst = &mut out[e][..b.n];
-        if s.whole {
+        let place = |t: &Tap| {
+            let s = map.span(b, t.delay);
+            let i0 = s.i0 - (t.lag[e] * sr).round() as f64;
+            let heard = map.w as f64 - i0 <= (RING - 2 * MAX_BLOCK) as f64;
+            heard.then_some((i0, s, t.gain[e]))
+        };
+        let slice = |i0: f64| {
             let at = i0 as usize & (RING - 1);
-            let src = &ring[at..at + b.n];
-            if dw == 0.0 {
-                for (o, x) in dst.iter_mut().zip(src) {
-                    for k in 0..4 {
-                        o[k] += x[k] * g[k];
-                    }
-                }
+            &ring[at..at + b.n]
+        };
+        if let Some((i0, s, g)) = place(direct) {
+            if s.whole {
+                add_one(&mut near[e][..b.n], slice(i0), &g);
             } else {
-                let mut w = w0;
-                for (o, x) in dst.iter_mut().zip(src) {
-                    for k in 0..4 {
-                        o[k] += x[k] * (g[k] * w);
-                    }
-                    w = (w + dw).max(0.0);
-                }
+                add_between(&mut near[e][..b.n], ring, i0, s.step, &g);
             }
-        } else {
-            let mut w = w0;
-            let mut p = i0;
-            for o in dst.iter_mut() {
-                let i = p.floor();
-                let f = (p - i) as f32;
-                let i = i as usize;
-                let (a, c) = (&ring[i & (RING - 1)], &ring[(i + 1) & (RING - 1)]);
-                for k in 0..4 {
-                    o[k] += (a[k] + (c[k] - a[k]) * f) * g[k] * w;
-                }
-                p += s.step;
-                w = (w + dw).max(0.0);
+        }
+        // Four reads share one pass over the output, which spares most of the loads and stores.
+        let mut held: [(f64, [f32; 4]); 4] = [(0.0, [0.0; 4]); 4];
+        let mut n = 0;
+        let dst = &mut acc[e][..b.n];
+        for t in rest {
+            let Some((i0, s, g)) = place(t) else { continue };
+            if !s.whole {
+                add_between(dst, ring, i0, s.step, &g);
+                continue;
             }
+            held[n] = (i0, g);
+            n += 1;
+            if n == 4 {
+                add_four(dst, held.map(|h| slice(h.0)), &held.map(|h| h.1));
+                n = 0;
+            }
+        }
+        for h in &held[..n] {
+            add_one(dst, slice(h.0), &h.1);
+        }
+    }
+}
+
+#[inline(always)]
+fn add_one(dst: &mut [[f32; 4]], src: &[[f32; 4]], g: &[f32; 4]) {
+    for (o, x) in dst.iter_mut().zip(src) {
+        for k in 0..4 {
+            o[k] += x[k] * g[k];
+        }
+    }
+}
+
+#[inline(always)]
+fn add_four(dst: &mut [[f32; 4]], src: [&[[f32; 4]]; 4], g: &[[f32; 4]; 4]) {
+    let n = dst.len();
+    let [p, q, r, s] = src.map(|x| &x[..n]);
+    for i in 0..n {
+        for k in 0..4 {
+            dst[i][k] += p[i][k] * g[0][k] + q[i][k] * g[1][k] + r[i][k] * g[2][k] + s[i][k] * g[3][k];
+        }
+    }
+}
+
+#[inline(always)]
+fn add_between(dst: &mut [[f32; 4]], ring: &[[f32; 4]], i0: f64, step: f64, g: &[f32; 4]) {
+    let base = i0.floor();
+    let at = base as usize;
+    let lead = i0 - base;
+    for (n, o) in dst.iter_mut().enumerate() {
+        let p = lead + step * n as f64;
+        let i = p as usize;
+        let f = (p - i as f64) as f32;
+        let (a, c) = (&ring[(at + i) & (RING - 1)], &ring[(at + i + 1) & (RING - 1)]);
+        for k in 0..4 {
+            o[k] += (a[k] + (c[k] - a[k]) * f) * g[k];
         }
     }
 }

@@ -13,7 +13,41 @@ pub struct Known {
     pub mat: usize,
     pub mass: f32,
     pub half: [f32; 3],
-    pub hollow: bool,
+    pub inside: Inside,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Inside {
+    Solid,
+    /// Thin walls round air: rings.
+    Empty,
+    /// Thin walls round paint, powder or paste: thuds.
+    Filled,
+}
+
+impl Known {
+    /// Tells what is inside from the mass its outline would have if it were solid. Light round
+    /// metal is a tin. Light metal of any other shape is a tool or a frame, which rings as a bar.
+    pub fn weighed(m: &Mat, mat: usize, mass: f32, half: [f32; 3], volume: f32, round: bool) -> Known {
+        let area = 8.0 * (half[0] * half[1] + half[1] * half[2] + half[0] * half[2]);
+        let thickest = match m.family {
+            Family::Metal => 1.5e-3,
+            Family::Plastic => 4e-3,
+            _ => return Known { mat, mass, half, inside: Inside::Solid },
+        };
+        let inside = if mass > 0.5 * m.rho * volume {
+            Inside::Solid
+        } else if m.family == Family::Metal && !round {
+            let long = half.iter().fold(0.0f32, |a, b| a.max(*b));
+            let r = (mass / (m.rho * PI * 2.0 * long)).sqrt();
+            return Known { mat, mass, half: [long, r, r], inside: Inside::Solid };
+        } else if mass > thickest * m.rho * area {
+            Inside::Filled
+        } else {
+            Inside::Empty
+        };
+        Known { mat, mass, half, inside }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -22,7 +56,7 @@ pub enum Kind {
     Hull { full: bool },
     Bar { len: f32, r: f32 },
     /// Folded sheet: magazines, tins, buckets.
-    Tin { a: f32, b: f32, wall: f32 },
+    Tin { a: f32, b: f32, wall: f32, full: bool },
     Gun { long: bool },
     Lump { len: f32, thick: f32 },
     Sheet { a: f32, b: f32, h: f32 },
@@ -33,12 +67,14 @@ pub fn kind_of(m: &Mat, name: &str, mass: f32, known: Option<&Known>) -> Kind {
         let mut d = k.half.map(|h| 2.0 * h);
         d.sort_by(|a, b| b.total_cmp(a));
         let guessed = kind_of(m, name, mass, None);
-        if matches!(guessed, Kind::Case { .. } | Kind::Hull { .. }) || (matches!(guessed, Kind::Gun { .. }) && !k.hollow) {
+        if matches!(guessed, Kind::Case { .. } | Kind::Hull { .. }) {
             return guessed;
         }
-        if k.hollow {
+        if k.inside != Inside::Solid {
             let area = 2.0 * (d[0] * d[1] + d[1] * d[2] + d[0] * d[2]);
-            return Kind::Tin { a: d[0], b: d[1], wall: (mass / (m.rho * area)).clamp(0.2e-3, 5e-3) };
+            let full = k.inside == Inside::Filled;
+            let most = if !full { 5e-3 } else if m.family == Family::Metal { 0.4e-3 } else { 2.5e-3 };
+            return Kind::Tin { a: d[0], b: d[1], wall: (mass / (m.rho * area)).clamp(0.2e-3, most), full };
         }
         if d[2] < 0.25 * d[1] {
             return Kind::Sheet { a: d[0], b: d[1], h: d[2] };
@@ -61,7 +97,7 @@ pub fn kind_of(m: &Mat, name: &str, mass: f32, known: Option<&Known>) -> Kind {
         (Family::Metal, _) => match mass {
             x if x < 0.020 => Kind::Bar { len: (x / m.rho / (PI * 4e-6)).clamp(0.006, 0.06), r: 2e-3 },
             x if x < 0.055 => Kind::Lump { len: cube * 2.6, thick: cube * 0.5 },
-            x if x < 0.36 => Kind::Tin { a: 0.125, b: 0.034, wall: 0.75e-3 },
+            x if x < 0.36 => Kind::Tin { a: 0.125, b: 0.034, wall: 0.75e-3, full: false },
             x if x < 0.62 => Kind::Bar { len: 0.24, r: 0.009 },
             x if x < 1.6 => Kind::Gun { long: false },
             x if x < 5.5 => Kind::Gun { long: true },
@@ -73,7 +109,7 @@ pub fn kind_of(m: &Mat, name: &str, mass: f32, known: Option<&Known>) -> Kind {
             let a = (mass / m.rho / h).sqrt();
             Kind::Sheet { a: a * 1.2, b: a / 1.2, h }
         }
-        (Family::Paper, _) => Kind::Tin { a: cube * 2.5, b: cube * 1.8, wall: 3e-3 },
+        (Family::Paper, _) => Kind::Tin { a: cube * 2.5, b: cube * 1.8, wall: 3e-3, full: false },
         _ => Kind::Lump { len: cube * 1.5, thick: cube * 0.7 },
     }
 }
@@ -161,12 +197,13 @@ pub fn modes(kind: Kind, m: &Mat, mass: f32, rng: &mut Rng) -> Vec<Mode> {
                 k.put(f1 * a * 1.09, 0.7 / (1.0 + 0.35 * i as f32));
             }
         }
-        Kind::Tin { a, b, wall } => {
+        Kind::Tin { a, b, wall, full } => {
             k.area = 2.0 * a * b * 1.6;
             k.size = 0.5 * b;
             k.chi = 0.012;
-            k.eta = m.eta * 3.0 + 0.006;
-            let d = wall * c / 3.35;
+            // What is inside loads the wall and drinks its ring.
+            k.eta = m.eta * 3.0 + if full { 0.16 } else { 0.006 };
+            let d = wall * c / 3.35 * if full { 0.6 } else { 1.0 };
             for (i, (u, v)) in [(1.0, 1.0), (2.0, 1.0), (3.0, 1.0), (4.0, 1.0), (1.0, 2.0), (5.0, 1.0), (3.0, 2.0), (6.0, 1.0), (1.0, 3.0), (4.0, 3.0), (2.0, 4.0)].iter().enumerate() {
                 let f = 1.9 * PI / 2.0 * d * ((u / a) * (u / a) + (v / b) * (v / b));
                 k.put(f, 1.0 / (1.0 + 0.12 * i as f32));
