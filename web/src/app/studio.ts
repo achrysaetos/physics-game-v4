@@ -30,7 +30,7 @@ interface Studio {
   /** Everything there was to hear and who could make it, for the offline sound renderer. */
   score(): unknown;
 }
-interface Notes { hash?: string; ankles: number[]; chest: number[] }
+interface Notes { /** ms of simulation for this picture. */ sim: number; ankles: number[]; chest: number[] }
 
 declare global { interface Window { studio?: Studio } }
 
@@ -40,7 +40,7 @@ const AGAIN = 1 / 60;
 export async function studio(canvas: HTMLCanvasElement, base: string): Promise<void> {
   canvas.style.cssText = 'width:auto;height:auto';
   const renderer = createRenderer(canvas, base, { compress: false });
-  let game: Game, take: Take, now: Moment, cues: Cue[] = [], begun = 0, times: number[] = [], warm = false;
+  let game: Game, take: Take, now: Moment, cues: Cue[] = [], begun = 0, times: number[] = [], warm = false, worked = 0;
   const heard: number[][] = [];
   const crane = new Crane();
 
@@ -64,6 +64,7 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
     const n = tick - (now.tick - begun), mine: Cue[] = [];
     while (cues.length && cues[0]!.after < tick) { const c = cues.shift()!; mine.push({ ...c, after: Math.max(0, c.after - (tick - n)) }); }
     now = await game.ask({ run: n, cues: mine }, [], take.overlay);
+    worked += now.cost;
     const e = now.frame.events, from = (tick - n) * game.step;
     for (let k = 0; k + 16 <= e.length; k += 16) heard.push([e[k]!, from + e[k + 1]!, ...e.slice(k + 2, k + 16)]);
   };
@@ -100,8 +101,10 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
       const t0 = performance.now();
       let picture: string | null = null;
       if (type) { draw(); picture = canvas.toDataURL(`image/${type}`, 0.93); }
+      const sim = worked;
+      worked = 0;
       const feet = now.frame.people.map((p) => p.bones);
-      return { picture, time: t, cost: performance.now() - t0, notes: { ankles: feet.flatMap((b) => [b[16 * 7 + 1]!, b[19 * 7 + 1]!]), chest: feet.map((b) => b[3 * 7 + 1]!) } };
+      return { picture, time: t, cost: performance.now() - t0, notes: { sim, ankles: feet.flatMap((b) => [b[16 * 7 + 1]!, b[19 * 7 + 1]!]), chest: feet.map((b) => b[3 * 7 + 1]!) } };
     },
     score: () => ({
       room: game.room, listener: { pos: camera(take.from).target }, people: game.people.length, gun_sounds: game.gunSounds.map((s) => s.name),

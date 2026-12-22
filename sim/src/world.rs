@@ -92,6 +92,9 @@ pub struct RayHit {
     pub normal: V3,
 }
 
+/// How far inside a face a flying thing still counts as arriving at it, m.
+const SKIN: f64 = 0.004;
+
 impl World {
     pub fn new(mats: Vec<Material>) -> Self {
         let mut w = World {
@@ -616,9 +619,14 @@ impl World {
             let Some(h) = col.shape.cast_ray_and_get_normal(&pose, &ray, lim, true) else { return };
             let t = h.time_of_impact;
             if t > lim || (best.is_some() && t >= lim) { return; }
-            let normal = if t <= 1e-9 { V3::ZERO } else { h.normal };
-            // Leaving one solid must not count as entering it again.
-            if t <= 1e-9 && self.ray_out(c, o, d).map_or(true, |x| x.0 < 2e-5) { return; }
+            let normal = if t > 1e-9 { h.normal } else {
+                // Leaving one solid must not count as entering it again.
+                if self.ray_out(c, o, d).map_or(true, |x| x.0 < 2e-5) { return; }
+                // Layers of a wall lie face to face, so what comes out of one starts a hair inside the next.
+                let (deep, n) = col.surface(pose.rotation.inverse() * (o - pose.translation));
+                let n = pose.rotation * n;
+                if deep > -SKIN && n.dot(d) < 0.0 { n } else { V3::ZERO }
+            };
             if real(c, t) { *best = Some(RayHit { t, collider: c, body: col.body, normal }); }
         };
         // Long rays are looked up in short stretches, so that the grid stays useful.
