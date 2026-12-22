@@ -18,7 +18,6 @@ Axes: Y up, metres, kilograms, seconds. A person spawned with yaw 0 faces +Z wit
 | `src/events.rs` | Impacts, slides, joint loads for sound and damage |
 | `src/ffi.rs` | The C interface |
 | `src/person/` | `def` shape file, `anatomy` masses and joint tables, `mod` muscles, `sense` what the person feels, `balance` where to put feet and weight, `policy` the learned part |
-| `src/train.rs` | Many small worlds side by side for learning |
 | `src/film.rs` | Plain software renderer for proof films |
 
 ## Rates

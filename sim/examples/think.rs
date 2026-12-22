@@ -4,7 +4,7 @@ use std::time::Instant;
 
 fn main() {
     let b = Brain::read(&std::fs::read(std::env::args().nth(1).unwrap()).unwrap()).unwrap();
-    let Brain::Skills(s) = b else { panic!("not a learned walking body") };
+    let s = b.skills();
     let mut r = sim::math::Rng::new(5);
     let x: Vec<Vec<f32>> = (0..64).map(|_| (0..SELF + ASK).map(|_| r.normal() as f32 * 0.3).collect()).collect();
     let mut best = f64::INFINITY;

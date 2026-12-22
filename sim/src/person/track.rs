@@ -399,8 +399,8 @@ impl Life {
             let able = 0.5 * (leg(13..16) + leg(17..20)) * p.tone > 0.65 && p.cmd.crouch < 0.5 && self.net.floor.is_some();
             // The shock has to pass first, sooner for some than for others, and soonest for who has a gun in the hand.
             let shock = if p.shooter.as_ref().is_some_and(|s| s.gun.is_some()) { 0.25 } else { 0.7 + 1.3 * (p.def.mass * 0.37).fract() };
-            // The present floor part only knows how to get up: nobody crawls yet.
-            wish.vel = [0.0; 2];
+            // Whoever walks and falls gets up and does not go on on all fours, unless the legs are gone or it is asked for.
+            if able || self.lain < shock { wish.vel = [0.0; 2]; }
             wish.on_floor(able && self.lain > shock, *root, *yaw);
             // Where it ends up is where it will want to stand.
             p.cmd.anchor = wish.anchor;

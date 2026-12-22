@@ -10,14 +10,8 @@ pub mod grid;
 pub mod gun;
 pub mod hand;
 pub mod joint;
-#[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))]
-pub mod learn;
-#[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))]
-pub mod teach;
 pub mod math;
 pub mod person;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod train;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod film;
 pub mod play;

@@ -119,21 +119,6 @@ impl Balance {
         if (now - self.floor).abs() < 0.03 { self.floor } else { self.floor + (now - self.floor) * 0.15 }
     }
 
-    /// What the planner is doing, for the policy: swing left, swing right, shift left, shift right, phase, landing
-    /// spot and fall line in the heading frame, hope.
-    pub fn senses(&self, p: &Person, w: &World) -> [f64; 10] {
-        let f = heading(p, w);
-        let l = |v: V3| f.q * flat(v - f.o) / p.leg;
-        let (mut s, mut to) = ([0.0; 4], V3::ZERO);
-        match self.mode {
-            Mode::Swing(i) => { s[i] = 1.0; to = l(self.to); }
-            Mode::Shift(i) => s[2 + i] = 1.0,
-            Mode::Stand => {}
-        }
-        let xi = l(self.xi);
-        [s[0], s[1], s[2], s[3], if let Mode::Swing(_) = self.mode { (self.t / self.swing_t).min(1.5) } else { 0.0 }, to.x, to.z, xi.x.clamp(-1.0, 1.0), xi.z.clamp(-1.0, 1.0), self.hope]
-    }
-
     pub fn update(&mut self, p: &Person, w: &World) {
         let dt = 0.02;
         let (com, vel) = p.com(w);
