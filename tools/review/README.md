@@ -12,3 +12,5 @@ They read what the simulation shows from outside and change nothing.
 - `sheet.sh FILM OUT.jpg FROM TO N COLUMNS [w:h:x:y]` puts N pictures of a film on one sheet, each with its time.
 
 Takes made for the review are in `web/takes/review/`: the whole moment in one picture, bodies dropped down the stairs, over the railing and onto another, a body dragged by the wrist, and shots for the ear.
+
+`hand.mjs OUT [WxH]` plays the real app from commands on its input (move, down, up, key, wheel, wait, shot, rec, cut): every picture moves the world by 1/30 s at most, so a slow machine still gives films of play at real speed. Feed it from a fifo to look at a picture before the next move.
