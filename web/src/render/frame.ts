@@ -48,7 +48,7 @@ export const EVENT = {
 export interface PersonView {
   /** 22 x 7: joint centre xyz, rotation from rest xyzw. */
   bones: Float32Array;
-  /** Bend in radians of the three joints of thumb, index, middle, ring and little finger, left hand, then right: 30. */
+  /** For thumb, index, middle, ring and little finger, left hand, then right: bend of the three joints and swing of the root to the side, radians. 40. */
   fingers: Float32Array;
   /** lids, jaw, grimace, gaze yaw, gaze pitch, pallor, brow_knit, brow_raise, squint, snarl, mouth_stretch. */
   face: Float32Array;

@@ -85,6 +85,9 @@ vec2 openness(float z, vec3 n, float nv) {
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   float depth = texelFetch(gDepth, px, 0).r;
+#ifdef OUTSIDE
+  if (depth >= 1.0 && uOut > 0.5) { oColor = vec4(openSky(normalize(worldAt(vUv, 0.5) - uCam)), 1.0); return; }
+#endif
   if (depth >= 1.0) { oColor = vec4(uBackdrop * (0.55 + 0.9 * vUv.y), 1.0); return; }
   vec4 g0 = texelFetch(gAlbedo, px, 0), g1 = texelFetch(gNormal, px, 0), g3 = texelFetch(gIndirect, px, 0), g4 = texelFetch(gParams, px, 0);
   Pixel s;
