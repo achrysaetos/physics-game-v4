@@ -23,7 +23,7 @@ pub struct Plan {
     /// `base` and `teacher` are weights as the game reads them, `from` a checkpoint of this trainer.
     pub run: String, pub from: String, pub base: String, pub teacher: String, pub out: String, pub clips: String, pub keep: String,
     pub envs: usize, pub threads: usize, pub hz: f64, pub minutes: f64, pub level: Option<[f64; 2]>, pub aid: Option<[f32; 2]>, pub seed: u64,
-    pub epochs: usize, pub batches: usize, pub kl: f32, pub std: f32, pub least: f32, pub style: f32, pub entropy: f32, pub every: usize, pub lr: f32, pub even: f32, pub keep_to: f32, pub warm: usize,
+    pub epochs: usize, pub batches: usize, pub kl: f32, pub std: f32, pub least: f32, pub style: f32, pub entropy: f32, pub every: usize, pub lr: f32, pub even: f32, pub keep_to: f32, pub copy: f32, pub warm: usize,
     pub knobs: Vec<(String, f64)>,
 }
 
@@ -31,7 +31,7 @@ impl Default for Plan {
     fn default() -> Self {
         Plan {
             run: String::new(), from: String::new(), base: String::new(), teacher: String::new(), out: "/tmp/train".into(), clips: "/tmp/train/clips.bin".into(), keep: "/mnt/project-files/body/a".into(),
-            envs: 2048, threads: 4, hz: 1000.0, minutes: 60.0, level: None, aid: None, seed: 1, epochs: 2, batches: 4, kl: 0.1, std: 0.0, least: 0.05, style: 1.0, entropy: 0.0, every: 20, lr: 0.0, even: 0.5, keep_to: 0.05, warm: 15, knobs: vec![],
+            envs: 2048, threads: 4, hz: 1000.0, minutes: 60.0, level: None, aid: None, seed: 1, epochs: 2, batches: 4, kl: 0.1, std: 0.0, least: 0.05, style: 1.0, entropy: 0.0, every: 20, lr: 0.0, even: 0.5, keep_to: 0.05, copy: 0.15, warm: 15, knobs: vec![],
         }
     }
 }
@@ -39,14 +39,15 @@ impl Default for Plan {
 /// Clips that need furniture or that a calm grown-up would not produce.
 const SKIP: &[&str] = &["13_01", "143_18", "113_15", "139_05", "111_36", "111_37", "111_29", "111_30", "77_19", "77_20", "77_22", "139_19", "139_20", "139_22", "105_24", "105_26", "105_16", "140_06", "140_07",
     "40_10", "BentKnees_FW", "Stiff_ID", "Neutral_FR", "Rushed_FW", "Rushed_TR1", "82_10", "StartStop_ID", "131_09", "131_10", "131_11", "131_12", "131_13", "131_14"];
-const FLOOR: &[&str] = &["140_01", "140_02", "140_03", "140_04", "140_08", "140_09", "139_16", "139_17", "139_18", "111_03", "133_01"];
+const FLOOR: &[&str] = &["140_01", "140_02", "140_03", "140_04", "140_08", "140_09", "139_16", "139_17", "139_18"];
+const CRAWLS: &[&str] = &["111_03", "133_01"];
 const FALLS: &[&str] = &["90_16", "90_17", "90_18"];
 const WEIGHT: &[(&str, f32)] = &[("137_28", 2.0), ("77_02", 3.0), ("113_21", 2.0), ("111_28", 2.0), ("40_11", 0.7), ("Neutral_ID", 2.0)];
 
 fn words(b: &[u8]) -> Vec<f32> { b.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect() }
 
 /// The clip file: count, then for each clip a 24 byte name, a frame count and seventy numbers a frame.
-fn clips(path: &str) -> (Vec<String>, Vec<f32>, Vec<u32>, Vec<u32>) {
+pub fn clips(path: &str) -> (Vec<String>, Vec<f32>, Vec<u32>, Vec<u32>) {
     let b = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let int = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
     let (mut at, mut o) = (4, (vec![], vec![], vec![], vec![]));
@@ -58,7 +59,7 @@ fn clips(path: &str) -> (Vec<String>, Vec<f32>, Vec<u32>, Vec<u32>) {
         if SKIP.contains(&name.as_str()) { continue; }
         o.1.extend(words(body));
         o.2.push(n as u32);
-        o.3.push(if FALLS.contains(&name.as_str()) { 2 } else { FLOOR.contains(&name.as_str()) as u32 });
+        o.3.push([FLOOR, FALLS, CRAWLS].iter().position(|x| x.contains(&name.as_str())).map_or(0, |i| i as u32 + 1));
         o.0.push(name);
     }
     o
@@ -106,7 +107,7 @@ struct Worker {
     rng: Rng,
     obs: Vec<Vec<f32>>, pri: Vec<Vec<f32>>,
     // Per step and pod, in blocks.
-    o: Vec<F>, p: Vec<F>, s: Vec<F>, a: Vec<F>, mu: Vec<F>, old: Vec<F>,
+    o: Vec<F>, p: Vec<F>, s: Vec<F>, a: Vec<F>, mu: Vec<F>, old: Vec<F>, copied: Vec<F>,
     lp: Vec<F>, r: Vec<F>, v: Vec<F>, nv: Vec<F>, adv: Vec<F>, ret: Vec<F>, d: Vec<F>,
     end: Vec<[u8; L]>, ok: Vec<[u8; L]>,
     cuts: Vec<(usize, usize, Vec<f32>)>,
@@ -116,7 +117,7 @@ struct Worker {
     replay: Vec<[f32; STYLE]>, at: usize,
     sums: [f64; 8],
     /// Distance from the teacher where it counts, and over how many.
-    off: [f64; 2],
+    off: [f64; 4],
     slope: Vec<f32>,
 }
 
@@ -139,10 +140,10 @@ impl Worker {
         let steps = b / batches / NB;
         Worker {
             rng: Rng::new(seed), obs: vec![vec![0.0; L * OBS]; n], pri: vec![vec![0.0; L * PRIV]; n],
-            o: blocks(b * OBS), p: blocks(b * PRIV), s: blocks(b * STYLE), a: blocks(b * OUT), mu: blocks(b * OUT), old: blocks(b * OUT),
+            o: blocks(b * OBS), p: blocks(b * PRIV), s: blocks(b * STYLE), a: blocks(b * OUT), mu: blocks(b * OUT), old: blocks(b * OUT), copied: blocks(b * OUT),
             lp: blocks(b), r: blocks(b), v: blocks(b), nv: blocks(b), adv: blocks(b), ret: blocks(b), d: blocks(b), end: vec![[0; L]; b], ok: vec![[0; L]; b],
             cuts: vec![], ends: vec![], act: Desk::new(pi, steps + (steps / 4).max(1)), val: vf.memo(NB, steps), look: disc.memo(NB, 6),
-            order: (0..b).collect(), replay: vec![], at: 0, sums: [0.0; 8], off: [0.0; 2], slope: vec![0.0; OUT], pods,
+            order: (0..b).collect(), replay: vec![], at: 0, sums: [0.0; 8], off: [0.0; 4], slope: vec![0.0; OUT], pods,
         }
     }
 
@@ -151,7 +152,7 @@ impl Worker {
         let n = self.pods.len();
         self.cuts.clear();
         self.sums = [0.0; 8];
-        let mut acts = vec![0f32; L * OUT];
+        let (mut acts, mut copied) = (vec![0f32; L * OUT], vec![0f32; L * OUT]);
         let (mut rew, mut end, mut ok) = ([0f32; L], [0u8; L], [0u8; L]);
         let (mut sty, mut last, mut info) = (vec![0f32; L * STYLE], vec![0f32; L * PRIV], vec![0f32; L * (INFO + 1)]);
         for t in 0..STEPS {
@@ -178,11 +179,13 @@ impl Worker {
                         for l in 0..L { acts[l * OUT + j] = a.get(l); }
                     }
                     self.lp[i] = lp;
+                    let led = self.pods[k].copy(school, 3, &mut copied);
+                    turn_in(std::array::from_fn(|l| &copied[l * OUT..(l + 1) * OUT]), &mut self.copied[i * OUT..(i + 1) * OUT]);
                     self.pods[k].step(school, &acts, &mut self.obs[k], &mut self.pri[k], &mut rew, &mut end, &mut sty, &mut ok, &mut last, &mut info);
                     turn_in(std::array::from_fn(|l| &sty[l * STYLE..(l + 1) * STYLE]), &mut self.s[i * STYLE..(i + 1) * STYLE]);
                     self.r[i] = load(&rew);
                     self.end[i] = end;
-                    self.ok[i] = ok;
+                    self.ok[i] = std::array::from_fn(|l| if led[l] { ok[l] & 3 | 8 } else { ok[l] });
                     for l in 0..L { if end[l] > 0 {
                         if end[l] == 2 { self.cuts.push((i, l, last[l * PRIV..(l + 1) * PRIV].to_vec())); }
                         let mut e = [0f32; INFO + 2];
@@ -205,6 +208,8 @@ impl Worker {
                 self.act.forward(old, 0);
                 for q in 0..NB { let i = c * NB + q; self.old[i * OUT..(i + 1) * OUT].copy_from_slice(old[2].out(&self.act.body, 0, q)); }
             }
+            // Those who started in a recording have its next poses for a teacher.
+            for i in c * NB..(c + 1) * NB { let m = mask(&self.ok[i], |x| x & 8 > 0); if m.0 > 0 { for j in i * OUT..(i + 1) * OUT { self.old[j] = m.pick(self.copied[j], self.old[j]); } } }
             for q in 0..NB { let i = c * NB + q; let x = vf.slot(&mut self.val, 0, q); for j in 0..PRIV { x[j] = vf.scaled(j, self.p[i * PRIV + j]); } }
             vf.forward(&mut self.val, 0);
             for q in 0..NB { self.v[c * NB + q] = vf.out(&self.val, 0, q)[0].mla(F::of(rs), F::of(rm)); }
@@ -286,7 +291,7 @@ impl Worker {
 
     /// Slopes of the controller's gain over one batch. Returns how far it has already moved.
     #[allow(clippy::too_many_arguments)]
-    fn improve(&mut self, pi: &[Net], std: &[f32], std0: &[f32], batch: usize, batches: usize, total: f32, am: f32, asd: f32, m: &Mirror, even: f32, keep_to: f32, g: &mut [Grad]) -> f64 {
+    fn improve(&mut self, pi: &[Net], std: &[f32], std0: &[f32], batch: usize, batches: usize, total: f32, am: f32, asd: f32, m: &Mirror, even: f32, keep_to: [f32; 2], g: &mut [Grad]) -> f64 {
         let size = self.order.len() / batches;
         let pick = &self.order[batch * size..(batch + 1) * size];
         let steps = size / NB;
@@ -316,19 +321,22 @@ impl Worker {
                 let free = (held * adv).lt(r * adv).not();
                 let w = free.keep(adv * r) * (-1.0 / total);
                 // Where the teacher knows better, being unlike it costs.
-                let t = mask(&self.ok[i], |x| x & 4 > 0).keep(F::of(keep_to / (0.15 * 0.15)));
+                let t = mask(&self.ok[i], |x| x & 4 > 0).keep(F::of(keep_to[0] / (0.15 * 0.15))) + mask(&self.ok[i], |x| x & 8 > 0).keep(F::of(keep_to[1] / (0.15 * 0.15)));
                 let d = pi[2].out_slope(&mut self.act.body, h, q);
                 let mut off = F::ZERO;
                 for j in 0..OUT {
                     let e = mu[j] - self.old[i * OUT + j];
                     off = e.mla(e, off);
-                    let big = (mu[j].abs() - F::of(2.0)).max(F::ZERO) * mu[j].gt(F::ZERO).pick(F::ONE, -F::ONE);
+                    let big = (mu[j].abs() - F::of(3.5)).max(F::ZERO) * mu[j].gt(F::ZERO).pick(F::ONE, -F::ONE);
                     d[j] = w * z[j] * (1.0 / std[j]) + big * (0.2 / total) + t * e * (1.0 / total);
                     slope[j] += w * (z[j] * z[j] - F::ONE);
                 }
                 let t = mask(&self.ok[i], |x| x & 4 > 0);
                 self.off[0] += (t.keep(off).sum() / OUT as f32) as f64;
                 self.off[1] += t.0.count_ones() as f64;
+                let t = mask(&self.ok[i], |x| x & 8 > 0);
+                self.off[2] += (t.keep(off).sum() / OUT as f32) as f64;
+                self.off[3] += t.0.count_ones() as f64;
             }
         }
         let count = (twins * NB * L * OUT) as f32 * (total / (size * L) as f32);
@@ -559,7 +567,7 @@ pub fn teach(a: Plan) {
     loop {
         let tick = Instant::now();
         begun += 1;
-        for w in ws.iter_mut() { w.off = [0.0; 2]; }
+        for w in ws.iter_mut() { w.off = [0.0; 4]; }
         let std0: Vec<f32> = m.std.iter().map(|x| x.exp()).collect();
         crew(&mut ws, &mut gp, |w, _| w.practise(&school, &m.pi.nets, &std0));
         let mut laps = vec![tick.elapsed().as_secs_f64()];
@@ -583,7 +591,7 @@ pub fn teach(a: Plan) {
                 e2.push(e / part as f64);
                 if stop || begun <= a.warm { continue; }
                 let std: Vec<f32> = m.std.iter().map(|x| x.exp()).collect();
-                let kl: f64 = crew(&mut ws, &mut gp, |w, g| w.improve(&m.pi.nets, &std, &std0, b, a.batches, part, am, asd, &mirror, a.even, if old.is_some() { a.keep_to } else { 0.0 }, g)).iter().sum::<f64>() / part as f64;
+                let kl: f64 = crew(&mut ws, &mut gp, |w, g| w.improve(&m.pi.nets, &std, &std0, b, a.batches, part, am, asd, &mirror, a.even, [if old.is_some() { a.keep_to } else { 0.0 }, a.copy], g)).iter().sum::<f64>() / part as f64;
                 kls.push(kl as f32);
                 if kl as f32 > 2.5 * a.kl { stop = true; continue; }
                 m.pi.learn(&gp, [m.lr; 2]);
@@ -616,9 +624,10 @@ pub fn teach(a: Plan) {
             let steps = life(COUNT).max(1.0);
             let q = |i: usize| life(i) / steps;
             let of = |i: usize, j: usize| life(i) / life(j).max(1e-9);
-            let line = format!("{} {:.1}M {:.0}min {:.0}k/s {:.2?} of {:.2}s | lvl {:.2} fell {:.2} len {:.1}s | rew {:.2} vel {:.2} head {:.2} h {:.2}({:.2}) up {:.2} slip {:.3} eff {:.2} pow {:.2} rate {:.1} jerk {:.1} bang {:.2} over {:.2} | still {:.2}: calm {:.2} steps {:.2}/s lift {:.3} footv {:.3} | going {:.2}: vel {:.2} along {:.2} | off {:.3} away {:.2} | down {:.2} head {:.1} up {:.0}% aid {:.2} crawl {:.2} aid {:.2} | style {:.2} calm {:.2} D {:.2}/{:.2} | kl {:.3}/{} lr {:.1e} std {:.3} vl {:.3} V {:.2}+-{:.2}",
+            let off = |k: usize| { let o = ws.iter().fold([0.0, 1e-9], |a, w| [a[0] + w.off[k], a[1] + w.off[k + 1]]); (o[0] / o[1]).sqrt() };
+            let line = format!("{} {:.1}M {:.0}min {:.0}k/s {:.2?} of {:.2}s | lvl {:.2} fell {:.2} len {:.1}s | rew {:.2} vel {:.2} head {:.2} h {:.2}({:.2}) up {:.2} slip {:.3} eff {:.2} pow {:.2} rate {:.1} jerk {:.1} bang {:.2} over {:.2} | still {:.2}: calm {:.2} steps {:.2}/s lift {:.3} footv {:.3} | going {:.2}: vel {:.2} along {:.2} | off {:.3} {:.3} away {:.2} | down {:.2} head {:.1} up {:.0}% aid {:.2} crawl {:.2} aid {:.2} near {:.2} | style {:.2} calm {:.2} D {:.2}/{:.2} | kl {:.3}/{} lr {:.1e} std {:.3} vl {:.3} V {:.2}+-{:.2}",
                 m.it, m.total / 1e6, t0.elapsed().as_secs_f64() / 60.0, n / secs / 1e3, laps, secs, m.lvl, life(INFO + 1) / many, steps / many / 50.0,
-                q(0), q(1), q(2), q(3), q(18), q(4), q(5), q(6), q(7), q(8), q(9), q(10), q(14), 1.0 - q(GOING), q(15), q(11) * 50.0, q(12), q(13), q(GOING), of(GOING + 1, GOING), of(GOING + 2, GOING), { let o = ws.iter().fold([0.0, 1e-9], |a, w| [a[0] + w.off[0], a[1] + w.off[1]]); (o[0] / o[1]).sqrt() }, q(16), q(GOING + 3), of(GOING + 5, GOING + 4), 100.0 * of(GOING + 7, GOING + 6), m.aid[0], of(GOING + 9, GOING + 8), m.aid[1],
+                q(0), q(1), q(2), q(3), q(18), q(4), q(5), q(6), q(7), q(8), q(9), q(10), q(14), 1.0 - q(GOING), q(15), q(11) * 50.0, q(12), q(13), q(GOING), of(GOING + 1, GOING), of(GOING + 2, GOING), off(0), off(2), q(16), q(GOING + 3), of(GOING + 5, GOING + 4), 100.0 * of(GOING + 7, GOING + 6), m.aid[0], of(GOING + 9, GOING + 8), m.aid[1], of(GOING + 13, GOING + 12),
                 m.usual, z[2] / z[3].max(1.0), d[0], d[1], kl, kls.len(), m.lr, m.std.iter().map(|x| x.exp()).sum::<f32>() / OUT as f32, e2.iter().sum::<f64>() / e2.len() as f64, m.rm, m.rs);
             println!("{line}");
             writeln!(log, "{line}").unwrap();
