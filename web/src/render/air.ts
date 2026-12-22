@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Pass, glsl, u, type Uniforms } from './gl';
 import { GRAIN, STRIDE, type AirGrid, type FrameInput, type RoomSpec } from './frame';
+import holdChunk from './glsl/hold.glsl?raw';
 import lightChunk from './glsl/light.glsl?raw';
 import mediumChunk from './glsl/airmedium.glsl?raw';
 import airFs from './glsl/air.frag.glsl?raw';
@@ -68,9 +69,9 @@ export class Air {
     this.pass = new Pass('air', glsl(lightChunk, mediumChunk, airFs), all);
     const add = { glslVersion: THREE.GLSL3, uniforms: all, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor } as const;
     const mg = quad(); mg.instanceCount = MOTES;
-    this.motes = new THREE.Mesh(mg, new THREE.RawShaderMaterial({ name: 'motes', ...add, blendDst: THREE.OneFactor, vertexShader: glsl(lightChunk, mediumChunk, motesVs), fragmentShader: glsl(motesFs) }));
+    this.motes = new THREE.Mesh(mg, new THREE.RawShaderMaterial({ name: 'motes', ...add, blendDst: THREE.OneFactor, vertexShader: glsl(lightChunk, mediumChunk, motesVs), fragmentShader: glsl(holdChunk, motesFs) }));
     const over = { ...add, blendDst: THREE.OneMinusSrcAlphaFactor } as const;
-    this.chips = new Sprites(new THREE.RawShaderMaterial({ name: 'chips', ...over, uniforms: { ...all, ...probes }, vertexShader: glsl(lightChunk, chipsVs), fragmentShader: glsl(lightChunk, probesChunk, culletChunk, grainChunk, chipsFs) }));
+    this.chips = new Sprites(new THREE.RawShaderMaterial({ name: 'chips', ...over, uniforms: { ...all, ...probes }, vertexShader: glsl(lightChunk, chipsVs), fragmentShader: glsl(lightChunk, probesChunk, holdChunk, culletChunk, grainChunk, chipsFs) }));
     this.motes.frustumCulled = false;
   }
 

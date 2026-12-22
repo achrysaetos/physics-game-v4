@@ -4,6 +4,7 @@ import { STRIDE, type DamageMesh, type FrameInput } from './frame';
 import { blockoutLook } from './blockout';
 import { Kind, type Batch, type SurfaceFactory } from './surfaces';
 import { layers, Weld } from './weld';
+import holdChunk from './glsl/hold.glsl?raw';
 import lightChunk from './glsl/light.glsl?raw';
 import probesChunk from './glsl/probes.glsl?raw';
 import surfaceVs from './glsl/surface.vert.glsl?raw';
@@ -21,7 +22,7 @@ export class Shards {
       name: 'glass-shard', glslVersion: THREE.GLSL3, defines: { INSTANCED: '', SLOTTED: '', LAYERED: '' }, side: THREE.FrontSide, depthTest: false, depthWrite: false,
       uniforms: { ...light, ...tex, ...probes, uBase: { value: 0 }, uKind: { value: Kind.Shard }, uIndex: { value: 0 } },
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      vertexShader: glsl(surfaceVs), fragmentShader: glsl(lightChunk, probesChunk, glassFs),
+      vertexShader: glsl(surfaceVs), fragmentShader: glsl(lightChunk, probesChunk, holdChunk, glassFs),
     });
   }
 

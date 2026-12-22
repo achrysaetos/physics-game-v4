@@ -65,7 +65,7 @@ void main() {
   }
   if (glassy) {
     float clear; vec3 L = cullet(at, dir, cut[side].xyz, vTurn, w, vSun.x, false, 1.0 - smoothstep(3.0, 7.0, (z - dot(w - uCam, uCamFwd)) / r), clear);
-    o = vec4(L, 1.0 - clear) * vSun.z; return;
+    o = vec4(eased(L, 1.0 - clear, 3.6), 1.0 - clear) * vSun.z; return;
   }
   vec3 tint = drop ? vec3(0.12, 0.004, 0.003) : powder(mat) * (0.62 + 0.3 * hashi(ivec3(int(seed * 65535.0), 7, 1)).x) * (0.85 + 0.3 * vnoise((at + seed * 40.0) * 5.0));
   if (!drop) n = normalize(n + 0.35 * (vec3(vnoise(at * 7.0 + 3.0), vnoise(at * 7.0 + 19.0), vnoise(at * 7.0 + 37.0)) - 0.5));
@@ -76,5 +76,5 @@ void main() {
   }
   vec3 L = tint / PI * e;
   if (drop) L += fresnelGlass(saturate(-dot(v, n)), 1.35) * seenAlong(w, reflect(v, n), vSun.x);
-  o = vec4(L, 1.0) * vSun.z;
+  o = vec4(eased(L, 0.4, 3.6), 1.0) * vSun.z;
 }

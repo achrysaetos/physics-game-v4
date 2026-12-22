@@ -1,4 +1,5 @@
 layout(location = 0) out vec4 oColor;      // diffuse light plus highlights of real lights; how open the place is
+layout(location = 1) out float oLight;     // how bright white paper would be here
 uniform sampler2D gAlbedo, gNormal, gIndirect, gParams;
 uniform sampler2D uAo;                     // half resolution: ambient visibility, linear depth, normal
 uniform sampler2D uOcclusion;              // half resolution: soft shadows of bodies and props
@@ -86,9 +87,9 @@ void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   float depth = texelFetch(gDepth, px, 0).r;
 #ifdef OUTSIDE
-  if (depth >= 1.0 && uOut > 0.5) { oColor = vec4(openSky(normalize(worldAt(vUv, 0.5) - uCam)), 1.0); return; }
+  if (depth >= 1.0 && uOut > 0.5) { oColor = vec4(openSky(normalize(worldAt(vUv, 0.5) - uCam)), 1.0); oLight = 2.0 * luma(oColor.rgb); return; }
 #endif
-  if (depth >= 1.0) { oColor = vec4(uBackdrop * (0.55 + 0.9 * vUv.y), 1.0); return; }
+  if (depth >= 1.0) { oColor = vec4(uBackdrop * (0.55 + 0.9 * vUv.y), 1.0); oLight = 2.0 * luma(oColor.rgb); return; }
   vec4 g0 = texelFetch(gAlbedo, px, 0), g1 = texelFetch(gNormal, px, 0), g3 = texelFetch(gIndirect, px, 0), g4 = texelFetch(gParams, px, 0);
   Pixel s;
   s.p = worldAt(vUv, depth);
@@ -98,7 +99,7 @@ void main() {
     // The slice is a drawing, not a surface in the room: even light, dim enough to frame the picture. A stud's end that met the cut wall takes the light beside it.
     bool met = s.n.y < 0.7 && all(lessThan(abs(s.p.xz), 0.5 * uRoom.xz + mix(vec2(-0.001), vec2(0.006), step(0.7, abs(s.n.xz)))));
     vec3 e = met ? 0.6 * giIrradiance(uGi, s.p, s.n) : luma(uSkyE) * vec3(1.12, 0.98, 0.78) * PI * (0.03 + 0.04 * s.n.y);
-    oColor = vec4(mix(vec3(luma(s.albedo)), s.albedo, met ? 1.0 : 0.7) * e / PI, 1.0); return;
+    oColor = vec4(mix(vec3(luma(s.albedo)), s.albedo, met ? 1.0 : 0.7) * e / PI, 1.0); oLight = luma(e) / PI; return;
   }
   s.v = normalize(uCam - s.p); s.nv = clamp(dot(s.n, s.v), 1e-3, 1.0);
   s.f0 = mix(vec3(0.04), s.albedo, s.metal); s.params = g4;
@@ -120,7 +121,7 @@ void main() {
 #else
   } else e = s.p.x < OUTDOORS ? uSkyE * 0.55 * PI * (0.6 + 0.4 * s.n.y) : giIrradiance(uGi, s.p, s.n);
 #endif
-  vec3 flash = vec3(0.0);
+  vec3 direct = uSunE * (shadow * max(dot(s.n, uSunDir), 0.0));
   if (uFlashOn > 0.0) {
     e += giIrradiance(uFlashGi, s.p, s.n);
 #ifdef OUTSIDE
@@ -146,6 +147,7 @@ void main() {
     // Light leaves the gas in all directions, a little less straight back over the gun.
     float lobe = 0.8 + 0.3 * dot(-l, uFlashDir);
     c += evalLight(s, l, uFlashI * lobe / max(r2, 0.0009), lit, uFlashSize * 0.5);
+    direct += uFlashI * (lobe / max(r2, 0.0009) * lit * max(dot(s.n, l), 0.0));
   }
   vec3 diffuse = s.albedo * (1.0 - s.metal);
   if (s.cls == CLASS_CLOTH) diffuse *= 1.0 + 0.4 * s.params.x * pow(1.0 - s.nv, 3.0);
@@ -157,5 +159,5 @@ void main() {
   else if (uDebug == 4) c = e / PI * 0.5;
   else if (uDebug == 5) c = vec3(ao * occ) * 0.5;
   else if (uDebug == 6) c = vec3(shadow) * 0.5;
-  oColor = vec4(c, whole);
+  oColor = vec4(c, whole); oLight = luma(direct + e * ao * occ) / PI;
 }

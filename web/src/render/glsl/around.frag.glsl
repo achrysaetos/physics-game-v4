@@ -1,11 +1,17 @@
-in vec2 vUv; layout(location = 0) out vec4 o;
-uniform sampler2D uSource, gAlbedo;
-/** Around this spot: log2 of the light that falls on things, and log2 of how light their own colour is. */
+layout(location = 0) out vec4 o;     // see lightAround
+uniform sampler2D uLight, uAir, gAlbedo;
+uniform vec2 uCells;
 void main() {
-  vec2 step1 = 1.0 / vec2(textureSize(uSource, 0)) / 4.0; float a = 0.0; vec4 air = vec4(0.0);
-  for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) {
-    vec2 uv = vUv + (vec2(x, y) - 1.5) * step1;
-    a += paper(textureLod(gAlbedo, uv, 0.0).rgb) / 16.0; air += airborne(uv) / 16.0;
+  vec2 size = vec2(textureSize(uLight, 0)), cells = uCells; float level = floor(gl_FragCoord.x / cells.x);
+  vec2 cell = vec2(gl_FragCoord.x - level * cells.x, gl_FragCoord.y) / cells;
+  vec3 sum = vec3(0.0); float all = 0.0;
+  for (int y = 0; y < 6; y++) for (int x = 0; x < 6; x++) {
+    vec2 d = (vec2(x, y) - 2.5) / 2.5, uv = cell + d * 1.4 / cells;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) continue;
+    float l = lightThrough(texelFetch(uLight, ivec2(uv * size), 0).r, textureLod(uAir, uv, 0.0)), g = exp(-1.6 * dot(d, d));
+    float w = g * max(1.0 - abs(levelOf(l) - level), 0.0);
+    all += g;
+    if (w > 0.0) sum += vec3(1.0, l, log2(paper(texelFetch(gAlbedo, ivec2(uv * size), 0).rgb))) * w;
   }
-  o = vec4(log2(max(behind(luma(textureLod(uSource, vUv, 0.0).rgb), air), 1e-4) / a), log2(a), 0.0, 1.0);
+  o = vec4(sum / max(all, 1e-4), 1.0);
 }
