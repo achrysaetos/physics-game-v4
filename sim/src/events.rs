@@ -3,6 +3,8 @@ use crate::math::*;
 pub const IMPACT: u32 = 1;
 pub const SLIDE: u32 = 2;
 pub const ROLL: u32 = 3;
+pub const MUZZLE: u32 = 4;
+pub const GUN_PART: u32 = 5;
 pub const BREATH: u32 = 11;
 
 #[derive(Clone, Copy, Debug)]

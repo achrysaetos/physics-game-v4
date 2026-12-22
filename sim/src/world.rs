@@ -2,6 +2,7 @@ use crate::body::*;
 use crate::contact::*;
 use crate::events::*;
 use crate::grid::Grid;
+use crate::gun::{self, Gun, LooseMag, LooseRound, Shot};
 use crate::joint::*;
 use crate::math::*;
 use crate::person::Person;
@@ -47,6 +48,13 @@ pub struct World {
     /// Contacts between sleepers, kept aside until something wakes.
     parked: Vec<Pair>,
     pub people: Vec<Person>,
+    pub guns: Vec<Gun>,
+    pub rounds: Vec<LooseRound>,
+    pub mags: Vec<LooseMag>,
+    /// Shots so far, oldest first.
+    pub shots: Vec<Shot>,
+    /// Bodies that pass through each other for now: a hand and what it is closed round, a magazine at its well.
+    apart: Vec<(u32, u32)>,
     pub events: Vec<Event>,
     pub record_events: bool,
     pub rng: Rng,
@@ -72,6 +80,7 @@ impl World {
         let mut w = World {
             tick: 0, rates: Rates::at(6000.0), gravity: v3(0.0, -G, 0.0), mats: Arc::new(mats),
             kin: vec![], bodies: vec![], colliders: vec![], joints: vec![], holds: vec![], pairs: vec![], parked: vec![], people: vec![],
+            guns: vec![], rounds: vec![], mags: vec![], shots: vec![], apart: vec![],
             events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], awake_joints: vec![],
             statics: Arc::new(Grid::default()), sleepers: Arc::new(Grid::default()),
             grid_dirty: true, sleep_dirty: true, next_group: 1,
@@ -159,6 +168,31 @@ impl World {
         self.pairs.retain(|p| p.ca != c && p.cb != c);
         for b in touched { self.wake(b); }
     }
+
+    /// Take a body out of the world for good.
+    pub fn remove_body(&mut self, b: u32) {
+        for c in self.bodies[b as usize].colliders.clone() { self.remove_collider(c); }
+        for t in self.holds.iter_mut().filter(|t| t.a == b || t.b == b) { t.alive = false; }
+        self.apart.retain(|p| p.0 != b && p.1 != b);
+        self.bodies[b as usize].alive = false;
+        self.bodies[b as usize].awake = false;
+        self.sleep_dirty = true;
+    }
+
+    pub fn keep_apart(&mut self, a: u32, b: u32) {
+        let p = (a.min(b), a.max(b));
+        if !self.apart.contains(&p) {
+            self.apart.push(p);
+            self.pairs.retain(|q| (q.a.min(q.b), q.a.max(q.b)) != p);
+            self.active.clear();
+            self.sleep_dirty = true;
+        }
+    }
+
+    pub fn let_meet(&mut self, a: u32, b: u32) { self.apart.retain(|p| *p != (a.min(b), a.max(b))); }
+
+    /// A bullet leaves a muzzle.
+    pub fn fire(&mut self, s: Shot) { self.shots.push(s); }
 
     pub fn sleep_now_dirty(&mut self) { self.sleep_dirty = true; }
 
@@ -255,6 +289,7 @@ impl World {
 
     fn may_touch(&self, a: &Collider, b: &Collider) -> bool {
         if a.body == b.body || a.layer & b.mask == 0 || b.layer & a.mask == 0 { return false; }
+        if !self.apart.is_empty() && self.apart.contains(&(a.body.min(b.body), a.body.max(b.body))) { return false; }
         if let (Tag::Segment { person: p, seg: s }, Tag::Segment { person: q, seg: t }) = (self.bodies[a.body as usize].tag, self.bodies[b.body as usize].tag) {
             if p == q { return crate::person::self_collides(s, t); }
         }
@@ -346,6 +381,7 @@ impl World {
         let mut people = std::mem::take(&mut self.people);
         for p in people.iter_mut() { p.update(self); }
         self.people = people;
+        gun::step(self);
         if self.tick % self.rates.collide == 0 || self.sleep_dirty || self.grid_dirty { self.collide(); }
         self.solve(h);
         self.tick += 1;

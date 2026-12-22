@@ -2,6 +2,7 @@ pub mod body;
 pub mod contact;
 pub mod events;
 pub mod grid;
+pub mod gun;
 pub mod joint;
 pub mod math;
 pub mod person;
