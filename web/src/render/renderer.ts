@@ -1,9 +1,12 @@
 import * as THREE from 'three';
-import { Pass, depthTexture, glsl, kelvinRGB, target, u, type Uniforms } from './gl';
+import { Pass, daylightRGB, depthTexture, glsl, target, u, whiteBalance, type Uniforms } from './gl';
 import lightChunk from './glsl/light.glsl?raw';
 import probesChunk from './glsl/probes.glsl?raw';
 import postChunk from './glsl/post.glsl?raw';
 import lightingFs from './glsl/lighting.frag.glsl?raw';
+import faceChunk from './glsl/face.glsl?raw';
+import sunMaskFs from './glsl/sunmask.frag.glsl?raw';
+import sunFilterFs from './glsl/sunfilter.frag.glsl?raw';
 import aoFs from './glsl/ao.frag.glsl?raw';
 import aoFilterFs from './glsl/aofilter.frag.glsl?raw';
 import ssrFs from './glsl/ssr.frag.glsl?raw';
@@ -33,7 +36,7 @@ import { Rafts } from './rafts';
 import { Scars } from './scars';
 import { Shards } from './shards';
 import { Occluders } from './occluders';
-import { Skeletons } from './people';
+import { foldWeights, Skeletons } from './people';
 import { PoseTable } from './poses';
 import { TexturePress } from './press';
 import { SunShadow, draw } from './sun';
@@ -56,9 +59,9 @@ export interface Renderer {
 }
 
 const TILE = 24;
-/** Light of this temperature comes out neutral. Above the sun's own, so that the sun stays warm. */
-const WHITE = 6300;
-const DEBUG: Record<DebugView, number> = { albedo: 1, normal: 2, rough: 3, irradiance: 4, ao: 5, sun: 6, ssr: 7, velocity: 9, air: 10, flash: 11 };
+/** The camera is set for midday daylight, so the low sun stays warm and the sky a little blue. */
+const WHITE = 5400;
+const DEBUG: Record<Exclude<DebugView, 'linear'>, number> = { albedo: 1, normal: 2, rough: 3, irradiance: 4, ao: 5, sun: 6, ssr: 7, velocity: 9, air: 10, flash: 11 };
 
 /** `compress: false` keeps pictures as they came, for machines where packing them takes longer than drawing them. */
 export function createRenderer(canvas: HTMLCanvasElement, assetsBase: string, setup: { compress?: boolean } = {}): Renderer {
@@ -66,6 +69,13 @@ export function createRenderer(canvas: HTMLCanvasElement, assetsBase: string, se
 }
 
 function blank(): THREE.Texture { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true; return t; }
+
+function join(list: readonly Float32Array[]): Float32Array {
+  const all = new Float32Array(list.reduce((n, a) => n + a.length, 0));
+  let n = 0;
+  for (const a of list) { all.set(a, n); n += a.length; }
+  return all;
+}
 
 class ShopRenderer implements Renderer {
   readonly three: THREE.WebGLRenderer;
@@ -89,7 +99,7 @@ class ShopRenderer implements Renderer {
 
   private outW = 0; private outH = 0; private w = 0; private h = 0;
   private g!: THREE.WebGLRenderTarget; private depth!: THREE.DepthTexture;
-  private aoRaw!: THREE.WebGLRenderTarget; private ao!: THREE.WebGLRenderTarget;
+  private aoRaw!: THREE.WebGLRenderTarget; private ao!: THREE.WebGLRenderTarget; private sunMask!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private lit!: THREE.WebGLRenderTarget; private ssr!: THREE.WebGLRenderTarget; private hdr!: THREE.WebGLRenderTarget;
   private history!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private bloom: THREE.WebGLRenderTarget[] = [];
@@ -97,8 +107,8 @@ class ShopRenderer implements Renderer {
   private tiles!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private occlusion!: THREE.WebGLRenderTarget; private air!: THREE.WebGLRenderTarget;
 
-  private readonly pass: Record<'ao' | 'aoFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'resolve' | 'dof' | 'tiles' | 'motion' | 'down' | 'up' | 'tone', Pass>;
-  private readonly tex: Record<'gAlbedo' | 'gNormal' | 'gMotion' | 'gIndirect' | 'gParams' | 'gDepth' | 'uAo' | 'uRaw' | 'uLit' | 'uSsr' | 'uOcclusion' | 'uAir', THREE.IUniform<THREE.Texture | null>>;
+  private readonly pass: Record<'ao' | 'aoFilter' | 'sunMask' | 'sunFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'resolve' | 'dof' | 'tiles' | 'motion' | 'down' | 'up' | 'tone', Pass>;
+  private readonly tex: Record<'gAlbedo' | 'gNormal' | 'gMotion' | 'gIndirect' | 'gParams' | 'gDepth' | 'uAo' | 'uSun' | 'uRaw' | 'uLit' | 'uSsr' | 'uOcclusion' | 'uAir', THREE.IUniform<THREE.Texture | null>>;
   private readonly flash: Flash;
   private readonly haze: Air;
   private readonly glass: Glass;
@@ -112,6 +122,7 @@ class ShopRenderer implements Renderer {
   private readonly skeletons = new Skeletons();
   private readonly blood = new Blood(this.skeletons.uniform, blank());
   private faces: THREE.IUniform<number[]>[] = [];
+  private folds: Awaited<ReturnType<typeof loadWorld>>['folds'] = [];
   private readonly mirrors = new Reflections();
   private readonly probesU = this.mirrors.uniforms;
   private readonly debug = u(0);
@@ -122,7 +133,7 @@ class ShopRenderer implements Renderer {
   private reset = true;
   private lastTime = NaN;
   private lastEv = 0;
-  private prev: { bodies: Float32Array; rounds: Float32Array; shards: Float32Array; scars: Float32Array; guns: Float32Array[] } | null = null;
+  private prev: { bodies: Float32Array; rounds: Float32Array; shards: Float32Array; scars: Float32Array; guns: Float32Array } | null = null;
   private giDirty = true;
   private mirrorsDirty = true;
 
@@ -143,7 +154,7 @@ class ShopRenderer implements Renderer {
       uFlashOn: u(0), uGi: u<THREE.Texture | null>(null), uFlashGi: u<THREE.Texture | null>(null),
     };
     const t = () => u<THREE.Texture | null>(null);
-    this.tex = { gAlbedo: t(), gNormal: t(), gMotion: t(), gIndirect: t(), gParams: t(), gDepth: t(), uAo: t(), uRaw: t(), uLit: t(), uSsr: t(), uOcclusion: t(), uAir: t() };
+    this.tex = { gAlbedo: t(), gNormal: t(), gMotion: t(), gIndirect: t(), gParams: t(), gDepth: t(), uAo: t(), uSun: t(), uRaw: t(), uLit: t(), uSsr: t(), uOcclusion: t(), uAir: t() };
     this.flash = new Flash(this.lightU, this.tex, this.out);
     this.gi = new ProbeGi(this.lightU, this.flash.uniforms);
     this.lightU.uFlashGi!.value = this.gi.flash.texture;
@@ -154,11 +165,12 @@ class ShopRenderer implements Renderer {
     this.occluders = new Occluders(this.lightU, this.tex);
     this.lightU.uSunGlass!.value = this.glass.map.texture;
     const all = { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU, uDebug: this.debug, uOutSize: this.out };
-    const white = kelvinRGB(WHITE);
     this.pass = {
       ao: new Pass('ao', glsl(aoFs), { ...all, uRadius: u(0.42) }),
       aoFilter: new Pass('ao-filter', glsl(aoFilterFs), all),
-      light: new Pass('lighting', glsl(lightChunk, lightingFs), { ...all, uBackdrop: u(new THREE.Color(0.021, 0.018, 0.015)) }),
+      sunMask: new Pass('sun-mask', glsl(lightChunk, faceChunk, sunMaskFs), all),
+      sunFilter: new Pass('sun-filter', glsl(sunFilterFs), { ...all, uRaw2: t(), uStride: u(new THREE.Vector2()) }),
+      light: new Pass('lighting', glsl(lightChunk, faceChunk, lightingFs), { ...all, uBackdrop: u(new THREE.Color(0.021, 0.018, 0.015)) }),
       ssr: new Pass('ssr', glsl(ssrFs), all),
       composite: new Pass('composite', glsl(lightChunk, probesChunk, compositeFs), all),
       taa: new Pass('taa', glsl(postChunk, taaFs), { ...all, uColor: t(), uHistory: t(), uStill: u(0), uReset: u(1), uHistoryScale: u(1) }),
@@ -168,7 +180,7 @@ class ShopRenderer implements Renderer {
       motion: new Pass('motion-blur', glsl(motionFs), { ...all, uSource: t(), uTiles: t(), uShutter: u(0.5) }),
       down: new Pass('bloom-down', glsl(bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
       up: new Pass('bloom-up', glsl(bloomUpFs), { ...all, uSource: t(), uWeight: u(0.5) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
-      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, uSource: t(), uBloom: t(), uGrain: u(0.012), uSquashed: u(0), uWhite: u(new THREE.Vector3(1 / white.r, 1 / white.g, 1 / white.b)) }),
+      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, uSource: t(), uBloom: t(), uGrain: u(0.012), uSquashed: u(0), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
     this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
@@ -185,7 +197,7 @@ class ShopRenderer implements Renderer {
     if (width === this.outW && height === this.outH && w === this.w && h === this.h) return;
     this.outW = width; this.outH = height; this.w = w; this.h = h;
     this.three.setSize(width, height, false);
-    for (const rt of [this.g, this.aoRaw, this.ao, this.lit, this.ssr, this.hdr, this.occlusion, this.air, ...(this.history ?? []), ...(this.picture ?? []), ...(this.tiles ?? []), ...this.bloom]) rt?.dispose();
+    for (const rt of [this.g, this.aoRaw, this.ao, this.lit, this.ssr, this.hdr, this.occlusion, this.air, ...(this.sunMask ?? []), ...(this.history ?? []), ...(this.picture ?? []), ...(this.tiles ?? []), ...this.bloom]) rt?.dispose();
     const half = THREE.HalfFloatType, near = THREE.NearestFilter, w2 = Math.ceil(w / 2), h2 = Math.ceil(h / 2);
     this.depth = depthTexture(w, h);
     this.g = target(w, h, [
@@ -194,6 +206,7 @@ class ShopRenderer implements Renderer {
     ], this.depth);
     this.aoRaw = target(w2, h2, [{ type: half, format: THREE.RGFormat, filter: near }]);
     this.ao = target(w, h, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }]);
+    this.sunMask = [0, 1].map(() => target(w, h, [{ type: THREE.UnsignedByteType, filter: near }])) as [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
     this.lit = target(w, h, [{}]);
     this.ssr = target(w2, h2, [{}]);
     this.hdr = target(w, h, [{}]);
@@ -243,7 +256,7 @@ class ShopRenderer implements Renderer {
     this.pending = Promise.all([loadWorld(world, this.assetsBase, this.factory, this.poses), this.glass.loadFilm(this.assetsBase, this.press)]).then(([loaded]) => {
       if (this.world !== world) return;
       this.gi.setBaked(loaded.grid);
-      this.fixed = loaded.batches; this.scars.clear(); this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces;
+      this.fixed = loaded.batches; this.scars.clear(); this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces; this.folds = loaded.folds;
       this.skeletons.setPeople(loaded.specs);
       this.films = loaded.films.map((f) => clearFilm(f.geometry, f.person, { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU }));
       this.blood.setPeople(loaded.specs, loaded.blood);
@@ -257,9 +270,9 @@ class ShopRenderer implements Renderer {
   private exposure(ev: number, room: RoomSpec): void {
     const k = 1 / (1.2 * 2 ** ev);
     this.view.uniforms.uExposure!.value = k;
-    const c = kelvinRGB(room.sun.kelvin), e = room.sun.lux * k;
+    const c = daylightRGB(room.sun.kelvin), e = room.sun.lux * k;
     (this.lightU.uSunE!.value as THREE.Vector3).set(c.r * e, c.g * e, c.b * e);
-    const s = kelvinRGB(6200), l = 5200 * k;
+    const s = daylightRGB(6200), l = 5200 * k;
     (this.lightU.uSkyE!.value as THREE.Vector3).set(s.r * l, s.g * l, s.b * l);
     this.gi.skyL.value.setRGB(s.r * l, s.g * l, s.b * l).multiplyScalar(0.42);
     this.mirrors.setExposure(k);
@@ -302,7 +315,8 @@ class ShopRenderer implements Renderer {
     this.view.uniforms.uTime!.value = frame.time;
     const paused = frame.paused === true, still = this.view.still && paused && !this.reset;
     if (paused) this.prev = null;
-    this.debug.value = options.debug ? DEBUG[options.debug] : 0;
+    this.debug.value = options.debug && options.debug !== 'linear' ? DEBUG[options.debug] : 0;
+    this.pass.tone.material.uniforms.uLinear!.value = options.debug === 'linear' ? 1 : 0;
     this.cuts(options);
 
     this.marks.update(frame.marks, frame.scars);
@@ -311,6 +325,8 @@ class ShopRenderer implements Renderer {
     this.occluders.update(frame);
     this.blood.update(r, frame);
     frame.people.forEach((p, i) => { const f = this.faces[i]; if (f) for (let k = 0; k < 3; k++) f.value[k] = p.face[k] ?? 0; });
+
+    for (const f of this.folds) { const p = frame.people[f.person]; if (p) foldWeights(p.bones, f.drive, f.weights); }
 
     const shutter = options.shutter ?? 0.5;
     this.flash.update(frame, this.view.uniforms.uExposure!.value, shutter);
@@ -329,6 +345,7 @@ class ShopRenderer implements Renderer {
     this.pass.ao.run(r, this.aoRaw);
     this.pass.aoFilter.run(r, this.ao);
     this.occluders.render(r, this.occlusion);
+    this.sunlight(r, this.sunMask);
     this.pass.light.run(r, this.lit);
     this.pass.ssr.run(r, this.ssr);
     this.haze.pass.run(r, this.air);
@@ -350,11 +367,21 @@ class ShopRenderer implements Renderer {
     this.remember(frame);
   }
 
+  /** Which pixels the sun reaches. `rts` are two targets to work in. */
+  private sunlight(r: THREE.WebGLRenderer, rts: readonly [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget]): void {
+    const f = this.pass.sunFilter.material.uniforms, stride = f.uStride!.value as THREE.Vector2, [a, b] = rts;
+    this.pass.sunMask.run(r, a);
+    f.uRaw2!.value = a.texture; stride.set(1, 0); this.pass.sunFilter.run(r, b);
+    f.uRaw2!.value = b.texture; stride.set(0, 1); this.pass.sunFilter.run(r, a);
+    this.tex.uSun.value = a.texture;
+  }
+
   /** Shoots the reflection probes: the whole uncut room, lit, from a few places. */
   private photograph(frame: FrameInput): void {
     const r = this.three, size = 128, kept = Object.fromEntries(Object.entries(this.tex).map(([k, v]) => [k, v.value]));
     this.mirrorsDirty = false;
     const g = target(size, size, this.g.textures.map((t) => ({ type: t.type, filter: THREE.NearestFilter })), this.mirrors.depth);
+    const suns = [0, 1].map(() => target(size, size, [{ type: THREE.UnsignedByteType, filter: THREE.NearestFilter }])) as [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
     const white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); white.needsUpdate = true;
     const [a, n, m, e, p] = g.textures;
     Object.assign(this.tex.gAlbedo, { value: a }); Object.assign(this.tex.gNormal, { value: n }); Object.assign(this.tex.gMotion, { value: m });
@@ -368,11 +395,12 @@ class ShopRenderer implements Renderer {
     this.mirrors.capture(r, this.view.uniforms.uExposure!.value as number, (camera, rt, face) => {
       this.view.borrow(camera, size);
       draw(r, this.scene, camera, g, this.fixed.filter((b) => b.placement.kind !== 'skinned'), (b) => b.gbuffer, true);
+      this.sunlight(r, suns);
       this.pass.light.run(r, rt, face);
       this.over(rt, [this.glass.mesh], face);
     });
     for (const [k, v] of Object.entries(kept)) this.tex[k as keyof typeof this.tex].value = v ?? null;
-    g.dispose();
+    g.dispose(); suns.forEach((s) => s.dispose()); white.dispose();
   }
 
   private lens(_: RenderOptions): void {
@@ -434,7 +462,11 @@ class ShopRenderer implements Renderer {
     const scars = this.scars.poses, before = prev?.scars.length === scars.length ? prev.scars : null;
     this.scars.setBase(p.add(scars.length / 7, () => Scars.KEY, scars, before, 7, 0, () => 0, (i) => Math.max(f.scars![i]!.body, 0)));
     this.bullets(f);
-    f.guns.forEach((g, i) => p.add(g.length / 7, (k) => `gun:${w.guns[i]!.id}:${k}`, g, prev?.guns[i] ?? null, 7, 0, (k) => p.squeeze(`gun:${w.guns[i]!.id}:${k}`, g), (k) => i * 64 + k));
+    // All guns together, because copies of a part are one draw.
+    const guns = join(f.guns), row = f.guns.flatMap((g, i) => Array.from({ length: g.length / 7 }, (_, k) => [i, k] as const));
+    const key = ([i, k]: readonly [number, number]) => `gun:${w.guns[i]!.id}:${k}`;
+    p.add(row.length, (r) => (guns.subarray(r * 7 + 3, r * 7 + 7).some((v) => v !== 0) ? key(row[r]!) : ''), guns, prev && prev.guns.length === guns.length ? prev.guns : null, 7, 0,
+      (r) => p.squeeze(key(row[r]!), f.guns[row[r]![0]]!), (r) => row[r]![0] * 64 + row[r]![1]);
     p.end();
   }
   private bullets(f: FrameInput): void {
@@ -450,7 +482,7 @@ class ShopRenderer implements Renderer {
     this.poses.add(n, (i) => (seen(i) ? `bullet:${B[i * S + 7]! > 0.3 ? 'spent' : 'whole'}:${Math.round(B[i * S + 6]! * 1e4)}` : ''), pose, was, 7, 0, () => 0);
   }
   private remember(f: FrameInput): void {
-    this.prev = { bodies: f.bodies.slice(), rounds: f.rounds.slice(), shards: f.shards.slice(), scars: this.scars.poses.slice(), guns: f.guns.map((g) => g.slice()) };
+    this.prev = { bodies: f.bodies.slice(), rounds: f.rounds.slice(), shards: f.shards.slice(), scars: this.scars.poses.slice(), guns: join(f.guns) };
   }
 
   capture(frame: FrameInput, camera: CameraState, options: RenderOptions & { samples?: number } = {}): void {

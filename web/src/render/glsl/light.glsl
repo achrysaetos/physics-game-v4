@@ -60,14 +60,14 @@ float sunHard(vec3 p) {
   if (any(lessThan(c.xy, vec2(0.0))) || any(greaterThan(c.xy, vec2(1.0)))) return 0.0;
   return textureLod(uSunDepth, c.xy, 0.0).r >= c.z - 0.0004 ? sunGlass(c) : 0.0;
 }
-/** Penumbra from the sun's disc: it widens with the distance to whatever blocks it. */
-float sunSoft(vec3 p, vec3 n, vec2 px, int taps) {
+/** Share of the sun's disc in sight, and the half-width in metres of the soft edge there. */
+vec2 sunSoft(vec3 p, vec3 n, vec2 px, int taps) {
   // `n` is the face's own normal: across the filter the surface itself recedes along the light by `slope`.
   vec3 nl = vec3(dot(n, uSunRight), dot(n, uSunUp), -dot(n, uSunDir));
   vec2 slope = clamp(-nl.xy / min(nl.z, -0.03), vec2(-14.0), vec2(14.0));
   p += n * 0.0015;
   vec3 c = sunCoord(p);
-  if (any(lessThan(c.xy, vec2(-0.01))) || any(greaterThan(c.xy, vec2(1.01)))) return p.x < OUTDOORS ? 1.0 : 0.0;
+  if (any(lessThan(c.xy, vec2(-0.01))) || any(greaterThan(c.xy, vec2(1.01)))) return vec2(p.x < OUTDOORS ? 1.0 : 0.0, 0.0);
   float phi = ign(px, uFrame) * 6.2831853;
   float wide = min(c.z * uSunScale.z, 12.0) * SUN_TAN;
   float sum = 0.0, count = 0.0;
@@ -78,7 +78,7 @@ float sunSoft(vec3 p, vec3 n, vec2 px, int taps) {
     // Only what lies inside the cone of the disc can cover it.
     if (gap > 0.0) { sum += gap; count += 1.0; }
   }
-  if (count < 0.5) return sunGlass(c);
+  if (count < 0.5) return vec2(sunGlass(c), 0.0);
   float radius = max(sum / count * SUN_TAN, uSunScale.w * 1.1);
   float lit = 0.0, through = 0.0, open = 0.0;
   float bias = (0.002 + 0.0016 * (abs(slope.x) + abs(slope.y))) / uSunScale.z;
@@ -90,5 +90,5 @@ float sunSoft(vec3 p, vec3 n, vec2 px, int taps) {
     // The glass only counts where the light really came through it, not behind a window bar.
     if ((i & 1) == 0 && seen > 0.0) { through += sunGlass(vec3(at, c.z)); open += 1.0; }
   }
-  return lit / float(taps) * (open > 0.0 ? through / open : sunGlass(c));
+  return vec2(lit / float(taps) * (open > 0.0 ? through / open : sunGlass(c)), radius);
 }

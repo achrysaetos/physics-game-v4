@@ -1,7 +1,11 @@
+pub mod air;
 pub mod body;
 pub mod contact;
+pub mod damage;
+pub mod debris;
 pub mod events;
 pub mod grid;
+pub mod gun;
 pub mod joint;
 pub mod math;
 pub mod person;
@@ -9,6 +13,9 @@ pub mod person;
 pub mod train;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod film;
+pub mod play;
 pub mod scene;
+pub mod specks;
 pub mod ffi;
+pub mod view;
 pub mod world;
