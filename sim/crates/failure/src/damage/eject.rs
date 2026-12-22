@@ -50,8 +50,9 @@ impl Fan {
 }
 
 impl Job<'_, '_> {
-    /// Flat angular chips filling up to half of `volume`, and never more than `max` of them.
-    pub(super) fn chips(&mut self, fan: Fan, material: Material, volume: f64, max: usize, flat: f64) -> f64 {
+    /// Flat angular chips filling up to half of `volume`, and never more than `max` of them. A chip off a struck face
+    /// may keep a piece of that face, and starts lying in it.
+    pub(super) fn chips(&mut self, fan: Fan, material: Material, volume: f64, max: usize, flat: f64, faced: f64) -> f64 {
         let density = material.props().density;
         let mut left = volume;
         let top = m::cbrt(volume * 0.30 / flat).min(fan.radius * 1.1);
@@ -61,13 +62,17 @@ impl Job<'_, '_> {
                 break;
             }
             let size = DVec3::new(a, a * self.rng.range(0.55, 0.95), a * flat * self.rng.range(0.7, 1.4));
-            let shape = Convex::lump(size, 7, self.rng);
-            self.throw(fan, material, shape, density, a, &mut left);
+            let mut shape = Convex::lump(size, 7, self.rng);
+            let top = self.rng.chance(faced).then(|| {
+                shape.clip(DVec3::Z, 0.1 * size.z);
+                0.1 * size.z - shape.recentre().1.z
+            });
+            self.throw(fan, material, shape, density, a, top, &mut left);
         }
         volume - left
     }
 
-    fn throw(&mut self, fan: Fan, material: Material, shape: Convex, density: f64, a: f64, left: &mut f64) {
+    fn throw(&mut self, fan: Fan, material: Material, shape: Convex, density: f64, a: f64, top: Option<f64>, left: &mut f64) {
         let (v, _) = shape.volume_and_centre();
         if v <= 0.0 || v > *left {
             return;
@@ -75,11 +80,17 @@ impl Job<'_, '_> {
         *left -= v;
         let (pos, dir) = fan.aim(self.rng);
         let speed = fan.speed * m::pow(1e-3 / a, 0.5) * self.rng.spread(0.45);
-        let rot = DQuat::from_axis_angle(self.rng.unit3(), self.rng.range(0.0, m::PI));
+        let (pos, rot) = match top {
+            Some(z) => {
+                let at = fan.frame.to_local(pos);
+                (fan.frame.to_world(DVec3::new(at.x, at.y, -z)), fan.frame.rot() * DQuat::from_rotation_z(self.rng.range(0.0, m::TAU)))
+            }
+            None => (pos + dir * a * 0.5, DQuat::from_axis_angle(self.rng.unit3(), self.rng.range(0.0, m::PI))),
+        };
         self.made.pieces.push(Piece {
             material,
             shape,
-            pos: pos + dir * a * 0.5,
+            pos,
             rot,
             vel: dir * speed,
             ang: self.rng.unit3() * (speed / a * self.rng.range(0.05, 0.35)).min(600.0),

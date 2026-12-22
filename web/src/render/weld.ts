@@ -8,13 +8,22 @@ export interface Patch {
   normals?: Float32Array | undefined;
   /** Pairs: layer, amount. */
   layer: Float32Array;
+  /** Four bytes a vertex, see `DamageMesh.sky`. */
+  sky?: Uint8Array | undefined;
   uv?: Float32Array | undefined;
   uv1?: Float32Array | undefined;
+  /** Three numbers a vertex: the same spot in the baked light of the face round the corner, and the share of that light. */
+  farLight?: Float32Array | undefined;
   color?: Float32Array | undefined;
+  /** Three numbers a vertex of a glass shard: where it was in its pane, room space. */
+  home?: Float32Array | undefined;
   index: ArrayLike<number>;
 }
 
 const CHUNK = 24000;
+/** What only some welds carry, and how many numbers of it a vertex. */
+const EXTRAS = { uv: 2, uv1: 2, farLight: 3, color: 4, home: 3 } as const;
+export type Extra = keyof typeof EXTRAS;
 
 interface Chunk { batch: Batch; geometry: THREE.BufferGeometry; verts: number; tris: number; room: number; triRoom: number }
 
@@ -27,7 +36,7 @@ export class Weld {
   private readonly ends: { chunk: number; verts: number; tris: number }[] = [];
   private keys: unknown[] = [];
 
-  constructor(private readonly make: (g: THREE.BufferGeometry) => Batch, private readonly extras: readonly ('uv' | 'uv1' | 'color')[] = []) {}
+  constructor(private readonly make: (g: THREE.BufferGeometry) => Batch, private readonly extras: readonly Extra[] = []) {}
 
   get batches(): Batch[] { return this.chunks.map((c) => c.batch); }
 
@@ -64,8 +73,9 @@ export class Weld {
     put('position', p.positions);
     put('normal', p.normals ?? faceNormals(p.positions, p.index));
     put('aLayer', p.layer);
+    put('aSky', p.sky ?? new Uint8Array(n * 4).map((_, i) => [127, 127, 254, 0][i & 3]!));
     put('aSlot', new Float32Array(n).fill(p.slot));
-    for (const k of this.extras) put(k, p[k] ?? new Float32Array(n * (k === 'color' ? 4 : 2)).fill(1));
+    for (const k of this.extras) put(k, p[k] ?? new Float32Array(n * EXTRAS[k]).fill(k === 'farLight' || k === 'home' ? 0 : 1));
     const ix = c.geometry.index!;
     for (let i = 0; i < t; i++) ix.array[c.tris + i] = p.index[i]! + c.verts;
     ix.addUpdateRange(c.tris, t); ix.needsUpdate = true;
@@ -76,7 +86,8 @@ export class Weld {
   private open(room: number, triRoom: number): Chunk {
     const g = new THREE.BufferGeometry(), attr = (name: string, size: number) => g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(room * size), size));
     attr('position', 3); attr('normal', 3); attr('aLayer', 2); attr('aSlot', 1);
-    for (const k of this.extras) attr(k, k === 'color' ? 4 : 2);
+    g.setAttribute('aSky', new THREE.BufferAttribute(new Uint8Array(room * 4), 4, true));
+    for (const k of this.extras) attr(k, EXTRAS[k]);
     g.setIndex(new THREE.BufferAttribute(new Uint32Array(triRoom), 1));
     const c: Chunk = { batch: this.make(g), geometry: g, verts: 0, tris: 0, room, triRoom };
     this.chunks.push(c);

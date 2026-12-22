@@ -134,6 +134,22 @@ class Room:
                                pos=np.array(pos, float), quat=q, **extra))
 
 
+def clip(poly, ax, sg, lim):
+    """What is left of a convex outline where sg * coordinate >= sg * lim."""
+    out = []
+    for a, b in zip(poly, poly[1:] + poly[:1]):
+        da, db = sg * (a[ax] - lim), sg * (b[ax] - lim)
+        if da >= 0: out.append(a)
+        if (da < 0) != (db < 0): out.append(a + (b - a) * da / (da - db))
+    return out
+
+
+def lie(down, com, high, pos, yaw):
+    """Pose of a thing at rest on y = pos[1]: `down` is its side that faces the floor, `high` how high its middle `com` then is."""
+    r = align_y(-np.array(down, float)); r = np.array([*-r[:3], r[3]]); at = np.array(pos, float); at[1] += high - (qmat(r) @ np.array(com, float))[1]
+    return at, qmul(quat('y', yaw), r)
+
+
 def bx(size, pos, q=None):
     d = {'box': [s / 2 for s in size], 'pos': list(pos)}
     if q is not None: d['quat'] = list(q)
@@ -383,15 +399,11 @@ def partition(R):
     sh('w3', w0, w1, 3.434, 3.748, .010, 2.410, 'drywall_skimmed'); sh('w4', w0, w1, 3.434, 3.748, 2.413, H, 'drywall_skimmed')
     sh('e0', e0, e1, 1.8225, zj, .010, 2.410, 'drywall_raw'); sh('e1', e0, e1, 1.8225, zj, 2.413, H, 'drywall_raw')
     sh('e3', e0, e1, 3.434, 3.748, .010, 2.410, 'drywall_raw')
-    # lining and the architrave of one side
+    # the door lining is in, its architraves are not
     P = dict(cut='partition', look='pine_clear')
     R.box('part_lining_0', 'pine', (w0, 0, zo0), (e1, 2.05, 2.50), **P)
     R.box('part_lining_1', 'pine', (w0, 0, 3.40), (e1, 2.05, zo1), **P)
     R.box('part_lining_h', 'pine', (w0, 2.05, zo0), (e1, yo, zo1), **P)
-    c0, c1 = w0 - .018, w0
-    R.box('part_arch_0', 'pine', (c0, 0, 2.424), (c1, 2.126, 2.494), look='pine_primed', **C)
-    R.box('part_arch_1', 'pine', (c0, 0, 3.406), (c1, 2.126, 3.476), look='pine_primed', **C)
-    R.box('part_arch_h', 'pine', (c0, 2.056, 2.494), (c1, 2.126, 3.406), look='pine_primed', **C)
     for n, z0, z1, ya, yb in (('0', 1.447, 1.798, .047, 1.172), ('1', 1.847, 2.198, .047, 1.172), ('2', 1.847, 2.198, 1.229, 2.342)):
         R.box(f'part_wool_{n}', 'mineral_wool', (a + .002, ya, z0), (b - .002, yb, z1), look='mineral_wool', **C)
     # flush metal back box screwed to the open noggin
@@ -454,11 +466,11 @@ def landing(R):
     R.box('landing_nosing', 'plywood', (x0 - .02, fy1, a), (x0 - .0005, top, b), look='plywood_deck', thick=.022, grain='z')
     R.box('landing_deck_0', 'plywood', (x0, fy1, z0 + .003), (4.99, top, z1 + .012), look='plywood_deck', thick=.022, grain='x')
     R.box('landing_deck_1', 'plywood', (4.993, fy1, z0 + .003), (x1 - .002, top, z1 + .012), look='plywood_deck', thick=.022, grain='x')
-    # diagonal brace on the open side
-    p0, p1 = np.array([xb + pw, .10, z1 - pw / 2]), np.array([xb + 1.02, fy0 - .02, z1 - pw / 2])
-    d = p1 - p0; Ln = np.linalg.norm(d)
-    R.obox('landing_brace', 'pine', [Ln - .06, .095, .045], (p0 + p1) / 2 + [0.02, 0, 0], quat('z', math.degrees(math.atan2(d[1], d[0]))),
-           look='pine_stud', grain=(d / Ln).tolist())
+    # diagonal brace on the open side, cut to fit between the corner post, the rim and the middle post
+    px0, px1 = xb + pw, (xb + x1 - pw) / 2; d = np.array([.91, fy0 - .13]); d = d / np.linalg.norm(d); c = np.array([px0, .16]); n = np.array([-d[1], d[0]])
+    band = [c + d * k + n * w for k, w in ((-1, -.0475), (2, -.0475), (2, .0475), (-1, .0475))]
+    for ax, sg, lim in ((0, 1, px0), (0, -1, px1), (1, -1, fy0)): band = clip(band, ax, sg, lim)
+    R.prism('landing_brace', 'pine', band, 'z', z1 - s, z1, look='pine_stud', grain=[*d, 0])
 
     rr, wl = .0212, .0026; zr = z1 - .045; xr = x0 + .045; zs = zo + .035
     T = dict(look='railing')
@@ -531,7 +543,8 @@ def props(R):
         R.prop(f'sawhorse_{i}', 'sawhorse', 'pine', 6.4, [0, .47, 0], s, (x, 0, 2.36), Y(3.0 if i else -2.0))
     R.prop('ply_sheet', 'ply_sheet', 'plywood', 31.6, [0, 0, 0], [bx((2.44, .018, 1.22), (0, 0, 0))], (-.55, .762 + .009 + .0003, 2.36), Y(-1.4))
     py = .762 + .018 + .0004
-    R.prop('handsaw', 'handsaw', 'steel', .62, [0, .014, .12], SCANNED['handsaw'], (.02, py, 2.22), Y(78))
+    blade = [[x, y, z] for x, z in ((-.0422, .1337), (.0507, .1221), (-.0127, .5401), (-.0138, .5462), (-.0450, .5450), (-.0501, .5305)) for y in (.0197, .0214)]
+    R.prop('handsaw', 'handsaw', 'steel', .62, [0, .014, .12], SCANNED['handsaw'][:2] + [{'hull': blade}], *lie((.0433, -.998, .0433), (.0066, .0205, .2298), .0136, (.02, py, 2.22), 78))      # on its handle and its toe
     R.prop('gloves', 'gloves', 'cloth', .11, [0, .03, .02], SCANNED['gloves'], (.42, py, 2.55), Y(-35))
     R.prop('clipboard', 'clipboard', 'pine', .32, [0, .006, 0], SCANNED['clipboard'], (-1.05, py, 2.24), Y(24))
     R.prop('offcut_ply', 'offcut_ply', 'plywood', .85, [0, .009, 0], [bx((.42, .018, .19), (0, .009, 0))], (-1.35, py, 2.62), Y(17))
@@ -601,9 +614,12 @@ def props(R):
     R.prop('stool', 'stool', 'steel', 5.6, [0, .30, 0],
            [cy(.160, .030, (0, .443, 0))] + [bx((.018, .438, .018), (.178 * math.cos(a), .219, .178 * math.sin(a)), align_y((-.08 * math.cos(a), .43, -.08 * math.sin(a)))) for a in np.radians((20, 100, 200, 280))],
            (3.62, .0015, 2.05), Y(12))
-    R.prop('crowbar', 'crowbar', 'steel', 1.9, [0, .012, .01], SCANNED['crowbar'], (-1.75, .0002, -2.62), Y(64))
+    claw = [[.2591, .0404, .0926], [.2591, .0, .0922], [.2017, .0305, -.0218], [.2017, .0105, -.0218], [.2181, .0305, -.0240], [.2181, .0105, -.0240], [.1988, .0205, -.0303], [.2193, .0205, -.0329], [.2534, .0255, -.0025], [.2534, .0155, -.0025]]
+    R.prop('crowbar', 'crowbar', 'steel', 1.9, [0, .012, .01], SCANNED['crowbar'][:2] + [{'hull': claw}], *lie((.012, -.995, -.095), (-.0279, .0205, 0), .0153, (-1.75, .0002, -2.62), 64))
     R.prop('compound_bucket', 'bucket_compound', 'polymer', 14.0, [0, .12, 0], [cy(.135, .25, (0, .125, 0))], (1.05, 0, 2.12), Y(80))
     R.prop('dustpan', 'dustpan', 'steel', .55, [0, .03, .03], SCANNED['dustpan'], (-3.12, .0003, -2.45), Y(200))
+    # three more sacks of what came off the wall: two in front of the first, one by the door to go out
+    for i, (x, z, yaw) in enumerate(((-3.96, -2.72, 118), (-3.46, -2.86, 285), (-5.62, -1.62, 60))): R.prop(f'rubble_bag_{i + 2}', 'rubble_bag', 'plaster', 24.0, [0, .20, 0], SCANNED['rubble_bag'], (x, .0003, z), Y(yaw))
 
 
 def ladder_shapes():

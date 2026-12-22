@@ -65,5 +65,6 @@ vec3 cullet(vec3 at, vec3 dir, vec3 n, vec4 turn, vec3 w, float sun, bool packed
   }
   vec3 sky = giIrradiance(uGi, w, qrot(turn, n)) / PI;
   if (uFlashOn > 0.0) sky += giIrradiance(uFlashGi, w, qrot(turn, n)) / PI;
-  return L + sky * (0.05 + 0.6 * T * vec3(0.75, 0.92, 0.84)) + uSunE * sun * 0.03;
+  // Dust on the faces catches the sun. Dice still in their sheet are clean but for the joints, which `diceLight` draws.
+  return L + sky * (0.05 + 0.6 * T * vec3(0.75, 0.92, 0.84)) + uSunE * sun * (packed ? 0.005 : 0.03);
 }

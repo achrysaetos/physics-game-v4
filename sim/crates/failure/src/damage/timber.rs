@@ -41,7 +41,7 @@ impl Tuck {
             .map(|i| {
                 let e = ang(i);
                 let r = 1.0 / ((e / self.half).length());
-                (e * r * (1.0 + 0.10 * nz.at(m::TAU * i as f64 / N as f64) + 0.10 * e.x.abs() * rng.range(-1.0, 1.0))).extend(-0.12 * self.depth)
+                (e * r * (1.0 + 0.10 * nz.at(m::TAU * i as f64 / N as f64) + 0.10 * e.x.abs() * rng.range(-1.0, 1.0))).extend(-0.12 * self.depth.min(self.half.y))
             })
             .collect();
         let cut: Vec<DVec3> = (0..N)
@@ -57,24 +57,24 @@ impl Tuck {
             .collect();
         let (a, b) = (out.ring(&cut, Layer::Face, 1.0), out.ring(&edge, Layer::Face, 1.0));
         out.band(a, b, N as u32);
-        let top = out.ring(&edge, Layer::SplitWood, 1.0);
+        let top = out.ring(&edge, Layer::Crushed, 1.0);
         let base = |i: usize| hole.map_or((edge[i].truncate() * 0.7).extend(-self.depth), |h| h[i]);
         // The bore is full calibre, so the mouth flares out again under the surface.
-        let low = out.ring(&(0..N).map(base).collect::<Vec<_>>(), Layer::SplitWood, 1.0);
+        let low = out.ring(&(0..N).map(base).collect::<Vec<_>>(), Layer::Crushed, 1.0);
         out.band(top, low, N as u32);
         if hole.is_none() {
-            let c = out.vert(DVec3::new(0.0, 0.0, -self.depth), Layer::SplitWood, 1.0);
+            let c = out.vert(DVec3::new(0.0, 0.0, -self.depth), Layer::Crushed, 1.0);
             out.cap(low, N as u32, c);
         }
         for _ in 0..self.fibres {
             let end = if rng.chance(0.5) { 1.0 } else { -1.0 };
             let y = self.half.y * rng.range(-0.95, 0.95);
             let x = end * self.half.x * m::sqrt((1.0 - (y / self.half.y) * (y / self.half.y)).max(0.0));
-            let len = self.half.x * rng.range(0.5, 1.3);
-            let s = sliver(len, rng.range(0.25e-3, 0.6e-3), rng.range(0.15e-3, 0.3e-3), rng);
-            let down = rng.range(0.15, 1.0);
+            let len = self.half.x * rng.range(0.25, 0.75);
+            let s = sliver(len, rng.range(0.2e-3, 0.45e-3), rng.range(0.15e-3, 0.3e-3), rng);
+            let down = rng.range(0.5, 1.35);
             let rot = DQuat::from_axis_angle(DVec3::Y, -end * down) * DQuat::from_axis_angle(DVec3::Z, 0.15 * rng.gauss());
-            let p = DVec3::new(x, y, -0.3 * self.depth) + rot * DVec3::new(-end * len * 0.42, 0.0, 0.0);
+            let p = DVec3::new(x, y, -0.3 * self.depth.min(self.half.y)) + rot * DVec3::new(-end * len * 0.42, 0.0, 0.0);
             out.add_convex(&s, p, rot, Layer::SplitWood);
         }
         wipe(&cut, &edge, self.wipe, 0.5, out);
@@ -214,12 +214,16 @@ impl Job<'_, '_> {
         let (ahead, behind) = (gap(f.u), gap(-f.u));
 
         let skid = if self.cx.skipped { self.stretch() } else { 1.0 };
-        let long = if end_grain { 1.0 } else { self.rng.range(1.05, 1.45) };
+        let long = if end_grain { 1.0 } else { self.rng.range(1.0, 1.3) };
+        // Close to an edge or into end grain the board splits along the fibres.
+        let near = 1.0 - m::smooth(2.5 * r, 9.0 * r, across);
+        let hurt = near.max(if end_grain { 0.75 } else { 0.0 }) * m::smooth(20.0, 250.0, e);
+        let splits = !ply && !self.cx.skipped && self.rng.chance(hurt * 0.95);
         let tuck = Tuck {
-            half: DVec2::new(r * long * 0.78 * skid, r * self.rng.range(0.55, 0.76)),
-            depth: if self.through() || !self.cx.skipped { (0.8 * r).min(self.cx.thick * 0.3) } else { 0.6 * r },
-            split: DVec2::new(self.rng.f(), self.rng.f()) * r * if end_grain { 0.4 } else { 1.5 },
-            fibres: self.rng.int(16, 30) as u8,
+            half: DVec2::new(r * long * 0.92 * skid, r * self.rng.range(0.74, 0.92)),
+            depth: if self.through() { (0.8 * r).min(self.cx.thick * 0.3) } else { self.cx.depth.clamp(0.5 * r, 5.0 * r).min(self.cx.thick * 0.8) },
+            split: DVec2::new(self.rng.f(), self.rng.f()) * r * if splits { 0.0 } else if end_grain { 0.4 } else { 1.5 },
+            fibres: self.rng.int(8, 15) as u8,
             wipe: 0.45,
         };
         if self.cx.skipped {
@@ -238,14 +242,11 @@ impl Job<'_, '_> {
             self.front(Face::Tuck(tuck), r * 5.0);
         }
 
-        // Close to an edge or into end grain the board splits along the fibres.
-        let near = 1.0 - m::smooth(2.5 * r, 9.0 * r, across);
-        let hurt = near.max(if end_grain { 0.75 } else { 0.0 }) * m::smooth(20.0, 250.0, e);
-        if !ply && !self.cx.skipped && self.rng.chance(hurt * 0.95) {
+        if splits {
             for (sign, room) in [(1.0, ahead), (-1.0, behind)] {
-                let len = (self.rng.range(0.05, 0.22) * (0.5 + hurt)).min(room);
+                let len = (self.rng.range(0.02, 0.09) * (0.5 + hurt)).min(room);
                 let path = wander(DVec2::new(sign * tuck.half.x, 0.0), DVec2::new(sign, 0.0), len, 0.03, self.rng);
-                let width = self.rng.range(0.5e-3, 1.8e-3) * hurt;
+                let width = self.rng.range(0.9e-3, 2.0e-3) * hurt;
                 self.made.scar.reach = self.made.scar.reach.max(len);
                 self.made.scar.cracks.push(Crack { path, width, fade: 1.0 });
             }
@@ -263,7 +264,7 @@ impl Job<'_, '_> {
         }
         if let Some(b) = self.made.scar.bore.as_mut() {
             b.rough = 0.10;
-            b.layer = Layer::SplitWood;
+            b.layer = Layer::Crushed;
         }
         let side = m::sin(self.cx.after.yaw);
         let grow = self.rng.spread(0.25) * (1.0 + 0.6 * side);

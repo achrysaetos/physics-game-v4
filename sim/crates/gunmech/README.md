@@ -26,7 +26,22 @@ Numbers of a gun live in `spec/<gun>.json`, in SI units and gun axes: z toward t
 - **Friction limits are never negative.** A limit such as "0.15 times the load" has to be clamped when the load can change its sign.
 - **Order of lists.** `Hit` and `Part` numbers are used by the sound and by the view. Add new ones at the end.
 - **Sleep.** A gun in which nothing moves stops stepping. It wakes when a touch changes by 0.2 N or more, or when the frame feels a jolt of 30 m/s² more than when it fell asleep. A new kind of touch belongs in `Inputs::touches`.
+  Under a closed slide the pistol's column may still creep at 2 cm/s when that happens, since nobody can see it.
+- **Rows.** `Works::rows` is called at the start of a base step and again whenever the parts have moved. What the forces need of the present pose (barrel, cam, hammer) is worked out there and kept in `now`. What never changes is in `Fixed`, `Shape` or `Bore`.
 - **Clone and determinism.** All state is in the value, all chance comes from its own seed. The rewind of the game depends on both.
+
+## What makes a step cheap
+
+A pistol costs about 97,000 instructions per base step while it cycles, 16 rounds in it. The largest pieces are the column, the contacts and the solve. These save the most, and each has to stay true to what single parts would do:
+
+- **`Bulk`.** Rounds below the taper that have come to rest on each other move as one body. Each may still give along the tube, so the column bounces as it did. The highest of them leaves when it comes near the taper. The next time the gun falls asleep they are gathered again.
+- **`Touch`.** Where the rounds in the magazine bear on each other and on the tube is found once per base step (`Magazine::look`). For the eight inner steps the overlaps follow from the speeds.
+- **`Clear`.** A round that stands clear of the ramp or of the magazine's mouth is not looked at again until it can have come near. This changes nothing in the motion.
+- **`Core::idle`.** A catch or lever that lies on its stop is left out until something pushes it.
+
+`cargo run --release --example pace -- 0 16 3` prints the time per base step after a shot and a number made from the place of every part in every step. When a change should not move anything, that number must stay. For instructions run it under `valgrind --tool=callgrind`. Halving the inner steps does not work: the contacts are as stiff as 48 kHz allows.
+
+When a change does move something, compare many magazines before and after, not one: `string` with holds from 0 to 1. The pistol should lock open in 17 shots up to a hold of 0.4 and reach the rear at 11 ms and home at 47 ms in a firm hand.
 
 ## Checking a gun
 

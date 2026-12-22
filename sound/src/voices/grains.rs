@@ -63,12 +63,8 @@ impl Pool {
 
 #[derive(Clone, Copy)]
 pub enum Rain {
-    /// Falls from between two heights, then clatters out.
-    Fall { h0: f32, h1: f32, settle: f32 },
     /// Starts at once and dies away.
     Fade { tau: f32 },
-    /// Grows as a front runs outward, stops at `t`, then ticks for a while.
-    Front { t: f32, after: f32 },
 }
 
 /// Many small knocks whose timing follows from what is happening, handed to the pools.
@@ -87,39 +83,12 @@ pub struct Shower {
 
 impl Shower {
     fn rate(&self, t: f32) -> f32 {
-        if t < 0.0 {
-            return 0.0;
-        }
-        match self.rain {
-            Rain::Fall { h0, h1, settle } => {
-                let g = 9.81;
-                let (t0, t1) = ((2.0 * h0 / g).sqrt(), (2.0 * h1 / g).sqrt());
-                let fall = |t: f32| if t > t0 && t < t1 { g * t / (h1 - h0).max(0.01) } else { 0.0 };
-                let after = if t > t0 {
-                    let peak = 1.0 / settle;
-                    let u = (t.min(t1) - t0) / (t1 - t0).max(0.01);
-                    peak * u * u * (-(t - t1).max(0.0) / settle).exp()
-                } else {
-                    0.0
-                };
-                self.count * (0.45 * fall(t) + 0.55 * after * 0.7)
-            }
-            Rain::Fade { tau } => self.count / tau * (-t / tau).exp(),
-            Rain::Front { t: d, after } => {
-                if t < d {
-                    self.count * 0.8 * 2.0 * t / (d * d)
-                } else {
-                    self.count * 0.2 / after * (-(t - d) / after).exp()
-                }
-            }
-        }
+        let Rain::Fade { tau } = self.rain;
+        if t < 0.0 { 0.0 } else { self.count / tau * (-t / tau).exp() }
     }
     fn over(&self, t: f32) -> bool {
-        match self.rain {
-            Rain::Fall { h1, settle, .. } => t > (2.0 * h1 / 9.81).sqrt() + settle * 6.0,
-            Rain::Fade { tau } => t > tau * 7.0,
-            Rain::Front { t: d, after } => t > d + after * 7.0,
-        }
+        let Rain::Fade { tau } = self.rain;
+        t > tau * 7.0
     }
     pub fn render(&mut self, b: &Block, pools: &mut [Pool], emitters: &mut [Emitter]) -> bool {
         let mut left = b.n;

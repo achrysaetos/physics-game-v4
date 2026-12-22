@@ -10,6 +10,9 @@ use crate::material::Medium;
 pub struct Edges {
     pub floor: f64,
     pub reach: f64,
+    /// Metres already crossed in front of this medium, and still to cross behind it.
+    pub before: f64,
+    pub after: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -45,7 +48,7 @@ pub fn march(b: &mut Bullet, med: &Medium, length: f64, edges: Option<Edges>, mu
     for _ in 0..4000 {
         let (s, c) = (m::sin(b.yaw), m::cos(b.yaw));
         let blunt = m::mix(load.nose, 1.0 + 1.3 * s * s, (s * s).max(b.deform)) + 0.35 * m::smooth(0.0, 1.0, -c) + 1.2 * b.deform;
-        let soft = edges.map_or(1.0, |e| m::mix(e.floor, 1.0, m::smooth(0.0, 1.0, x.min(length - x) / e.reach)));
+        let soft = edges.map_or(1.0, |e| m::mix(e.floor, 1.0, m::smooth(0.0, 1.0, (x + e.before).min(length - x + e.after) / e.reach)));
         let nose_pa = soft * med.strength + med.inertia * blunt * med.density * v * v;
         let force = b.area() * nose_pa;
         let e = 0.5 * b.mass * v * v;

@@ -5,7 +5,7 @@ import dims as d
 import furniture as fu
 import numpy as np
 from metals import brass, copper, polymer, primer
-from noise import bump, fbm, step, streaks, value
+from noise import bump, fbm, held, step, streaks, value
 from skin import CARBON, DUST, STEEL, WORN
 
 ANODIZE = np.array([0.070, 0.069, 0.071], np.float32)  # hard coat over aluminium, a shade warm
@@ -36,22 +36,24 @@ def receiver(s):
     zone = np.full(len(x), 0.62)
     zone += 0.40 * (z > 285) + 0.35 * ((y < -66) & (z > -90) & (z < -8))  # nose, mouth of the well
     zone += 0.35 * ((x < -14) & (z > -112) & (z < -78) & (y > -12) & (y < 14))  # deflector
-    zone += 0.25 * (y > 30.5) + 0.4 * s.named("handle") + 0.4 * s.named("handle_latch") + 0.2 * (z < -188)
+    zone += 0.25 * (y > 30.5) + 0.2 * s.named("handle") + 0.2 * s.named("handle_latch") + 0.2 * (z < -188)
     bright(s, zone)
     # Fired cases leave brass on the deflector.
     hit = frame * np.exp(-(((y - 2.0) / 5.0) ** 2 + ((z + 84.5) / 4.0) ** 2)) * (x < -16.5)
-    s.lay(hit * step(0.35, 0.62, s.fine) * 0.75, BRASS_RUB, 0.28, 1.0)
+    s.lay(hit * step(0.40, 0.66, s.fine) * 0.55, BRASS_RUB, 0.30, 1.0)
     s.scratch((0, 0.08, 1), 0.34, ANODIZE * 2.2, 0.34, spacing=5.0, keep=0.76, length=28)
     s.scratch((0, 1.0, 0.35), 0.30, ANODIZE * 2.4, 0.36, spacing=6.5, keep=0.82, length=9)
     # Sling hook and gear rub along the left side; the safety's lever has drawn its arc.
-    k = d.safety.pivot
-    r = np.hypot(y - k[1], z - k[2])
-    a = np.arctan2(y - k[1], z - k[2])
-    s.lay(frame * (x > 12.2) * bump(r, 14.0, 5.5) * step(0.40, 0.62, streaks(np.column_stack([r * 0, a * 14, r]), (0, 1, 0), 71, 1.2, 40)) * ((a < -1.45) | (a > 3.0)) * 0.6, ANODIZE * 2.4, 0.28)
+    down, back = d.safety.pivot[1] - y, d.safety.pivot[2] - z
+    r, turn = np.hypot(down, back), np.arctan2(back, down)
+    swept = step(-0.25, 0.10, turn) * (1 - step(1.40, 1.75, turn)) * step(8, 11, r) * (1 - step(20.2, 21.0, r))
+    arcs = streaks(np.column_stack([r * 0, turn * 14, r]), (0, 1, 0), 71, 1.6, 40, s.grain)
+    s.lay(frame * (x > 12.2) * swept * step(0.50, 0.66, arcs) * 0.35, ANODIZE * 2.0, 0.30)
     # Magazines have scraped the well, the buffer and the carrier their ways.
     s.rub((0, 1, 0), inner * (y < -13) * (z < -14) * 0.6, BARE * 0.7, 0.26, 0.50, 0.72, across=1.3, length=60)
     s.rub((0, 0, 1), inner * (np.hypot(x, y) < 13.1) * (y > -13) * 0.7, BARE * 0.55, 0.24, 0.48, 0.70, across=1.5, length=80)
-    s.rub((0, 0, 1), (s.named("handle") + s.named("buffer")) * 0.6, BARE * 0.6, 0.25, 0.50, 0.74, across=1.4, length=60)
+    s.rub((0, 0, 1), (s.named("handle") * (np.abs(x) < 7.2) * (z > -178) + s.named("buffer")) * 0.6, BARE * 0.6, 0.25, 0.50, 0.74, across=1.4, length=60)
+    s.scratch((1, 0, 0.3), 0.35 * s.named("handle") * (z < -178), ANODIZE * 2.4, 0.32, spacing=2.2, length=7, keep=0.75)
     # The stock's lock has drawn a line under the tube.
     s.rub((0, 0, 1), frame * (z < -200) * (np.abs(n[:, 1]) > 0.7) * 0.75, BARE * 0.55, 0.25, 0.42, 0.66, across=1.1, length=60)
     # Powder residue inside, round the port and forward of the gas block's vents.
@@ -68,11 +70,10 @@ def steel(s):
     """Barrel: nitrided, its ring polished by the lugs."""
     x, y, z = s.p.T
     r = np.hypot(x, y)
-    s.base(NITRIDE, 0.36)
+    s.base(NITRIDE, 0.40, vary=0.03)
     tube = (z > 12) & (r > 6)
     block = tube & (z > 218) & (z < 257)
-    s.brush((1, 0, 0), 0.0018, tube & ~block, across=5, length=20)
-    s.cut((0, 0, 1), 0.30, 0.0016, tube & ~block)
+    s.cut((0, 0, 1), 0.9, 0.0022, tube & ~block)
     s.blast(0.004, block)
     ring = z < 9.6
     s.cut((0, 0, 1), 0.4, 0.0018, ring)
@@ -95,24 +96,23 @@ def steel(s):
     s.film(ring * 0.40, CARBON * 2.2, 0.48, 0.6)
     s.film(block * 0.5 * np.exp(-((z - 222) / 9) ** 2) * (y > 12), CARBON * 1.5, 0.62, 0.4)
     s.wear(0.55, STEEL * 1.05, 0.2)
-    s.scratch((0, 0.03, 1), 0.35 * tube, NITRIDE * 2.4, 0.26, spacing=2.6, keep=0.72, length=40)
+    s.scratch((0, 0.03, 1), 0.30 * tube, NITRIDE * 2.0, 0.32, depth=0.0, spacing=3.4, keep=0.80, length=24)
     s.grime(0.55)
-    s.oil(0.35)
+    s.oil(0.35, ring)
     s.dust(0.45)
 
 
 def device(s):
     x, y, z = s.p.T
     r = np.hypot(x, y)
-    s.base(NITRIDE * 0.9, 0.42)
-    s.brush((1, 0, 0), 0.0018, r > 10, across=5, length=20)
-    s.cut((0, 0, 1), 0.35, 0.002, r > 10)
+    s.base(NITRIDE * 0.9, 0.46, vary=0.03)
+    s.cut((0, 0, 1), 0.9, 0.0022, r > 10)
     s.wear(0.8, STEEL, 0.22)
     # Every shot blows through these ports.
     front = step(368, 380, z)
     s.film(np.clip(0.30 * front + 0.75 * (r < 9.4) * front + 0.5 * (s.ao < 0.7) * front, 0, 0.9), CARBON * 1.3, 0.72, 0.2)
     rays = fbm(np.column_stack([np.arctan2(y, x) * 3, z * 0.05, z * 0]), 4, 61)
-    s.film(front * (r > 10) * step(0.45, 0.75, rays) * 0.6, [0.055, 0.048, 0.040], 0.75, 0.1)
+    s.film(front * (r > 10) * step(0.45, 0.75, rays) * 0.3, [0.055, 0.048, 0.040], 0.72, 0.3)
     s.grime(0.7)
     s.dust(0.5)
 
@@ -124,10 +124,10 @@ def carrier(s):
     s.base([0.125, 0.123, 0.121], 0.44)
     s.blast(0.0058)
     side = (r > 12.2) * (y < 13)
-    s.rub((0, 0, 1), side * 0.95, STEEL * 0.95, 0.20, 0.40, 0.66, across=1.8, length=70)
+    s.rub((0, 0, 1), side * 0.80, STEEL * 0.62, 0.27, 0.42, 0.72, across=1.8, length=70)
     s.rub((0, 0, 1), (s.n[:, 1] < -0.7) * (np.abs(x) < 5.6) * 0.95, STEEL * 1.05, 0.15, 0.30, 0.55, across=1.4, length=60)
     s.lay((y > 14) * (s.n[:, 2] > 0.7) * bump(y, 21, 5) * 0.9, STEEL, 0.2)
-    s.scratch((0, 0.05, 1), 0.45 * side, STEEL * 1.1, 0.18, spacing=1.8, keep=0.66, length=40)
+    s.scratch((0, 0.05, 1), 0.45 * side, STEEL * 0.95, 0.22, spacing=1.8, keep=0.66, length=40)
     s.film(np.clip(0.55 * np.exp(-np.maximum(-z - 26, 0) / 22) + 0.3 * (s.ao < 0.5), 0, 0.8), CARBON * 2.2, 0.42, 0.6)
     s.wear(0.7, STEEL * 1.05, 0.18)
     s.grime(0.65)
@@ -138,20 +138,20 @@ def carrier(s):
 def bolt(s):
     x, y, z = s.p.T
     r = np.hypot(x, y)
-    s.base([0.24, 0.236, 0.23], 0.30)
+    s.base([0.20, 0.196, 0.19], 0.36)
     s.cut((0, 0, 1), 0.26, 0.0016, np.abs(s.n[:, 2]) < 0.5)
     main = s.named("bolt")
     lugs = main * (z > -5.4) * (r > 7.0)
-    s.lay(lugs * 0.55, STEEL * 0.9, 0.22)
-    s.rub((0, 0, 1), lugs * 0.8, STEEL * 1.15, 0.13, 0.36, 0.62, across=0.9, length=16)
-    s.lay(lugs * (s.n[:, 2] < -0.7) * 0.8, STEEL * 1.15, 0.12)
+    s.lay(lugs * 0.40, STEEL * 0.75, 0.30)
+    s.rub((0, 0, 1), lugs * 0.6, STEEL * 0.95, 0.24, 0.40, 0.72, across=0.9, length=16)
+    s.lay(lugs * (s.n[:, 2] < -0.7) * 0.8, STEEL * 1.05, 0.18)
     # Face: ringed by the primer's gas, rubbed with brass by the heads.
     face = main * (s.n[:, 2] > 0.7) * (np.abs(z) < 0.3) * (r < 5.2)
-    s.h += face * 0.0020 * np.sin(2 * math.pi * r / 0.28)
+    s.h += face * 0.0020 * held(0.14, s.grain) * np.sin(2 * math.pi * r / 0.28)
     s.lay(face * 0.7, [0.36, 0.345, 0.32], 0.26)
     s.lay(face * step(0.40, 0.72, s.cloud) * 0.55, BRASS_RUB, 0.28)
     s.lay(face * (bump(r, 2.35, 0.3) * 0.8 + 0.3 * bump(r, 3.3, 0.8)), CARBON, 0.7, 0.4)
-    s.rub((0, 0, 1), main * (r > 7.5) * (z < -20) * 0.8, STEEL * 1.05, 0.16, 0.40, 0.64, across=1.4, length=30)
+    s.rub((0, 0, 1), main * (r > 7.5) * (z < -20) * 0.65, STEEL * 0.85, 0.24, 0.42, 0.70, across=1.4, length=30)
     claw = s.named("extractor")
     s.lay(claw * step(9, 14, z) * 0.45, STEEL, 0.2)
     s.lay(claw * step(13.5, 15.5, z) * step(0.4, 0.6, s.fine) * 0.45, BRASS_RUB, 0.28)
@@ -171,8 +171,10 @@ def small(s):
     s.lay(s.named("trigger") * step(0.2, 0.8, s.n[:, 2]) * step(-8, -18, y) * 0.6, NITRIDE * 1.9, 0.18)
     s.lay((s.named("safety") + s.named("bolt_catch")) * step(0.5, 0.9, s.n[:, 0]) * step(0.30, 0.75, s.broad) * 0.30, NITRIDE * 1.9, 0.28)
     s.lay(s.named("mag_catch") * step(-0.5, -0.9, s.n[:, 0]) * 0.4, NITRIDE * 2.2, 0.24)
-    s.rub((0, 0, 1), s.named("cover") * (s.n[:, 0] > 0.6) * 0.5, WORN, 0.25, 0.5, 0.72, across=1.2, length=30)
-    s.film(s.named("cover") * (s.n[:, 0] > 0.6) * 0.5, CARBON * 1.6, 0.55, 0.5)
+    # Inside of the port's cover: soot, thickest over the chamber, and the odd line where a case has brushed it.
+    shut = s.named("cover") * (s.n[:, 0] > 0.6)
+    s.scratch((0, 0.15, 1), 0.5 * shut, WORN, 0.3, spacing=1.6, length=9, keep=0.80)
+    s.film(shut * (0.30 + 0.45 * step(-20, 24, z)), CARBON * 1.8, 0.55, 0.5)
     s.lay(s.named("hammer") * (s.n[:, 2] > 0.7) * (y > 24) * 0.6, WORN * 1.2, 0.2)
     s.grime(0.6)
     s.oil(0.4)
@@ -214,7 +216,7 @@ def rubber(s):
     s.base([0.026, 0.0258, 0.0255], 0.66, 0.0, 0.05)
     s.blast(0.016)
     s.lay(step(0.3, 0.9, s.edge) * 0.35, [0.050, 0.049, 0.047], 0.55)
-    s.lay(step(0.55, 0.72, s.cloud) * 0.25, DUST * 0.6, 0.85)
+    s.lay(step(0.55, 0.80, s.cloud) * 0.10, DUST * 0.5, 0.80)
     s.metal[:] = 0
     s.grime(0.3)
     s.dust(0.9)
@@ -225,7 +227,7 @@ def furniture(s):
     x, y, z = s.p.T
     s.base(EARTH, 0.56, 0.0, 0.06)
     # Fibres near the skin show as faint flecks.
-    fleck = streaks(s.p, (0.2, 0.4, 1), 83, 5.0, 3.0)
+    fleck = streaks(s.p, (0.2, 0.4, 1), 83, 5.0, 3.0, s.grain)
     s.lay(step(0.66, 0.80, fleck) * 0.14, EARTH * 1.35, 0.5)
     s.blast(0.011)
     frame = s.named("frame")

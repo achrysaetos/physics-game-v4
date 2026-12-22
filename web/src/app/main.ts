@@ -3,13 +3,13 @@ import { createRenderer, type PickResult, type RenderOptions, type Vec3 } from '
 import { STEADY } from '../render/quality';
 import { brain, Game, type Moment } from '../sim/game';
 import { DO, type Deed } from '../sim/protocol';
-import { CLOSE, Crane } from './camera';
+import { CLOSE, Crane, nearSkin } from './camera';
 import { Controls } from './controls';
 import { Mark, posesOf, type Poses, type Spot } from './cursor';
 import { Grip } from './grip';
 import { measure } from './measure';
 import { Reins } from './reins';
-import { length, sight, sub } from './space';
+import { dot, length, seen, sight, sub, unit, type Sight } from './space';
 import { studio } from './studio';
 import { openAreas } from '../world/area';
 
@@ -18,9 +18,19 @@ declare global { interface Window { /** Told about every picture by the tools th
 const base = `${import.meta.env.BASE_URL}assets/`;
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const query = new URLSearchParams(location.search);
-/** Index of the shooter among the people, and of his chest, head and hands among the segments. */
-const ME = 0, CHEST = 3, HEAD = 5, HANDS = [9, 13] as const;
+/** Index of the shooter among the people, and of his chest and hands among the segments. */
+const ME = 0, CHEST = 3, HANDS = [9, 13] as const;
+/** Hips, chest, head and knees: the pointer is at somebody when it is near one of them. */
+const AT = [0, 3, 5, 15, 19] as const;
 const WALK = 1.45, HURRY = 2.6;
+/** The wall in front of a thing he had hold of stays away while the pointer is this near to it, as a share of the picture's height. */
+const LINGERS = 0.3;
+/** Whoever the pointer comes this near to is not hidden by anything, m across the picture, and stays so until it is this far off. */
+const NEAR = 0.35, OFF = 0.7;
+/** Within this share of the picture's height the pointer is on his gun, which is a few pixels long from afar. */
+const ON_GUN = 0.03;
+/** Real seconds after which a pointer that moves less than `SLOW` a picture means what it is on, and how far it goes before a zoom is about something else, as shares of the picture's height. */
+const RESTS = 0.15, SLOW = 0.002, LEAVES = 0.04;
 /** The graphics card may still be answering for this many pictures while the next is asked about. */
 const ANSWERS = 3;
 /** Tools that only need to know what happens draw everything coarser than anyone should see it. */
@@ -53,18 +63,21 @@ async function play(): Promise<void> {
   for (;;) {
     const game = await Game.start(base, null, 1.2, await brain(base), areas);
     if (sound) introduce(sound, game);
-    await round(game, () => sound);
+    hands.take();
+    try { await round(game, () => sound); } finally { game.close(); }
     crane.home();
   }
 
   /** One life of the room, until it is reset. */
   async function round(game: Game, ears: () => Sound | null): Promise<void> {
     const reins = new Reins(game.step, LONGEST), grip = new Grip(game.room);
-    /** What is under the pointer, the last thing there that is not himself, and what was zoomed in on. */
-    const under = new Mark(), aim = new Mark(), close = new Mark();
+    /** What is under the pointer, the last thing there that is not himself, where that was when the pointer last rested, what was zoomed in on, and what the hand touched. */
+    const under = new Mark(), aim = new Mark(), meant = new Mark(), close = new Mark(), touched = new Mark();
     let now: Moment = await game.ask({ run: 0 }), drawn = now, view = crane.state();
-    let overlay = false, firing = false, away = false, met = false, resting = false, clock = performance.now();
-    let asked = 0, answered = 0;
+    let overlay = false, firing = false, away = false, met = false, resting = false, looks = false, clock = performance.now();
+    let asked = 0, answered = 0, last = [hands.x, hands.y], from = last, rests = 0, lens = crane.goal;
+    /** Whom the pointer is at, and who was hit last. */
+    let pointed = -1, struck = -1;
 
     const find = (p: PickResult | null, at: Poses) => {
       if (!p) return under.clear();
@@ -80,12 +93,19 @@ async function play(): Promise<void> {
 
       const presses = hands.take(), aspect = canvas.clientWidth / canvas.clientHeight, winding = down.has('ArrowLeft') || down.has('ArrowRight');
       // What is done by hand is done to exactly what the last picture shows there.
-      if (presses.some((p) => p.down && (p.key === 'Fire' || p.key === 'KeyV'))) { find(renderer.pick(hands.x * canvas.clientWidth, hands.y * canvas.clientHeight), posesOf(drawn.frame)); answered = asked; }
+      if (presses.some((p) => p.down && (p.key === 'Fire' || p.key === 'KeyV'))) { resting = hands.steering || down.has('KeyF') || grip.busy || looks; find(renderer.pick(hands.x * canvas.clientWidth, hands.y * canvas.clientHeight), posesOf(drawn.frame)); answered = asked; }
       const poses = posesOf(now.frame), eye = sight(view, hands.x, hands.y, aspect), tool = down.has('KeyF');
       const spot = under.slide(poses, eye, crane.tall), chest = bone(now, ME, CHEST), riding = close.spot(poses);
-      // Turning the view, using the hand or looking closely at his own gun leaves his aim where it is.
-      resting = hands.turning || tool || grip.busy || riding !== null && mine(riding, poses);
-      const goal = (resting ? aim.spot(poses) : aim.slide(poses, eye, crane.tall))?.point;
+      const gun = ownGun(poses), self = riding !== null && mine(riding, poses), off = ([x, y]: readonly number[]) => Math.hypot((x! - hands.x) * aspect, y! - hands.y);
+      const onGun = gun !== null && off(seen(view, gun.point, aspect)) < ON_GUN && !inSights(gun, meant.spot(poses), eye) && !(spot?.hit.kind === 'person' && spot.hit.index !== ME);
+      rests = off(last) > SLOW ? 0 : rests + dt;
+      last = [hands.x, hands.y];
+      // Turning the view, using the hand or looking at his own gun leaves his aim where it is.
+      looks = onGun || self;
+      resting = hands.steering || tool || grip.busy || looks;
+      const target = resting ? aim.spot(poses) : aim.slide(poses, eye, crane.tall), goal = target?.point;
+      if (target && !resting && rests > RESTS) meant.set(target, poses);
+      const handled = touched.spot(poses), subject = riding && off(from) < LEAVES ? riding : onGun ? gun : spot;
 
       const acts: Deed[] = [];
       let reset = false;
@@ -102,6 +122,7 @@ async function play(): Promise<void> {
         else if (key === 'Fire' && !tool) { firing = true; acts.push([DO.trigger, ME, 1]); }
         else if ((key === 'Fire' || key === 'KeyV') && spot && spot.hit.kind !== 'room') {
           const body = bodyOf(game, now, spot);
+          touched.set(spot, poses);
           acts.push(key === 'Fire' ? grip.grab(spot, body) : grip.push(spot, body, eye));
         }
       }
@@ -110,8 +131,7 @@ async function play(): Promise<void> {
       const past = now.tick < now.head, [right, up] = hands.stride, moving = right !== 0 || up !== 0;
       // Watching what has been, only something new takes over. From then on it is the present.
       const takes = acts.some(([kind, , on]) => kind !== DO.release && !(kind === DO.trigger && !on)) || presses.some((p) => p.down && /^Key[WASDC]$/.test(p.key));
-      if (past && takes) reins.act();
-      const move = reins.move(dt, now, down, held), deeds: Deed[] = [];
+      const move = reins.move(dt, now, down, held, takes), deeds: Deed[] = [];
       if ('look' in move) { if (grip.busy) grip.release(); away = true; } else if (!past || takes) {
         if (away) { deeds.push([DO.trigger, ME, 0]); if (!grip.busy) deeds.push([DO.release]); away = false; }
         if (move.run) {
@@ -121,19 +141,30 @@ async function play(): Promise<void> {
           deeds.push([DO.walk, ME, (Math.sin(a) * up - Math.cos(a) * right) * v, (Math.cos(a) * up + Math.sin(a) * right) * v, face, crouch]);
         }
         deeds.push(...acts);
-        const haul = grip.haul(eye, down.has('ShiftLeft') || down.has('ShiftRight'), hands.turning);
+        const haul = grip.haul(eye, down.has('ShiftLeft') || down.has('ShiftRight'), hands.steering);
         if (haul) deeds.push(haul);
       } else if (acts.length) away = true;
 
       // The next moment is worked out while this one is drawn.
-      const next = game.ask(move, deeds, overlay), wanted = crane.goal;
-      if (moving && riding && !mine(riding, poses) || crane.goal > CLOSE) close.clear();
-      view = crane.update(dt, { aspect, room: game.room.size, pointer: [hands.x, hands.y], under: spot?.point ?? null, self: chest, walking: moving && !past, ride: close.spot(poses)?.point ?? null, turning: hands.turning });
-      if (crane.goal < crane.tall && wanted < CLOSE && spot) { if (spot.hit.kind === 'room') close.clear(); else close.set(spot, poses); }
-      const options: RenderOptions = { keep: [chest, bone(now, ME, HEAD), ...(riding ? [riding.point] : [])], overlay: now.overlay, detail: DETAIL };
+      const next = game.ask(move, deeds, overlay, nearSkin(crane.tall, canvas.clientHeight)), wanted = crane.goal;
+      if (moving && riding && !self || crane.goal > CLOSE) close.clear();
+      view = crane.update(dt, { aspect, room: game.room.size, pointer: [hands.x, hands.y], under: subject?.point ?? null, level: (subject?.normal[1] ?? 1) > 0.7, self: chest, walking: moving && !past, ride: close.spot(poses)?.point ?? null, centre: self, turning: hands.turning });
+      if (wanted < lens && wanted < CLOSE && subject) {
+        if (subject.hit.kind === 'room') close.clear(); else close.set(subject, poses);
+        // On the way to his gun the pointer led his aim to the floor beside him.
+        const before = meant.spot(poses);
+        if (!self && before && mine(subject, poses)) aim.set(before, poses);
+        from = last;
+      }
+      lens = crane.goal;
+      if (handled && !grip.busy && off(seen(view, handled.point, aspect)) > LINGERS) touched.clear();
+      const distance = now.frame.people.map((_, i) => (i === ME ? Infinity : crane.tall * Math.min(...AT.map((k) => off(seen(view, bone(now, i, k), aspect))))));
+      if (!(distance[pointed]! < OFF)) pointed = distance.findIndex((d) => d < NEAR && d === Math.min(...distance));
+      now.frame.people.forEach((p, i) => { if ((p.wounds?.length ?? 0) > (drawn.frame.people[i]?.wounds?.length ?? 0)) struck = i; });
+      const options: RenderOptions = { keep: [riding?.point, handled?.point].filter((p) => p !== undefined), watch: [...new Set([ME, pointed, struck])].filter((i) => i >= 0), overlay: now.overlay, detail: DETAIL, dt };
       canvas.style.cursor = grip.holding ? 'grabbing' : tool ? 'grab' : 'crosshair';
       renderer.render(now.frame, view, options);
-      window.seen?.({ tick: now.tick, head: now.head, aim: goal, under: spot, view, yaw: crane.yaw, tall: crane.tall, at: crane.at, cost: now.cost, rate: reins.rate, held: reins.held, holding: grip.holding, chest, light: now.frame.light.length, paused: now.frame.paused, close: close.spot(poses) }, canvas, now.frame);
+      window.seen?.({ tick: now.tick, head: now.head, aim: goal, under: spot, view, yaw: crane.yaw, tall: crane.tall, at: crane.at, cost: now.cost, rate: reins.rate, held: reins.held, holding: grip.holding, chest, light: now.frame.light.length, paused: now.frame.paused, drawn: now.overlay ? (now.overlay.lines!.length + now.overlay.arrows!.length + now.overlay.arcs!.length) / 7 : 0, close: close.spot(poses), watch: options.watch }, canvas, now.frame);
       s?.frame(now.frame, view, now.tick < drawn.tick ? 0 : reins.rate);
       drawn = now;
       if (asked - answered < ANSWERS) {
@@ -162,6 +193,16 @@ function mine({ hit, point }: Pick<Spot, 'hit'> & { point: Vec3 }, at: Poses): b
   const b = at.people[ME]!.bones;
   return (hit.kind === 'gun' || hit.kind === 'round') && HANDS.some((h) => length(sub(point, [b[h * 7]!, b[h * 7 + 1]!, b[h * 7 + 2]!])) < 0.24);
 }
+/** The slide of the gun in his hands. */
+function ownGun(at: Poses): Spot | null {
+  for (const [index, g] of at.guns.entries()) {
+    const spot: Spot = { hit: { kind: 'gun', index, part: 1 }, point: [g[7]!, g[8]!, g[9]!], normal: [0, 1, 0] };
+    if (g.length > 14 && mine(spot, at)) return spot;
+  }
+  return null;
+}
+/** He is seen over his shoulder, with what he aims at behind his gun. */
+function inSights(gun: Spot, aim: Spot | null, eye: Sight): boolean { return aim !== null && dot(unit(sub(aim.point, gun.point)), eye.way) > 0.8; }
 function bone(now: Moment, person: number, seg: number): Vec3 { const b = now.frame.people[person]!.bones, i = seg * 7; return [b[i]!, b[i + 1]!, b[i + 2]!]; }
 function heading(now: Moment, person: number): number {
   const b = now.frame.people[person]!.bones, [x, y, z, w] = [b[3]!, b[4]!, b[5]!, b[6]!];
