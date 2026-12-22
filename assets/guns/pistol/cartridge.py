@@ -1,13 +1,11 @@
 """9 mm round: live, fired case, and the bullet after the barrel."""
 import math
 
-import dims as d
 import numpy as np
-from kit import engrave, lathe, prism, rod
+from kit import lathe, prism, rod
+from rounds import A, N, head, primer
 
-A = d.ammo
-N = 72
-STAMP = ("OSK", "9x19", "26")
+STAMP = ("OSK", "9x19")
 
 
 def case_outside():
@@ -30,40 +28,10 @@ def bullet_profile(z0):
     return out
 
 
-def stamp():
-    """Letters round the primer, read from behind."""
-    out = []
-    r = 3.52
-    for word, mid in zip(STAMP, (0.0, math.radians(180), math.radians(90))):
-        if word == "26":
-            continue
-        step = math.radians(21)
-        chars = list(word)
-        for i, ch in enumerate(chars):
-            a = mid + (i - (len(chars) - 1) / 2) * step
-            pos = (-math.sin(a) * r, math.cos(a) * r, 0.0)
-            out.append(engrave(ch, 1.75, 0.11, pos, (-math.cos(a), -math.sin(a), 0), (-math.sin(a), math.cos(a), 0)))
-    return out
-
-
-def primer(struck):
-    r = A.primer_r
-    if struck:
-        dent = [(0.42, 0), (0.4, 0.28), (0.3, 0.55), (0.14, 0.78), (0.03, 0.95), (0.0, 1.1), (0.0, r - 0.3), (0.05, r - 0.14), (0.2, r - 0.03)]
-    else:
-        dent = [(0.1, 0), (0.1, r - 0.42), (0.13, r - 0.24), (0.28, r - 0.03)]
-    return lathe("z", dent + [(1.6, r - 0.03), (1.6, 0)], n=40).paint("primer")
-
-
-def head(s):
-    s = s - lathe("z", [(-0.5, A.primer_r + 0.12), (0.04, A.primer_r + 0.12), (0.16, A.primer_r), (1.7, A.primer_r)], n=N)
-    return s - stamp()
-
-
 def live():
     """Closed at the mouth by the bullet, so the case is modelled solid."""
     p = case_outside()
-    s = head(lathe("z", p, n=N)).paint("brass")
+    s = head(lathe("z", p, n=N), STAMP).paint("brass")
     crimp = rod("z", (0, 0), A.bullet_r + 0.02, A.case_length - 0.7, 24, n=N)
     s = s - crimp
     b = lathe("z", bullet_profile(A.case_length - 0.65), n=N).paint("copper")
@@ -73,7 +41,7 @@ def live():
 def empty():
     wall = [(3.9, 0), (4.0, 2.6), (4.6, 3.5), (6.5, 4.1), (11, 4.45), (A.case_length - 0.25, A.mouth_r - 0.31), (A.case_length + 0.1, A.mouth_r - 0.2)]
     out = case_outside()
-    s = head(lathe("z", out, n=N) - [lathe("z", wall, n=N), rod("z", (0, 0), 0.55, 1.0, 5, n=20)])
+    s = head(lathe("z", out, n=N) - [lathe("z", wall, n=N), rod("z", (0, 0), 0.55, 1.0, 5, n=20)], STAMP)
     return s.paint("brass").beside(primer(True))
 
 

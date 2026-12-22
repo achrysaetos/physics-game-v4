@@ -54,6 +54,18 @@ float sunGlass(vec3 c) {
   vec3 g = textureLod(uSunGlass, c.xy, 0.0).rgb;
   return (c.z > g.r + 0.0002 ? g.g : 1.0) * g.b;
 }
+/** The same for the whole disc of the sun: dirt and cracks blur with distance from their pane. */
+float sunGlassSoft(vec3 c, vec3 p, float phi) {
+  float pane = textureLod(uSunGlass, c.xy, 0.0).r;
+  float near = c.z > pane + 0.0002 ? (c.z - pane) * uSunScale.z : 1e3, front = max(p.x - OUTDOORS, 0.0) / max(-uSunDir.x, 0.1);
+  float sum = 0.0;
+  for (int i = 0; i < 8; i++) {
+    vec2 o = vogel(i, 8, phi) * uSunScale.xy * SUN_TAN;
+    vec3 a = textureLod(uSunGlass, c.xy + o * min(near, front), 0.0).rgb;
+    sum += (c.z > a.r + 0.0002 ? a.g : 1.0) * textureLod(uSunGlass, c.xy + o * front, 0.0).b;
+  }
+  return sum / 8.0;
+}
 /** One tap: hard shadow. */
 float sunHard(vec3 p) {
   vec3 c = sunCoord(p);
@@ -78,19 +90,17 @@ vec2 sunSoft(vec3 p, vec3 n, vec2 px, int taps) {
     // Only what lies inside the cone of the disc can cover it.
     if (gap > 0.0) { sum += gap; count += 1.0; }
   }
-  if (count < 0.5) return vec2(sunGlass(c), 0.0);
+  if (count < 0.5) return vec2(sunGlassSoft(c, p, phi), 0.0);
   // Covered as far out as the widest edge reaches.
   if (count > 11.5 && sum / 12.0 * SUN_TAN < wide * 0.6) return vec2(0.0);
   float radius = max(sum / count * SUN_TAN, uSunScale.w * 1.1);
-  float lit = 0.0, through = 0.0, open = 0.0;
-  float bias = (0.002 + 0.0016 * (abs(slope.x) + abs(slope.y))) / uSunScale.z;
+  float lit = 0.0;
+  // Simplified shapes stray a little from the ones that cast.
+  float bias = (0.002 + 0.3 * distance(p, uCam) * 2.0 * uProjInfo.y * uRes.w + 0.0016 * (abs(slope.x) + abs(slope.y))) / uSunScale.z;
   for (int i = 0; i < taps; i++) {
     vec2 o = vogel(i, taps, phi + 2.4) * radius, at = c.xy + o * uSunScale.xy;
     vec2 inside = step(vec2(0.0), at) * step(at, vec2(1.0));
-    float seen = step(c.z - bias + min(dot(slope, o), 0.0) / uSunScale.z, textureLod(uSunDepth, at, 0.0).r) * inside.x * inside.y;
-    lit += seen;
-    // The glass only counts where the light really came through it, not behind a window bar.
-    if ((i & 1) == 0 && seen > 0.0) { through += sunGlass(vec3(at, c.z)); open += 1.0; }
+    lit += step(c.z - bias + min(dot(slope, o), 0.0) / uSunScale.z, textureLod(uSunDepth, at, 0.0).r) * inside.x * inside.y;
   }
-  return vec2(lit / float(taps) * (open > 0.0 ? through / open : sunGlass(c)), radius);
+  return vec2(lit > 0.0 ? lit / float(taps) * sunGlassSoft(c, p, phi) : 0.0, radius);
 }

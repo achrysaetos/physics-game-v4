@@ -10,7 +10,10 @@ void main() {
   vQ = position.xy * 1.15; vLook = aLook; vBall = aPos;
   vec3 v = normalize(aPos.xyz - uCam), x = normalize(cross(v, vec3(0, 1, 0))), y = cross(x, v);
   vWorld = aPos.xyz + (x * vQ.x + y * vQ.y) * aPos.w;
-  vSky = giIrradiance(uGi, aPos.xyz, vec3(0, 1, 0)) * 0.5 + giIrradiance(uGi, aPos.xyz, -v) * 0.5;
+  // Light from the open side: next to a wall the point straight above may lie inside it.
+  vec3 free = aPos.xyz - v * 0.2;
+  vec3 g = giCoord(free), all = PI * max(vec3(giTexel(uGi, g, 0.0).x, giTexel(uGi, g, 1.0).x, giTexel(uGi, g, 2.0).x), vec3(0.0));
+  vSky = max(all, giIrradiance(uGi, free, vec3(0, 1, 0)) * 0.35 + giIrradiance(uGi, free, -v) * 0.65) * 1.15;
   if (uFlashOn > 0.0) vSky += giIrradiance(uFlashGi, aPos.xyz, -v);
   gl_Position = uViewProj * vec4(vWorld, 1.0);
 }

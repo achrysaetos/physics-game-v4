@@ -17,6 +17,8 @@ export interface Take {
   camera: Pose[] | { position: Vec3; target: Vec3; fovY: number; fStop?: number };
   /** Moments to draw. `every` may change on the way: [from when, how far apart]. */
   from: number; to: number; every: number | [t: number, every: number][];
+  /** Single pictures, each from its own side, in place of a film. */
+  stills?: Pose[];
   /** Jittered pictures averaged for every one shown. Without it each picture leans on the ones before. */
   samples?: number;
   options?: RenderOptions;
@@ -40,7 +42,7 @@ const AGAIN = 1 / 60;
 export async function studio(canvas: HTMLCanvasElement, base: string): Promise<void> {
   canvas.style.cssText = 'width:auto;height:auto';
   const renderer = createRenderer(canvas, base, { compress: false });
-  let game: Game, take: Take, now: Moment, cues: Cue[] = [], begun = 0, times: number[] = [], warm = false, worked = 0;
+  let game: Game, take: Take, now: Moment, cues: Cue[] = [], begun = 0, still = 0, times: number[] = [], warm = false, worked = 0;
   const heard: number[][] = [];
   const crane = new Crane();
 
@@ -50,8 +52,9 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
     return [b[p.seg * 7]! + o[0], b[p.seg * 7 + 1]! + o[1], b[p.seg * 7 + 2]! + o[2]];
   };
   const camera = (t: number): CameraState => {
-    if (!Array.isArray(take.camera)) return take.camera;
-    const c = take.camera, k = Math.max(0, c.filter((p) => p.t <= t).length - 1), a = c[k]!, b = c[k + 1] ?? a;
+    const c = take.stills ? [take.stills[still]!] : take.camera;
+    if (!Array.isArray(c)) return c;
+    const k = Math.max(0, c.filter((p) => p.t <= t).length - 1), a = c[k]!, b = c[k + 1] ?? a;
     const u = b === a ? 0 : (t - a.t) / (b.t - a.t), s = Math.max(0, u * u * (3 - 2 * u)), mix = (x: number, y: number) => x + (y - x) * s;
     const [pa, pb] = [place(a.at), place(b.at)];
     crane.set({ at: [0, 1, 2].map((j) => mix(pa[j]!, pb[j]!)) as unknown as Vec3, yaw: mix(a.yaw, b.yaw), tilt: mix(a.tilt, b.tilt), tall: Math.exp(mix(Math.log(a.tall), Math.log(b.tall))) });
@@ -76,7 +79,7 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
       game = await Game.start(base, t.people ?? null, t.settle ?? 1.2, await brain(base));
       now = await game.ask({ run: 0 });
       begun = now.tick;
-      times = moments(t);
+      times = t.stills ? t.stills.map((p) => p.t) : moments(t);
       cues = t.acts.flatMap((a) => {
         const at = a.at ?? [0, 0, 0], p = 'who' in at ? at.off ?? [0, 0, 0] : at;
         const deed: Deed = [DO[a.do], a.who ?? 0, ...(a.at ? p : []), ...(a.args ?? [])], on = 'who' in at ? { on: { person: at.who, segment: at.seg } } : {};
@@ -87,6 +90,7 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
       // The first picture makes the renderer load the room.
       renderer.render(now.frame, camera(0), t.options);
       await renderer.readyPromise;
+      canvas.classList.add('open');
       return { times: [...times], step: game.step };
     },
     async next(type) {
@@ -101,6 +105,7 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
       const t0 = performance.now();
       let picture: string | null = null;
       if (type) { draw(); picture = canvas.toDataURL(`image/${type}`, 0.93); }
+      if (still + 1 < (take.stills?.length ?? 0)) still++;
       const sim = worked;
       worked = 0;
       const feet = now.frame.people.map((p) => p.bones);
@@ -113,7 +118,7 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
   };
 
   function draw(): void {
-    const t = (now.tick - begun) * game.step, view = camera(t), options: RenderOptions = { ...take.options, ...(take.overlay && now.overlay ? { overlay: { lines: now.overlay } } : {}) };
+    const t = (now.tick - begun) * game.step, view = camera(t), options: RenderOptions = { keep: [view.target], ...take.options, ...(take.overlay && now.overlay ? { overlay: { lines: now.overlay } } : {}) };
     if (take.samples) renderer.capture(now.frame, view, { ...options, samples: take.samples });
     else renderer.render(now.frame, view, options);
   }

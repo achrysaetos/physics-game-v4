@@ -52,17 +52,24 @@ impl Air {
         v3(sample(&self.u, [g.x, g.y - 0.5, g.z - 0.5]), sample(&self.v, [g.x - 0.5, g.y, g.z - 0.5]), sample(&self.w, [g.x - 0.5, g.y - 0.5, g.z]))
     }
 
-    /// Leave thinned-out dust or smoke in the cells round a point.
-    pub fn soak(&mut self, p: V3, amount: f64, size: f64) {
+    /// Hand dust or smoke of this much extinction area, m2, to the cells round a point.
+    pub fn soak(&mut self, p: V3, area: f64, size: f64) {
         if self.haze.is_empty() { self.haze = vec![0.0; CELLS]; }
         let g = (p - ORG) / CELL - V3::splat(0.5);
         let r = (size / CELL).clamp(0.6, 2.0);
         let c = [g.x.round() as i64, g.y.round() as i64, g.z.round() as i64];
+        let mut near = [(0usize, 0.0f64); 27];
+        let (mut n, mut sum) = (0, 0.0);
         for y in c[1] - 1..=c[1] + 1 { for z in c[2] - 1..=c[2] + 1 { for x in c[0] - 1..=c[0] + 1 {
             if x < 0 || y < 0 || z < 0 || x >= N[0] as i64 || y >= N[1] as i64 || z >= N[2] as i64 { continue; }
-            let d = v3(x as f64, y as f64, z as f64) - g;
-            self.haze[at(x as usize, y as usize, z as usize)] += (amount / (CELL * CELL * CELL) * 0.06 * exp(-d.length_squared() / (r * r))) as f32;
+            let i = at(x as usize, y as usize, z as usize);
+            if !self.open.is_empty() && self.open[i] == 0.0 { continue; }
+            let k = exp(-(v3(x as f64, y as f64, z as f64) - g).length_squared() / (r * r));
+            near[n] = (i, k);
+            n += 1;
+            sum += k;
         } } }
+        for (i, k) in &near[..n] { self.haze[*i] += (area / (CELL * CELL * CELL) * k / sum) as f32; }
     }
 
     /// Haze inside the room, x fastest, then y, then z.

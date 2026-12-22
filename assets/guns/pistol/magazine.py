@@ -3,8 +3,8 @@ import math
 
 import dims as d
 import numpy as np
-from frame import leaned, section
-from kit import box, outline, prism, rod, stack, tube_along
+from frame import leaned
+from kit import box, outline, prism, rod, section, stack, superellipse, tube_along
 
 WALL = d.mag.wall
 R = 4.96
@@ -125,12 +125,6 @@ def smoother(s):
     if s > 1 - a:
         return 1.0
     return (s - a) / (1 - 2 * a)
-
-
-def superellipse(a, w, h, p=4.0):
-    c, s = math.cos(a), math.sin(a)
-    r = (abs(c / w) ** p + abs(s / h) ** p) ** (-1 / p)
-    return r * c, r * s
 
 
 def mag_spring():

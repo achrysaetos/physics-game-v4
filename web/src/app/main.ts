@@ -9,8 +9,8 @@ import { studio } from './studio';
 const base = `${import.meta.env.BASE_URL}assets/`;
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const query = new URLSearchParams(location.search);
-/** Index of the shooter among the people, and of his chest among the segments. */
-const ME = 0, CHEST = 3;
+/** Index of the shooter among the people, and of his chest and head among the segments. */
+const ME = 0, CHEST = 3, HEAD = 5;
 const WALK = 1.45, HURRY = 2.6;
 /** Pull of the hand tool, N, and the hardest shove, N s. */
 const PULL = 900, SHOVE = 90;
@@ -23,6 +23,13 @@ async function play(): Promise<void> {
   const size = () => renderer.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 2) * Number(query.get('scale') ?? 1));
   addEventListener('resize', size);
   size();
+
+  const card = document.querySelector<HTMLElement>('#card')!, button = card.querySelector('button')!;
+  let held = true;
+  const hold = (on: boolean) => { held = on; card.classList.toggle('away', !on); hands.idle = on; if (on) button.focus(); };
+  button.onclick = () => hold(false);
+  hold(true);
+  void renderer.readyPromise.then(() => { canvas.classList.add('open'); button.disabled = false; button.textContent = 'Walk in'; button.focus(); });
 
   let sound: Sound | null = null;
   void createSound({ seed: (Math.random() * 2 ** 32) >>> 0 }).then((s) => (sound = s), (e) => console.error('No sound:', e));
@@ -55,6 +62,7 @@ async function play(): Promise<void> {
         else if (/^Digit[1-7]$/.test(key)) { speed = Number(key[5]) - 1; paused = false; }
         else if (key === 'KeyO') overlay = !overlay;
         else if (key === 'KeyN') reset = true;
+        else if (key === 'KeyH') hold(true);
         else if (key === 'KeyR') { deeds.push([DO.reload, ME]); act = true; }
         else if (key === 'KeyG') { deeds.push([DO.drop, ME]); act = true; }
         else if (key === 'Fire' && tool) {
@@ -90,7 +98,7 @@ async function play(): Promise<void> {
         owed = 0;
       } else {
         back = 0;
-        owed += paused ? 0 : (dt * rate) / game.step;
+        owed += paused || held ? 0 : (dt * rate) / game.step;
         // A machine that cannot keep up gets slower time, never a longer and longer wait.
         const n = single ? 1 : Math.min(Math.floor(owed), Math.ceil(1 / 30 / game.step));
         owed = single ? 0 : Math.min(owed - n, 60);
@@ -119,9 +127,9 @@ async function play(): Promise<void> {
       const lead = to ? 0.34 : 0, mid = chest.map((c, k) => c + ((to?.[k] ?? c) - c) * lead) as [number, number, number];
       if (crane.tall > 4) mid[1] = Math.min(mid[1], 1.1);
       view = crane.update(dt, mid, crane.tall < 3 && to ? to : null);
-      const options: RenderOptions = { overlay: overlay && now.overlay ? { lines: now.overlay } : null };
+      const options: RenderOptions = { keep: [chest, bone(now, ME, HEAD)], overlay: overlay && now.overlay ? { lines: now.overlay } : null };
       renderer.render(now.frame, view, options);
-      s?.frame(now.frame, view, wind < 0 ? 0 : rate);
+      s?.frame(now.frame, view, wind < 0 || held ? 0 : rate);
       if (!picking) {
         picking = true;
         void renderer.pickLater(hands.x * canvas.clientWidth, hands.y * canvas.clientHeight).then((p) => { picking = false; if (p) eye.on = p; }, () => (picking = false));

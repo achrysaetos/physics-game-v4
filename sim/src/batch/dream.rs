@@ -1,0 +1,1133 @@
+//! Practice inside a learned model of the body. The real simulator teaches the model what one control step does; the model
+//! then gives exact slopes from muscle commands to where the body ends up, which trial and error in the simulator cannot.
+use super::follow::{arm, jolt, Gym, Lesson, COSTS, CROUCH, DOTS, HIP, OBS, ROW, STATE};
+use super::{JOINTS, SEGS};
+use super::nn::*;
+use super::simd::*;
+use super::tape::*;
+use crate::math::{rot_y, v3, yaw_of, Rng, Q as Quat};
+use crate::person::track::{ACTS, ASK, FELT, NEAR, OUT, SELF};
+use std::ops::Range;
+
+const A: usize = ACTS;
+const DT: f32 = 0.02;
+const AHEAD: [usize; 5] = [1, 3, 6, 12, 25];
+const DELAY: usize = 3;
+pub const ROOM: usize = 26;
+
+const fn after(r: Range<usize>, n: usize) -> Range<usize> { r.end..r.end + n }
+// The gym's state vector.
+const P: Range<usize> = 0..3;
+const QT: Range<usize> = after(P, 4);
+const VEL: Range<usize> = after(QT, 3);
+const W: Range<usize> = after(VEL, 3);
+const C: Range<usize> = after(W, A);
+const CD: Range<usize> = after(C, A);
+const LAG: Range<usize> = after(CD, A);
+const BL: Range<usize> = after(LAG, 3);
+const GEO: Range<usize> = after(BL, 15);
+const LOAD: Range<usize> = after(GEO, 9);
+const ENDS: Range<usize> = after(LOAD, 12);
+const COST: Range<usize> = after(ENDS, COSTS);
+const WANT: Range<usize> = after(COST, A);
+const BR: Range<usize> = after(WANT, 3);
+const PUSH: Range<usize> = after(BR, 21);
+/// Strength of each joint, build, then friction and weight held.
+const STILL: Range<usize> = after(PUSH, 28);
+const SIZE: usize = STILL.end;
+const LEG: usize = SIZE + 1;
+const CLIP: usize = LEG + 1;
+const OVER: usize = CLIP + 6;
+const KIND: usize = OVER + 1;
+/// Wanted velocity, heading, crouch and spot, whether the arms are busy, and where they are then held.
+const WISH: usize = KIND + 1;
+const BUSY: usize = WISH + 6;
+const HELD: usize = BUSY + 1;
+const WALL: usize = HELD + A;
+const DOWN: usize = WALL + 3;
+// A clip row.
+const F_P: usize = 0;
+const F_YAW: usize = 3;
+const F_UP: usize = 4;
+const F_V: usize = 7;
+const F_SPIN: usize = 10;
+const F_C: usize = 11;
+const F_CON: usize = F_C + A;
+const F_GEO: usize = F_CON + 4;
+const F_ENDS: usize = F_GEO + 12;
+
+pub const IN: usize = FELT + 3 * A + 6 + 28 + 21 + 7 * DOTS + 3 + DOTS;
+/// Changes of speed, small corrections of place, then load on the limbs and what the step cost.
+pub const OUTS: usize = 12 + 2 * A + 9 + COSTS;
+
+/// The last few seconds of every body.
+pub struct Past { x: Vec<f32>, start: Vec<usize>, pub t: usize, pub n: usize, pub i: usize }
+
+impl Past {
+    pub fn new(t: usize, n: usize) -> Self { Past { x: vec![0.0; t * n * STATE], start: vec![0; t * n], t, n, i: 0 } }
+    /// Where the gym should write its next states.
+    pub fn next(&mut self) -> &mut [f32] { let k = self.i % self.t * self.n * STATE; &mut self.x[k..k + self.n * STATE] }
+    pub fn took(&mut self) {
+        let k = self.i % self.t * self.n;
+        let was = (self.i + self.t - 1) % self.t * self.n;
+        for e in 0..self.n { self.start[k + e] = if self.i == 0 || self.x[(k + e) * STATE + OVER] == 1.0 { self.i } else { self.start[was + e] }; }
+        self.i += 1;
+    }
+    pub fn at(&self, t: usize, e: usize) -> &[f32] { &self.x[(t % self.t * self.n + e) * STATE..][..STATE] }
+    fn from(&self, t: usize, e: usize) -> usize { self.start[t % self.t * self.n + e] }
+    fn oldest(&self) -> usize { self.i.saturating_sub(self.t) }
+    /// A stretch of k steps with no new body inside.
+    pub fn run(&self, k: usize, r: &mut Rng) -> (usize, usize) {
+        loop {
+            let (t, e) = (self.oldest() + (r.next() % (self.i - k - self.oldest()) as u64) as usize, (r.next() % self.n as u64) as usize);
+            if self.from(t + k, e) <= t { return (t, e); }
+        }
+    }
+}
+
+pub struct Clips { rows: Vec<f32>, at: Vec<u32>, rest: Vec<f32>, scale: Vec<f32>, lo: Vec<f32>, hi: Vec<f32>, share: Vec<f32>, builds: Vec<Vec<f32>>, place: [[Option<usize>; 3]; JOINTS], arms: Vec<bool>, shape: super::Shape }
+
+impl Clips {
+    pub fn of(g: &Gym) -> Self {
+        let (rows, at) = g.rows();
+        let [rest, scale, lo, hi, w] = g.axes().map(|x| x.to_vec());
+        Clips { rows, at, rest, scale, lo: lo.iter().map(|x| x - 0.4).collect(), hi: hi.iter().map(|x| x + 0.4).collect(), share: w.iter().map(|x| x * 0.25).collect(), builds: g.builds(), place: g.places(), arms: g.shape().act.iter().map(|a| arm(a.0)).collect(), shape: g.shape().clone() }
+    }
+    fn left(&self, x: &[f32]) -> usize { let t = x[CLIP] as usize; (self.at[t + 1] - self.at[t]) as usize - x[CLIP + 1] as usize }
+    /// Whether the body is still near enough to its clip to get back to it.
+    fn near(&self, x: &[f32]) -> bool {
+        let f = self.row(x, 0);
+        let y = f[F_P + 1] * x[SIZE] + x[CLIP + 5];
+        let q = Quat::from_xyzw(x[3] as f64, x[4] as f64, x[5] as f64, x[6] as f64);
+        let u = rot_y(-yaw_of(q)) * (q * crate::math::V3::Y);
+        (y - x[1]).abs() < 0.10 && u.dot(v3(f[F_UP] as f64, f[F_UP + 1] as f64, f[F_UP + 2] as f64)) > 0.93
+    }
+    fn row(&self, x: &[f32], h: usize) -> &[f32] { &self.rows[(self.at[x[CLIP] as usize] as usize + x[CLIP + 1] as usize + h) * ROW..][..ROW] }
+}
+
+/// A row of network inputs: tape values times k plus c.
+#[derive(Clone, Copy)]
+struct Seg { x: X, k: f32, c: f32 }
+fn seg(x: X, k: f32) -> Seg { Seg { x, k, c: 0.0 } }
+
+/// The moving part of a body.
+#[derive(Clone)]
+struct Body { p: X, q: X, v: X, w: X, c: X, cd: X, lag: X, bl: X, geo: X, load: X, ends: X, want: X, up: X, h: X, dots: X, skid: X, felt: Vec<Seg> }
+
+fn heading(t: &mut Tape, q: X) -> (X, X) {
+    let [x, y, z, w] = [0, 1, 2, 3].map(|i| q.at(i, 1));
+    let two = |t: &mut Tape, a: X, b: X, c: X, d: X, s: f32| { let (m, n) = (t.mul(a, b), t.mul(c, d)); let n = t.scale(n, s); let r = t.add(m, n); t.scale(r, 2.0) };
+    let ux = two(t, x, y, w, z, -1.0);
+    let uy = two(t, x, x, z, z, 1.0);
+    let uy = t.line(uy, -1.0, 1.0);
+    let uz = two(t, y, z, w, x, 1.0);
+    let up = t.row(&[ux, uy, uz]);
+    let fx = two(t, x, z, w, y, 1.0);
+    let fy = two(t, y, z, w, x, -1.0);
+    let fz = two(t, x, x, y, y, 1.0);
+    let fz = t.line(fz, -1.0, 1.0);
+    let on = t.get(uy)[0].abs().gt(F::of(0.2));
+    let (m, o) = (t.put(&[on.keep(F::ONE)]), t.put(&[on.not().keep(F::ONE)]));
+    let (num, den) = (t.mul(fy, m), t.mul(uy, m));
+    let den = t.add(den, o);
+    let k = t.div(num, den);
+    let (a, b) = (t.mul(ux, k), t.mul(uz, k));
+    let (gx, gz) = (t.sub(fx, a), t.sub(fz, b));
+    let (a, b) = (t.mul(gx, gx), t.mul(gz, gz));
+    let n = t.add(a, b);
+    let n = t.line(n, 1.0, 1e-9);
+    let n = t.sqrt(n);
+    let (s, c) = (t.div(gx, n), t.div(gz, n));
+    (up, t.row(&[s, c]))
+}
+
+/// q turned by the small rotation vector r.
+fn spin(t: &mut Tape, q: X, r: X) -> X {
+    let a = t.scale(r, 0.5);
+    let s = t.mul(a, a);
+    let s = t.sum(s);
+    let aw = t.line(s, -0.5, 1.0);
+    let (b, bw) = (q.at(0, 3), q.at(3, 1));
+    let m = t.each(b, aw);
+    let n = t.each(a, bw);
+    let y = t.add(m, n);
+    let (a2, b2) = (t.row(&[a.at(1, 1), a.at(2, 1), a.at(0, 1)]), t.row(&[b.at(2, 1), b.at(0, 1), b.at(1, 1)]));
+    let (a3, b3) = (t.row(&[a.at(2, 1), a.at(0, 1), a.at(1, 1)]), t.row(&[b.at(1, 1), b.at(2, 1), b.at(0, 1)]));
+    let (m, n) = (t.mul(a2, b2), t.mul(a3, b3));
+    let x = t.sub(m, n);
+    let y = t.add(y, x);
+    let d = t.mul(a, b);
+    let d = t.sum(d);
+    let w = t.mul(aw, bw);
+    let w = t.sub(w, d);
+    let y = t.row(&[y, w]);
+    let n = t.mul(y, y);
+    let n = t.sum(n);
+    let n = t.sqrt(n);
+    let one = t.all(1.0, 1);
+    let i = t.div(one, n);
+    t.each(y, i)
+}
+
+fn rig(t: &mut Tape, cl: &Clips, rows: &[&[f32]; L]) -> usize {
+    let b = gather(t, |l| &cl.builds[rows[l][KIND] as usize]);
+    let b = t.get(b);
+    let v = |i: usize| V { x: b[i], y: b[i + 1], z: b[i + 2] };
+    let r = Rig {
+        off: std::array::from_fn(|s| v(3 * s)), com: std::array::from_fn(|s| v(3 * (SEGS + s))), m: std::array::from_fn(|s| b[6 * SEGS + s]), dot: std::array::from_fn(|i| v(7 * SEGS + 3 * i)),
+        f: std::array::from_fn(|j| { let i = 7 * SEGS + 3 * DOTS + 4 * j; Q { x: b[i], y: b[i + 1], z: b[i + 2], w: b[i + 3] } }), place: cl.place,
+    };
+    t.rig(r)
+}
+
+impl Body {
+    fn of(t: &mut Tape, x: X, s: &Set) -> Self {
+        let g = |r: Range<usize>| x.at(r.start, r.len());
+        let (up, h) = heading(t, g(QT));
+        let mut b = Body { p: g(P), q: g(QT), v: g(VEL), w: g(W), c: g(C), cd: g(CD), lag: g(LAG), bl: g(BL), geo: g(GEO), load: g(LOAD), ends: g(ENDS), want: g(WANT), up, h, dots: x, skid: x, felt: vec![] };
+        b.sense(t, s);
+        b
+    }
+
+    /// As `track::feel`, with points of the skin besides: place under the pelvis and height, then speed.
+    fn sense(&mut self, t: &mut Tape, s: &Set) {
+        // Speeds of points come from where they were a moment ago.
+        const E: f32 = 0.005;
+        let a = t.lay(s.rig, self.q, self.c);
+        let w = t.scale(self.w, -E);
+        let q = spin(t, self.q, w);
+        let d = t.scale(self.cd, -E);
+        let c = t.add(self.c, d);
+        let b = t.lay(s.rig, q, c);
+        let d = t.sub(a.at(0, Rig::ENDS), b.at(0, Rig::ENDS));
+        let d = t.scale(d, 1.0 / E);
+        let h = self.h;
+        let back = |t: &mut Tape, v: X| t.turn(v, h, -1.0);
+        let vh = back(t, self.v);
+        let speed = |t: &mut Tape, i: usize| { let v = t.turn(d.at(i, 3), h, -1.0); t.add(v, vh) };
+        let (com, cv) = (t.scale(a.at(Rig::COM, 3), 3.0), speed(t, Rig::COM));
+        let cv = t.scale(cv, 0.7);
+        let com = back(t, com);
+        let g = [0, 3, 6].map(|i| back(t, a.at(Rig::GEO + i, 3)));
+        self.geo = t.row(&[g[0], g[1], g[2], com, cv]);
+        let e = [0, 3, 6, 9].map(|i| back(t, a.at(Rig::ENDS + i, 3)));
+        let e = t.row(&e);
+        self.ends = t.each(e, s.short);
+        let go: Vec<X> = (0..DOTS).map(|i| speed(t, Rig::DOTS + 3 * i)).collect();
+        self.skid = t.row(&go);
+        let mut at = vec![];
+        for i in 0..DOTS {
+            let v = back(t, a.at(Rig::DOTS + 3 * i, 3));
+            let y = t.add(v.at(1, 1), self.p.at(1, 1));
+            at.extend([v.at(0, 1), y, v.at(2, 1)]);
+        }
+        self.dots = t.row(&at);
+        let y = t.mul(self.p.at(1, 1), s.four);
+        let (u, w) = (back(t, self.up), back(t, self.w));
+        self.felt = vec![Seg { x: y, k: 1.0, c: -4.0 }, seg(u, 1.0), seg(vh, 0.7), seg(w, 0.3), seg(self.geo, 1.0), seg(self.c, 1.0), seg(self.cd, 0.1), seg(self.load, 1.0), seg(self.ends, 1.0)];
+    }
+}
+
+/// Learned step of 20 ms.
+pub struct World { pub net: Net, scale: Vec<f32>, mean: Vec<f32>, keep: f32 }
+
+/// What holds still through a dream, for one block.
+struct Set { wall: X, gap: X, still: X, four: X, short: X, x: X, rig: usize }
+
+impl World {
+    pub fn new(hid: &[usize], r: &mut Rng) -> Self {
+        let mut d = vec![IN]; d.extend(hid); d.push(OUTS);
+        // Activation closes 5% of the gap every 2 ms.
+        World { net: Net::new(&d, 0.05, 5e6, r), scale: vec![1.0; OUTS], mean: vec![0.0; OUTS], keep: 0.95f32.powi(10) }
+    }
+
+    fn inputs(&self, t: &mut Tape, b: &Body, want: X, brace: X, push: X, s: &Set) -> Vec<Seg> {
+        let (l, c) = (t.sub(want, b.lag), t.sub(want, b.c));
+        let mut v = b.felt.clone();
+        v.extend([seg(b.lag, 1.0), seg(l, 1.0), seg(c, 1.0), seg(b.bl, 1.0), seg(brace, 1.0), seg(s.still, 1.0)]);
+        for i in 0..7 { let p = t.turn(push.at(3 * i, 3), b.h, -1.0); v.push(seg(p, 0.5)); }
+        // Touch happens within millimetres, so height near the floor is also given on its own.
+        let y: Vec<X> = (0..DOTS).map(|i| b.dots.at(3 * i + 1, 1)).collect();
+        let y = t.row(&y);
+        let y = t.clip(y, &[-0.02], &[0.04]);
+        v.extend([seg(b.dots, 1.0), seg(b.skid, 1.0), seg(y, 1.0)]);
+        let n = t.turn(s.wall, b.h, -1.0);
+        // From the wall to the pelvis, then to each point.
+        let a = t.mul(b.p, s.wall);
+        let a = t.sum(a);
+        let a = t.sub(a, s.gap);
+        let far = t.clip(a, &[-0.2], &[1.0]);
+        let g: Vec<X> = (0..DOTS).map(|i| { let d = t.mul(b.dots.at(3 * i, 3), n); let d = t.sum(d); t.add(d, a) }).collect();
+        let g = t.row(&g);
+        let g = t.clip(g, &[-0.02], &[0.04]);
+        v.extend([seg(n.at(0, 1), 1.0), seg(n.at(2, 1), 1.0), seg(far, 1.0), seg(g, 1.0)]);
+        v
+    }
+
+    /// Reads the network's answer onto the tape.
+    fn read(&self, t: &mut Tape, m: &Memo, h: usize, b: usize) -> X {
+        let y = self.net.out(m, h, b);
+        let i = t.v.len();
+        for j in 0..OUTS { t.v.push(y[j].mla(F::of(self.scale[j]), F::of(self.mean[j]))); }
+        X { i, n: OUTS }
+    }
+    fn unread(&self, t: &Tape, y: X, m: &mut Memo, h: usize, b: usize) { let d = self.net.out_slope(m, h, b); for (j, g) in t.slope(y).iter().enumerate() { d[j] = *g * self.scale[j]; } }
+
+    fn step(&self, t: &mut Tape, n: &Body, y: X, want: X, brace: X, s: &Set) -> (Body, X) {
+        let go = |t: &mut Tape, i: usize| t.turn(y.at(i, 3), n.h, 1.0);
+        let (dv, dw, dp, dr) = (go(t, 0), go(t, 3), go(t, 6 + A), go(t, 9 + A));
+        let fwd = |t: &mut Tape, x: X, a: X, b: X, r: X| { let m = t.add(a, b); let m = t.scale(m, 0.5 * DT); let m = t.add(m, r); t.add(x, m) };
+        let (v, w, cd) = (t.add(n.v, dv), t.add(n.w, dw), t.add(n.cd, y.at(6, A)));
+        let p = fwd(t, n.p, n.v, v, dp);
+        let c = fwd(t, n.c, n.cd, cd, y.at(12 + A, A));
+        let r = t.add(n.w, w);
+        let r = t.scale(r, 0.5 * DT);
+        let r = t.add(r, dr);
+        let q = spin(t, n.q, r);
+        let lag = |t: &mut Tape, a: X, w: X| { let (a, w) = (t.scale(a, self.keep), t.scale(w, 1.0 - self.keep)); t.add(a, w) };
+        let (la, bl) = (lag(t, n.lag, want), lag(t, n.bl, brace));
+        let (up, h) = heading(t, q);
+        let e = 12 + 2 * A;
+        let mut b = Body { p, q, v, w, c, cd, lag: la, bl, geo: y, load: y.at(e, 9), ends: y, want, up, h, dots: y, skid: y, felt: vec![] };
+        b.sense(t, s);
+        (b, y.at(e + 9, COSTS))
+    }
+
+    /// Sizes of what the net must put out and take in, from true steps.
+    pub fn measure(&mut self, past: &Past, cl: &Clips, r: &mut Rng) {
+        let n = 512;
+        let (mut s, mut q) = (vec![0f64; OUTS], vec![0f64; OUTS]);
+        let mut raw = vec![];
+        let mut t = Tape::default();
+        for _ in 0..n {
+            let pick: Vec<_> = (0..L).map(|_| past.run(1, r)).collect();
+            for &(i, e) in &pick {
+                let y = truth(past.at(i, e), past.at(i + 1, e));
+                for j in 0..OUTS { s[j] += y[j]; q[j] += y[j] * y[j]; }
+            }
+            t.clear();
+            let (a, b) = (gather(&mut t, |l| past.at(pick[l].0, pick[l].1)), gather(&mut t, |l| past.at(pick[l].0 + 1, pick[l].1)));
+            let set = set(&mut t, cl, a, &std::array::from_fn(|l| past.at(pick[l].0, pick[l].1)));
+            let body = Body::of(&mut t, a, &set);
+            let v = self.inputs(&mut t, &body, b.at(WANT.start, A), b.at(BR.start, 3), b.at(PUSH.start, 21), &set);
+            raw.push(v.iter().flat_map(|g| t.get(g.x).iter().map(|x| x.mla(F::of(g.k), F::of(g.c))).collect::<Vec<_>>()).collect::<Vec<F>>());
+        }
+        let k = (n * L) as f64;
+        for j in 0..OUTS {
+            let m = s[j] / k;
+            self.scale[j] = ((q[j] / k - m * m).max(0.0).sqrt() as f32).max(1e-5);
+            self.mean[j] = if j < 12 + 2 * A { 0.0 } else { m as f32 };
+        }
+        self.net.norm.learn(&raw);
+    }
+
+    /// Distance of a predicted body from the true one `b`, in usual one-step changes.
+    fn error(&self, t: &mut Tape, m: &Body, cost: X, b: &Body, true_cost: X) -> X {
+        let s = &self.scale;
+        let e = 12 + 2 * A;
+        let (sv, sw) = ((s[0] + s[1] + s[2]) / 3.0, (s[3] + s[4] + s[5]) / 3.0);
+        let mut all = t.all(0.0, 1);
+        let mut part = |t: &mut Tape, x: X, y: X, k: &dyn Fn(usize) -> f32, w: f32| {
+            let k = t.vals(&(0..x.n).map(|i| 1.0 / k(i)).collect::<Vec<_>>());
+            let d = t.sub(x, y);
+            let d = t.mul(d, k);
+            let d = t.abs(d);
+            let d = t.clip(d, &[0.0], &[30.0]);
+            let d = t.sum(d);
+            let d = t.scale(d, w / x.n as f32);
+            all = t.add(all, d);
+        };
+        let far = DT * 2.0;
+        part(t, m.v, b.v, &|_| sv, 1.0);
+        part(t, m.w, b.w, &|_| sw, 1.0);
+        part(t, m.cd, b.cd, &|i| s[6 + i], 3.0);
+        part(t, m.p, b.p, &|_| sv * far, 1.0);
+        // Near enough for small turns: the sign of q never flips within a stretch.
+        part(t, m.q, b.q, &|_| sw * far * 0.5, 1.5);
+        part(t, m.c, b.c, &|i| s[6 + i] * far, 3.0);
+        part(t, m.skid, b.skid, &|_| 0.1, 2.0);
+        part(t, m.dots, b.dots, &|_| 0.1 * far, 2.0);
+        part(t, m.load, b.load, &|i| s[e + i], 0.5);
+        part(t, cost, true_cost, &|i| s[e + 9 + i], 0.2);
+        all
+    }
+
+    pub fn save(&self, f: &mut impl std::io::Write) { for x in self.scale.iter().chain(&self.mean) { f.write_all(&x.to_le_bytes()).unwrap(); } self.net.save(f); }
+    pub fn load(f: &mut impl std::io::Read) -> Self {
+        let mut g = || { let mut b = [0u8; 4]; f.read_exact(&mut b).unwrap(); f32::from_le_bytes(b) };
+        let (scale, mean) = ((0..OUTS).map(|_| g()).collect(), (0..OUTS).map(|_| g()).collect());
+        World { scale, mean, net: Net::load(f, 5e6), keep: 0.95f32.powi(10) }
+    }
+}
+
+fn gather<'a>(t: &mut Tape, row: impl Fn(usize) -> &'a [f32]) -> X {
+    let rows: [&[f32]; L] = std::array::from_fn(|l| row(l));
+    let i = t.v.len();
+    t.v.resize(i + rows[0].len(), F::ZERO);
+    turn_in(rows, &mut t.v[i..]);
+    X { i, n: rows[0].len() }
+}
+
+fn set(t: &mut Tape, cl: &Clips, x: X, rows: &[&[f32]; L]) -> Set {
+    let leg = t.get(x)[LEG];
+    let f = |k: usize| { let mut o = F::ZERO; for l in 0..L { o.set(l, rows[l][k]); } o };
+    let (wall, gap) = (t.put(&[f(WALL), F::ZERO, f(WALL + 1)]), t.put(&[f(WALL + 2)]));
+    Set { wall, gap, still: x.at(STILL.start, 28), four: t.put(&[F::of(4.0) / leg]), short: t.put(&[F::ONE / leg]), x, rig: rig(t, cl, rows) }
+}
+
+/// What the network should have said about the step a -> b.
+fn truth(a: &[f32], b: &[f32]) -> [f64; OUTS] {
+    let v = |x: &[f32], r: Range<usize>| v3(x[r.start] as f64, x[r.start + 1] as f64, x[r.start + 2] as f64);
+    let q = |x: &[f32]| Quat::from_xyzw(x[3] as f64, x[4] as f64, x[5] as f64, x[6] as f64).normalize();
+    let back = rot_y(-yaw_of(q(a)));
+    let h = 0.5 * DT as f64;
+    let mut o = [0.0; OUTS];
+    let mut put = |i: usize, v: crate::math::V3| { let v = back * v; o[i] = v.x; o[i + 1] = v.y; o[i + 2] = v.z; };
+    put(0, v(b, VEL) - v(a, VEL));
+    put(3, v(b, W) - v(a, W));
+    put(6 + A, v(b, P) - v(a, P) - (v(a, VEL) + v(b, VEL)) * h);
+    put(9 + A, crate::math::qlog(q(b) * q(a).conjugate()) - (v(a, W) + v(b, W)) * h);
+    let g = |x: &[f32], r: Range<usize>, i: usize| x[r.start + i] as f64;
+    for i in 0..A {
+        o[6 + i] = g(b, CD, i) - g(a, CD, i);
+        o[12 + A + i] = g(b, C, i) - g(a, C, i) - (g(a, CD, i) + g(b, CD, i)) * h;
+    }
+    for i in 0..9 { o[12 + 2 * A + i] = b[LOAD.start + i] as f64; }
+    for i in 0..COSTS { o[21 + 2 * A + i] = b[COST.start + i] as f64; }
+    o
+}
+
+/// Clip frames laid out in the room for one block.
+struct Frame { c: X, cj: X, con: X, p: X, up: X, v: X, spin: X, h: X, geo: X, ends: X }
+
+fn frame(t: &mut Tape, cl: &Clips, x: &[&[f32]; L], set: &Set, h: usize) -> Frame {
+    let r = gather(t, |l| cl.row(x[l], h));
+    let f: Vec<F> = t.get(r).to_vec();
+    let k = |t: &Tape, i: usize| t.get(set.x)[i];
+    let size = k(t, SIZE);
+    let (mut s, mut c, mut hs, mut hc) = (F::ZERO, F::ZERO, F::ZERO, F::ZERO);
+    for l in 0..L {
+        let a = x[l][CLIP + 2];
+        let y = a + cl.row(x[l], h)[F_YAW];
+        s.set(l, a.sin()); c.set(l, a.cos()); hs.set(l, y.sin()); hc.set(l, y.cos());
+    }
+    let (px, py, pz) = (f[F_P] * size, f[F_P + 1] * size, f[F_P + 2] * size);
+    let p = [c * px + s * pz + k(t, CLIP + 3), py + k(t, CLIP + 5), c * pz - s * px + k(t, CLIP + 4)];
+    let p = t.put(&p);
+    let cj: Vec<F> = (0..A).map(|i| (f[F_C + i] - cl.rest[i]) * (1.0 / cl.scale[i])).collect();
+    let cj = t.put(&cj);
+    let v = [0, 1, 2].map(|i| f[F_V + i] * size);
+    let v = t.put(&v);
+    let h = t.put(&[hs, hc]);
+    Frame { c: r.at(F_C, A), cj, con: r.at(F_CON, 4), p, up: r.at(F_UP, 3), v, spin: r.at(F_SPIN, 1), h, geo: r.at(F_GEO, 12), ends: r.at(F_ENDS, 12) }
+}
+
+/// Parts of the distance from the clip and their weights.
+pub const PARTS: [(&str, f32); 17] = [("joint", 1.0), ("speed", 0.3), ("ends", 1.0), ("root", 0.6), ("high", 0.6), ("tilt", 0.6), ("yaw", 0.4), ("vel", 0.5), ("spin", 0.2), ("chest", 0.5), ("head", 0.3), ("slip", 1.0), ("hit", 0.1), ("effort", 0.06), ("power", 0.06), ("act", 0.08), ("rate", 0.3)];
+
+struct Axes { rest: X, inv: X, scale: X, share: X }
+
+fn miss(t: &mut Tape, ax: &Axes, m: &Body, cost: X, f: &Frame, was: &Frame, a: X, last: Option<X>, free: bool, parts: &mut Vec<X>) -> X {
+    let soft = |t: &mut Tape, x: X, k: f32| t.soft(x, 1.0 / k);
+    let far = |t: &mut Tape, x: X, k: f32| { let x = t.len3(x); let n = x.n; let x = t.soft(x, 1.0 / k); let x = t.sum(x); t.scale(x, 1.0 / n as f32) };
+    let mut p = vec![];
+    let d = t.sub(m.c, f.c);
+    let d = soft(t, d, 0.15);
+    let d = t.mul(d, ax.share);
+    p.push(t.sum(d));
+    let r = t.sub(f.c, was.c);
+    let r = t.scale(r, 1.0 / DT);
+    let d = t.sub(m.cd, r);
+    let d = soft(t, d, 2.0);
+    let d = t.mul(d, ax.share);
+    p.push(t.sum(d));
+    let d = t.sub(m.ends, f.ends);
+    p.push(far(t, d, 0.06));
+    let d = t.sub(m.p, f.p);
+    let zero = t.all(0.0, 1);
+    let flat = t.row(&[d.at(0, 1), zero, d.at(2, 1)]);
+    p.push(far(t, flat, 0.08));
+    p.push(soft(t, d.at(1, 1), 0.03));
+    let u = t.turn(m.up, m.h, -1.0);
+    let u = t.sub(u, f.up);
+    p.push(far(t, u, 0.08));
+    // Chord between the two headings.
+    let e = t.sub(m.h, f.h);
+    let e = t.row(&[e, zero]);
+    p.push(far(t, e, 0.15));
+    let v = t.turn(m.v, m.h, -1.0);
+    let v = t.sub(v, f.v);
+    p.push(far(t, v, 0.25));
+    let w = t.sub(m.w.at(1, 1), f.spin);
+    p.push(soft(t, w, 0.6));
+    let g = t.sub(m.geo.at(0, 9), f.geo.at(0, 9));
+    p.push(far(t, g.at(0, 6), 0.1));
+    p.push(far(t, g.at(6, 3), 0.1));
+    p.push(t.clip(cost.at(0, 1), &[0.0], &[9.0]));
+    let h = t.line(cost.at(1, 1), 1.0, -2.0);
+    p.push(t.clip(h, &[0.0], &[5.0]));
+    p.push(t.clip(cost.at(2, 1), &[0.0], &[90.0]));
+    p.push(t.clip(cost.at(3, 1), &[0.0], &[90.0]));
+    // Outputs measured from the neutral posture are large when the clip crouches, which costs nothing in itself.
+    let q = if free { a.at(A, 3) } else { a };
+    let q = t.mul(q, q);
+    p.push(t.mean(q));
+    p.push(match last { Some(l) => { let d = t.sub(a, l); let d = t.mul(d, d); t.mean(d) } None => zero });
+    let mut all = t.all(0.0, 1);
+    for (i, x) in p.iter().enumerate() { let y = t.clip(*x, &[-1.0], &[20.0]); let y = t.scale(y, PARTS[i].1); all = t.add(all, y); }
+    parts.extend(p);
+    all
+}
+
+/// Fills a network's inputs from the tape. `noise` is added to the first `felt` of them, before scaling.
+fn feed(t: &Tape, net: &Net, segs: &[Seg], to: &mut [F], noise: Option<(&[F], &mut Rng, f32, usize)>) {
+    let mut j = 0;
+    let mut wob = noise.map(|(n, r, s, f)| (n, (r.next() % (n.len() - f) as u64) as usize, s, f));
+    for s in segs {
+        for x in t.get(s.x) {
+            let mut v = x.mla(F::of(s.k), F::of(s.c));
+            if let Some((n, i, k, f)) = &mut wob { if j < *f { v += n[*i + j] * *k; } }
+            to[j] = net.scaled(j, v);
+            j += 1;
+        }
+    }
+    debug_assert_eq!(j, net.dims()[0]);
+}
+
+/// Brings slopes at a network's inputs back to the tape.
+fn pull(t: &mut Tape, net: &Net, segs: &[Seg], x: &[F], d: &[F]) {
+    let mut j = 0;
+    for s in segs { for i in s.x.i..s.x.i + s.x.n { t.d[i] += net.slope(j, x[j], d[j]) * s.k; j += 1; } }
+}
+
+fn axes(t: &mut Tape, cl: &Clips) -> Axes { Axes { rest: t.vals(&cl.rest), inv: t.vals(&cl.scale.iter().map(|x| 1.0 / x).collect::<Vec<_>>()), scale: t.vals(&cl.scale), share: t.vals(&cl.share) } }
+
+/// A body's own senses and what it knows of itself.
+fn own(t: &mut Tape, ax: &Axes, now: &Body, o: &Body, set: &Set) -> Vec<Seg> {
+    let mut v = o.felt.clone();
+    for x in [now.want, now.lag] { let y = t.sub(x, ax.rest); let y = t.mul(y, ax.inv); v.push(seg(y, 1.0)); }
+    v.push(seg(set.still.at(0, 25), 1.0));
+    v
+}
+
+/// The follower's inputs: how it felt `DELAY` steps ago, what it knows, and the clip ahead seen from there.
+fn sight(t: &mut Tape, ax: &Axes, now: &Body, o: &Body, set: &Set, f: &[Frame], h: usize) -> Vec<Seg> {
+    let mut v = own(t, ax, now, o, set);
+    for k in AHEAD {
+        let g = &f[h + k];
+        v.push(seg(g.cj, 1.0));
+        let e = t.sub(g.p, o.p);
+        let e = t.turn(e, o.h, -1.0);
+        v.extend([seg(e.at(0, 1), 1.0), seg(e.at(1, 1), 3.0), seg(e.at(2, 1), 1.0)]);
+        let (sy, cy, s0, c0) = (g.h.at(0, 1), g.h.at(1, 1), o.h.at(0, 1), o.h.at(1, 1));
+        let (a, b, c, d) = (t.mul(sy, c0), t.mul(cy, s0), t.mul(cy, c0), t.mul(sy, s0));
+        let (s, c) = (t.sub(a, b), t.add(c, d));
+        let r = t.row(&[s, c]);
+        let u = t.turn(g.up, r, 1.0);
+        v.extend([seg(u.at(0, 1), 3.0), seg(u.at(1, 1), 1.0), seg(u.at(2, 1), 3.0), seg(r, 1.0), seg(g.con, 1.0)]);
+    }
+    v
+}
+
+fn muscles(t: &mut Tape, cl: &Clips, ax: &Axes, a: X, at: X) -> (X, X) {
+    let w = t.clip(a.at(0, A), &[-4.0], &[4.0]);
+    let w = t.mul(w, ax.scale);
+    let w = t.add(w, at);
+    let w = t.clip(w, &cl.lo, &cl.hi);
+    let b = t.line(a.at(A, 3), 0.5, 1.0);
+    (w, t.clip(b, &[0.35], &[1.8]))
+}
+
+/// Random pushes for one block's dream, in body weights, in the same mix as the gym's.
+fn kicks(t: &mut Tape, r: &mut Rng, span: usize, size: f64) -> Vec<X> {
+    let mut o = vec![vec![F::ZERO; 21]; span];
+    if size > 0.0 {
+        for l in 0..L {
+            if r.f() > 0.35 { continue; }
+            let k = [1, 1, 1, 1, 0, 0, 3, 4, 2, 5, 6][(r.next() % 11) as usize];
+            let f = [1.0, 1.0, 0.35, 0.7, 0.7, 0.35, 0.35][k];
+            let a = r.range(0.0, 2.0 * crate::math::PI);
+            let dur = if r.f() < 0.35 { 1 + r.next() % 4 } else { 5 + r.next() % 16 } as usize;
+            let j = size / 75.0 / 9.81 * r.range(0.05, 1.0) * f * if r.f() < 0.3 { 0.4 } else { 1.0 } / (dur as f64 * DT as f64);
+            let v = [a.sin() * j, r.range(-0.15, 0.15) * j, a.cos() * j];
+            let t0 = (r.next() % span as u64) as usize;
+            for h in t0..(t0 + dur).min(span) { for i in 0..3 { o[h][k * 3 + i].set(l, v[i] as f32); } }
+        }
+    }
+    o.iter().map(|x| t.put(x)).collect()
+}
+
+/// Mean difference between senses worked out from the bones and those the gym recorded, for checking.
+pub fn compare(past: &Past, cl: &Clips, r: &mut Rng) -> [f32; 4] {
+    let mut t = Tape::default();
+    let mut far = [0f32; 4];
+    for _ in 0..64 {
+        t.clear();
+        let pick: [(usize, usize); L] = std::array::from_fn(|_| past.run(1, r));
+        let rows: [&[f32]; L] = std::array::from_fn(|l| past.at(pick[l].0, pick[l].1));
+        let x = gather(&mut t, |l| rows[l]);
+        let s = set(&mut t, cl, x, &rows);
+        let b = Body::of(&mut t, x, &s);
+        for (k, (a, r)) in [(b.geo.at(0, 12), GEO.start), (b.geo.at(12, 3), GEO.start + 12), (b.ends.at(0, 6), ENDS.start), (b.ends.at(6, 6), ENDS.start + 6)].into_iter().enumerate() {
+            for j in 0..a.n { for l in 0..L { far[k] += (t.get(a)[j].get(l) - rows[l][r + j]).abs() / (64 * L * a.n) as f32; } }
+        }
+    }
+    far
+}
+
+/// 0 for a body on its feet, 1 for one falling, 2 for one lying.
+fn plight(x: &[f32]) -> usize {
+    let q = Quat::from_xyzw(x[3] as f64, x[4] as f64, x[5] as f64, x[6] as f64);
+    let v = x[VEL.start] * x[VEL.start] + x[VEL.start + 1] * x[VEL.start + 1] + x[VEL.start + 2] * x[VEL.start + 2];
+    if x[DOWN] > 0.5 { if v < 0.25 { 2 } else { 1 } } else if x[1] > x[LEG] * (HIP as f32 * (1.0 - CROUCH as f32 * x[WISH + 3]) - 0.2) && (q * crate::math::V3::Y).y > 0.75 { 0 } else { 1 }
+}
+
+/// Which axes the mind moves, and where the others are held.
+fn busy(t: &mut Tape, cl: &Clips, rows: &[&[f32]; L]) -> (X, X) {
+    let (mut on, mut to) = (vec![F::ONE; A], vec![F::ZERO; A]);
+    for (i, a) in cl.arms.iter().enumerate() { if *a { for l in 0..L { if rows[l][BUSY] > 0.5 { on[i].set(l, 0.0); to[i].set(l, rows[l][HELD + i]); } } } }
+    (t.put(&on), t.put(&to))
+}
+
+/// Flinches for one block's dream, `rate` a second.
+fn twitches(t: &mut Tape, cl: &Clips, r: &mut Rng, span: usize, rate: f64) -> Vec<Option<X>> {
+    let mut o = vec![None; span];
+    if rate <= 0.0 { return o; }
+    let mut v = vec![vec![F::ZERO; A]; span];
+    for l in 0..L {
+        if r.f() > rate * span as f64 * DT as f64 { continue; }
+        let j = jolt(r, &cl.shape);
+        let (a, n) = ((r.next() % span as u64) as usize, 4 + (r.next() % 11) as usize);
+        for h in a..(a + n).min(span) { for i in 0..A { v[h][i].set(l, j[i]); } }
+    }
+    for h in 0..span { if v[h].iter().any(|x| x.abs().gt(F::ZERO).any()) { o[h] = Some(t.put(&v[h])); } }
+    o
+}
+
+/// Parts of falling short of what was asked, and their weights.
+pub const ASKED: [(&str, f32); 19] = [("speed", 1.0), ("spin", 0.4), ("face", 0.2), ("high", 1.0), ("lean", 0.5), ("tip", 0.6), ("feet", 0.5), ("slip", 1.5), ("hit", 0.1), ("effort", 0.06), ("power", 0.06), ("brace", 0.08), ("rate", 0.3), ("back", 0.2),
+    ("head", 1.5), ("trunk", 0.5), ("knock", 0.5), ("hands", 0.4), ("rest", 0.6)];
+/// How many of those are about standing.
+const UPRIGHT: usize = 7;
+
+/// What sixteen bodies are asked to do, changing at most once in a dream.
+struct Task { wall: X, near: X, gap: X, down: X, held: X, low: Vec<bool>, vel: Vec<X>, face: Vec<X>, crouch: Vec<X>, spot: Vec<X>, still: Vec<X>, moving: Vec<X>, tall: Vec<X>, busy: X }
+
+impl Task {
+    fn of(t: &mut Tape, r: &mut Rng, rows: &[&[f32]; L], span: usize) -> Self {
+        let mut a: [[f32; 6]; L] = std::array::from_fn(|l| rows[l][WISH..WISH + 6].try_into().unwrap());
+        let when: [usize; L] = std::array::from_fn(|_| if r.f() < 0.3 { (r.next() % span as u64) as usize } else { span });
+        let f = |k: usize| { let mut o = F::ZERO; for l in 0..L { o.set(l, rows[l][k]); } o };
+        let mut k = Task { wall: t.put(&[f(WALL), F::ZERO, f(WALL + 1)]), near: t.all(NEAR as f32, 1), gap: t.put(&[f(WALL + 2)]), down: t.put(&[f(DOWN)]), held: t.put(&[f(STILL.start + 26), f(STILL.start + 27)]), low: (0..L).map(|l| rows[l][DOWN] > 0.5).collect(), vel: vec![], face: vec![], crouch: vec![], spot: vec![], still: vec![], moving: vec![], tall: vec![], busy: t.put(&[{ let mut b = F::ZERO; for l in 0..L { b.set(l, rows[l][BUSY]); } b }]) };
+        for h in 0..span {
+            if h == 0 || when.contains(&h) {
+                for l in 0..L { if when[l] == h {
+                    // Start, stop, turn or crouch.
+                    match r.next() % 4 {
+                        0 => { a[l][0] = 0.0; a[l][1] = 0.0; a[l][4] = rows[l][0] + rows[l][7] * (0.35 + h as f32 * DT); a[l][5] = rows[l][2] + rows[l][9] * (0.35 + h as f32 * DT); }
+                        1 => { let (y, v) = (a[l][2] + 0.6 * r.normal() as f32, r.range(0.3, 1.6) as f32); a[l][0] = y.sin() * v; a[l][1] = y.cos() * v; }
+                        2 => a[l][2] += r.range(-2.5, 2.5) as f32,
+                        _ => a[l][3] = if a[l][3] > 0.0 { 0.0 } else { r.f() as f32 },
+                    }
+                } }
+                let g = |f: &dyn Fn(usize) -> f32| { let mut x = F::ZERO; for l in 0..L { x.set(l, f(l)); } x };
+                let halt = |l: usize| a[l][0] == 0.0 && a[l][1] == 0.0;
+                k.vel.push(t.put(&[g(&|l| a[l][0]), F::ZERO, g(&|l| a[l][1])]));
+                k.face.push(t.put(&[g(&|l| a[l][2].sin()), g(&|l| a[l][2].cos())]));
+                k.crouch.push(t.put(&[g(&|l| a[l][3])]));
+                k.spot.push(t.put(&[g(&|l| a[l][4]), F::ZERO, g(&|l| a[l][5])]));
+                k.still.push(t.put(&[g(&|l| halt(l) as u32 as f32)]));
+                k.moving.push(t.put(&[g(&|l| !halt(l) as u32 as f32)]));
+                k.tall.push(t.put(&[g(&|l| rows[l][LEG] * HIP as f32 * (1.0 - CROUCH as f32 * a[l][3]))]));
+            } else {
+                for v in [&mut k.vel, &mut k.face, &mut k.crouch, &mut k.spot, &mut k.still, &mut k.moving, &mut k.tall] { let x = v[h - 1]; v.push(x); }
+            }
+        }
+        k
+    }
+
+    fn sight(&self, t: &mut Tape, ax: &Axes, now: &Body, o: &Body, set: &Set, h: usize) -> Vec<Seg> {
+        let mut v = own(t, ax, now, o, set);
+        let c = t.turn(self.vel[h], o.h, -1.0);
+        let (sy, cy, s0, c0) = (self.face[h].at(0, 1), self.face[h].at(1, 1), o.h.at(0, 1), o.h.at(1, 1));
+        let (a, b, d, e) = (t.mul(sy, c0), t.mul(cy, s0), t.mul(cy, c0), t.mul(sy, s0));
+        let (s, k) = (t.sub(a, b), t.add(d, e));
+        let d = self.way(t, o, h);
+        // As the gym clips it to 0.6 m.
+        let n = t.len3(d);
+        let n = t.clip(n, &[0.6], &[1e3]);
+        let f = t.all(0.6, 1);
+        let f = t.div(f, n);
+        let d = t.each(d, f);
+        v.extend([seg(c.at(0, 1), 1.0), seg(c.at(2, 1), 1.0), seg(s, 1.0), seg(k, 1.0), seg(self.crouch[h], 1.0), seg(d.at(0, 1), 2.0), seg(d.at(2, 1), 2.0), seg(self.busy, 1.0)]);
+        // The wall as the game's ray finds it, from the pelvis felt a moment ago.
+        let a = t.mul(o.p, self.wall);
+        let a = t.sum(a);
+        let a = t.sub(a, self.gap);
+        let a = t.sub(self.near, a);
+        let a = t.clip(a, &[0.0], &[NEAR as f32]);
+        let n = t.turn(self.wall, o.h, -1.0);
+        let n = t.each(n, a);
+        v.extend([seg(n.at(0, 1), -1.0), seg(n.at(2, 1), -1.0), seg(a, 1.0), seg(self.down, 1.0), seg(self.held, 0.25)]);
+        v
+    }
+
+    /// From a standing body to its spot, in its own axes; nothing for a moving one.
+    fn way(&self, t: &mut Tape, o: &Body, h: usize) -> X {
+        let zero = t.all(0.0, 1);
+        let p = t.row(&[o.p.at(0, 1), zero, o.p.at(2, 1)]);
+        let d = t.sub(self.spot[h], p);
+        let d = t.each(d, self.still[h]);
+        t.turn(d, o.h, -1.0)
+    }
+
+    fn miss(&self, t: &mut Tape, m: &Body, cost: X, set: &Set, h: usize, a: X, last: Option<X>, parts: &mut Vec<X>) -> X {
+        let far = |t: &mut Tape, x: X, k: f32| { let x = t.len3(x); t.soft(x, 1.0 / k) };
+        let zero = t.all(0.0, 1);
+        let mut p = vec![];
+        let v = t.turn(self.vel[h], m.h, -1.0);
+        let cv = t.scale(m.geo.at(12, 3), 1.0 / 0.7);
+        let d = t.sub(cv, v);
+        let d = t.row(&[d.at(0, 1), zero, d.at(2, 1)]);
+        p.push(far(t, d, 0.25));
+        // Turn at a natural pace towards the wanted heading.
+        let (sy, cy, s0, c0) = (self.face[h].at(0, 1), self.face[h].at(1, 1), m.h.at(0, 1), m.h.at(1, 1));
+        let (x, y) = (t.mul(sy, c0), t.mul(cy, s0));
+        let s = t.sub(x, y);
+        let w = t.scale(s, 2.5);
+        let w = t.clip(w, &[-2.2], &[2.2]);
+        let w = t.sub(m.w.at(1, 1), w);
+        p.push(t.soft(w, 1.0 / 0.6));
+        let d = t.sub(self.face[h], m.h);
+        let d = t.row(&[d, zero]);
+        p.push(far(t, d, 0.3));
+        let y = t.sub(m.p.at(1, 1), self.tall[h]);
+        // A few centimetres either way are nobody's business.
+        let y = band(t, y, 0.025);
+        p.push(t.soft(y, 1.0 / 0.04));
+        let c = m.geo;
+        let l = t.row(&[c.at(0, 1), zero, c.at(2, 1)]);
+        let l = t.len3(l);
+        let l = band(t, l, 0.12);
+        p.push(t.soft(l, 1.0 / 0.15));
+        // Where the body will be carried by its own speed, against the middle of its feet; only for standing.
+        let r = t.scale(c.at(9, 3), 1.0 / 3.0);
+        let g = t.scale(cv, 0.32);
+        let r = t.add(r, g);
+        let f = t.add(m.ends.at(0, 3), m.ends.at(3, 3));
+        let f = t.scale(f, 0.5);
+        let i = t.all(1.0, 1);
+        let i = t.div(i, set.short);
+        let f = t.each(f, i);
+        let r = t.sub(r, f);
+        let r = t.row(&[r.at(0, 1), zero, r.at(2, 1)]);
+        let r = t.each(r, self.still[h]);
+        let r = t.len3(r);
+        let r = band(t, r, 0.05);
+        p.push(t.soft(r, 1.0 / 0.1));
+        // Feet of a standing body have no reason to travel.
+        let mut q = zero;
+        for i in [0, 3, 6, 9] { let s = t.row(&[m.skid.at(3 * i, 1), zero, m.skid.at(3 * i + 2, 1)]); let s = t.len3(s); q = t.add(q, s); }
+        let q = t.mul(q, self.still[h]);
+        let q = t.scale(q, 0.25);
+        p.push(q);
+        p.push(t.clip(cost.at(0, 1), &[0.0], &[9.0]));
+        let y = t.line(cost.at(1, 1), 1.0, -2.0);
+        p.push(t.clip(y, &[0.0], &[5.0]));
+        p.push(t.clip(cost.at(2, 1), &[0.0], &[90.0]));
+        p.push(t.clip(cost.at(3, 1), &[0.0], &[90.0]));
+        let b = a.at(A, 3);
+        let b = t.mul(b, b);
+        p.push(t.mean(b));
+        p.push(match last { Some(l) => { let d = t.sub(a, l); let d = t.mul(d, d); t.mean(d) } None => zero });
+        let d = self.way(t, m, h);
+        let d = t.len3(d);
+        let d = band(t, d, 0.3);
+        p.push(t.soft(d, 1.0 / 0.2));
+        // Hope of staying up fades with height. It only weighs; nothing is gained by losing it.
+        let tall = t.get(self.tall[h])[0];
+        let high = t.get(m.p)[1];
+        let mut hope = ((high - tall) * F::of(5.0) + F::of(1.7)).clamp(F::ZERO, F::ONE);
+        for l in 0..L { if self.low[l] { hope.set(l, 0.0); } }
+        let (hope, lost) = (t.put(&[hope]), t.put(&[F::ONE - hope]));
+        // Coming down on the head, or on the trunk, before it touches.
+        let fall = |t: &mut Tape, dots: Range<usize>, from: f32| {
+            let mut all = zero;
+            let n = dots.len() as f32;
+            for i in dots {
+                let y = t.line(m.dots.at(3 * i + 1, 1), -1.0 / from, 1.0);
+                let y = t.clip(y, &[0.0], &[1.0]);
+                let v = t.clip(m.skid.at(3 * i + 1, 1), &[-9.0], &[0.0]);
+                let v = t.mul(v, v);
+                let y = t.mul(y, v);
+                all = t.add(all, y);
+            }
+            t.scale(all, 1.0 / n)
+        };
+        let head = fall(t, 18..22, 0.5);
+        p.push(t.clip(head, &[0.0], &[12.0]));
+        let trunk = fall(t, 12..18, 0.35);
+        p.push(t.clip(trunk, &[0.0], &[12.0]));
+        let y = t.line(cost.at(5, 1), 0.4, 0.0);
+        let y = t.add(y, cost.at(4, 1));
+        p.push(t.clip(y, &[0.0], &[8.0]));
+        // In a fall the hands get to the ground before the chest does.
+        let mut far = zero;
+        let c = t.add(m.dots.at(3 * 16 + 1, 1), m.dots.at(3 * 17 + 1, 1));
+        let c = t.scale(c, 0.5);
+        for i in [24, 25] { let y = t.sub(m.dots.at(3 * i + 1, 1), c); let y = t.line(y, 2.0, 0.9); let y = t.clip(y, &[0.0], &[3.0]); far = t.add(far, y); }
+        let sink = { let v = t.get(m.skid)[3 * 17 + 1]; (F::ZERO - v).clamp(F::ZERO, F::ONE) };
+        let sink = t.put(&[sink]);
+        let far = t.mul(far, sink);
+        p.push(t.mul(far, lost));
+        // Down, a body comes to rest.
+        let a = t.scale(m.cd, 0.3);
+        let a = t.mul(a, a);
+        let a = t.mean(a);
+        let b = t.mul(cv, cv);
+        let b = t.sum(b);
+        let b = t.scale(b, 0.5);
+        let a = t.add(a, b);
+        let a = t.clip(a, &[0.0], &[6.0]);
+        p.push(t.mul(a, lost));
+        for i in 0..UPRIGHT { p[i] = t.mul(p[i], hope); }
+        p[13] = t.mul(p[13], hope);
+        let mut all = t.all(0.0, 1);
+        for (i, x) in p.iter().enumerate() { let y = t.clip(*x, &[-1.0], &[20.0]); let y = t.scale(y, ASKED[i].1); all = t.add(all, y); }
+        parts.extend(p);
+        all
+    }
+}
+
+/// x with everything within `k` of zero counted as zero.
+fn band(t: &mut Tape, x: X, k: f32) -> X { let c = t.clip(x, &[-k], &[k]); t.sub(x, c) }
+
+/// Numbers in the space of skills, and the spread of each when practising.
+pub const Z: usize = 32;
+const SPREAD: f32 = 0.3;
+/// Cost of telling the body something its habits would not have done.
+const TELL: f32 = 0.02;
+/// How many of `sight`'s rows are the body's own senses.
+const OWN: usize = 12;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    /// One network that corrects the clip's pose.
+    Follow,
+    /// A coach sees the clip and nudges the habits; the body turns nudged habits into muscle commands without seeing any clip.
+    Skill,
+    /// The coach's place is taken by a will that knows what the game asks and sees no clip.
+    Will,
+}
+
+/// Follow: the network. Skill: coach, habits, body. Will: will, habits, body.
+pub struct Mind { pub kind: Kind, pub nets: Vec<Net> }
+
+impl Mind {
+    pub fn follow(r: &mut Rng) -> Self { Mind { kind: Kind::Follow, nets: vec![Net::new(&[OBS, 768, 512, 256, OUT], 0.01, 3e7, r)] } }
+    /// Takes over the follower's sense of what inputs usually are.
+    pub fn skill(from: &Net, r: &mut Rng) -> Self {
+        let mut n = vec![Net::new(&[OBS, 768, 512, 256, Z], 0.01, 3e7, r), Net::new(&[SELF, 512, 256, Z], 0.01, 3e7, r), Net::new(&[SELF + Z, 512, 384, 256, OUT], 0.01, 3e7, r)];
+        for x in &mut n {
+            let k = x.norm.mean.len();
+            for i in 0..k.min(if k == SELF + Z { SELF } else { k }) { x.norm.mean[i] = from.norm.mean[i]; x.norm.var[i] = from.norm.var[i]; }
+            x.norm.settle();
+        }
+        Mind { kind: Kind::Skill, nets: n }
+    }
+    /// The weights file of `person::track::Skills`.
+    pub fn export(&self) -> Vec<u8> {
+        assert!(self.kind == Kind::Will);
+        let mut o = b"PGS1".to_vec();
+        for n in &self.nets { let b = n.export(); o.extend((b.len() as u32).to_le_bytes()); o.extend(b); }
+        o
+    }
+    /// More senses for the will, unused until it learns to.
+    pub fn grow(&mut self) { if self.kind == Kind::Will { self.nets[0].grow(SELF + ASK); } }
+    /// Reads what `export` wrote.
+    pub fn import(b: &[u8]) -> Self {
+        let mut b = b.strip_prefix(b"PGS1").expect("a file of three networks");
+        let nets = (0..3).map(|_| { let n = u32::from_le_bytes(b[..4].try_into().unwrap()) as usize; let x = Net::import(&b[4..4 + n], 3e7); b = &b[4 + n..]; x }).collect();
+        Mind { kind: Kind::Will, nets }
+    }
+    /// A will to train on top of learned skills.
+    pub fn will(mut self, r: &mut Rng) -> Self {
+        let mut n = Net::new(&[SELF + ASK, 512, 384, 256, Z], 0.01, 3e7, r);
+        for i in 0..SELF { n.norm.mean[i] = self.nets[1].norm.mean[i]; n.norm.var[i] = self.nets[1].norm.var[i]; }
+        n.norm.settle();
+        self.nets[0] = n;
+        Mind { kind: Kind::Will, nets: self.nets }
+    }
+    pub fn lesson(&self) -> Lesson { match self.kind { Kind::Follow => Lesson::Follow, Kind::Skill => Lesson::Free, Kind::Will => Lesson::Obey } }
+    /// `lr`: for the first network and for the others.
+    pub fn learn(&mut self, g: &[Vec<Grad>], lr: [f32; 2]) -> f32 {
+        let mut all = 0f32;
+        for (i, n) in self.nets.iter_mut().enumerate() { let lr = lr[i.min(1)]; if lr == 0.0 { continue; } let g: Vec<&Grad> = g.iter().map(|g| &g[i]).collect(); all += n.learn(&g, lr, 1.0).powi(2); }
+        all.sqrt()
+    }
+    pub fn save(&self, f: &mut impl std::io::Write) { f.write_all(&(self.kind as u32).to_le_bytes()).unwrap(); f.write_all(&(self.nets.len() as u32).to_le_bytes()).unwrap(); for n in &self.nets { n.save(f); } }
+    pub fn load(f: &mut impl std::io::Read) -> Self {
+        let mut g = || { let mut b = [0u8; 4]; f.read_exact(&mut b).unwrap(); u32::from_le_bytes(b) };
+        let (k, n) = (g(), g());
+        Mind { kind: [Kind::Follow, Kind::Skill, Kind::Will][k as usize], nets: (0..n).map(|_| Net::load(f, 3e7)).collect() }
+    }
+}
+
+/// Where one step's thinking sits on a tape.
+struct Thought { sees: Vec<Seg>, tells: Vec<Seg>, nudge: X, habit: X, marks: [usize; 2] }
+
+/// One thread's desk.
+pub struct Worker { tapes: Vec<Tape>, world: Memo, mind: Vec<Memo>, live: Vec<Memo>, pub gw: Grad, pub gm: Vec<Grad>, pub rng: Rng, noise: Vec<F>, nb: usize }
+
+/// Sums over a pass: the whole, then the parts.
+pub type Tally = Vec<f64>;
+
+impl Worker {
+    pub fn new(seed: u64, blocks: usize, span: usize, live: usize, world: &World, mind: &Mind) -> Self {
+        let mut rng = Rng::new(seed);
+        let mut noise = vec![F::ZERO; 1 << 14];
+        for x in &mut noise { for l in 0..L { x.set(l, rng.normal() as f32); } }
+        let memos = |b: usize, s: usize| mind.nets.iter().map(|n| n.memo(b, s)).collect();
+        Worker { tapes: (0..blocks).map(|_| Tape::default()).collect(), world: world.net.memo(blocks, span), mind: memos(blocks, span), live: memos(live.next_multiple_of(2), 1), gw: world.net.grads(), gm: mind.nets.iter().map(|n| n.grads()).collect(), rng, noise, nb: blocks }
+    }
+
+    /// Slopes of the model's error over `k` steps of real motion; `share` scales the loss to a mean over all threads.
+    pub fn study(&mut self, w: &World, past: &Past, cl: &Clips, k: usize, share: f32) -> Tally {
+        let mut st = vec![];
+        for t in &mut self.tapes {
+            t.clear();
+            let pick: [(usize, usize); L] = std::array::from_fn(|_| past.run(k, &mut self.rng));
+            let x: Vec<X> = (0..=k).map(|j| gather(t, |l| past.at(pick[l].0 + j, pick[l].1))).collect();
+            let s = set(t, cl, x[0], &std::array::from_fn(|l| past.at(pick[l].0, pick[l].1)));
+            let y: Vec<Body> = x.iter().map(|x| Body::of(t, *x, &s)).collect();
+            let b = y[0].clone();
+            st.push((x, s, b, t.all(0.0, 1), vec![], vec![], vec![], y));
+        }
+        for h in 0..k {
+            for (b, (t, (x, s, n, _, segs, marks, _, _))) in self.tapes.iter_mut().zip(&mut st).enumerate() {
+                marks.push(t.mark());
+                let y = x[h + 1];
+                let v = w.inputs(t, n, y.at(WANT.start, A), y.at(BR.start, 3), y.at(PUSH.start, 21), s);
+                feed(t, &w.net, &v, w.net.slot(&mut self.world, h, b), None);
+                segs.push(v);
+                marks.push(t.mark());
+            }
+            w.net.forward(&mut self.world, h);
+            for (b, (t, (x, s, n, all, _, _, outs, y0))) in self.tapes.iter_mut().zip(&mut st).enumerate() {
+                let y = w.read(t, &self.world, h, b);
+                outs.push(y);
+                let q = x[h + 1];
+                let (m, cost) = w.step(t, n, y, q.at(WANT.start, A), q.at(BR.start, 3), s);
+                let e = w.error(t, &m, cost, &y0[h + 1], q.at(COST.start, 4));
+                *all = t.add(*all, e);
+                *n = m;
+            }
+        }
+        let mut sum = 0.0;
+        let sc = share / (k * self.nb * L) as f32;
+        let mut at = vec![];
+        for (t, s) in self.tapes.iter_mut().zip(&st) { t.open(); t.seed(s.3, F::of(sc)); sum += t.get(s.3)[0].sum() as f64 / (k * L * self.nb) as f64; at.push(t.mark()); }
+        for h in (0..k).rev() {
+            for (b, (t, s)) in self.tapes.iter_mut().zip(&st).enumerate() { t.back(s.5[2 * h + 1], at[b]); at[b] = s.5[2 * h + 1]; w.unread(t, s.6[h], &mut self.world, h, b); }
+            w.net.backward(&mut self.world, h);
+            for (b, (t, s)) in self.tapes.iter_mut().zip(&st).enumerate() {
+                let d: Vec<F> = w.net.in_slope(&self.world, b).to_vec();
+                pull(t, &w.net, &s.4[h], w.net.slot(&mut self.world, h, b), &d);
+                t.back(s.5[2 * h], at[b]);
+                at[b] = s.5[2 * h];
+            }
+        }
+        w.net.slopes(&mut self.world, k, &mut self.gw);
+        vec![sum]
+    }
+
+    /// From what each block sees at step `h` to its muscle outputs, on the tapes.
+    fn think(&mut self, mind: &Mind, h: usize, sees: Vec<Vec<Seg>>) -> Vec<(X, Thought)> {
+        let Worker { tapes, mind: memo, rng, noise, .. } = self;
+        let n = &mind.nets;
+        for (b, (t, v)) in tapes.iter().zip(&sees).enumerate() {
+            feed(t, &n[0], v, n[0].slot(&mut memo[0], h, b), Some((noise, rng, 0.01, FELT)));
+            if mind.kind != Kind::Follow { feed(t, &n[1], &v[..OWN], n[1].slot(&mut memo[1], h, b), Some((noise, rng, 0.01, FELT))); }
+        }
+        n[0].forward(&mut memo[0], h);
+        if mind.kind == Kind::Follow {
+            return tapes.iter_mut().zip(sees).enumerate().map(|(b, (t, sees))| { let m = t.mark(); let a = t.put(n[0].out(&memo[0], h, b)); (a, Thought { sees, tells: vec![], nudge: a, habit: a, marks: [m, m] }) }).collect();
+        }
+        n[1].forward(&mut memo[1], h);
+        let th: Vec<Thought> = tapes.iter_mut().zip(sees).enumerate().map(|(b, (t, sees))| {
+            let m0 = t.mark();
+            let (nudge, habit) = (t.put(n[0].out(&memo[0], h, b)), t.put(n[1].out(&memo[1], h, b)));
+            let i = (rng.next() % (noise.len() - Z) as u64) as usize;
+            let wob: Vec<F> = noise[i..i + Z].iter().map(|x| *x * SPREAD).collect();
+            let wob = t.put(&wob);
+            let z = t.add(nudge, habit);
+            let z = t.add(z, wob);
+            let mut tells = sees[..OWN].to_vec();
+            tells.push(seg(z, 1.0));
+            feed(t, &n[2], &tells, n[2].slot(&mut memo[2], h, b), Some((noise, rng, 0.01, FELT)));
+            Thought { sees, tells, nudge, habit, marks: [m0, t.mark()] }
+        }).collect();
+        n[2].forward(&mut memo[2], h);
+        tapes.iter_mut().zip(th).enumerate().map(|(b, (t, d))| (t.put(n[2].out(&memo[2], h, b)), d)).collect()
+    }
+
+    /// Slopes from the muscle outputs back to what was seen.
+    fn rethink(&mut self, mind: &Mind, h: usize, th: &[&(X, Thought)]) {
+        let Worker { tapes, mind: memo, .. } = self;
+        let n = &mind.nets;
+        let take = |t: &mut Tape, i: usize, memo: &mut [Memo], v: &[Seg], b: usize| {
+            let g: Vec<F> = n[i].in_slope(&memo[i], b).to_vec();
+            pull(t, &n[i], v, n[i].slot(&mut memo[i], h, b), &g);
+        };
+        let last = n.len() - 1;
+        for (b, (t, d)) in tapes.iter_mut().zip(th).enumerate() { n[last].out_slope(&mut memo[last], h, b).copy_from_slice(t.slope(d.0)); }
+        n[last].backward(&mut memo[last], h);
+        if mind.kind != Kind::Follow {
+            for (b, (t, (_, d))) in tapes.iter_mut().zip(th).enumerate() {
+                take(t, 2, memo, &d.tells, b);
+                t.back(d.marks[0], d.marks[1]);
+                n[0].out_slope(&mut memo[0], h, b).copy_from_slice(t.slope(d.nudge));
+                n[1].out_slope(&mut memo[1], h, b).copy_from_slice(t.slope(d.habit));
+            }
+            n[0].backward(&mut memo[0], h);
+            n[1].backward(&mut memo[1], h);
+            for (b, (t, (_, d))) in tapes.iter_mut().zip(th).enumerate() { take(t, 1, memo, &d.sees[..OWN], b); }
+        }
+        for (b, (t, (_, d))) in tapes.iter_mut().zip(th).enumerate() { take(t, 0, memo, &d.sees, b); }
+    }
+
+    /// Slopes of the miss over `span` dreamt steps.
+    pub fn dream(&mut self, w: &World, mind: &Mind, past: &Past, cl: &Clips, span: usize, push: f64, jolts: f64, share: f32) -> Tally {
+        struct D { set: Set, ax: Axes, f: Vec<Frame>, task: Option<Task>, twitch: Vec<Option<X>>, idle: X, held: X, kick: Vec<X>, hist: Vec<Body>, all: X, last: Option<X>, parts: Vec<X>, marks: Vec<[usize; 3]>, th: Vec<(X, Thought)>, sw: Vec<Vec<Seg>>, y: Vec<X>, mid: Vec<(X, X)> }
+        let mut st: Vec<D> = vec![];
+        let will = mind.kind == Kind::Will;
+        for t in &mut self.tapes {
+            t.clear();
+            let r = &mut self.rng;
+            let pick: [(usize, usize); L] = std::array::from_fn(|_| { let (ask, mut tries) = (match r.f() { x if x < 0.65 => 0, x if x < 0.88 => 1, _ => 2 }, 0); loop {
+                let lo = past.oldest() + if past.i > past.t { DELAY } else { 0 };
+                let (i, e) = (lo + (r.next() % (past.i - lo) as u64) as usize, (r.next() % past.n as u64) as usize);
+                let x = past.at(i, e);
+                tries += 1;
+                if if will { plight(x) == if tries > 300 { 0 } else { ask } } else { cl.left(x) > span + ROOM && cl.near(x) } { break (i, e); }
+            } });
+            let x = gather(t, |l| past.at(pick[l].0, pick[l].1));
+            let rows: [&[f32]; L] = std::array::from_fn(|l| past.at(pick[l].0, pick[l].1));
+            let set = set(t, cl, x, &rows);
+            let ax = axes(t, cl);
+            let mut hist = vec![];
+            for k in (1..=DELAY).rev() {
+                let o = gather(t, |l| { let (i, e) = pick[l]; past.at(i.saturating_sub(k).max(past.from(i, e)), e) });
+                hist.push(Body::of(t, o, &set));
+            }
+            hist.push(Body::of(t, x, &set));
+            let f = if will { vec![] } else { (0..span + ROOM).map(|h| frame(t, cl, &rows, &set, h)).collect() };
+            let task = if will { Some(Task::of(t, r, &rows, span)) } else { None };
+            let twitch = twitches(t, cl, r, span, jolts);
+            let kick = kicks(t, r, span, push);
+            let all = t.all(0.0, 1);
+            let (idle, held) = busy(t, cl, &rows);
+            st.push(D { set, ax, f, task, twitch, idle, held, kick, hist, all, last: None, parts: vec![], marks: vec![], th: vec![], sw: vec![], y: vec![], mid: vec![] });
+        }
+        for h in 0..span {
+            let mut sees = vec![];
+            for (t, d) in self.tapes.iter_mut().zip(&mut st) {
+                let m0 = t.mark();
+                sees.push(match &d.task { Some(k) => k.sight(t, &d.ax, &d.hist[h + DELAY], &d.hist[h], &d.set, h), None => sight(t, &d.ax, &d.hist[h + DELAY], &d.hist[h], &d.set, &d.f, h) });
+                d.marks.push([m0, t.mark(), 0]);
+            }
+            let th = self.think(mind, h, sees);
+            for (b, ((t, d), th)) in self.tapes.iter_mut().zip(&mut st).zip(th).enumerate() {
+                let m = t.mark();
+                let at = if mind.kind != Kind::Follow { d.ax.rest } else { d.f[h + 2].c };
+                let (want, brace) = muscles(t, cl, &d.ax, th.0, at);
+                let want = t.mul(want, d.idle);
+                let want = t.add(want, d.held);
+                let want = match d.twitch[h] { Some(j) => t.add(want, j), None => want };
+                let v = w.inputs(t, &d.hist[h + DELAY], want, brace, d.kick[h], &d.set);
+                feed(t, &w.net, &v, w.net.slot(&mut self.world, h, b), None);
+                d.sw.push(v); d.th.push(th); d.mid.push((want, brace));
+                d.marks[h][1] = m;
+                d.marks[h][2] = t.mark();
+            }
+            w.net.forward(&mut self.world, h);
+            for (b, (t, d)) in self.tapes.iter_mut().zip(&mut st).enumerate() {
+                let y = w.read(t, &self.world, h, b);
+                d.y.push(y);
+                let (m, cost) = w.step(t, &d.hist[h + DELAY], y, d.mid[h].0, d.mid[h].1, &d.set);
+                let e = match &d.task { Some(k) => k.miss(t, &m, cost, &d.set, h, d.th[h].0, d.last, &mut d.parts), None => miss(t, &d.ax, &m, cost, &d.f[h + 1], &d.f[h], d.th[h].0, d.last, mind.kind != Kind::Follow, &mut d.parts) };
+                d.all = t.add(d.all, e);
+                let n = d.th[h].1.nudge;
+                let e = if mind.kind != Kind::Follow { let n = t.mul(n, n); let n = t.sum(n); t.scale(n, 0.5 / (SPREAD * SPREAD)) } else { t.all(0.0, 1) };
+                d.parts.push(e);
+                let e = t.scale(e, TELL);
+                d.all = t.add(d.all, e);
+                d.last = Some(d.th[h].0);
+                d.hist.push(m);
+            }
+        }
+        let np = if will { ASKED.len() } else { PARTS.len() } + 1;
+        let mut sum = vec![0.0; 2 + PARTS.len().max(ASKED.len())];
+        let one = 1.0 / (span * self.nb * L) as f32;
+        let mut at = vec![];
+        for (t, d) in self.tapes.iter_mut().zip(&st) {
+            t.open(); t.seed(d.all, F::of(one * share)); at.push(t.mark());
+            sum[0] += (t.get(d.all)[0].sum() * one) as f64;
+            for (i, p) in d.parts.iter().enumerate() { sum[1 + i % np] += (t.get(*p)[0].sum() * one) as f64; }
+        }
+        for h in (0..span).rev() {
+            for (b, (t, d)) in self.tapes.iter_mut().zip(&st).enumerate() { t.back(d.marks[h][2], at[b]); w.unread(t, d.y[h], &mut self.world, h, b); }
+            w.net.backward(&mut self.world, h);
+            for (b, (t, d)) in self.tapes.iter_mut().zip(&st).enumerate() {
+                let g: Vec<F> = w.net.in_slope(&self.world, b).to_vec();
+                pull(t, &w.net, &d.sw[h], w.net.slot(&mut self.world, h, b), &g);
+                t.back(d.marks[h][1], d.marks[h][2]);
+            }
+            let th: Vec<&(X, Thought)> = st.iter().map(|d| &d.th[h]).collect();
+            self.rethink(mind, h, &th);
+            for (b, (t, d)) in self.tapes.iter_mut().zip(&st).enumerate() { t.back(d.marks[h][0], d.th[h].1.marks[0]); at[b] = d.marks[h][0]; }
+        }
+        for (n, (m, g)) in mind.nets.iter().zip(self.mind.iter_mut().zip(&mut self.gm)) { n.slopes(m, span, g); }
+        sum
+    }
+
+    /// The mind's answers for real bodies, sixteen rows at a time.
+    pub fn act(&mut self, mind: &Mind, obs: &[f32], out: &mut [f32], noise: &[f32]) {
+        let nb = obs.len() / OBS / L;
+        let n = &mind.nets;
+        let skill = mind.kind != Kind::Follow;
+        let mut x = vec![F::ZERO; OBS];
+        let mut own = vec![];
+        for b in 0..nb {
+            turn_in(std::array::from_fn(|l| &obs[(b * L + l) * OBS..][..OBS]), &mut x);
+            for i in 0..if skill { 2 } else { 1 } {
+                let k = n[i].dims()[0];
+                let s = n[i].slot(&mut self.live[i], 0, b);
+                for j in 0..k { s[j] = n[i].scaled(j, x[j]); }
+            }
+            if skill { own.push(x[..SELF].to_vec()); }
+        }
+        n[0].forward(&mut self.live[0], 0);
+        if skill {
+            n[1].forward(&mut self.live[1], 0);
+            for b in 0..nb {
+                let z: Vec<F> = (0..Z).map(|j| {
+                    let wob = self.noise[(self.rng.next() % self.noise.len() as u64) as usize] * SPREAD;
+                    let quiet = (0..L).fold(F::ONE, |mut q, l| { if noise[b * L + l] == 0.0 { q.set(l, 0.0); } q });
+                    n[0].out(&self.live[0], 0, b)[j] + n[1].out(&self.live[1], 0, b)[j] + wob * quiet
+                }).collect();
+                let s = n[2].slot(&mut self.live[2], 0, b);
+                for j in 0..SELF { s[j] = n[2].scaled(j, own[b][j]); }
+                for j in 0..Z { s[SELF + j] = n[2].scaled(SELF + j, z[j]); }
+            }
+            n[2].forward(&mut self.live[2], 0);
+        }
+        let i = n.len() - 1;
+        for b in 0..nb {
+            let y = n[i].out(&self.live[i], 0, b);
+            for l in 0..L { let e = b * L + l; for j in 0..OUT { out[e * OUT + j] = y[j].get(l) + if noise[e] > 0.0 { noise[e] * self.rng.normal() as f32 } else { 0.0 }; } }
+        }
+    }
+}
+
+const _: () = assert!(DOWN + 1 == STATE && F_ENDS + 12 == ROW && SELF == FELT + 2 * A + 25);

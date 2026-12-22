@@ -1,15 +1,20 @@
 //! One simulated adult: 22 rigid segments held together and moved only by joint torques.
+pub mod aim;
 pub mod anatomy;
 pub mod balance;
 pub mod def;
+pub mod handle;
+pub mod escape;
 pub mod instinct;
 pub mod mind;
 pub mod hands;
-pub mod limb;
-pub mod shooter;
 pub mod harm;
+pub mod limb;
+pub mod pickup;
 pub mod policy;
 pub mod sense;
+pub mod shooter;
+pub mod stoop;
 pub mod track;
 
 use crate::body::*;
@@ -80,6 +85,14 @@ impl Muscle {
     }
 }
 
+/// Either of the two learned controllers, by the mark at the start of its weights file.
+#[derive(Clone, PartialEq)]
+pub enum Brain { Policy(Arc<Policy>), Skills(Arc<track::Skills>) }
+
+impl Brain {
+    pub fn read(b: &[u8]) -> Option<Self> { track::Skills::read(b).map(|s| Brain::Skills(Arc::new(s))).or_else(|| Policy::read(b).map(|p| Brain::Policy(Arc::new(p)))) }
+}
+
 #[derive(Clone)]
 pub struct Person {
     pub def: Arc<PersonDef>,
@@ -111,6 +124,7 @@ pub struct Person {
     load_n: u32,
     pub action: Vec<f32>,
     pub policy: Option<Arc<Policy>>,
+    pub life: Option<Box<track::Life>>,
     pub balance: balance::Balance,
     pub mind: mind::Mind,
     pub drives: mind::Drives,
@@ -136,7 +150,8 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
         let mp = anatomy::segment_mass(&def, s, &hull);
         let b = w.add_body(mp.m, mp.com, mp.i, pos + r * j, r, Tag::Segment { person: id, seg: s as u8 });
         let mat = match s { FOOT_L | FOOT_R | TOES_L | TOES_R => sole, HEAD | HAND_L | HAND_R => skin, _ => cloth };
-        w.add_collider(b, hull, Pose::IDENTITY, mat, L_BODY, u32::MAX);
+        let c = w.add_collider(b, hull, Pose::IDENTITY, mat, L_BODY, u32::MAX);
+        w.colliders[c as usize].firm = match s { HEAD => 3.0, HAND_L | HAND_R => 1.8, 7 | 8 | 11 | 12 | 15 | 19 => 1.5, _ => 1.0 };
         w.bodies[b as usize].can_sleep = false;
         seg[s] = b;
     }
@@ -182,7 +197,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
         harm: harm::Harm::new(&def, id), sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
         cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
         tone: 1.0, vigor: 1.0, brace: [1.0; 4], brace_lag: [1.0; 4], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
-        action: vec![], policy: None, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None, instinct: None,
+        action: vec![], policy: None, life: None, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None, instinct: None,
     };
     p.instinct = Some(Box::new(instinct::Instinct::new(&p, w)));
     p.build = Some(Arc::new(p.build(w)));
@@ -278,7 +293,10 @@ impl Person {
     }
 
     /// Bends of each finger's joints, thumb to little, left hand then right.
-    pub fn fingers(&self) -> [[hands::Bend; 5]; 2] { match (&self.shooter, &self.instinct) { (Some(s), _) => s.bends(), (_, Some(d)) => d.bends(), _ => [hands::LAX; 2] } }
+    pub fn fingers(&self) -> [[hands::Bend; 5]; 2] {
+        let own = self.instinct.as_ref().map_or([hands::LAX; 2], |d| d.bends());
+        self.shooter.as_ref().map_or(own, |s| { let (busy, b) = (s.busy(), s.bends()); [0, 1].map(|i| if busy[i] { b[i] } else { own[i] }) })
+    }
 
     /// Lids, jaw, grimace, gaze yaw, gaze pitch, pallor.
     pub fn face(&self, tick: u64, h: f64) -> [f64; 6] {
@@ -289,6 +307,13 @@ impl Person {
     }
 
     pub fn joint_pos(&self, w: &World, s: usize) -> V3 { w.origin(self.seg[s]) }
+
+    pub fn brain(&self) -> Option<Brain> { self.life.as_ref().map(|l| Brain::Skills(l.net.clone())).or_else(|| self.policy.clone().map(Brain::Policy)) }
+
+    pub fn set_brain(&mut self, b: Option<Brain>) {
+        (self.life, self.policy) = (None, None);
+        match b { Some(Brain::Skills(s)) => self.life = Some(Box::new(track::Life::new(s))), Some(Brain::Policy(p)) => self.policy = Some(p), None => {} }
+    }
 
     pub fn com(&self, w: &World) -> (V3, V3) {
         let (mut c, mut v, mut m) = (V3::ZERO, V3::ZERO, 0.0);
@@ -306,7 +331,17 @@ impl Person {
         let ms = w.rates.muscles;
         if w.tick % w.rates.collide == 0 { self.feel(w); }
         let brain = ((0.02 / h).round() as u64).max(1);
-        if self.policy.as_ref().is_some_and(|p| p.inputs() == mind::OBS) { self.live(w); } else if !self.external && (w.tick + (self.id as u64 * 7 % 10) * (brain / 10)) % brain == 0 {
+        if let Some(mut l) = self.life.take() {
+            if (w.tick + self.id as u64 * 7 % 10 * (brain / 10)) % brain == 0 {
+                let n = self.load_n.max(1) as f64;
+                for s in 0..SEGS { self.load[s] = self.load_acc[s] / n / self.weight; self.load_acc[s] = 0.0; }
+                self.load_n = 0;
+                self.balance.floor = self.balance.feel_floor(self, w);
+                self.drives.wall = self.wall(w);
+                l.beat(self, w);
+            }
+            self.life = Some(l);
+        } else if self.policy.as_ref().is_some_and(|p| p.inputs() == mind::OBS) { self.live(w); } else if !self.external && (w.tick + (self.id as u64 * 7 % 10) * (brain / 10)) % brain == 0 {
             self.sense(w);
             self.think(w);
             if let Some(p) = self.policy.clone() {
@@ -351,7 +386,7 @@ impl Person {
         if t % think != 0 { return; }
         self.drives.vel = self.cmd.vel;
         self.drives.heading = self.cmd.heading;
-        self.drives.crouch = self.cmd.crouch;
+        self.drives.crouch = if (snap.o[0].y - snap.floor) / self.leg < mind::DOWN { 2.0 } else { self.cmd.crouch };
         self.drives.wall = self.wall(w);
         let mut o = [0f32; mind::OBS];
         self.mind.observe(&build, &snap, &self.drives, &|j| (self.muscles[j].cap_neg + self.muscles[j].cap_pos).element_sum() / 6.0, self.vigor, self.tone, &|j, k| self.muscles[j].lag[k], &mut o);

@@ -9,6 +9,7 @@ use crate::joint::*;
 use crate::math::*;
 use crate::person::Person;
 use crate::specks::Specks;
+use crate::wisps::Wisps;
 use crate::air::Air;
 use parry3d_f64::bounding_volume::{Aabb, BoundingVolume};
 use parry3d_f64::query::{Ray, ShapeCastOptions};
@@ -76,6 +77,7 @@ pub struct World {
     pub damage: Damage,
     pub debris: Debris,
     pub specks: Specks,
+    pub wisps: Wisps,
     pub air: Air,
     /// The player's hold on something, an index into `holds`.
     pub hand: Option<u32>,
@@ -106,7 +108,7 @@ impl World {
             bangs: vec![], events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], awake_joints: vec![],
             statics: Arc::new(Grid::default()), sleepers: Arc::new(Grid::default()), movers: Arc::new(Grid::default()), tracking: false,
             grid_dirty: true, sleep_dirty: true, next_group: 1,
-            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), air: Air::default(), knocks: vec![], hand: None,
+            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), wisps: Wisps::default(), air: Air::default(), knocks: vec![], hand: None,
         };
         w.add_body(0.0, V3::ZERO, M3::ZERO, V3::ZERO, Q::IDENTITY, Tag::Static);
         w
@@ -129,7 +131,7 @@ impl World {
             ii: rot * inv * rot.transpose(), rot, f: V3::ZERO, t: V3::ZERO,
         });
         self.bodies.push(Body {
-            m, inertia, inv_inertia: inv, com, tag, awake: dynamic, can_sleep: true, still: 0.0, was: (V3::ZERO, Q::IDENTITY), group: 0,
+            m, inertia, inv_inertia: inv, com, tag, awake: dynamic, can_sleep: true, still: 0.0, slow: false, was: (V3::ZERO, Q::IDENTITY), group: 0,
             colliders: vec![], alive: true, lin_damp: 0.0, ang_damp: 0.0,
         });
         self.sleep_dirty = true;
@@ -144,7 +146,7 @@ impl World {
         let verts = shape.as_convex_polyhedron().map(|c| Arc::new(c.points().to_vec()));
         let planes = shape.as_convex_polyhedron().map(|c| Arc::new(c.faces().iter().map(|f| (f.normal, f.normal.dot(c.points()[c.vertices_adj_to_face()[f.first_vertex_or_edge as usize] as usize]))).collect::<Vec<_>>()));
         let bb = shape.compute_local_aabb();
-        self.colliders.push(Collider { body, shape, local, mat, layer, mask, round: None, half, verts, bc: bb.center(), bh: bb.half_extents(), fibre: V3::ZERO, planes, ghost: false, alive: true });
+        self.colliders.push(Collider { body, shape, local, mat, layer, mask, round: None, half, verts, bc: bb.center(), bh: bb.half_extents(), fibre: V3::ZERO, planes, firm: 1.0, ghost: false, alive: true });
         let id = (self.colliders.len() - 1) as u32;
         self.bodies[body as usize].colliders.push(id);
         if body == 0 { self.grid_dirty = true } else { self.sleep_dirty = true }
@@ -222,6 +224,8 @@ impl World {
         }
     }
 
+    pub fn parted(&self, a: u32, b: u32) -> bool { self.apart.contains(&(a.min(b), a.max(b))) }
+
     pub fn let_meet(&mut self, a: u32, b: u32) { self.apart.retain(|p| *p != (a.min(b), a.max(b))); }
 
     pub fn sleep_now_dirty(&mut self) { self.sleep_dirty = true; }
@@ -242,6 +246,13 @@ impl World {
         let k = &mut self.kin[b as usize];
         k.v += j * k.im;
         k.w += k.ii * (p - k.x).cross(j);
+    }
+
+    pub fn twist(&mut self, b: u32, j: V3) {
+        if b == 0 { return; }
+        self.wake(b);
+        let k = &mut self.kin[b as usize];
+        k.w += k.ii * j;
     }
 
     pub fn wake(&mut self, b: u32) {
@@ -287,7 +298,7 @@ impl World {
         self.sleep_dirty = true;
     }
 
-    fn collider_pose(&self, c: &Collider) -> Pose { body_pose(&self.kin[c.body as usize]) * c.local }
+    pub fn collider_pose(&self, c: &Collider) -> Pose { body_pose(&self.kin[c.body as usize]) * c.local }
 
     fn refresh_lists(&mut self) {
         if self.grid_dirty {
@@ -417,6 +428,7 @@ impl World {
 
     pub fn step(&mut self) {
         let h = self.rates.h;
+        crate::person::instinct::look_about(self);
         let mut people = std::mem::take(&mut self.people);
         for p in people.iter_mut() { p.update(self); }
         self.people = people;
@@ -438,6 +450,7 @@ impl World {
         // Anything thrown up while they were being moved joins them now.
         for x in std::mem::take(&mut self.specks).all { s.add(self.tick, x); }
         self.specks = s;
+        crate::wisps::step(self);
         let mut a = std::mem::take(&mut self.air);
         a.step(self);
         self.air = a;
@@ -595,9 +608,11 @@ impl World {
             // Flesh creeps and small limbs tremble a little on their joint limits; metal must be stiller.
             let (far, twist) = if let Tag::Segment { .. } = bd.tag { (0.002f64, 2.0e-4) } else { (0.0012, 3.0e-5) };
             let quiet = bd.can_sleep && (k.x - bd.was.0).length_squared() < far * far && turned < twist;
-            if quiet { bd.still += dt } else { bd.still = 0.0; bd.was = (k.x, k.q); }
+            if quiet { bd.still += dt } else { bd.slow = bd.still >= 0.5; bd.still = 0.0; bd.was = (k.x, k.q); }
+            // Slack flesh swallows a small tremble instead of handing it on from joint to joint.
+            if let Tag::Segment { .. } = bd.tag { let d = if quiet && bd.still > 0.1 { 8.0 } else { 0.0 }; bd.lin_damp = d; bd.ang_damp = d; }
             let r = find(&mut root, b) as usize;
-            if !heavy[r] || bd.m > 0.05 { least[r] = least[r].min(bd.still); }
+            if !heavy[r] || bd.m > 0.05 { least[r] = least[r].min(bd.still + if bd.slow { 0.5 } else { 0.0 }); }
         }
         let mut done: Vec<u32> = vec![];
         for r in 0..n { if least[r].is_finite() && least[r] > 0.5 { done.push(r as u32); } }

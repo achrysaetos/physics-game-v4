@@ -33,7 +33,7 @@ export function rehearsal(world: WorldDefs, specs: readonly (PersonSpec | null)[
 
   const scars: ScarView[] = [], seen = new Set<string>();
   const wound = (b: Batch, body: number) => {
-    const key = Object.keys(b.gbuffer.defines ?? {}).sort().join();
+    const key = Object.keys(b.gbuffer?.defines ?? {}).sort().join();
     if (seen.has(key) || b.surface.cut === 'ceiling') return;
     const s = scarOn(b, body, b.surface.mat); if (s) { seen.add(key); scars.push(s); }
   };

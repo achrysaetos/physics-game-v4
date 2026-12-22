@@ -3,7 +3,7 @@ import math
 
 import dims as d
 import numpy as np
-from kit import box, engrave, lathe, lift, outline, prism, rod, stack, tidy, tube_along
+from kit import box, coil, engrave, lathe, lift, outline, prism, rod, stack, tidy, tube_along
 from slide import block_outline
 
 B = d.barrel
@@ -81,24 +81,6 @@ def guide_rod():
     s = lathe("z", [(g.z0, 5.7), (g.z0 + 0.4, 6.1), (d.spring.z_seat - 0.3, 6.1), (d.spring.z_seat, 5.8), (d.spring.z_seat + 0.02, 3.3), (27, g.r), (g.z1 - 0.8, g.r), (g.z1, g.r - 0.8)], (0, y), 48)
     s = s - lathe("z", [(g.z1 - 1.6, 1.2), (g.z1 + 0.1, 1.5)], (0, y), 32)
     return s.paint("pin")
-
-
-def coil(length, turns, mean, wire, ends=1.25, n=26, ring=8, wobble=0.0):
-    """Wire path of a closed-end spring standing along +z from 0."""
-    pts = []
-    total = int(turns * n)
-    dead = ends * wire * 2 * 1.02
-    for i in range(total + 1):
-        u = i / n
-        if u < ends:
-            z = u * 2 * wire * 1.02
-        elif u > turns - ends:
-            z = length - 2 * wire - (turns - u) * 2 * wire * 1.02
-        else:
-            z = dead + (length - 2 * wire - 2 * dead) * (u - ends) / (turns - 2 * ends)
-        a = 2 * math.pi * u
-        pts.append((mean * math.cos(a), mean * math.sin(a), z + wire))
-    return pts
 
 
 def recoil_spring(squeeze=0.0):

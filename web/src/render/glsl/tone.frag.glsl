@@ -1,5 +1,6 @@
 in vec2 vUv; layout(location = 0) out vec4 o;
 uniform sampler2D uSource, uBloom;
+uniform sampler2D uAround;   // log2 of the light around each point, at a sixteenth of the size
 uniform vec2 uOutSize;
 uniform float uGrain;
 uniform mat3 uWhite;       // white balance
@@ -25,6 +26,21 @@ vec3 agx(vec3 v) {
   v = pow(max(v, vec3(0.0)), vec3(2.2));
   return max(mat3(1.6605, -0.1246, -0.0182, -0.5876, 1.1329, -0.1006, -0.0728, -0.0083, 1.1187) * v, vec3(0.0));
 }
+// Holds back large bright areas, as a printer burns in a window: whatever is lit a stop above white paper in the shade is
+// drawn in to a quarter, and the detail inside it keeps its contrast.
+float held(vec3 c) {
+  const float KNEE = -0.4, SLOPE = 0.26;
+  float l = log2(max(luma(c), 1e-4));
+  vec2 size = vec2(textureSize(uAround, 0)), at = vUv * size - 0.5, f = fract(at); ivec2 b = ivec2(floor(at)), last = ivec2(size) - 1;
+  float sum = l * 0.02, w = 0.02;
+  for (int y = -1; y <= 2; y++) for (int x = -1; x <= 2; x++) {
+    float a = texelFetch(uAround, clamp(b + ivec2(x, y), ivec2(0), last), 0).r;
+    vec2 d = vec2(x, y) - f; float k = exp(-0.7 * dot(d, d) - sq((a - l) / 1.1)); sum += a * k; w += k;
+  }
+  float base = sum / w, over = min(log2(1.0 + exp2(3.0 * (base - KNEE))) / 3.0, 3.6);   // whatever outshines plaster in the sun is a light, and stays one
+  // The film's own shoulder flattens what is left of the detail up there, so it is given a little more.
+  return exp2(-(1.0 - SLOPE) * over + 0.6 * clamp(l - base, -1.0, 1.0) * min(over / 3.0, 1.0));
+}
 vec3 srgb(vec3 c) { return mix(12.92 * c, 1.055 * pow(max(c, vec3(1e-6)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
 void main() {
   vec3 c = textureLod(uSource, vUv, 0.0).rgb;
@@ -32,6 +48,7 @@ void main() {
   if (uLinear > 0.5) { o = vec4((log2(max(c, 1e-6)) + 10.0) / 16.0, 1.0); return; }
   if (uDebug == 0) {
     c = mix(c, textureLod(uBloom, vUv, 0.0).rgb * 0.5, 0.05);
+    c *= held(textureLod(uSource, vUv, 0.0).rgb);
     vec2 q = (vUv - 0.5) * vec2(uOutSize.x / uOutSize.y, 1.0);
     c *= 1.0 / sq(1.0 + 0.10 * dot(q, q));
     c = srgb(agx(max(uWhite * c, vec3(0.0))));

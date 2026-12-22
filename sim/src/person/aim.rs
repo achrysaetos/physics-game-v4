@@ -1,0 +1,180 @@
+//! Aiming: where the bore should point now, how the gun is held out toward the target, what the eyes correct, and the
+//! small errors a living body never loses.
+use crate::gun::gunmech::Mechanism;
+use super::handle::On;
+use super::hands::*;
+use super::shooter::*;
+use super::*;
+
+/// How far the chest turns away from the target toward the gun hand.
+pub const BLADE: f64 = 0.10;
+/// Delay of sight, in control ticks.
+const SEE: usize = 25;
+
+/// One quantity eased toward a goal with limited speed and effort.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ease { pub x: f64, pub v: f64, pub a: f64 }
+
+impl Ease {
+    pub fn at(x: f64) -> Self { Ease { x, v: 0.0, a: 0.0 } }
+
+    /// `drift` is how fast the goal itself moves, so that following it leaves no lag.
+    pub fn to(&mut self, goal: f64, drift: f64, w: f64, z: f64, amax: f64, dt: f64) {
+        let e = goal - self.x;
+        // Never faster than what can still be stopped in time.
+        let vmax = (1.4 * amax * e.abs()).sqrt();
+        let want = (w / (2.0 * z) * e).clamp(-vmax, vmax) + drift;
+        self.a = ((want - self.v) * 2.0 * z * w).clamp(-amax, amax);
+        self.v += self.a * dt;
+        self.x += self.v * dt;
+    }
+}
+
+pub fn turn(a: f64) -> f64 { let mut a = a % (2.0 * PI); if a > PI { a -= 2.0 * PI } if a < -PI { a += 2.0 * PI } a }
+pub fn angles(d: V3) -> (f64, f64) { (atan2(d.x, d.z), atan2(d.y, (d.x * d.x + d.z * d.z).sqrt())) }
+pub fn facing(yaw: f64, pitch: f64) -> Q { rot_y(yaw) * rot_x(-pitch) }
+
+#[derive(Clone, Debug)]
+pub struct Aim {
+    pub yaw: Ease,
+    pub pitch: Ease,
+    /// 0 gun held low, 1 on the target.
+    pub up: Ease,
+    /// 1 when the gun is drawn in before the chest for the hands to work on.
+    pub work: Ease,
+    /// Direction to the target a moment ago and how fast it turns.
+    pub(super) was: (f64, f64),
+    chase: (f64, f64),
+    /// Aiming error as seen, oldest first, and the correction it has built up.
+    seen: Vec<Option<(f64, f64)>>,
+    pub trim: (f64, f64),
+    breath: f64,
+    /// Slow error of the joint senses in yaw and pitch, and the tremor of each hand.
+    pub drift: [[f64; 2]; 4],
+}
+
+impl Aim {
+    pub fn new(heading: f64, raise: f64) -> Self {
+        Aim { yaw: Ease::at(heading), pitch: Ease::default(), up: Ease::at(raise), work: Ease::default(), was: (0.0, 0.0), chase: (0.0, 0.0), seen: vec![None; SEE], trim: (0.0, 0.0), breath: 0.0, drift: [[0.0; 2]; 4] }
+    }
+
+    /// How much of the arms' effort goes into a deliberate swing, 0 to 1.
+    pub fn eager(&self) -> f64 { ((self.yaw.v.abs() + self.pitch.v.abs() + self.up.v.abs() + self.work.v.abs()) / 0.8).min(1.0) }
+
+    /// Yaw and pitch meant for the bore now.
+    pub fn bore(&mut self, rng: &mut Rng, dt: f64) -> (f64, f64) {
+        // Breathing lifts and tips the shoulders, slow error of the joint senses lets the aim wander.
+        self.breath = (self.breath + dt * 0.24) % 1.0;
+        let air = sin(2.0 * PI * self.breath);
+        // Each is noise passed through two lags, so it moves smoothly.
+        for (i, tau) in [0.35, 0.35, 0.016, 0.016].iter().enumerate() {
+            let n = rng.normal() * (4.0 * dt / tau).sqrt();
+            let d = &mut self.drift[i];
+            d[0] += (n - d[0] * dt / tau).clamp(-3.0, 3.0);
+            d[1] += (d[0] - d[1]) * dt / tau;
+        }
+        (self.yaw.x + self.trim.0 + 0.0022 * self.drift[0][1], self.pitch.x + self.trim.1 + 0.0022 * (self.drift[1][1] + air))
+    }
+}
+
+impl Shooter {
+    /// Where the gun should be for an aim direction, with the shoulders on a given chest.
+    pub(super) fn stance(&self, p: &Person, chest: &Pose, yaw: f64, pitch: f64, up: f64, work: f64) -> Pose {
+        let d = &p.def;
+        let mid = (d.joint(7) + d.joint(11)) * 0.5 - d.joint(CHEST);
+        let s = chest.transform_point(mid);
+        let eye = d.eyes.first().map_or(d.joint(HEAD).y + 0.04, |e| e[1]);
+        let k = up * up * (3.0 - 2.0 * up);
+        let mix_ = |a: f64, b: f64| a + (b - a) * k;
+        // Sights at the height of the eyes once the head has come down to them.
+        let h = mix_(-0.17, eye - d.joint(7).y - 0.0185 - 0.055);
+        let side = -0.012;
+        let long = self.reach * mix_(0.72, 0.94);
+        let q = facing(yaw, pitch - mix_(0.75, 0.0));
+        let base = facing(yaw, pitch * mix_(0.3, 1.0));
+        // Neither arm quite straight: the hand with less to spare sets how far out the gun goes.
+        let far = [0, 1].map(|i| {
+            let hand = (base.conjugate() * q) * self.grasps.gun[i].0.translation;
+            let sh = base.conjugate() * (chest.transform_point(d.joint([7, 11][i]) - d.joint(CHEST)) - s);
+            let (across, high) = (sh.x - side - hand.x, h + hand.y - sh.y);
+            sh.z + (long * long - across * across - high * high).max(0.01).sqrt() - hand.z
+        });
+        let out = Pose::from_parts(s + base * v3(side, h, far[0].min(far[1])), q);
+        if work <= 0.0 { return out; }
+        // Drawn in before the chin, muzzle up and the well turned toward the other hand.
+        // Close to the body the gun goes along with every quick turn of the shoulders, as the other hand does.
+        let yaw = yaw + turn(yaw_of(chest.rotation) - self.square);
+        let level = facing(yaw, 0.25 * pitch);
+        let near = Pose::from_parts(s + level * v3(-0.051, -0.027, 0.770 * self.reach), facing(yaw + 0.033, 0.25 * pitch + 0.505) * qexp(V3::Z * 0.845));
+        let u = work * work * (3.0 - 2.0 * work);
+        Pose::from_parts(out.translation.lerp(near.translation, u), mix(out.rotation, near.rotation, u))
+    }
+
+    /// Let the wanted direction run toward the ordered point. `dt` 1 or more puts it there at once.
+    pub(super) fn aim_at(&mut self, p: &Person, chest: &Pose, dt: f64) {
+        let mut goal = (self.aim.yaw.x, self.aim.pitch.x);
+        for _ in 0..if dt >= 1.0 { 6 } else { 1 } {
+            let at = self.stance(p, chest, goal.0, goal.1, 1.0, 0.0).translation;
+            let d = self.order.target - at;
+            if d.length() > 0.5 { goal = angles(d); }
+        }
+        let work = if self.at_work() { 1.0 } else { 0.0 };
+        let a = &mut self.aim;
+        let near = a.yaw.x + turn(goal.0 - a.yaw.x);
+        if dt >= 1.0 { a.yaw = Ease::at(near); a.pitch = Ease::at(goal.1); a.was = (near, goal.1); return; }
+        // A jump of the target is a new target. Only steady motion is followed ahead of time.
+        let rate = |now: f64, was: f64| { let r = (now - was) / dt; if r.abs() < 4.0 { r } else { 0.0 } };
+        let k = dt / 0.05;
+        a.chase.0 += (rate(near, a.was.0) - a.chase.0) * k;
+        a.chase.1 += (rate(goal.1, a.was.1) - a.chase.1) * k;
+        a.was = (near, goal.1);
+        // Past what spine and arms can twist, the gun waits for the hips to come round.
+        let near = self.hips + (near - self.hips).clamp(-0.8, 0.8);
+        a.yaw.to(near, a.chase.0, 14.0, 0.9, 30.0, dt);
+        a.pitch.to(goal.1.clamp(-1.35, 1.1), a.chase.1, 14.0, 0.9, 30.0, dt);
+        a.up.to(if self.gun.is_some() { self.order.raise } else { 0.0 }, 0.0, 13.0, 0.9, 45.0, dt);
+        a.up.x = a.up.x.clamp(0.0, 1.0);
+        a.work.to(work, 0.0, 8.0, 0.95, 22.0, dt);
+        a.work.x = a.work.x.clamp(0.0, 1.0);
+    }
+
+    /// The eyes steer the muzzle onto the target with what they saw a tenth of a second ago.
+    pub(super) fn correct(&mut self, w: &World, dt: f64) {
+        let mut now = None;
+        if let Some(g) = self.gun {
+            let (at, d) = w.guns[g].bore(w);
+            let to = self.order.target - at;
+            let a = &self.aim;
+            if to.length() > 0.5 && a.up.x > 0.95 && a.work.x < 0.05 && a.yaw.v.abs() + a.pitch.v.abs() < 0.6 && self.since_shot > 0.16 {
+                // What still has to come from the planned swing is no error.
+                let (by, bq) = angles(d);
+                now = Some((turn(a.yaw.x - by), a.pitch.x - bq));
+            }
+        }
+        let a = &mut self.aim;
+        a.seen.push(now);
+        while a.seen.len() > SEE { a.seen.remove(0); }
+        if let Some((y, q)) = a.seen[0] {
+            let k = 1.2 * dt;
+            a.trim.0 = (a.trim.0 + k * y.clamp(-0.1, 0.1)).clamp(-0.12, 0.12);
+            a.trim.1 = (a.trim.1 + k * q.clamp(-0.1, 0.1)).clamp(-0.12, 0.12);
+        }
+    }
+
+    /// Take up the slack while coming onto the target, press through when told, let go past the reset.
+    pub(super) fn trigger(&mut self, w: &World, dt: f64) {
+        let Some(g) = self.gun else { return };
+        let gun = &w.guns[g];
+        let f = &mut self.finger;
+        f.on = self.aim.up.x > 0.6 && self.aim.work.x < 0.15 && self.hands[1].squeeze > 0.1 && self.jobs.is_empty();
+        let wall = 0.0072;
+        let goal = if !f.on { 0.0 } else if self.order.trigger { 0.016 } else { wall };
+        let speed = if goal > f.want { if self.order.trigger { 0.24 } else { 0.10 } } else { 0.30 };
+        f.want += (goal - f.want).clamp(-speed * dt, speed * dt);
+        // The index finger lies along the frame until it goes to the trigger, then rides on the pad.
+        if self.hands[1].on == On::Gun { self.hands[1].to[INDEX] = if f.on {
+            let pad = gun.mech.trigger_pad().0 + v3(-0.002, 0.0, PAD[INDEX][2]);
+            self.shape[1].point_at(INDEX, self.hands[1].bend[INDEX], self.grasps.gun[1].0.inverse_transform_point(pad))
+        } else { [0.10, 0.10, 0.06] }; }
+    }
+}

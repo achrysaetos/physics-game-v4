@@ -12,10 +12,10 @@ export const CUBE_FACES = [
   [1, 0, 0, 0, -1, 0], [-1, 0, 0, 0, -1, 0], [0, 1, 0, 0, 0, 1], [0, -1, 0, 0, 0, -1], [0, 0, 1, 0, -1, 0], [0, 0, -1, 0, -1, 0],
 ] as const;
 /** Light from burning powder: about this many nits for each metre of gas looked through. */
-const GAS_NITS_PER_M = 1.6e6;
+const GAS_NITS_PER_M = 3.6e5;
 const SHOT_LIFE = 0.006;
-/** At full speed the shutter is taken to be this short when a flash fires, as a photographer would set it. */
-const SYNC = 0.0035;
+/** Shortest and longest exposure for a flash: at full speed and in slow motion alike the photographer sets the camera so that it lights the room without burning it out. */
+const SYNC = [0.0009, 0.0035] as const;
 
 interface Shot { t0: number; pos: THREE.Vector3; dir: THREE.Vector3; seed: number; pressure: number; bore: number; gas: number }
 
@@ -48,25 +48,25 @@ export class Flash {
     this.scene.matrixWorldAutoUpdate = false;
     this.gas = {
       uPlumePos: u(new THREE.Vector3()), uPlumeDir: u(new THREE.Vector3(0, 0, 1)), uPlume: u(new THREE.Vector4()), uPlumeShape: u(new THREE.Vector4()),
-      uPlumeGlow: u(new THREE.Vector3()), uOutSize: outSize,
+      uPlumeGlow: u(new THREE.Vector3()), uSparks: u(0), uOutSize: outSize,
     };
     const uniforms = { ...light, ...tex, ...this.gas };
     const params = { glslVersion: THREE.GLSL3, uniforms, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor } as const;
     const vs = glsl(`in vec3 position; uniform vec3 uPlumePos, uPlumeDir; uniform vec4 uPlumeShape; out vec3 vWorld;
       void main() { vec3 q = position * vec3(uPlumeShape.yy * 1.5, uPlumeShape.x * 0.52) + vec3(0.0, 0.0, uPlumeShape.x * 0.5);
         vWorld = uPlumePos + basisFrom(uPlumeDir) * q; gl_Position = uViewProjNJ * vec4(vWorld, 1.0); }`);
-    this.plume = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), new THREE.RawShaderMaterial({ name: 'plume', ...params, side: THREE.BackSide, vertexShader: vs, fragmentShader: glsl(plumeFs) }));
+    this.plume = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), new THREE.RawShaderMaterial({ name: 'plume', ...params, blendDst: THREE.OneMinusSrcAlphaFactor, side: THREE.BackSide, vertexShader: vs, fragmentShader: glsl(plumeFs) }));
     const quad = new THREE.InstancedBufferGeometry();
     quad.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
     quad.setIndex([0, 1, 2, 0, 2, 3]);
-    quad.instanceCount = 420;
+    quad.instanceCount = 90;
     this.embers = new THREE.Mesh(quad, new THREE.RawShaderMaterial({ name: 'embers', ...params, side: THREE.DoubleSide, vertexShader: glsl(embersVs), fragmentShader: glsl(motesFs) }));
     for (const m of [this.plume, this.embers]) m.frustumCulled = false;
   }
 
   /** Reads this frame's light and shots. Shots are kept by world time, so a rewind forgets the later ones. */
   update(f: FrameInput, exposure: number, shutter: number): void {
-    const E = STRIDE.events, open = Math.min(Math.max(f.dt * shutter, 1e-5), SYNC);
+    const E = STRIDE.events, open = THREE.MathUtils.clamp(f.dt * shutter, ...SYNC);
     this.shots = this.shots.filter((s) => s.t0 <= f.time && f.time - f.dt - s.t0 < SHOT_LIFE);
     for (let o = 0; o < f.events.length; o += E) {
       if (f.events[o] !== EVENT.muzzle) continue;
@@ -105,7 +105,10 @@ export class Flash {
       (this.gas.uPlumeDir!.value as THREE.Vector3).copy(shot.dir);
       (this.gas.uPlume!.value as THREE.Vector4).set(a0, a1, shot.seed, shot.bore);
       (this.gas.uPlumeShape!.value as THREE.Vector4).set((0.13 + 0.15 * h(1)) * size, (0.032 + 0.03 * h(2)) * size, 0.25 + 1.1 * h(3) ** 1.5, Math.sqrt(Math.max(shot.pressure, 1e6) / 101325));
-      const g = GAS_NITS_PER_M * exposure * ((a1 - a0) / open);
+      // A pistol throws a few unburnt grains on some shots; the longer and wider the bore, the more.
+      const [most, some] = shot.bore < 0.004 ? [40, 0.8] : shot.bore < 0.006 ? [9, 0.45] : [90, 1];
+      this.gas.uSparks!.value = h(4) < some ? Math.ceil(most * (h(4) / some) ** 1.6) : 0;
+      const g = GAS_NITS_PER_M * exposure * ((a1 - a0) / THREE.MathUtils.clamp(f.dt * shutter, 3e-4, SYNC[1]));
       (this.gas.uPlumeGlow!.value as THREE.Vector3).setScalar(g);
     }
   }

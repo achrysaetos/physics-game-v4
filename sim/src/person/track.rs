@@ -1,7 +1,8 @@
 //! Senses of the controller learned from tracked motion, and how its output becomes muscle targets.
 //! Shared by the game and the sixteen-lane trainer so both feel exactly the same thing.
-use super::def::*;
-use crate::math::*;
+use super::{def::*, policy::Policy, Person};
+use crate::{math::*, world::World};
+use std::sync::Arc;
 
 pub const ACTS: usize = 47;
 /// Muscle targets, then co-contraction of legs, trunk and arms.
@@ -12,6 +13,15 @@ pub const FELT: usize = 1 + 6 * 3 + 6 + 2 * ACTS + 9 + 12;
 pub const KNOWN: usize = 2 * ACTS + JOINTS + 4;
 pub const SELF: usize = FELT + KNOWN;
 const JOINTS: usize = SEGS - 1;
+/// What the game asks: velocity, turn, crouch, way back to its spot, arms in use elsewhere, wall, down, load in each hand.
+pub const ASK: usize = 14;
+/// A wall further than this from the pelvis is not there.
+pub const NEAR: f64 = 1.2;
+/// Seconds between decisions, and how many of them the senses lag.
+pub const BEAT: f64 = 0.02;
+pub const DELAY: usize = 3;
+/// How far from its spot a standing body notices.
+const REACH: f64 = 0.6;
 
 /// One body at one instant, in world axes.
 #[derive(Clone)]
@@ -76,3 +86,154 @@ pub fn known(want: &[f32], lag: &[f32], rest: &[f32], scale: &[f32], strength: &
 
 /// Co-contraction from the last three outputs.
 pub fn brace(a: f32) -> f32 { (1.0 + 0.5 * a).clamp(0.35, 1.8) }
+
+/// What is wanted of a body and what is around it, in world axes.
+#[derive(Clone, Copy)]
+pub struct Wish {
+    pub vel: [f64; 2],
+    pub heading: f64,
+    pub crouch: f64,
+    pub anchor: [f64; 2],
+    pub busy: bool,
+    /// Towards the wall, and how far it is from the pelvis.
+    pub wall: [f64; 3],
+    pub down: bool,
+    /// Kilograms in each hand.
+    pub held: [f64; 2],
+}
+
+/// The same in the heading frame the body felt itself in.
+pub fn asked(k: &Wish, root: V3, yaw: f64, o: &mut [f32]) {
+    let back = rot_y(-yaw);
+    let v = back * v3(k.vel[0], 0.0, k.vel[1]);
+    let e = k.heading - yaw;
+    let d = if k.vel == [0.0; 2] { back * v3(k.anchor[0] - root.x, 0.0, k.anchor[1] - root.z) } else { V3::ZERO };
+    let d = d * (REACH / d.length().max(REACH));
+    let near = (NEAR - k.wall[2]).clamp(0.0, NEAR);
+    let w = back * v3(k.wall[0], 0.0, k.wall[1]) * near;
+    for (o, x) in o.iter_mut().zip([v.x, v.z, sin(e), cos(e), k.crouch, d.x * 2.0, d.z * 2.0, k.busy as u8 as f64, w.x, w.z, near, k.down as u8 as f64, k.held[0] * 0.25, k.held[1] * 0.25]) { *o = x as f32; }
+}
+
+/// Whether a body counts as on the floor, by its pelvis height over leg length: once down, until well up again.
+pub fn floored(was: bool, high: f64) -> bool { high < if was { 0.75 } else { 0.4 } }
+
+fn twin(s: usize) -> usize { match s { 6..=9 | 14..=17 => s + 4, 10..=13 | 18..=21 => s - 4, _ => s } }
+
+/// For each active axis, which one is its mirror image and with what sign.
+pub fn mirror_axes(act: &[(usize, usize)]) -> Vec<(usize, f32)> {
+    act.iter().map(|&(j, k)| { let t = twin(j + 1); (act.iter().position(|&x| x == (t - 1, k)).unwrap(), if t == j + 1 && k > 0 { -1.0 } else { 1.0 }) }).collect()
+}
+
+/// Index and sign that turn a controller's inputs, and its outputs, into their left-right mirror image.
+pub fn mirrors(act: &[(usize, usize)]) -> (Vec<(usize, f32)>, Vec<(usize, f32)>) {
+    let joints = mirror_axes(act);
+    let mut o: Vec<(usize, f32)> = vec![(0, 1.0)];
+    // Directions flip across, spins flip along.
+    let vec = |o: &mut Vec<(usize, f32)>, src: usize, spin: bool| for i in 0..3 { o.push((src + i, if (i == 0) != spin { -1.0 } else { 1.0 })); };
+    for k in 0..8 { vec(&mut o, 1 + 3 * k, k == 2); }
+    for _ in 0..2 { let at = o.len(); for &(i, s) in &joints { o.push((at + i, s)); } }
+    let at = o.len();
+    for i in [2, 3, 0, 1, 5, 4, 7, 6, 8] { o.push((at + i, 1.0)); }
+    let at = o.len();
+    for i in [1, 0, 3, 2] { vec(&mut o, at + 3 * i, false); }
+    debug_assert_eq!(o.len(), FELT);
+    for _ in 0..2 { let at = o.len(); for &(i, s) in &joints { o.push((at + i, s)); } }
+    let at = o.len();
+    for j in 0..JOINTS { o.push((at + twin(j + 1) - 1, 1.0)); }
+    let at = o.len();
+    for i in 0..4 { o.push((at + i, 1.0)); }
+    debug_assert_eq!(o.len(), SELF);
+    for (i, s) in [(0, -1.0), (1, 1.0), (2, -1.0), (3, 1.0), (4, 1.0), (5, -1.0), (6, 1.0), (7, 1.0), (8, -1.0), (9, 1.0), (10, 1.0), (11, 1.0), (13, 1.0), (12, 1.0)] { o.push((SELF + i, s)); }
+    let mut a = joints;
+    for i in 0..OUT - ACTS { a.push((ACTS + i, 1.0)); }
+    (o, a)
+}
+
+/// Three networks. The will turns senses and wishes into a nudge in the space of skills; the habits say which
+/// skill usually follows from the senses alone; the body turns senses and skill into muscle targets.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Skills { will: Policy, habits: Policy, body: Policy }
+
+impl Skills {
+    /// `PGS1`, then three times a byte count and a network as `Policy` reads it. Little endian.
+    pub fn read(b: &[u8]) -> Option<Self> {
+        let mut b = b.strip_prefix(b"PGS1")?;
+        let mut next = || {
+            let n = u32::from_le_bytes(b.get(..4)?.try_into().unwrap()) as usize;
+            let p = Policy::read(b.get(4..4 + n)?);
+            b = &b[4 + n..];
+            p
+        };
+        let s = Skills { will: next()?, habits: next()?, body: next()? };
+        (s.will.inputs() == SELF + ASK && s.habits.inputs() == SELF).then_some(s)
+    }
+
+    /// Muscle orders from `SELF + ASK` inputs.
+    pub fn decide(&self, o: &[f32]) -> Vec<f32> {
+        let (mut nudge, mut z, mut out) = (vec![], vec![], vec![]);
+        self.will.eval(o, &mut nudge);
+        self.habits.eval(&o[..SELF], &mut z);
+        let mut x = o[..SELF].to_vec();
+        x.extend(z.iter().zip(&nudge).map(|(a, b)| a + b));
+        self.body.eval(&x, &mut out);
+        out
+    }
+}
+
+/// A body run by its skills.
+#[derive(Clone)]
+pub struct Life {
+    pub net: Arc<Skills>,
+    /// Newest last.
+    felt: Vec<([f32; FELT], V3, f64)>,
+    /// On the floor, until well up again.
+    pub down: bool,
+}
+
+impl Life {
+    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false } }
+
+    pub fn beat(&mut self, p: &mut Person, w: &World) {
+        let arms = [5, 9].map(|a| (a..a + 4).any(|j| p.muscles[j].over_w.max_element() > 0.5));
+        // What a busy hand holds is not a touch.
+        for (i, h) in [HAND_L, HAND_R].into_iter().enumerate() { if arms[i] { p.load[h] = 0.0; } }
+        let busy = arms[0] || arms[1];
+        let s = self.snap(p, w);
+        let mut o = [0f32; SELF + ASK];
+        let yaw = feel(&s, &mut o);
+        let now = (o[..FELT].try_into().unwrap(), s.o[0], yaw);
+        if self.felt.is_empty() { self.felt = vec![now; DELAY]; }
+        self.felt.push(now);
+        while self.felt.len() > DELAY + 1 { self.felt.remove(0); }
+        let (felt, root, yaw) = &self.felt[0];
+        o[..FELT].copy_from_slice(felt);
+        let of = |f: &dyn Fn(usize, usize) -> f64| -> [f32; ACTS] { std::array::from_fn(|i| f(p.act[i].0, p.act[i].1) as f32) };
+        // What the muscles are being told, whoever is telling them.
+        let want = of(&|j, k| { let m = &p.muscles[j]; m.want[k] + (m.over[k] - m.want[k]) * m.over_w[k] + m.bias[k] + m.jolt[k] });
+        let lag = of(&|j, k| p.muscles[j].lag[k]);
+        let f = |v: &[f64]| -> [f32; ACTS] { std::array::from_fn(|i| v[i] as f32) };
+        let strength: [f32; JOINTS] = std::array::from_fn(|j| ((p.muscles[j].cap_neg + p.muscles[j].cap_pos).element_sum() / 6.0) as f32);
+        known(&want, &lag, &f(&p.rest_c), &f(&p.scale), &strength, p.def.height as f32, p.def.mass as f32, p.vigor as f32, p.tone as f32, &mut o[FELT..SELF]);
+        let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { p.cmd.vel } else { [0.0; 2] };
+        let high = (s.o[0].y - s.floor) / p.leg;
+        self.down = floored(self.down, high);
+        asked(&Wish { vel, heading: p.cmd.heading, crouch: p.cmd.crouch, anchor: p.cmd.anchor, busy, wall: p.drives.wall, down: self.down, held: p.drives.carried }, *root, *yaw, &mut o[SELF..]);
+        for x in &mut o { *x = x.clamp(-10.0, 10.0); }
+        let a = self.net.decide(&o);
+        for (i, &(j, k)) in p.act.iter().enumerate() {
+            let r = &w.joints[p.joint[j] as usize];
+            p.muscles[j].want[k] = (p.rest_c[i] + p.scale[i] * a[i] as f64).clamp(r.lo[k] - 0.4, r.hi[k] + 0.4);
+        }
+        for (g, i) in [0, 1, 2, 0].into_iter().enumerate() { p.brace[g] = brace(a[ACTS + i]) as f64; }
+        p.action = a;
+    }
+
+    fn snap(&self, p: &Person, w: &World) -> Snap {
+        let k = |s: usize| &w.kin[p.seg[s] as usize];
+        let o: [V3; SEGS] = std::array::from_fn(|s| w.origin(p.seg[s]));
+        let (com, com_v) = p.com(w);
+        let j = |i: usize| &w.joints[p.joint[p.act[i].0] as usize];
+        Snap { v: w.point_vel(p.seg[PELVIS], o[PELVIS]), w: k(PELVIS).w, pelvis: k(PELVIS).q, chest: k(CHEST).q, head: k(HEAD).q, o, com, com_v, c: std::array::from_fn(|i| j(i).c[p.act[i].1] as f32), cdot: std::array::from_fn(|i| j(i).cdot[p.act[i].1] as f32),
+            load: p.load.map(|x| x as f32), floor: p.balance.floor, leg: p.leg }
+    }
+}

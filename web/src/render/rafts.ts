@@ -51,6 +51,8 @@ export class Rafts {
     list.sort((a, b) => b.far - a.far);
     if (list.length > this.room) {
       this.room = Math.max(256, list.length * 2);
+      // Otherwise three goes on drawing no more than the first size held.
+      this.geometry.dispose();
       for (const [name, size] of [['aPos', 3], ['aQuat', 4], ['aBox', 4], ['aDice', 4], ['aShape', 4]] as const)
         this.geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(this.room * size), size).setUsage(THREE.DynamicDrawUsage));
     }

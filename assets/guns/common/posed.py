@@ -1,5 +1,6 @@
 """Put the model's nodes where the mechanism has them.
-posed.py <poses.json> <frame,...> <view,...> <out.png> [node,...]  draws clay pictures of the assembled gun."""
+posed.py <poses.json> <frame,...> <view,...> <out.png> [node,...]  draws clay pictures of the assembled gun.
+Nodes with a minus in front are left out, all of the others drawn."""
 import json
 import sys
 
@@ -39,7 +40,7 @@ def node(name):
         return merged(solids, name)
     ob = kit.to_object(solids[0], name)
     ob.data.shade_smooth()
-    o = parts.ORIGIN[name]
+    o = parts.NODES[name]()[1]
     compress(ob, parts.SQUEEZED[name]().moved(-o[0], -o[1], -o[2]))
     return ob
 
@@ -57,7 +58,7 @@ class Gun:
         base = Matrix() if hold else look.TO_WORLD.inverted() @ matrix(f["gun"])
         put = lambda ob, p: setattr(ob, "matrix_world", look.TO_WORLD @ base @ look.TO_WORLD.inverted() @ matrix(p))
         for n, ob in self.ob.items():
-            p = (0, 0, 0, 0, 0, 0, 1) if n == "frame" else f["parts"].get(n)
+            p = (0, 0, 0, 0, 0, 0, 1) if n in ("frame", "glass") else f["parts"].get(n)
             ob.hide_render = p is None
             if p:
                 put(ob, p)
@@ -95,5 +96,5 @@ if __name__ == "__main__":
         gun.pose(fs[i], hold=True)
         for v in views.split(","):
             look.camera(v, sc)
-            sc.render.filepath = out.replace(".png", f"_{i}_{v}.png")
+            sc.render.filepath = out.replace(".png", f"_{i}_{v.replace('/', '-')}.png")
             bpy.ops.render.render(write_still=True)

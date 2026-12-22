@@ -65,9 +65,9 @@ uniform vec2 uCutScale;
 
 #ifdef STATIC
 /** The street is only there to be seen through the windows, not around a cutaway room. */
-bool strayStreet(vec3 p) {
+bool strayStreet(vec3 p, vec3 n) {
   vec2 inside = 0.5 * uRoom.xz;
-  if (p.x > -inside.x - 0.335) return false;
+  if (p.x > -inside.x - (n.y > 0.7 ? 0.328 : 0.335)) return false;
   float t = (-inside.x - uCam.x) / (p.x - uCam.x);
   vec3 q = mix(uCam, p, t);
   return t < 0.0 || t > 1.0 || abs(q.z) > inside.y || q.y < 0.0 || q.y > uRoom.y;
@@ -98,7 +98,7 @@ void main() {
   if (!gl_FrontFacing) ng = -ng;
 #endif
 #ifdef STATIC
-  if (strayStreet(vPos)) discard;
+  if (strayStreet(vPos, ng)) discard;
   // Tops of walls and whatever leans on the shell from outside or in: only a cutaway ever shows them.
   cap = cap || (vPos.x > -0.5 * uRoom.x - 0.5 && ((ng.y > 0.7 && vPos.y > uRoom.y - 0.02) || (abs(ng.x) > 0.7 && vPos.x * sign(ng.x) > 0.5 * uRoom.x - 0.004) || (abs(ng.z) > 0.7 && vPos.z * sign(ng.z) > 0.5 * uRoom.z - 0.004)));
 #endif
@@ -199,7 +199,11 @@ void main() {
   }
   if (cap) {
 #ifdef CUT_MAP
-    if (ng.y > 0.7) s.albedo = texture(uCutMap, s.p.xz * uCutScale).rgb;
+    bool end = false;
+  #ifdef CAP
+    end = true;
+  #endif
+    if (ng.y > 0.7 || end) s.albedo = texture(uCutMap, (ng.y > 0.7 ? s.p.xz : s.p.zy) * uCutScale).rgb;
 #endif
     s.n = ng; s.rough = 0.95; s.metal = 0.0; s.ao = 1.0; params = vec3(0.0);
   }
