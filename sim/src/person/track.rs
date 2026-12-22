@@ -280,8 +280,11 @@ pub struct Reach { pub gain: f64, pub turn: f64, pub lead: f64, pub ahead: f64, 
 /// What the present weights can follow without falling (`examples/player.rs`). Widen it as training does.
 pub const GAME: Reach = Reach { gain: 3.0, turn: 3.0, lead: 0.6, ahead: 1.3, aside: 0.7, low: 0.5, sink: 1.5 };
 
-/// The same with free arms, which can run.
-pub const FREE: Reach = Reach { ahead: 3.0, ..GAME };
+/// The same with free arms: a hurried walk. Asked to run at 2.5 m/s round a corner, one foot hooks behind the other shin.
+pub const FREE: Reach = Reach { ahead: 1.6, ..GAME };
+
+/// How much more speed than the body has at the moment free arms are asked for, m/s.
+const SPUR: f64 = 0.8;
 
 /// The speed aside or backwards of a body thrown off its feet, which does not choose its pace.
 const THROWN: f64 = 1.3;
@@ -369,7 +372,12 @@ impl Life {
         let f = |v: &[f64]| -> [f32; ACTS] { std::array::from_fn(|i| v[i] as f32) };
         let strength: [f32; JOINTS] = std::array::from_fn(|j| ((p.muscles[j].cap_neg + p.muscles[j].cap_pos).element_sum() / 6.0) as f32);
         known(&want, &lag, &f(&p.rest_c), &f(&p.scale), &strength, p.def.height as f32, p.def.mass as f32, (p.vigor * p.strain) as f32, p.tone as f32, &mut o[FELT..SELF]);
-        let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { heed(p, w, p.cmd.vel) } else { [0.0; 2] };
+        let mut vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { heed(p, w, p.cmd.vel) } else { [0.0; 2] };
+        if busy == 0.0 {
+            let most = s.com_v.x.hypot(s.com_v.z) + SPUR;
+            let v = vel[0].hypot(vel[1]);
+            if v > most { vel = vel.map(|x| x * most / v); }
+        }
         let high = (s.o[0].y - s.floor) / p.leg;
         self.down = floored(self.down, high);
         let reach = if busy > 0.0 { GAME } else { FREE };
