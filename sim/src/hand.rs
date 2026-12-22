@@ -127,7 +127,8 @@ pub fn step(w: &mut World) {
         Hand::Push { body, at, way, from, strong, time, done, force } => {
             let k = w.kin[*body as usize];
             let p = k.x + k.rot * *at;
-            let v = w.point_vel(*body, p).dot(*way);
+            // Under a stone that rolls away the point it was laid on goes round and round: then the stone's own way counts.
+            let v = w.point_vel(*body, p).dot(*way).max(k.v.dot(*way));
             // The palm takes up the slack first, and a thing that runs away from it feels less and less of it.
             *force = *strong * (*time / 0.04).min(1.0) * (1.0 - v / PALM).clamp(0.0, 1.0);
             *time += h;
