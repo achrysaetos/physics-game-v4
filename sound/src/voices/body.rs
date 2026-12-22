@@ -373,6 +373,62 @@ impl Body {
         weight.iter().enumerate().map(|(i, w)| w * self.lanes[i / 8].out[i % 8] / (2.0 * PI * self.modes[i].f)).sum()
     }
 
+    /// A push so short that nobody can hear into it: the modes get at once what they would have by its end.
+    /// `out` begins at `t`, and the push is felt from its frame `at` on.
+    fn tap(&mut self, p: &Push, t: f64, at: usize, out: &mut [f32]) {
+        self.catch_up();
+        let middle = t + self.dt * at as f64;
+        let count = self.modes.len().div_ceil(8);
+        let mut kick = [[[0.0f32; 8]; 2]; LANES];
+        let q = &p.pulse;
+        for (i, m) in self.modes.iter().enumerate() {
+            let turns = m.f as f64 * (middle - p.t0 - 0.5 * q.step as f64);
+            let (s, c) = (2.0 * PI * (turns - turns.floor()) as f32).sin_cos();
+            let (l, k) = (&mut kick[i / 8], i % 8);
+            (l[0][k], l[1][k]) = (c, s);
+        }
+        let mut back = [[[0.0f32; 8]; 2]; LANES];
+        for (i, m) in self.modes.iter().enumerate() {
+            let (s, c) = (-2.0 * PI * m.f * q.step).sin_cos();
+            (back[i / 8][0][i % 8], back[i / 8][1][i % 8]) = (c, s);
+        }
+        for (n, w) in p.weight.chunks(8).enumerate().take(count) {
+            let ([mut a, mut b], [c, s]) = (kick[n], back[n]);
+            let (mut re, mut im) = ([0.0f32; 8], [0.0f32; 8]);
+            for f in &q.force[..q.used] {
+                for k in 0..8 {
+                    re[k] += f * a[k];
+                    im[k] += f * b[k];
+                    (a[k], b[k]) = (a[k] * c[k] - b[k] * s[k], a[k] * s[k] + b[k] * c[k]);
+                }
+            }
+            let l = &mut self.lanes[n];
+            for (k, w) in w.iter().enumerate() {
+                l.re[k] = p.spares * l.re[k] + re[k] * w * q.step;
+                l.im[k] = p.spares * l.im[k] + im[k] * w * q.step;
+            }
+        }
+        if p.direct == 0.0 && p.thrown.gain == 0.0 {
+            return;
+        }
+        let h = self.dt / 4.0;
+        let settles = p.thrown.tau.max(1e-9);
+        let x = h as f32 / settles;
+        let turn = ((-x).exp() * x.cos(), (-x).exp() * x.sin());
+        let mut slip = [0.0f32; 2];
+        let from = (((p.t0 - t) / self.dt).max(0.0) as usize).min(out.len());
+        for (i, o) in out[from..].iter_mut().enumerate().take((p.lasts() / self.dt) as usize + 2) {
+            for s in 0..4 {
+                let mid = t + self.dt * (from + i) as f64 + h * (s as f64 + 0.5);
+                slip = [slip[0] * turn.0 - slip[1] * turn.1, slip[0] * turn.1 + slip[1] * turn.0];
+                let j = q.at((mid - p.t0) as f32) * h as f32;
+                let kick = 2.0 * j * p.thrown.gain / (settles * settles);
+                slip = [slip[0] - kick, slip[1] + kick];
+                *o += p.direct * j / self.dt as f32 + 0.25 * slip[1];
+            }
+        }
+    }
+
     fn free(&mut self, out: &mut [f32], drive: Option<(&Drive, usize)>) {
         let live = &mut self.lanes[..self.live];
         if let Some((d, from)) = drive {
@@ -481,12 +537,25 @@ impl Body {
             (a, z)
         };
         let (from, to) = self.pushes.iter().map(span).filter(|s| s.1 > s.0).fold((n, 0), |s, p| (s.0.min(p.0), s.1.max(p.1)));
-        if to > from {
+        let short = |p: &Push| p.lasts() < 5.0 * b.dt && p.t0 + p.lasts() < b.end();
+        if self.pushes.iter().all(|p| p.t0 >= b.end() || short(p)) {
+            let mut taps: Vec<(usize, Push)> = self
+                .pushes
+                .extract_if(.., |p| p.t0 < b.end())
+                .map(|p| (((p.t0 + 0.5 * p.pulse.length() as f64 - b.t) / b.dt).ceil().clamp(0.0, n as f64) as usize, p))
+                .collect();
+            taps.sort_by_key(|x| x.0);
+            let mut done = 0;
+            for (at, p) in &taps {
+                self.free(&mut out[done..*at], drive(done));
+                done = *at;
+                self.tap(p, b.t, done, out);
+            }
+            self.free(&mut out[done..], drive(done));
+        } else {
             self.free(&mut out[..from], drive(0));
             self.driven(b.t + b.dt * from as f64, &mut out[from..to], drive(from));
             self.free(&mut out[to..], drive(to));
-        } else {
-            self.free(out, drive(0));
         }
         self.pushes.retain(|p| p.t0 + p.lasts() > b.end());
         if self.pushes.is_empty() {
