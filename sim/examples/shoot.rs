@@ -55,7 +55,7 @@ fn main() {
     let mut out = film.then(|| std::process::Command::new("ffmpeg").args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{cw}x{ch}"), "-r", &fps.to_string(), "-i", "-", "-pix_fmt", "yuv420p", "-crf", "20", &format!("{}.mp4", a[2])]).stdin(std::process::Stdio::piped()).spawn().unwrap());
     let csv = if film { format!("{}.csv", a[2]) } else { std::env::var("CSV").unwrap_or("/tmp/shoot.csv".into()) };
     let mut csv = std::io::BufWriter::new(std::fs::File::create(csv).unwrap());
-    writeln!(csv, "t,yaw,pitch,plan_yaw,plan_pitch,trim_yaw,trim_pitch,slide,finger,gx,gy,gz,goalx,goaly,goalz,slip,chest_pitch,com_x,com_z,wrist_y,hammer,pad,chest_yaw,pelvis_yaw,com_y").unwrap();
+    writeln!(csv, "t,yaw,pitch,plan_yaw,plan_pitch,trim_yaw,trim_pitch,slide,finger,gx,gy,gz,goalx,goaly,goalz,slip,chest_pitch,com_x,com_z,wrist_y,hammer,pad,chest_yaw,pelvis_yaw,com_y,foot_l,foot_r,heading,load_l,load_r").unwrap();
     let deg = 180.0 / PI;
     let joints = env("JOINTS", 0.0) > 0.0;
     let touch = env("TOUCH", 0.0) > 0.0;
@@ -117,7 +117,7 @@ fn main() {
             let slip = sh.hands[1].hold.map_or(0.0, |h| w.holds[h as usize].slip);
             let chest = w.kin[p.seg[CHEST] as usize].q * V3::Y;
             let com = p.com(&w).0;
-            writeln!(csv, "{t:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.4},{:.1},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.2},{:.3},{:.3},{:.3},{:.3},{:.4},{:.2},{:.2},{:.3}", y - ty, q - tq, gy - ty, gq - tq, sh.aim.trim.0 * deg, sh.aim.trim.1 * deg, w.guns[g].mech.slide().0, sh.finger.force, gp.x, gp.y, gp.z, sh.goal.translation.x, sh.goal.translation.y, sh.goal.translation.z, slip, atan2(chest.z, chest.y) * deg, com.x, com.z, w.joints[p.joint[12] as usize].c.y * deg, w.guns[g].mech.hammer().0, w.guns[g].mech.trigger_angle() * 0.0215, yaw_of(w.kin[p.seg[CHEST] as usize].q) * deg, yaw_of(w.kin[p.seg[0] as usize].q) * deg, com.y).unwrap();
+            writeln!(csv, "{t:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.4},{:.1},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.2},{:.3},{:.3},{:.3},{:.3},{:.4},{:.2},{:.2},{:.3},{:.1},{:.1},{:.1},{:.2},{:.2}", y - ty, q - tq, gy - ty, gq - tq, sh.aim.trim.0 * deg, sh.aim.trim.1 * deg, w.guns[g].mech.slide().0, sh.finger.force, gp.x, gp.y, gp.z, sh.goal.translation.x, sh.goal.translation.y, sh.goal.translation.z, slip, atan2(chest.z, chest.y) * deg, com.x, com.z, w.joints[p.joint[12] as usize].c.y * deg, w.guns[g].mech.hammer().0, w.guns[g].mech.trigger_angle() * 0.0215, yaw_of(w.kin[p.seg[CHEST] as usize].q) * deg, yaw_of(w.kin[p.seg[0] as usize].q) * deg, com.y, yaw_of(w.kin[p.seg[FOOT_L] as usize].q) * deg, yaw_of(w.kin[p.seg[FOOT_R] as usize].q) * deg, p.cmd.heading * deg, p.load[FOOT_L] + p.load[TOES_L], p.load[FOOT_R] + p.load[TOES_R]).unwrap();
         }
     }
     for (n, m) in mean.iter().enumerate().take(13) {

@@ -28,7 +28,7 @@ pub struct Order {
 impl Order { pub fn at(target: V3, raise: f64) -> Self { Order { target, raise, trigger: false, firm: 1.0 } } }
 
 #[derive(Clone, Copy, Debug)]
-struct Felt { q: Q, o: V3, v: V3, w: V3 }
+struct Felt { q: Q, o: V3, v: V3, w: V3, hips: f64 }
 
 /// Planned coordinates of a chain with their speeds and accelerations.
 #[derive(Clone, Copy, Debug)]
@@ -78,7 +78,7 @@ pub struct Shooter {
     /// Way the chest faces, averaged over half a second.
     pub(super) square: f64,
     /// Heading of the hips, as slowly felt.
-    hips: f64,
+    pub(super) hips: f64,
     pub reach: f64,
     rng: Rng,
     /// Wanted gun pose, kept for tests and the overlay, and where the gun is from there, averaged over a moment.
@@ -190,7 +190,7 @@ impl Shooter {
         let b = p.seg[CHEST];
         let k = &w.kin[b as usize];
         let o = w.origin(b);
-        Felt { q: k.q, o, v: w.point_vel(b, o), w: k.w }
+        Felt { q: k.q, o, v: w.point_vel(b, o), w: k.w, hips: w.kin[p.seg[0] as usize].w.y }
     }
 
     /// Close both hands round a gun that is brought to them, with the arms already where they belong.
@@ -329,14 +329,18 @@ impl Shooter {
     fn feet_and_trunk(&mut self, p: &mut Person, w: &World, load: Option<(f64, V3)>, dt: f64) {
         let up = self.aim.up.x;
         let want = self.aim.yaw.x - BLADE * up;
-        let off = turn(want - p.cmd.heading);
+        // The feet set off for where the target is, not for where the swing has come to.
+        let off = turn(self.aim.was.0 - BLADE * up - p.cmd.heading);
         let moving = p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05;
         if off.abs() > if moving { 0.15 } else { 0.55 } { p.cmd.heading += off; }
         // Raised arms more than double the body's turning inertia. The hips hold it still, and drive a planned swing.
-        let spin = self.felt[0].w.y - 0.7 * self.aim.yaw.v;
-        let t = (-40.0 * spin + 1.6 * self.aim.yaw.a) * up;
-        p.muscles[13].push.z = -0.5 * t;
-        p.muscles[17].push.z = 0.5 * t;
+        let turning = |spin: f64| (1.6 * self.aim.yaw.a - 40.0 * (spin - 0.7 * self.aim.yaw.v)) * up;
+        let (hips, chest) = (turning(self.felt[0].hips), turning(self.felt[0].w.y));
+        // Only a foot that bears weight can turn the body.
+        let on = [FOOT_L, FOOT_R].map(|s| p.load[s] + p.load[s + 1]);
+        let left = if on[0] + on[1] > 0.05 { on[0] / (on[0] + on[1]) } else { 0.5 };
+        p.muscles[13].push.z = -left * hips;
+        p.muscles[17].push.z = (1.0 - left) * hips;
         let pel = yaw_of(w.kin[p.seg[0] as usize].q);
         // Only a real turn of the hips changes the twist asked of the spine, not their sway.
         let gone = turn(pel - self.hips);
@@ -352,7 +356,7 @@ impl Shooter {
             let m = &mut p.muscles[j];
             m.stiff = V3::ONE + v3(1.5, 1.5, 3.0) * up;
             // Bracing stiffens the trunk about its own posture and leaves what balance asks for as it was.
-            m.push = push + V3::Z * t - (m.stiff - V3::ONE) * m.kp * m.want;
+            m.push = push + V3::Z * chest - (m.stiff - V3::ONE) * m.kp * m.want;
             m.bias = v3(up * (0.03 - 0.10 * self.aim.pitch.x), 0.0, twist * z);
         }
     }
@@ -429,6 +433,8 @@ fn drive(p: &mut Person, w: &World, ch: &Chain, arm: &mut Plan, was: &Plan, l: &
         arm.v[i] = was.v[i] + (v - was.v[i]) * k;
         arm.a[i] = was.a[i] + (((arm.v[i] - was.v[i]) / dt).clamp(V3::splat(-120.0), V3::splat(120.0)) - was.a[i]) * k;
     }
+    // Answering every sway of the chest in full would drive the sway on.
+    let lead = 0.5 + 0.5 * eager;
     let tau = ch.torque(p, w, l, &arm.v, &arm.a.map(|a| a * eager), load);
     for i in 0..ch.len() {
         let n = ch.joints[i];
@@ -436,8 +442,8 @@ fn drive(p: &mut Person, w: &World, ch: &Chain, arm: &mut Plan, was: &Plan, l: &
         let v = arm.v[i];
         let m = &mut p.muscles[n];
         let slow = j.kd + j.damp + j.kp * p.reflex_gain * m.quick;
-        m.over = arm.c[i] + v * LAG;
+        m.over = arm.c[i] + v * LAG * lead;
         m.over_w = V3::splat(taken);
-        m.push = (tau[i] + slow * v * (0.8 + 0.2 * eager)) * taken;
+        m.push = (tau[i] + slow * v * lead) * taken;
     }
 }

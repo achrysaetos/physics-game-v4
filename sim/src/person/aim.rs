@@ -41,7 +41,7 @@ pub struct Aim {
     /// 1 when the gun is drawn in before the chest for the hands to work on.
     pub work: Ease,
     /// Direction to the target a moment ago and how fast it turns.
-    was: (f64, f64),
+    pub(super) was: (f64, f64),
     chase: (f64, f64),
     /// Aiming error as seen, oldest first, and the correction it has built up.
     seen: Vec<Option<(f64, f64)>>,
@@ -126,6 +126,8 @@ impl Shooter {
         a.chase.0 += (rate(near, a.was.0) - a.chase.0) * k;
         a.chase.1 += (rate(goal.1, a.was.1) - a.chase.1) * k;
         a.was = (near, goal.1);
+        // Past what spine and arms can twist, the gun waits for the hips to come round.
+        let near = self.hips + (near - self.hips).clamp(-0.8, 0.8);
         a.yaw.to(near, a.chase.0, 14.0, 0.9, 30.0, dt);
         a.pitch.to(goal.1.clamp(-1.35, 1.1), a.chase.1, 14.0, 0.9, 30.0, dt);
         a.up.to(self.order.raise, 0.0, 13.0, 0.9, 45.0, dt);
