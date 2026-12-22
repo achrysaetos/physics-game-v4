@@ -23,6 +23,7 @@ pub mod play;
 pub mod scene;
 pub mod four;
 pub mod gas;
+pub mod soft;
 pub mod specks;
 pub mod ffi;
 pub mod view;

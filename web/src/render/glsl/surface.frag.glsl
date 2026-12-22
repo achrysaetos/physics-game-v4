@@ -55,6 +55,11 @@ uniform sampler2D uDetail;   // brightness ratio / 2, normal x, normal y
 uniform vec3 uDetailInfo;    // repeats per uv, strength
 #endif
 //BLEED
+#ifdef SOFT
+in vec2 vCrease;
+uniform sampler2D uCrease;   // cloth pushed together along u: slopes, height
+uniform vec2 uCreaseScale;   // tiles per uv
+#endif
 #ifdef CUT
 uniform vec4 uCut;           // keep where dot(xyz, p) < w
 #endif
@@ -83,6 +88,27 @@ mat3 cotangentFrame(vec3 n, vec3 p, vec2 uv) {
   return mat3(t * m, s * m, n);
 }
 
+#ifdef SOFT
+/** Slope along u and v, and depth, of the creases that cloth too long for its place makes. */
+vec3 creases(vec3 n, vec3 p, vec2 uv) {
+  float much = length(vCrease);
+  if (much < 0.003) return vec3(0.0);
+  float way = 0.5 * atan(vCrease.y, vCrease.x);
+  vec3 up = normalize(vec3(0.0, 1.0, 0.0) - n * n.y + vec3(1e-5)), k = cos(way) * up + sin(way) * cross(n, up);
+  mat3 rest = cotangentFrame(n, p, uv);
+  float turn = fract(atan(dot(k, rest[1]), dot(k, rest[0])) / PI + 1.0) * 4.0, f = fract(turn);
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < 2; i++) {
+    float t = (floor(turn) + float(i)) * 0.25 * PI, w = i == 0 ? 1.0 - f : f;
+    vec2 e = vec2(cos(t), sin(t)), at = uv * uCreaseScale;
+    vec3 c = texture(uCrease, vec2(dot(at, e), dot(at, vec2(-e.y, e.x)))).rgb;
+    c.xy = (c.xy - 0.5) * 3.0;
+    sum += w * vec3(c.x * e + c.y * vec2(-e.y, e.x), 1.0 - c.z);
+  }
+  return sum / sqrt(f * f + (1.0 - f) * (1.0 - f)) * sqrt(min(much, 0.2) * 10.0);
+}
+#endif
+
 void main() {
   Surf s;
   s.p = vPos;
@@ -93,13 +119,16 @@ void main() {
 #elif defined(CUT)
   if (dot(uCut.xyz, vPos) > uCut.w) discard;
 #endif
+#ifdef WALLED
+  if (unwalled(vPos)) discard;
+#endif
 #ifdef TWO_SIDED
   if (!gl_FrontFacing) ng = -ng;
 #endif
 #ifdef STATIC
   if (strayStreet(vPos, ng)) discard;
   // Tops of walls and whatever leans on the shell from outside or in: only a cutaway ever shows them.
-  cap = cap || (vPos.x > -0.5 * uRoom.x - 0.5 && ((ng.y > 0.7 && vPos.y > uRoom.y - 0.02) || (abs(ng.x) > 0.7 && vPos.x * sign(ng.x) > 0.5 * uRoom.x - 0.004) || (abs(ng.z) > 0.7 && vPos.z * sign(ng.z) > 0.5 * uRoom.z - 0.004)));
+  cap = cap || (vPos.x > -0.5 * uRoom.x - 0.5 && ((ng.y > 0.7 && vPos.y > uRoom.y - 0.02) || (abs(ng.x) > 0.7 && vPos.x * sign(ng.x) > 0.5 * uRoom.x - 0.006) || (abs(ng.z) > 0.7 && vPos.z * sign(ng.z) > 0.5 * uRoom.z - 0.006)));
 #endif
   if (cap) cls = CLASS_CUT;
   s.n = ng;
@@ -136,6 +165,11 @@ void main() {
   #endif
   // Green points up the picture in glTF, against v.
   nt.xy *= vec2(uNormalScale, -uNormalScale);
+  #ifdef SOFT
+  vec3 crease = creases(normalize(vNormalLocal), vLocal, vUv);
+  nt = vec3(nt.xy - crease.xy * nt.z, nt.z);
+  s.ao *= 1.0 - 0.4 * saturate(crease.z);
+  #endif
   s.n = normalize(tbn * nt);
   #endif
 #endif
@@ -178,6 +212,7 @@ void main() {
 #endif
 
   vec3 params = vec3(s.coat, 0.0, 0.0);
+  float nap = 1.0;
 #ifdef BLOOD
   bleed(s, int(vExtra.y), cls == CLASS_SKIN);
 #endif
@@ -220,7 +255,7 @@ void main() {
     params.y = fract(atan(dot(t, b[1]), dot(t, b[0])) / PI + 1.0);
     params.z = uAniso;
   }
-  if (cls == CLASS_CLOTH) params.x = uSheen;
+  if (cls == CLASS_CLOTH) params.x = uSheen * nap;
 #ifdef HAS_UV
   if (cls == CLASS_EYE) {
     // Iris and pupil lie dry behind the cornea, which is drawn on its own. Only the white is wet here.

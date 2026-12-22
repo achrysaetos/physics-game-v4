@@ -69,6 +69,7 @@ impl Air {
             n += 1;
             sum += k;
         } } }
+        if sum <= 0.0 { return; }
         for (i, k) in &near[..n] { self.haze[*i] += (area / (CELL * CELL * CELL) * k / sum) as f32; }
     }
 
