@@ -78,7 +78,18 @@ impl Aims {
 /// Close to the angle whose sine is `s`, and no more than 1.24.
 pub fn bend(s: f32) -> f32 { let q = s * s; s * (1.0 + q * (1.0 / 6.0 + 0.075 * q)) }
 
-struct Track { name: String, weight: f32, f: Vec<Frame>, bin0: usize, use_: Vec<Use> }
+struct Track { name: String, weight: f32, f: Vec<Frame>, bin0: usize, use_: Vec<Use>,
+    /// Seconds from each frame until it stands, and whether left and right are swapped.
+    left: Vec<f32>, odd: bool }
+
+/// Seconds from each frame until the next one that stands.
+fn left(f: &[Frame]) -> Vec<f32> {
+    let mut n = 0.0;
+    let mut o: Vec<f32> = f.iter().rev().map(|x| { n = if x.root[1] > 0.85 && x.up[1] > 0.9 { 0.0 } else { n + track::BEAT as f32 }; n }).collect();
+    o.reverse();
+    o
+}
+
 
 /// What a frame can teach someone on the floor.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -394,6 +405,7 @@ impl Lane {
         self.jolt = [0.0; ACTS];
         self.jolt_left = 0.0;
         let sn = snap(b, l, s);
+        if heap.is_some() && !g.ways.is_empty() { self.resume(&sn, g, f64::INFINITY); }
         self.ask.vel = [1.0; 2];
         self.wish(sn.o[0], yaw_of(sn.pelvis), sn.v);
         self.down = None;
@@ -455,14 +467,17 @@ impl Lane {
     fn resume(&mut self, sn: &Snap, g: &Shared, keep: f64) {
         let up = rot_y(-yaw_of(sn.pelvis)) * (sn.pelvis * V3::Y);
         let y = (sn.o[0].y - self.lift) / self.size;
-        let off = |f: &Frame| {
+        // Whoever lies or sits evenly would not know whether to go left or right: then it is always the same way, and the shorter one.
+        let off = |t: usize, i: usize| {
+            let tr = &g.tracks[t];
+            let f = &tr.f[i];
             let mut d = 4.0 * (d3(f.up) - up).length_squared() + 12.0 * (f.root[1] as f64 - y).powi(2);
             for k in 0..ACTS { d += ((sn.c[k] - f.c[k]) as f64).powi(2) * g.wj[k]; }
-            d
+            d * if tr.odd { 1.3 } else { 1.0 } + 0.1 * tr.left[i] as f64
         };
-        let mut best = (if keep.is_finite() { keep * off(&g.tracks[self.track].f[self.at]) } else { keep }, None);
+        let mut best = (if keep.is_finite() { keep * off(self.track, self.at) } else { keep }, None);
         for &(t, i) in g.ways {
-            let d = off(&g.tracks[t as usize].f[i as usize]);
+            let d = off(t as usize, i as usize);
             if d < best.0 { best = (d, Some((t as usize, i as usize))); }
         }
         self.waited = 0.0;
@@ -929,7 +944,7 @@ impl Gym {
                 let bin0 = bins.len();
                 for b in 0..c.rows.len().div_ceil(BIN) { bins.push((tracks.len() as u32, b as u32)); }
                 let f = frames(c, &shapes[0]);
-                tracks.push(Track { name: c.name.clone(), weight: w, use_: uses(&f), f, bin0 });
+                tracks.push(Track { left: left(&f), odd: m.is_some(), name: c.name.clone(), weight: w, use_: uses(&f), f, bin0 });
             }
         }
         let ways = tracks.iter().enumerate().flat_map(|(t, tr)| (0..tr.f.len().saturating_sub(40)).filter(|&i| tr.use_[i] == Use::Rise && tr.f[i].root[1] < 0.85).map(move |i| (t as u32, i as u32)).collect::<Vec<_>>()).collect();
@@ -994,6 +1009,15 @@ impl Gym {
             h.into_iter().flat_map(|h| h.join().unwrap()).collect()
         });
         println!("{} ways to lie, {} frames to rise from", self.heaps.len(), self.beds.len());
+    }
+
+    /// More ways to lie, from the game's own world (`examples/fallen.rs`), `times` as often as each of the others.
+    pub fn fallen(&mut self, rows: &[f32], times: usize) {
+        for r in rows.chunks_exact(5 + ACTS) {
+            let h = Heap { y: r[0] / self.shapes[0].leg as f32, tip: Quat::from_xyzw(r[1] as f64, r[2] as f64, r[3] as f64, r[4] as f64).normalize(), c: r[5..].try_into().unwrap() };
+            self.heaps.extend(std::iter::repeat_n(h, times));
+        }
+        println!("{} ways to lie", self.heaps.len());
     }
 
     /// The state of body `n` as it would be had it kept to its clip.

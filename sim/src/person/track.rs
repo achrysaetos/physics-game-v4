@@ -267,6 +267,8 @@ pub struct Life {
     /// How far the skills of the floor have taken over.
     low: f64,
     tumble: super::tumble::Tumble,
+    /// Stepping round on the spot.
+    turns: bool,
     /// What the body has made of the wishes so far: velocity, facing, crouch.
     eased: Option<([f64; 2], f64, f64)>,
 }
@@ -282,6 +284,8 @@ const RUN: f64 = 3.0;
 const ASIDE: f64 = 0.7;
 /// The same for a body thrown off its feet, which does not choose its pace.
 const THROWN: f64 = 1.3;
+/// Speed of the steps that turn someone on the spot.
+const STEPS: f64 = 0.3;
 const LOW: f64 = 0.5;
 const SINK: f64 = 1.5;
 
@@ -304,7 +308,7 @@ fn ease(was: ([f64; 2], f64, f64), vel: [f64; 2], heading: f64, crouch: f64, yaw
 }
 
 impl Life {
-    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, lain: 0.0, idle: 0.0, slack: 0.0, low: 0.0, tumble: Default::default(), eased: None } }
+    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, lain: 0.0, idle: 0.0, slack: 0.0, low: 0.0, tumble: Default::default(), turns: false, eased: None } }
 
     /// The velocity it is after at this moment.
     pub fn going(&self) -> [f64; 2] { self.eased.map_or([0.0; 2], |e| e.0) }
@@ -339,6 +343,12 @@ impl Life {
         let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { p.cmd.vel } else { [0.0; 2] };
         let high = (s.o[0].y - s.floor) / p.leg;
         self.down = floored(self.down, high);
+        // The present weights turn the hips over planted feet and stay like that: a few short steps bring the feet round.
+        let off = p.cmd.heading - *yaw;
+        let off = sin(off).atan2(cos(off)).abs();
+        let feet = [FOOT_L, FOOT_R].map(|f| { let a = p.cmd.heading - yaw_of(w.kin[p.seg[f] as usize].q); sin(a).atan2(cos(a)).abs() }).into_iter().fold(0.0, f64::max);
+        self.turns = !self.down && !p.cmd.thrown && vel == [0.0; 2] && (off > 0.7 || feet > 0.8 || self.turns && (off > 0.3 || feet > 0.5));
+        let vel = if self.turns { [sin(*yaw), cos(*yaw)].map(|x| x * STEPS) } else { vel };
         let (vel, heading, crouch) = ease(self.eased.unwrap_or(([0.0; 2], *yaw, 0.0)), vel, p.cmd.heading, p.cmd.crouch, *yaw, busy, p.cmd.thrown);
         self.eased = Some(if self.down { ([0.0; 2], *yaw, 0.0) } else { (vel, heading, crouch) });
         // Coming to a stop, the place to stand is wherever that ends.

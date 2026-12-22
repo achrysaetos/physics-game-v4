@@ -80,6 +80,8 @@ mod run {
         if let (Some(e), true) = (&elder, mind.kind != Kind::One) { mind = Mind::one(e, &[384, 256, 192], &mut rng); }
         // A small network that has begun to copy a follower of floor clips goes on by itself.
         let riser: String = a.get("--riser", String::new());
+        let fallen: String = a.get("--fallen", String::new());
+        let fallen: Vec<f32> = if fallen.is_empty() { vec![] } else { std::fs::read(fallen).unwrap().chunks_exact(4).map(|x| f32::from_le_bytes(x.try_into().unwrap())).collect() };
         if !riser.is_empty() && mind.kind != Kind::Riser { mind = Mind::riser(&std::fs::read(&riser).unwrap()); lvl = a.get("--level", 0.0); }
         let rises = mind.kind == Kind::Riser;
         let copying: usize = a.get("--copying", 0);
@@ -92,7 +94,7 @@ mod run {
         let floor = if mind.kind.obeys() { 0.5 } else { 0.0 };
         let task = |g: &mut Gym, lvl: f64| { let l = lvl.min(1.0); g.task = Task { push: 100.0 * lvl, vary: 0.3 + 0.7 * l, hurt: 0.15 * l, load: 0.25 * l, effort: 0.3 + 0.7 * l, hop: 0.12, arms: if floor > 0.0 { 0.55 } else { 0.35 * l }, aim: 0.75, jolt: 0.25 * l.max(floor), fell: if floor > 0.0 { 0.3 } else { 0.0 }, fade: 0.6 * floor, wall: 0.6 * floor, fallen: if low { 0.35 + 0.25 * l } else { 0.0 }, crawl: 0.0, zeal: if low { sim::person::track::ZEAL } else { 1.0 } } };
         task(&mut g, lvl);
-        if low { g.drop(128); }
+        if low { g.drop(128); if !fallen.is_empty() { g.fallen(&fallen, 2); } }
         let blocks = batch / 16 / threads;
         let mut judge = Judge::new(&g, |n| pick(&PLAIN, n), &mut rng);
         for _ in 0..6 { let x = judge.people(&cl, 64, &mut rng); judge.net.norm.learn(&x); }
