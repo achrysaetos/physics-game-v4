@@ -9,25 +9,25 @@ const WIDE = 2048, DEEP = 2;
 const NODES = 2048;
 
 /** How one drawn mesh hangs on the cage of its garment, or on the flesh under it: eight nodes and weights a vertex. */
-interface Sheet { mesh: string; vertices: number; first: number; node: Uint16Array; weight: Uint8Array }
+interface Sheet { mesh: string; over: number; vertices: number; first: number; node: Uint16Array; weight: Uint8Array }
 /** What a person's meshes hang on, and how many nodes that is. */
 export interface Hang { sheets: readonly Sheet[]; nodes: number }
 
 /** Reads `people/soft/<id>.hang` and `.flesh`, written by soft.py and give.py in assets/people/build. The simulation sends the nodes of the clothes first. */
 export async function loadHang(url: string): Promise<Hang | null> {
-  const [cloth, flesh] = await Promise.all([open<{ sheets: { mesh: string; count: number; vertices: number }[] }>(`${url}.hang`), open<{ flesh: { count: number; hide: number }; vertices: number }>(`${url}.flesh`)]);
+  const [cloth, flesh] = await Promise.all([open<{ sheets: { mesh: string; over: number; count: number; vertices: number }[] }>(`${url}.hang`), open<{ flesh: { count: number; hide: number }; vertices: number }>(`${url}.flesh`)]);
   if (!cloth) return null;
   let nodes = 0;
   const sheets = cloth.head.sheets.map((s, k): Sheet => {
     const first = nodes;
     nodes += s.count;
-    return { mesh: s.mesh, vertices: s.vertices, first, node: cloth.halves(`${k}.node`), weight: cloth.bytes(`${k}.weight`) };
+    return { mesh: s.mesh, over: s.over, vertices: s.vertices, first, node: cloth.halves(`${k}.node`), weight: cloth.bytes(`${k}.weight`) };
   });
   if (!flesh) return { sheets, nodes };
   const { vertices, flesh: { count, hide } } = flesh.head, node = new Uint16Array(vertices * 8), weight = new Uint8Array(vertices * 8);
   const on = flesh.halves('skin.node'), share = flesh.bytes('skin.share');
   flesh.halves('skin.at').forEach((v, i) => { node.set(on.subarray(i * 4, i * 4 + 4), v * 8); weight.set(share.subarray(i * 4, i * 4 + 4), v * 8); });
-  sheets.push({ mesh: 'skin', vertices, first: nodes, node, weight });
+  sheets.push({ mesh: 'skin', over: 0, vertices, first: nodes, node, weight });
   return { sheets, nodes: nodes + count + hide };
 }
 
@@ -79,13 +79,13 @@ export class Drapery {
   private seen = false;
 
   /** A place for one person's mesh. Returns what its material needs. */
-  add(person: number, hung: Hang, sheet: Sheet): { row: number; on: { value: number } } {
+  add(person: number, hung: Hang, sheet: Sheet): { row: number; on: { value: number }; over: number } {
     this.room[person] ??= { from: this.room.reduce((n, r) => n + (r?.size ?? 0), 0), size: hung.nodes, full: 0 };
     let hang = this.binds.get(sheet);
     if (hang === undefined) { hang = this.deep; this.binds.set(sheet, hang); this.bindings.push(sheet); this.deep += Math.ceil(sheet.vertices / WIDE) * DEEP; }
     const row = this.rows.length;
     for (let v = 0, k = 0; v < sheet.vertices; v += WIDE, k++) this.rows.push({ hang: hang + k * DEEP, person, first: sheet.first, count: Math.min(WIDE, sheet.vertices - v) });
-    return { row, on: (this.on[person] ??= u(0)) };
+    return { row, on: (this.on[person] ??= u(0)), over: sheet.over };
   }
 
   clear(): void {

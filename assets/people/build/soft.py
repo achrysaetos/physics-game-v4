@@ -208,7 +208,13 @@ def cage(pid, name, m, solid, cover, tucked, fabric):
     sleeve = (W * arm).sum(1)
     P, N = solid.p, solid.n
     tree = cKDTree(P)
-    d, i = tree.query(s.v)
+    # what lies behind a point of cloth faces the way the cloth does: not the inside of a pocket
+    def behind(x, n, k=48):
+        d, i = tree.query(x, k)
+        ok = np.einsum("nkj,nj->nk", N[i], n) > .2
+        j = np.where(ok.any(1), ok.argmax(1), 0)[:, None]
+        return np.take_along_axis(d, j, 1)[:, 0], np.take_along_axis(i, j, 1)[:, 0]
+    d, i = behind(s.v, s.normals(6))
     gap = np.maximum(((s.v - P[i]) * N[i]).sum(1), 0)
     gap = np.where(gap > .5 * d, d, gap)
     rho, bend = FABRIC[fabric]
@@ -244,7 +250,7 @@ def cage(pid, name, m, solid, cover, tucked, fabric):
     joints = json.load(open(f"{HERE}/../../../spec/people/{pid}.json"))["joints"]
     seat = push_up(x, sleeve[nodes], gap[nodes], s.v[s.rim], pairs, joints, tree, P, N) if name == "top" else x.copy()
     slid = np.linalg.norm(seat - x, axis=1) > .001
-    dn, inn = tree.query(seat)
+    _, inn = behind(seat, normal)
     for k in range(n):
         q = tree.query_ball_point(P[inn[k]], .055)
         q = np.array(q)[::max(1, len(q) // 400)]
@@ -322,6 +328,7 @@ def cage(pid, name, m, solid, cover, tucked, fabric):
                             bone=np.take_along_axis(J[nodes], own, 1), weight=np.take_along_axis(W[nodes], own, 1), by=by, by_weight=by_weight, folds=folds.reshape(-1, 3), pair=pairs, length=length, chord=chord, pull=pull)), hangs, dict(sheet=s, nodes=nodes, tri=tri)
 
 
+OVER = .006                                                         # m that a loose top is drawn in front of what it covers
 ENDS = .010                                                         # m past the wrist: a bent wrist drives a longer cuff into the hand
 SNUG = .009                                                         # m a cuff stands off the wrist at most
 
@@ -413,7 +420,7 @@ def person(pid):
     legs, top = mesh(pid, "legs"), mesh(pid, "top")
     drape = {n: looks.LOOKS[pid][n]["drape"] for n in ("top", "legs")}
     out = [cage(pid, "top", top, skin + part("under", .001) + part("legs", .007, True), part("vest", 0), drape["top"].get("tucked", True), drape["top"].get("fabric", "shirting")),
-           cage(pid, "legs", legs, skin + part("boots", .006), None, False, drape["legs"].get("fabric", "denim"))]
+           cage(pid, "legs", legs, skin + part("boots", .006), part("top", 0), False, drape["legs"].get("fabric", "denim"))]
     os.makedirs(OUT, exist_ok=True)
     head, arrays, hangs, hung = dict(person=pid, sheets=[]), {}, dict(person=pid, sheets=[]), {}
     kind = dict(bone=np.uint32, by=np.uint32, back_bone=np.uint32, back_moved=np.uint32, pair=np.uint32, tri=np.uint32)
@@ -421,7 +428,7 @@ def person(pid):
         a = g.pop("arrays")
         head["sheets"].append(g)
         arrays |= {f"{k}.{n}": x.astype(kind.get(n, np.float32)) for n, x in a.items()}
-        hangs["sheets"].append(dict(mesh=g["name"], count=g["count"], vertices=g["vertices"]))
+        hangs["sheets"].append(dict(mesh=g["name"], over=OVER if g["name"] == "top" and not drape["top"].get("tucked", True) else 0, count=g["count"], vertices=g["vertices"]))
         hung |= {f"{k}.node": o, f"{k}.weight": w}
     write(f"{OUT}/{pid}.cage", head, arrays)
     write(f"{OUT}/{pid}.hang", hangs, hung)
