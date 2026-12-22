@@ -15,6 +15,8 @@ pub type Event = [f32; EVENT];
 /// The first emitters are kept for muzzle blasts, which have a direction and deeper reflections.
 const MUZZLES: usize = 3;
 const EMITTERS: usize = 13;
+/// The last are for bullets faster than sound, which are heard from their whole flight.
+const TRACKS: usize = 2;
 const MAX_BODIES: usize = 48;
 const MAX_SHOCKS: usize = 96;
 const MAX_BURSTS: usize = 64;
@@ -131,7 +133,7 @@ impl Engine {
             scale_goal: 1.0,
             now: 0.0,
             map: TimeMap::new(dt, REACH + 0.1),
-            emitters: (0..EMITTERS).map(|i| Emitter::new(i < MUZZLES)).collect(),
+            emitters: (0..EMITTERS + TRACKS).map(|i| Emitter::new(i < MUZZLES)).collect(),
             pools: (0..EMITTERS).map(|_| Pool::new()).collect(),
             ears: [me; 2],
             jump: Jump::Land,
@@ -315,6 +317,20 @@ impl Engine {
             return i;
         }
         best.1
+    }
+
+    /// The emitter for a flight. Shots along the same line share one.
+    pub fn track(&mut self, t: Track) -> usize {
+        let old = |e: &Emitter| e.track.filter(|_| e.live);
+        let range = EMITTERS..EMITTERS + TRACKS;
+        if let Some(i) = range.clone().find(|i| old(&self.emitters[*i]).is_some_and(|o| dot(o.dir, t.dir) > 0.9997 && len(sub(o.from, t.from)) < 0.1)) {
+            return i;
+        }
+        let age = |i: &usize| if self.emitters[*i].live { self.emitters[*i].last_loud } else { f64::MIN };
+        let i = range.min_by(|a, b| age(a).total_cmp(&age(b))).unwrap();
+        self.emitters[i].wake(t.from, None, &self.map, self.now);
+        self.emitters[i].track = Some(t);
+        i
     }
 
     pub fn add_shock(&mut self, s: Shock) {
@@ -502,15 +518,16 @@ impl Engine {
             snap: self.jump == Jump::Land,
         };
         self.field.look(&now, b.n);
-        self.turn = (self.turn + 1) % EMITTERS;
+        let count = self.emitters.len();
+        self.turn = (self.turn + 1) % count;
         let mut rest: Ears = [[[0.0; MAX_BLOCK]; 4]; 2];
         let mut mix = [Mixer::new(), Mixer::new()];
         let mut near: Ears = [[[0.0; MAX_BLOCK]; 4]; 2];
         let mut out = [[0.0f32; MAX_BLOCK]; 2];
         self.stats.taps = 0;
         let mut budget = 1;
-        for i in 0..EMITTERS {
-            let e = &mut self.emitters[(i + self.turn) % EMITTERS];
+        for i in 0..count {
+            let e = &mut self.emitters[(i + self.turn) % count];
             if !e.live {
                 continue;
             }
