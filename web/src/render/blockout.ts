@@ -37,24 +37,45 @@ export function propGeometry(shapes: readonly PropShape[]): THREE.BufferGeometry
   return mergeGeometries(shapes.map(shapeGeometry)) ?? new THREE.BoxGeometry(0.1, 0.1, 0.1);
 }
 
-/** What a level slice through the walls shows: one flat rectangle per solid, which the shader lifts to the height of the cut. */
-export function roomCaps(room: RoomSpec): { geometry: THREE.BufferGeometry; material: string; cut: CutGroup }[] {
-  const groups = new Map<string, { material: string; cut: CutGroup; position: number[]; span: number[] }>();
+/**
+ * What a level slice through the walls shows: one flat rectangle per solid, which the shader lifts to the height of the cut.
+ * Where the long walls run past the end walls, the corner goes with whichever is cut, and the long wall shows its own end.
+ */
+export function roomCaps(room: RoomSpec): { geometry: THREE.BufferGeometry; material: string; cut: CutGroup; cutWith: CutGroup }[] {
+  const groups = new Map<string, { material: string; cut: CutGroup; cutWith: CutGroup; position: number[]; normal: number[]; span: number[] }>(), end = room.size[0] / 2, side = room.size[2] / 2;
+  const add = (cut: CutGroup, material: string, quad: readonly V3[], normal: V3, span: readonly [number, number], cutWith = cut) => {
+    const key = `${cut}|${cutWith}|${material}`;
+    let g = groups.get(key);
+    if (!g) groups.set(key, (g = { material, cut, cutWith, position: [], normal: [], span: [] }));
+    for (const k of [0, 1, 2, 0, 2, 3]) { g.position.push(...quad[k]!); g.normal.push(...normal); g.span.push(...span); }
+  };
   for (const s of room.solids) {
     if (s.shape !== 'box' || !s.cut || s.cut === 'ceiling' || s.cut === 'partition') continue;
-    const [w, h, d] = s.size!, [x, y, z] = s.pos ?? [0, 0, 0], key = `${s.cut}|${s.mat}`;
-    let g = groups.get(key);
-    if (!g) groups.set(key, (g = { material: s.mat, cut: s.cut, position: [], span: [] }));
-    for (const [i, k] of [[-1, -1], [-1, 1], [1, 1], [-1, -1], [1, 1], [1, -1]] as const) { g.position.push(x + (i * w) / 2, 0, z + (k * d) / 2); g.span.push(y - h / 2, y + h / 2); }
+    const [w, h, d] = s.size!, [x, y, z] = s.pos ?? [0, 0, 0], long = s.cut === 'north' || s.cut === 'south';
+    const span = [y - h / 2, y + h / 2] as const, [x0, x1, z0, z1] = [x - w / 2, x + w / 2, z - d / 2, z + d / 2], most = long ? end : Infinity;
+    const flat = (cut: CutGroup, a: number, b: number) => { if (b > a) add(cut, s.mat, [[a, 0, z0], [a, 0, z1], [b, 0, z1], [b, 0, z0]], [0, 1, 0], span, s.cut!); };
+    flat(s.cut, Math.max(x0, -most), Math.min(x1, most));
+    if (!long) {
+      // The end wall's masonry reaches a plaster's thickness behind the long wall's face.
+      const x = s.cut === 'west' ? x1 : x0, n = s.cut === 'west' ? 1 : -1;
+      for (const [a, b] of [[z0, Math.min(z1, -side)], [Math.max(z0, side), z1]] as const) if (b > a && Math.abs(x) > end + 0.01)
+        add(s.cut, s.mat, n > 0 ? [[x, 0, b], [x, 0, a], [x, 1, a], [x, 1, b]] : [[x, 0, a], [x, 0, b], [x, 1, b], [x, 1, a]], [n, 0, 0], span);
+      continue;
+    }
+    flat('west', x0, Math.min(x1, -most)); flat('east', Math.max(x0, most), x1);
+    // `y` of an upright rectangle: 0 for its foot, 1 for the height of the cut.
+    if (x1 > end - 0.01) { const e = Math.min(x1, most); add(s.cut, s.mat, [[e, 0, z1], [e, 0, z0], [e, 1, z0], [e, 1, z1]], [1, 0, 0], span); }
+    if (x0 < 0.01 - end) { const e = Math.max(x0, -most); add(s.cut, s.mat, [[e, 0, z0], [e, 0, z1], [e, 1, z1], [e, 1, z0]], [-1, 0, 0], span); }
   }
-  return [...groups.values()].map(({ material, cut, position, span }) => {
+  return [...groups.values()].map(({ material, cut, cutWith, position, normal, span }) => {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(position.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
     geometry.setAttribute('aSpan', new THREE.Float32BufferAttribute(span, 2));
-    return { geometry, material, cut };
+    return { geometry, material, cut, cutWith };
   });
 }
+type V3 = readonly [number, number, number];
 
 export interface RoomChunk { geometry: THREE.BufferGeometry; material: string; cut: CutGroup | null; grain: readonly [number, number, number] | undefined }
 export function roomChunks(room: RoomSpec): RoomChunk[] {

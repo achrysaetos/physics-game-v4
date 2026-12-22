@@ -1,4 +1,4 @@
-use gunmech::{Magazine, Pistol, Round, Spec};
+use gunmech::{Magazine, Mechanism, Pistol, Round, Spec};
 use sim::gun::{self, Touch};
 use sim::joint::Hold;
 use sim::math::*;
@@ -20,7 +20,7 @@ fn loaded(n: usize, seed: u64) -> Pistol {
 /// Squeeze the trigger the way a finger does, until the shot has gone.
 fn squeeze(w: &mut World, g: usize, t: f64) {
     let gun = &mut w.guns[g];
-    let tr = &gun.mech.spec.trigger;
+    let tr = gun.mech.trigger();
     let (pad, v) = gun.mech.trigger_pad();
     let gone = tr.pivot.z + tr.pad_r * sin(tr.pad_phase) - pad.z;
     gun.touch.finger = (9.0e3 * (0.24 * t - gone) + 9.0 * v.z).clamp(0.0, 90.0);
@@ -74,14 +74,14 @@ fn cycles_in_a_firm_hold_and_locks_open() {
             w.step();
             t += DT;
             if w.guns[g].fired > shot && at == 0.0 { at = t; fired += 1; }
-            let z = w.guns[g].mech.slide().0;
+            let z = w.guns[g].mech.worked().0;
             if at > 0.0 && home == 0.0 && t > at + 0.01 && z > -3.0e-4 { home = t - at; }
             up = up.max(w.guns[g].bore(&w).1.y);
         }
         println!("shot {shot} at {:.1} ms, home after {:.1} ms, climb {:.1} deg, {} rounds loose", at * 1e3, home * 1e3, up.to_degrees(), w.rounds.len());
     }
     assert_eq!(fired, 4);
-    assert!(w.guns[g].mech.slide_locked());
+    assert!(w.guns[g].mech.locked_open());
     assert_eq!(w.rounds.len(), 4);
     assert!(w.rounds.iter().all(|r| r.spent));
     let a = w.clone();

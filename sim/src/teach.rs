@@ -22,7 +22,7 @@ const MEMORY: usize = 40;
 pub struct Plan {
     /// `base` and `teacher` are weights as the game reads them, `from` a checkpoint of this trainer.
     pub run: String, pub from: String, pub base: String, pub teacher: String, pub out: String, pub clips: String, pub keep: String,
-    pub envs: usize, pub threads: usize, pub hz: f64, pub minutes: f64, pub level: Option<[f64; 2]>, pub seed: u64,
+    pub envs: usize, pub threads: usize, pub hz: f64, pub minutes: f64, pub level: Option<[f64; 2]>, pub aid: Option<[f32; 2]>, pub seed: u64,
     pub epochs: usize, pub batches: usize, pub kl: f32, pub std: f32, pub least: f32, pub style: f32, pub entropy: f32, pub every: usize, pub lr: f32, pub even: f32, pub keep_to: f32, pub warm: usize,
     pub knobs: Vec<(String, f64)>,
 }
@@ -31,7 +31,7 @@ impl Default for Plan {
     fn default() -> Self {
         Plan {
             run: String::new(), from: String::new(), base: String::new(), teacher: String::new(), out: "/tmp/train".into(), clips: "/tmp/train/clips.bin".into(), keep: "/mnt/project-files/body/a".into(),
-            envs: 2048, threads: 4, hz: 1000.0, minutes: 60.0, level: None, seed: 1, epochs: 2, batches: 4, kl: 0.1, std: 0.0, least: 0.05, style: 1.0, entropy: 0.0, every: 20, lr: 0.0, even: 0.5, keep_to: 0.05, warm: 15, knobs: vec![],
+            envs: 2048, threads: 4, hz: 1000.0, minutes: 60.0, level: None, aid: None, seed: 1, epochs: 2, batches: 4, kl: 0.1, std: 0.0, least: 0.05, style: 1.0, entropy: 0.0, every: 20, lr: 0.0, even: 0.5, keep_to: 0.05, warm: 15, knobs: vec![],
         }
     }
 }
@@ -434,19 +434,19 @@ fn notice(n: &mut Net, ws: &[Worker], of: impl Fn(&Worker) -> &[F] + Sync, wide:
     z.settle();
 }
 
-struct Mind { pi: dream::Mind, vf: Net, disc: Net, std: Vec<f32>, sm: Vec<f32>, sv: Vec<f32>, rm: f32, rs: f32, lr: f32, it: u32, total: f64, lvl: f32, usual: f32 }
+struct Mind { pi: dream::Mind, vf: Net, disc: Net, std: Vec<f32>, sm: Vec<f32>, sv: Vec<f32>, rm: f32, rs: f32, lr: f32, it: u32, total: f64, lvl: f32, usual: f32, aid: [f32; 2] }
 
 impl Mind {
     fn new(pi: dream::Mind, r: &mut Rng, std: f32) -> Self {
         let cap = 3e7;
         Mind {
             pi, vf: Net::new(&[PRIV, 512, 256, 128, 1], 1.0, cap, r), disc: Net::new(&[STYLE, 256, 128, 1], 1.0, cap, r),
-            std: vec![std.ln(); OUT], sm: vec![0.0; OUT], sv: vec![0.0; OUT], rm: 0.0, rs: 1.0, lr: 2e-5, it: 0, total: 0.0, lvl: 0.0, usual: 0.3,
+            std: vec![std.ln(); OUT], sm: vec![0.0; OUT], sv: vec![0.0; OUT], rm: 0.0, rs: 1.0, lr: 2e-5, it: 0, total: 0.0, lvl: 0.0, usual: 0.3, aid: [1.0; 2],
         }
     }
     fn save(&self, path: &str) {
         let mut f = std::io::BufWriter::new(std::fs::File::create(format!("{path}.tmp")).unwrap());
-        for x in [self.rm, self.rs, self.lr, self.it as f32, (self.total / 1e6) as f32, self.lvl, self.usual, 0.0].iter().chain(&self.std).chain(&self.sm).chain(&self.sv) { f.write_all(&x.to_le_bytes()).unwrap(); }
+        for x in [self.rm, self.rs, self.lr, self.it as f32, (self.total / 1e6) as f32, self.lvl, self.aid[0], self.aid[1]].iter().chain(&self.std).chain(&self.sm).chain(&self.sv) { f.write_all(&x.to_le_bytes()).unwrap(); }
         self.pi.save(&mut f);
         for n in [&self.vf, &self.disc] { n.save(&mut f); }
         f.flush().unwrap();
@@ -460,7 +460,7 @@ impl Mind {
         let z = |i: usize| x[8 + i * OUT..8 + (i + 1) * OUT].to_vec();
         let cap = 3e7;
         let disc = |n: Net| if n.dims()[0] == STYLE { n } else { Net::new(&[STYLE, 256, 128, 1], 1.0, cap, &mut Rng::new(5)) };
-        Mind { rm: x[0], rs: x[1], lr: x[2], it: x[3] as u32, total: x[4] as f64 * 1e6, lvl: x[5], usual: x[6], std: z(0), sm: z(1), sv: z(2), pi: dream::Mind::load(&mut f), vf: Net::load(&mut f, cap), disc: disc(Net::load(&mut f, cap)) }
+        Mind { rm: x[0], rs: x[1], lr: x[2], it: x[3] as u32, total: x[4] as f64 * 1e6, lvl: x[5], usual: 0.3, aid: [x[6], x[7]], std: z(0), sm: z(1), sv: z(2), pi: dream::Mind::load(&mut f), vf: Net::load(&mut f, cap), disc: disc(Net::load(&mut f, cap)) }
     }
     /// Adam on the spread of the orders.
     fn spread(&mut self, g: &[f32], least: f32) {
@@ -523,6 +523,7 @@ pub fn teach(a: Plan) {
     if !src.is_empty() { println!("from {src} {:.0}M", m.total / 1e6); }
     let fresh = src.is_empty();
     if !fresh && src != last { m.vf.revive("critic"); if a.std > 0.0 { for s in m.std.iter_mut() { *s = s.max(a.std.ln()); } } }
+    if let Some(x) = a.aid { m.aid = x; }
     if a.lr > 0.0 { m.lr = a.lr; }
     {
         let z = &mut m.disc.norm;
@@ -539,6 +540,7 @@ pub fn teach(a: Plan) {
     }
     let l = a.level.unwrap_or(if fresh { [0.0, 0.1] } else { [(m.lvl as f64 - 0.25).max(0.0), (m.lvl as f64 + 0.25).min(1.0)] });
     school.levels(l[0], l[1]);
+    school.aids(m.aid.map(|x| x as f64));
     let pods = school.take();
     let per = pods.len() / a.threads;
     let mut pods = pods.into_iter();
@@ -608,14 +610,15 @@ pub fn teach(a: Plan) {
         let life = |i: usize| recent.iter().map(|e| e[i] as f64).sum::<f64>();
         let many = recent.len().max(1) as f64;
         m.lvl = (life(INFO) / many) as f32;
+        for (a, n) in [(0, GOING + 6), (1, GOING + 8)] { if life(n) > 20.0 { m.aid[a] = (life(GOING + 10 + a) / life(n)) as f32; } }
         let secs = tick.elapsed().as_secs_f64();
         if m.it % a.every as u32 == 0 {
             let steps = life(COUNT).max(1.0);
             let q = |i: usize| life(i) / steps;
             let of = |i: usize, j: usize| life(i) / life(j).max(1e-9);
-            let line = format!("{} {:.1}M {:.0}min {:.0}k/s {:.2?} of {:.2}s | lvl {:.2} fell {:.2} len {:.1}s | rew {:.2} vel {:.2} head {:.2} h {:.2}({:.2}) up {:.2} slip {:.3} eff {:.2} pow {:.2} rate {:.1} jerk {:.1} bang {:.2} over {:.2} | still {:.2}: calm {:.2} steps {:.2}/s lift {:.3} footv {:.3} | going {:.2}: vel {:.2} along {:.2} | off {:.3} away {:.2} | down {:.2} head {:.1} up {:.0}% crawl {:.2} | style {:.2} calm {:.2} D {:.2}/{:.2} | kl {:.3}/{} lr {:.1e} std {:.3} vl {:.3} V {:.2}+-{:.2}",
+            let line = format!("{} {:.1}M {:.0}min {:.0}k/s {:.2?} of {:.2}s | lvl {:.2} fell {:.2} len {:.1}s | rew {:.2} vel {:.2} head {:.2} h {:.2}({:.2}) up {:.2} slip {:.3} eff {:.2} pow {:.2} rate {:.1} jerk {:.1} bang {:.2} over {:.2} | still {:.2}: calm {:.2} steps {:.2}/s lift {:.3} footv {:.3} | going {:.2}: vel {:.2} along {:.2} | off {:.3} away {:.2} | down {:.2} head {:.1} up {:.0}% aid {:.2} crawl {:.2} aid {:.2} | style {:.2} calm {:.2} D {:.2}/{:.2} | kl {:.3}/{} lr {:.1e} std {:.3} vl {:.3} V {:.2}+-{:.2}",
                 m.it, m.total / 1e6, t0.elapsed().as_secs_f64() / 60.0, n / secs / 1e3, laps, secs, m.lvl, life(INFO + 1) / many, steps / many / 50.0,
-                q(0), q(1), q(2), q(3), q(18), q(4), q(5), q(6), q(7), q(8), q(9), q(10), q(14), 1.0 - q(GOING), q(15), q(11) * 50.0, q(12), q(13), q(GOING), of(GOING + 1, GOING), of(GOING + 2, GOING), { let o = ws.iter().fold([0.0, 1e-9], |a, w| [a[0] + w.off[0], a[1] + w.off[1]]); (o[0] / o[1]).sqrt() }, q(16), q(GOING + 3), of(GOING + 5, GOING + 4), 100.0 * of(GOING + 7, GOING + 6), of(GOING + 9, GOING + 8),
+                q(0), q(1), q(2), q(3), q(18), q(4), q(5), q(6), q(7), q(8), q(9), q(10), q(14), 1.0 - q(GOING), q(15), q(11) * 50.0, q(12), q(13), q(GOING), of(GOING + 1, GOING), of(GOING + 2, GOING), { let o = ws.iter().fold([0.0, 1e-9], |a, w| [a[0] + w.off[0], a[1] + w.off[1]]); (o[0] / o[1]).sqrt() }, q(16), q(GOING + 3), of(GOING + 5, GOING + 4), 100.0 * of(GOING + 7, GOING + 6), m.aid[0], of(GOING + 9, GOING + 8), m.aid[1],
                 m.usual, z[2] / z[3].max(1.0), d[0], d[1], kl, kls.len(), m.lr, m.std.iter().map(|x| x.exp()).sum::<f32>() / OUT as f32, e2.iter().sum::<f64>() / e2.len() as f64, m.rm, m.rs);
             println!("{line}");
             writeln!(log, "{line}").unwrap();

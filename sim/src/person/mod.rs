@@ -1,16 +1,18 @@
 //! One simulated adult: 22 rigid segments held together and moved only by joint torques.
+pub mod aim;
 pub mod anatomy;
 pub mod balance;
 pub mod def;
+pub mod handle;
 pub mod escape;
 pub mod instinct;
 pub mod mind;
 pub mod hands;
-pub mod limb;
-pub mod shooter;
 pub mod harm;
+pub mod limb;
 pub mod policy;
 pub mod sense;
+pub mod shooter;
 pub mod track;
 
 use crate::body::*;
@@ -146,7 +148,8 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
         let mp = anatomy::segment_mass(&def, s, &hull);
         let b = w.add_body(mp.m, mp.com, mp.i, pos + r * j, r, Tag::Segment { person: id, seg: s as u8 });
         let mat = match s { FOOT_L | FOOT_R | TOES_L | TOES_R => sole, HEAD | HAND_L | HAND_R => skin, _ => cloth };
-        w.add_collider(b, hull, Pose::IDENTITY, mat, L_BODY, u32::MAX);
+        let c = w.add_collider(b, hull, Pose::IDENTITY, mat, L_BODY, u32::MAX);
+        w.colliders[c as usize].firm = match s { HEAD => 3.0, HAND_L | HAND_R => 1.8, 7 | 8 | 11 | 12 | 15 | 19 => 1.5, _ => 1.0 };
         w.bodies[b as usize].can_sleep = false;
         seg[s] = b;
     }
@@ -288,7 +291,10 @@ impl Person {
     }
 
     /// Bends of each finger's joints, thumb to little, left hand then right.
-    pub fn fingers(&self) -> [[hands::Bend; 5]; 2] { match (&self.shooter, &self.instinct) { (Some(s), _) => s.bends(), (_, Some(d)) => d.bends(), _ => [hands::LAX; 2] } }
+    pub fn fingers(&self) -> [[hands::Bend; 5]; 2] {
+        let own = self.instinct.as_ref().map_or([hands::LAX; 2], |d| d.bends());
+        self.shooter.as_ref().map_or(own, |s| { let (busy, b) = (s.busy(), s.bends()); [0, 1].map(|i| if busy[i] { b[i] } else { own[i] }) })
+    }
 
     /// Lids, jaw, grimace, gaze yaw, gaze pitch, pallor.
     pub fn face(&self, tick: u64, h: f64) -> [f64; 6] {

@@ -1,8 +1,8 @@
 //! scene OUT.jpg SECONDS [key=value ...]: people in the real room, seen from above with the walls cut away; a sheet of 24 pictures.
-//! people=x,z,yaw,id[,limp[,height of the floor there]];...  drag=t0,t1,person,seg,x,y,z (pulls a segment to a point);...  armed (the first aims a pistol at the second)  shots=t,x,y,z,tx,ty,tz;...  shoves=t,person,seg,jx,jy,jz;...  brain=FILE  at=x,z  tall=METRES  yaw=  tilt=  from=
+//! people=x,z,yaw,id[,limp[,height of the floor there]];...  drag=t0,t1,person,seg,x,y,z (pulls a segment to a point);...  armed (the first aims a pistol at the second)  shots=t,x,y,z,tx,ty,tz;...  shoves=t,person,seg,jx,jy,jz;...  brain=FILE  walk=t,person,vx,vz,heading,crouch;...  at=x,z  tall=METRES  yaw=  tilt=  from=
 use sim::film::{art::Art, faces, Film};
 use sim::math::*;
-use sim::person::{self, policy::Policy, *};
+use sim::person::{self, *};
 use sim::play::{Input, Play};
 use sim::scene;
 use sim::world::*;
@@ -20,11 +20,11 @@ fn main() {
     let mut w = World::new(serde_json::from_slice(&read("materials.json")).unwrap());
     let room: scene::Room = serde_json::from_slice(&read("room.json")).unwrap();
     scene::load(&mut w, &room);
-    let brain = get("brain").map(|b| Arc::new(Policy::read(&std::fs::read(b).unwrap()).unwrap()));
+    let brain = get("brain").map(|b| Brain::read(&std::fs::read(b).unwrap()).unwrap());
     for r in rows("people") {
         let d: PersonDef = serde_json::from_slice(&read(&format!("people/{}.json", r[3]))).unwrap();
         let i = person::spawn(&mut w, Arc::new(d), v3(f(&r[0]), r.get(5).map_or(0.0, f), f(&r[1])), f(&r[2]));
-        w.people[i].policy = brain.clone();
+        w.people[i].set_brain(brain.clone());
         if r.len() > 4 { let mut b = w.people[i].clone(); b.set_tone(&mut w, 0.0); w.people[i] = b; }
     }
     let hz = 1.0 / w.rates.h;
@@ -35,7 +35,7 @@ fn main() {
         let at = w.origin(w.people[0].seg[CHEST]) + rot_y(f(&rows("people")[0][2])) * V3::Z * 0.5;
         let g = gun::add(&mut w, mech, at, Q::IDENTITY);
         let target = w.origin(w.people[1].seg[CHEST]);
-        person::shooter::arm(&mut w, 0, g, person::shooter::Order { target, raise: 1.0, trigger: false });
+        person::shooter::arm(&mut w, 0, g, &[], person::shooter::Order::at(target, 1.0));
     }
     for _ in 0..(num("settle", 1.0) * hz) as u64 { w.step(); }
     let art = Art::load(&format!("{root}web/public/assets"), &["p01"]);
@@ -46,6 +46,7 @@ fn main() {
         let x = w.kin[b as usize].x;
         (v[0], Input { kind: 9, a: [b as f64, x.x, x.y, x.z, v[3], v[4], v[5], 0.0] })
     }));
+    acts.extend(rows("walk").iter().map(|r| { let v: Vec<f64> = r.iter().map(f).collect(); (v[0], Input { kind: 1, a: [v[1], v[2], v[3], v[4], v[5], 0.0, 0.0, 0.0] }) }));
     for r in rows("drag") {
         let v: Vec<f64> = r.iter().map(f).collect();
         let b = w.people[v[2] as usize].seg[v[3] as usize];

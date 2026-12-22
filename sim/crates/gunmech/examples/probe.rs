@@ -61,7 +61,7 @@ fn main() {
         if what == "drop" && k % every == 0 {
             let a = r.gun.spec.magazine.axis;
             let o = r.gun.spec.magazine.origin;
-            println!("     follower {:.3} rounds {:.2?} y {:.4} vy {:.3}", r.gun.springs().1 * 90.0, r.gun.rounds().map(|(_, p, _)| ((p - o).dot(a)) * 1e3).collect::<Vec<_>>(), r.pos.y * 1e3, r.lin.y);
+            println!("     follower {:.3} rounds {:.2?} y {:.4} vy {:.3}", r.gun.springs()[1] * 90.0, r.gun.rounds().map(|(_, p, _)| ((p - o).dot(a)) * 1e3).collect::<Vec<_>>(), r.pos.y * 1e3, r.lin.y);
         }
         k += 1;
     });

@@ -1,13 +1,13 @@
 import { createRenderer, type CameraState, type DebugView, type RenderOptions, type ScarView, type ShardDef } from '../index';
 import { gunMoment, gunView } from './guns';
-import { fixture, mockFrame, mockOverlay, model, placed, scene, views, world } from './mock';
+import { fixture, mockFrame, mockOverlay, model, near, placed, scene, views, world } from './mock';
 
 interface Shot { name: string; png: string }
 declare global { interface Window { shoot: (query: string) => Promise<Shot[]> } }
 
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const renderer = createRenderer(canvas, new URLSearchParams(location.search).get('assets') ?? './assets/', { compress: new URLSearchParams(location.search).has('press'), rehearse: new URLSearchParams(location.search).has('rehearse') });
-const camera = (name: string): CameraState => gunView(name, innerWidth / innerHeight) ?? placed(name) ?? views[name] ?? views.wide!;
+const camera = (name: string): CameraState => gunView(name, innerWidth / innerHeight) ?? placed(name) ?? (name.includes(',') ? near(name) : views[name]) ?? views.wide!;
 
 /** Reads what `tools/damage` wrote: every array in the JSON is [byte offset, length] in the .bin beside it. */
 async function load<T>(name: string): Promise<T[]> {
@@ -30,7 +30,7 @@ async function setup(q: URLSearchParams): Promise<RenderOptions> {
   model.at = (q.get('at') ?? '4.8,0.1,-90').split(',').map(Number) as [number, number, number];
   fixture.gun = q.has('gun') ? await gunMoment(q.get('gun')!) : null;
   renderer.resize(innerWidth, innerHeight, Number(q.get('scale') ?? 1));
-  return { ev: Number(q.get('ev') ?? 9.9), haze: Number(q.get('haze') ?? 1), ...(q.has('debug') ? { debug: q.get('debug') as DebugView } : {}) };
+  return { ev: Number(q.get('ev') ?? 9.9), haze: Number(q.get('haze') ?? 1), detail: Number(q.get('detail') ?? 1), ...(q.has('debug') ? { debug: q.get('debug') as DebugView } : {}) };
 }
 
 /** Renders each named view. `warm` plays that many frames up to the moment, `samples` averages the frozen moment. */
@@ -44,6 +44,16 @@ window.shoot = async (query) => {
   renderer.clock.blocking = q.has('profile'); renderer.clock.spent.clear();
   const cams = (q.get('cam') ?? '').split(';').filter(Boolean);
   for (const [k, name] of (cams.length ? cams : (q.get('view') ?? 'wide').split(',')).entries()) {
+    if (q.has('cpu')) {
+      // What the main thread spends, with the GPU idle before each frame.
+      const spent: number[] = [], gl = renderer.three.getContext();
+      for (let i = 0; i < num('cpu', 40); i++) {
+        const f = mockFrame(t + i * dt, dt); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); await new Promise((go) => setTimeout(go, 5));
+        const from = performance.now(); renderer.render(f, camera(name), options); spent.push(performance.now() - from);
+      }
+      const sorted = spent.slice(3).sort((a, b) => a - b);
+      console.log(`${name}: main thread ${sorted[sorted.length >> 1]!.toFixed(1)} ms, worst ${sorted.at(-1)!.toFixed(1)}`);
+    }
     const t0 = performance.now();
     for (let i = warm; i >= 0 && warm; i--) renderer.render(mockFrame(t - i * dt, dt), camera(name), options);
     if (samples) renderer.capture(frame, camera(name), { ...options, samples });

@@ -19,7 +19,7 @@ out float vAmount;
 uniform mat4 modelMatrix;
 #ifdef CAP
 in vec2 aSpan;               // bottom and top of the sliced solid
-uniform vec4 uCut;
+uniform vec4 uCut, uCutWith;
 #endif
 
 #ifdef INSTANCED
@@ -85,8 +85,9 @@ flat out vec4 vExtra;
 void main() {
   vec3 p = position, n = normal;
 #ifdef CAP
-  p.y = uCut.w;
-  if (p.y <= aSpan.x || p.y >= aSpan.y) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  bool upright = normal.y < 0.5; float top = min(uCut.w, uCutWith.w);
+  p.y = upright ? mix(aSpan.x, min(top, aSpan.y), position.y) : top;
+  if (top <= aSpan.x || (!upright && top >= aSpan.y)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
 #endif
   vec3 world, prev, wn;
   ivec2 id = ivec2(uKind, uIndex);

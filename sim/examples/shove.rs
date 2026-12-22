@@ -1,7 +1,7 @@
 //! shove POLICY OUT [hz]: pushes a standing person harder and harder from three sides, films it, measures it.
 use sim::film::*;
 use sim::math::*;
-use sim::person::policy::Policy;
+use sim::person::Brain;
 use sim::person::{self, *};
 use sim::world::*;
 use std::io::Write;
@@ -9,14 +9,14 @@ use std::sync::Arc;
 
 struct Out { sway: f64, hip: f64, steps: u32, fell: f64, ankle: f64, hip_t: f64, slip: f64, moved: f64 }
 
-fn run(pol: &Option<Arc<Policy>>, j: f64, dir: f64, hz: f64, d: &PersonDef, film: Option<&mut dyn FnMut(&World, f64)>) -> Out {
+fn run(pol: &Option<Brain>, j: f64, dir: f64, hz: f64, d: &PersonDef, film: Option<&mut dyn FnMut(&World, f64)>) -> Out {
     let mut w = World::new(serde_json::from_str(include_str!("../../spec/materials.json")).unwrap());
     w.rates = Rates::at(hz);
     w.record_events = false;
     let c = w.mat("concrete");
     w.add_static_box(v3(6.0, 0.1, 3.75), v3(0.0, -0.1, 0.0), Q::IDENTITY, c);
     let id = person::spawn(&mut w, Arc::new(d.clone()), V3::ZERO, 0.0);
-    w.people[id].policy = pol.clone();
+    w.people[id].set_brain(pol.clone());
     if let Ok(f) = std::env::var("KF") { let v: Vec<f64> = serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap(); w.people[0].balance.k[..v.len()].copy_from_slice(&v); }
     let (t_push, dur) = (3.0, 0.15);
     let end = 7.0;
@@ -76,7 +76,7 @@ fn run(pol: &Option<Arc<Policy>>, j: f64, dir: f64, hz: f64, d: &PersonDef, film
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let pol = if a[1] == "-" { None } else { Some(Arc::new(Policy::read(&std::fs::read(&a[1]).unwrap()).unwrap())) };
+    let pol = if a[1] == "-" { None } else { Some(Brain::read(&std::fs::read(&a[1]).unwrap()).unwrap()) };
     let hz: f64 = a.get(3).map_or(6000.0, |s| s.parse().unwrap());
     let shoves = [20.0, 40.0, 60.0, 90.0, 130.0, 180.0];
     let dirs = [("front", PI), ("back", 0.0), ("left", -PI / 2.0)];
