@@ -22,10 +22,13 @@ vec3 evalLight(Pixel s, vec3 l, vec3 e, float shadow, float edge) {
   float nh = saturate(dot(s.n, h)), vh = saturate(dot(s.v, h));
   vec3 diffuse = s.albedo * (1.0 - s.metal);
   if (s.cls == CLASS_SKIN) {
-    // Red light travels about 3.5 mm in skin, green 1.2 and blue 0.6: far round a nostril, hardly round a neck.
-    vec3 w = vec3(0.02, 0.01, 0.005) + vec3(0.33, 0.12, 0.06) * s.params.x;
-    vec3 d = saturate((vec3(nl) + w) / sq2(1.0 + w));
-    vec3 sh = pow(vec3(shadow), 1.0 / (1.0 + vec3(0.0035, 0.0012, 0.0006) / max(edge, 0.004)));
+    // Light spreads 1.17 mm in skin in red, 0.34 in green, 0.18 in blue (d'Eon 2007). Round a curve that rounds off the
+    // edge of the light, and it widens the edge of a shadow, which the mask holds as wide as red has it.
+    vec3 k = 0.8 * vec3(0.112, 0.042, 0.026) * max(s.params.x, 0.02);
+    vec3 d = 0.5 * (nl + sqrt(nl * nl + k * k)) * smoothstep(-3.0 * k, vec3(0.0), vec3(nl));
+    float hard = sqrt(max(edge * edge - SKIN_BLUR * SKIN_BLUR, 1e-8));
+    vec3 sh = saturate(0.5 + (shadow - 0.5) * vec3(1.0, edge / length(vec2(hard, 0.00068)), edge / length(vec2(hard, 0.00036))));
+    if (edge <= 0.0) sh = vec3(shadow);
     float a2 = sq(sq(s.rough)), b2 = sq(sq(s.rough * 0.55));
     float spec = mix(D_GGX(a2, nh) * V_Smith(a2, s.nv, nls), D_GGX(b2, nh) * V_Smith(b2, s.nv, nls), 0.18);
     return e * (diffuse * d * sh / PI + spec * F_Schlick(vec3(0.028), vh) * nls * shadow);
@@ -94,7 +97,7 @@ void main() {
     // room's own corners already, so the screen's occlusion only has to add what moves.
     vec3 flat3 = faceNormal(s.p, depth, s.n);
     e = g3.rgb * clamp(giIrradiance(uGi, s.p, s.n) / max(giIrradiance(uGi, s.p, flat3), vec3(1e-5)), 0.5, 2.0);
-    ao = pow(ao, 0.6);
+    ao = pow(ao, 0.9);
   } else e = s.p.x < OUTDOORS ? uSkyE * 0.55 * PI * (0.6 + 0.4 * s.n.y) : giIrradiance(uGi, s.p, s.n);
   vec3 flash = vec3(0.0);
   if (uFlashOn > 0.0) {
