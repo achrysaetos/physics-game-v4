@@ -124,6 +124,16 @@ fn a_holed_cement_sack_trickles_out_one_small_heap() {
 }
 
 #[test]
+fn a_broken_wall_tile_drops_its_pieces() {
+    let mut w = shop();
+    w.fire(&muzzle(v3(1.0, 1.35, -1.4), v3(1.20, 1.26, -3.738)));
+    run(&mut w, 1.5);
+    let large: Vec<f64> = w.debris.chips.iter().filter(|c| c.alive && c.reach > 0.02).map(|c| c.pose(&w, 0.0).0.y).collect();
+    println!("{large:.2?}");
+    assert!(large.len() > 1 && large.iter().all(|&y| y < 0.35), "a piece hangs on the wall: {large:.2?}");
+}
+
+#[test]
 fn shots_replay_exactly_from_a_clone() {
     let mut w = shop();
     man(&mut w, v3(3.2, 0.0, 0.1), -PI / 2.0);

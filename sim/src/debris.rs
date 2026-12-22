@@ -200,7 +200,10 @@ impl Debris {
             for v in c.verts.iter() {
                 let r = rot * *v;
                 let (d, n) = col.surface(centre + back * r);
-                if d < slack && d > -0.03 { add(r, pose.rotation * n, d, col.body, mu, c); }
+                if d >= slack || d <= -0.03 { continue; }
+                // A piece starts inside the thin thing it broke off. The far side of that must not hold it in.
+                let n = pose.rotation * n;
+                if n.dot(r) < 0.0 { add(r, n, d, col.body, mu, c); }
             }
         }
         if heap > 0.0 {
