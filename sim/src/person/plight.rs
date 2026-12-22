@@ -168,10 +168,14 @@ struct Sit {
     tilt: f64,
     /// Whether they came down on that arm.
     arm: bool,
+    /// For how long they have been lying instead, s.
+    lies: f64,
 }
 
 impl Sit {
     fn gone(&self) -> bool { self.since > self.lasts }
+
+    fn upright(&self) -> bool { self.lies < 0.3 }
 
     /// Slumped, one knee up, sinking to one side. `ache` 0 to 1 draws them together for a moment.
     fn pose(&self, knee: usize, ache: f64) -> [V3; JOINTS] {
@@ -238,7 +242,7 @@ impl Posture {
     /// The arm that keeps someone sitting upright, as long as it does. With a wall at the back the hand has time for the
     /// wound, until they begin to go over.
     pub fn prop(&self) -> Option<usize> {
-        let props = |s: &Sit| s.since < s.lasts + SLIPS && (s.arm && (!s.rests || s.since < 0.6) || s.since > 0.55 * s.lasts || s.tilt > 0.20);
+        let props = |s: &Sit| s.upright() && s.since < s.lasts + SLIPS && (s.arm && (!s.rests || s.since < 0.6) || s.since > 0.55 * s.lasts || s.tilt > 0.20);
         self.lowers.or_else(|| self.sit.filter(props).map(|s| (s.side < 0.0) as usize))
     }
 
@@ -252,7 +256,7 @@ impl Posture {
     pub fn slipped(&self) -> f64 { self.sit.map_or(0.0, |s| (1.6 * (s.since - s.lasts)).max(0.0)) }
 
     /// For someone who sits with the back against something, how far their strength to do so has run out, 0 to 1.
-    pub fn rests(&self) -> Option<f64> { self.sit.filter(|s| s.rests && !s.gone()).map(|s| s.since / s.lasts) }
+    pub fn rests(&self) -> Option<f64> { self.sit.filter(|s| s.rests && s.upright() && !s.gone()).map(|s| s.since / s.lasts) }
 
     /// Legs that no longer hold the body up can still push and pull along the floor. `stand` is what they give on the feet.
     pub fn legs(&self, stand: [f64; 2]) -> [f64; 2] {
@@ -312,6 +316,7 @@ impl Posture {
                 match &mut self.sit {
                     Some(s) => {
                         s.since += dt;
+                        s.lies = if up { 0.0 } else { s.lies + dt };
                         s.rests = p.drives.wall[2] < 0.45;
                         s.tilt = (w.kin[p.seg[CHEST] as usize].q * V3::Y).dot(w.kin[p.seg[PELVIS] as usize].q * V3::X) * s.side;
                     }
@@ -325,7 +330,7 @@ impl Posture {
                         // Whoever sits on one hip goes over that way whatever is there.
                         let roll = (w.kin[p.seg[PELVIS] as usize].q * V3::Y).dot(flat(left).normalize_or_zero());
                         let side = if let Some(s) = arm { s } else if roll.abs() > 0.3 { roll } else if more.abs() > 0.15 { more } else if tilt.abs() > 0.06 { tilt } else if at.side.abs() > 0.2 { at.side } else { rng.f() - 0.5 };
-                        self.sit = Some(Sit { side: side.signum(), since: 0.0, lasts: rng.range(3.0, 7.5) * (0.45 + 0.65 * p.vigor.min(1.0)), rests: false, tilt: 0.0, arm: arm.is_some() });
+                        self.sit = Some(Sit { side: side.signum(), since: 0.0, lasts: rng.range(3.0, 7.5) * (0.45 + 0.65 * p.vigor.min(1.0)), rests: false, tilt: 0.0, arm: arm.is_some(), lies: 0.0 });
                     }
                     None => {}
                 }

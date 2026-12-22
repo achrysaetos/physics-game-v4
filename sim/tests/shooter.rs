@@ -1,8 +1,8 @@
 //! What a person does with a pistol: hold it, shoot it, feed it, clear it, drop it. Every number is measured on the gun.
-use gunmech::{AnyMagazine, Magazine, Mechanism, Pistol, Round, Spec};
+use gunmech::{AnyGun, AnyMagazine, Magazine, Mechanism, Pistol, Round, Spec};
 use sim::gun;
 use sim::math::*;
-use sim::person::{self, hands::{Solid, FINGERS}, shooter::{self, Act, Order}, *};
+use sim::person::{self, hands::{Solid, FINGERS}, handle::Step, shooter::{self, Act, Order}, *};
 use sim::world::*;
 use std::sync::Arc;
 
@@ -11,7 +11,9 @@ struct Range { w: World, me: usize, g: usize, order: Order }
 impl Range {
     fn new(rounds: usize) -> Self { Range::with("p01", rounds) }
 
-    fn with(who: &str, rounds: usize) -> Self {
+    fn with(who: &str, rounds: usize) -> Self { Range::fed(who, rounds, 1) }
+
+    fn fed(who: &str, rounds: usize, spares: usize) -> Self {
         let mut w = World::new(serde_json::from_str(include_str!("../../spec/materials.json")).unwrap());
         let c = w.mat("concrete");
         w.add_static_box(v3(6.0, 0.1, 6.0), v3(0.0, -0.1, 0.0), Q::IDENTITY, c);
@@ -21,9 +23,9 @@ impl Range {
         let s = Arc::new(Spec::pistol());
         let mech = Pistol::new(s.clone(), 1).with_magazine(Magazine::loaded(&s, rounds, 1)).with_chambered(Round::live(0.3)).with_hammer_cocked();
         let g = gun::add(&mut w, mech, v3(0.0, 1.5, 0.5), Q::IDENTITY);
-        gun::add_magazine(&mut w, AnyMagazine::loaded(0, 16, 5), v3(1.0, 0.5, 0.0), Q::IDENTITY);
+        for i in 0..spares { gun::add_magazine(&mut w, AnyMagazine::loaded(0, 16, 5 + i as u64), v3(1.0 + 0.2 * i as f64, 0.5, 0.0), Q::IDENTITY); }
         let order = Order::at(v3(0.0, 1.45, 7.0), 1.0);
-        shooter::arm(&mut w, me, g, &[0], order);
+        shooter::arm(&mut w, me, g, &[0, 1][..spares], order);
         let mut r = Range { w, me, g, order };
         r.run(1.0, |_| {});
         r
@@ -155,6 +157,41 @@ fn shoots_dry_and_reloads() {
     assert!(r.live() && r.w.guns[0].mech.in_battery());
     r.shoot(&[0.8], 1.2, |_, _| {});
     assert_eq!(r.w.guns[0].fired, 3);
+}
+
+#[test]
+fn a_magazine_that_falls_out_again_is_replaced_and_a_full_gun_left_alone() {
+    let mut r = Range::fed("p01", 4, 2);
+    r.ask(Act::Ready);
+    while r.w.people[r.me].shooter.as_ref().unwrap().jobs.front() != Some(&Step::Latch) { r.step(); assert!(r.w.time() < 6.0, "no magazine goes in"); }
+    // The gun is as if it had not caught: without a magazine, and nothing in the chamber.
+    r.w.guns[r.g].mech = AnyGun::Pistol(Pistol::new(Arc::new(Spec::pistol()), 1).with_hammer_cocked());
+    let took = r.done(8.0);
+    let loaded = |r: &Range| { let m = &r.w.guns[r.g].mech; (m.magazine_count(), m.in_battery(), m.chambered().is_some_and(|x| !x.spent)) };
+    println!("loaded {:?} after another {took:.2} s", loaded(&r));
+    assert_eq!(loaded(&r), (15, true, true));
+    r.shoot(&[0.4, 0.9], 1.4, |_, _| {});
+    assert_eq!(r.w.guns[r.g].fired, 2);
+
+    let mut r = Range::fed("p01", 4, 2);
+    r.ask(Act::Ready);
+    r.done(6.0);
+    let pouch = |r: &Range| r.w.people[r.me].shooter.as_ref().unwrap().pouch.len();
+    assert_eq!((pouch(&r), loaded(&r)), (1, (16, true, true)));
+    r.ask(Act::Ready);
+    r.run(1.0, |_| {});
+    assert_eq!((pouch(&r), loaded(&r)), (1, (16, true, true)), "a full magazine was thrown away");
+}
+
+#[test]
+fn a_round_that_did_not_go_off_is_fired_by_the_next_click() {
+    let mut r = Range::new(4);
+    let s = Arc::new(Spec::pistol());
+    // The hammer is down on a live round while the finger rests on the trigger.
+    r.w.guns[r.g].mech = AnyGun::Pistol(Pistol::new(s.clone(), 1).with_magazine(Magazine::loaded(&s, 4, 1)).with_chambered(Round::live(0.3)));
+    r.shoot(&[0.3, 0.9, 1.5], 2.0, |_, _| {});
+    assert_eq!(r.w.guns[r.g].fired, 3);
+    assert!(r.w.guns[r.g].mech.is_cocked());
 }
 
 #[test]

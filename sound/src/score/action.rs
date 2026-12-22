@@ -7,7 +7,7 @@
 
 use crate::contact::{blow, Face, Pulse};
 use crate::dsp::*;
-use crate::engine::Engine;
+use crate::engine::{Engine, Voice};
 use crate::materials::Mat;
 use crate::objects::*;
 use crate::room::*;
@@ -335,23 +335,23 @@ impl Engine {
         let mat = self.mats.list[steel];
         let place = 2.0 * (mix(id as u64) >> 40) as f32 / 16_777_216.0 - 1.0;
         let m = m.clamp(1e-4, 0.6);
-        let whole = self.thing(key(GUN, gun), at, |_, rng| What::new(Ring::Made(Rc::new(made(Kind::Gun { long }, &mat, if long { 1.6 } else { 0.7 }, rng))), 0.0, rng));
-        let mover = self.thing(key(GUN, gun) ^ mix(1 + id as u64) >> 8, at, |_, rng| {
+        let whole = self.thing(key(GUN, gun), |_, rng| What::new(Ring::Made(Rc::new(made(Kind::Gun { long }, &mat, if long { 1.6 } else { 0.7 }, rng))), 0.0, rng));
+        let mover = self.thing(key(GUN, gun) ^ mix(1 + id as u64) >> 8, |_, rng| {
             let cube = (m.max(1e-3) / mat.rho).cbrt();
             What::new(Ring::Made(Rc::new(made(Kind::Lump { len: 2.6 * cube, thick: 0.6 * cube }, &mat, m.max(1e-3), rng))), 0.0, rng)
         });
-        let ends = [whole, mover].map(|i| {
+        let ends = [whole, mover].map(|voice| {
             let face = contact.face(&mat, "steel");
-            End { body: Some(i), what: self.bodies[i].what.clone(), along: place, face, direct: 0.0, gun: None }
+            End { voice: Some(voice), along: place, face, direct: 0.0, gun: None }
         });
         self.meet(t, ends, m, 1.5 * m * v, v, (m, at), rng);
     }
 
     /// Parts of one gun meet at `v` with `m` kilograms behind them. The blow is between the two heaviest.
     #[allow(clippy::too_many_arguments)]
-    fn clash(&mut self, t: f64, (gun, kind): (i32, &str), (ends, near): (&[Side], &[Side]), contact: &Contact, m: f32, v: f32, at: V3, rng: &mut Rng) {
+    fn clash(&mut self, t: f64, (gun, kind): (i32, &'static str), (ends, near): (&[Side], &[Side]), contact: &Contact, m: f32, v: f32, at: V3, rng: &mut Rng) {
         let whole: Vec<&Side> = ends.iter().chain(near).collect();
-        let whats: Vec<Rc<What>> = whole.iter().filter_map(|s| { let i = self.gun_part(gun, s.thing, at); self.bodies[i].what.clone() }).collect();
+        let whats: Vec<Rc<What>> = whole.iter().map(|s| self.gun_part(gun, s.thing).what).collect();
         let weights: Vec<Vec<f32>> = whats.iter().zip(&whole).map(|(w, s)| s.weight(w)).collect();
         let gap = contact.gap * 1e-6 * rng.spread(0.3);
         let face = |k: usize| match ends.get(k) {
@@ -388,7 +388,8 @@ impl Engine {
             p.scale(g);
         }
         for (k, s) in whole.iter().enumerate() {
-            let i = self.gun_part(gun, s.thing, at);
+            let voice = self.gun_part(gun, s.thing);
+            let i = self.wake(&voice, at);
             for p in pulses.iter().map(|p| handed(p, s)) {
                 let thrown = if k == 0 { thrown } else { Thrown::default() };
                 let weight = weights[k].iter().map(|x| x * s.out).collect();
@@ -403,8 +404,8 @@ impl Engine {
     /// small knocks within a few milliseconds, closer together than the simulation tells them apart. It
     /// moves each part along the gun only and reports those as contacts of their own.
     /// `speed` tells how fast a pair of so many kilograms is set moving, `g` is what `loud` said of the blow.
-    pub(super) fn rattle(&mut self, t: f64, (gun, kind): (i32, &str), speed: impl Fn(f32) -> f32, g: f32, at: V3, rng: &mut Rng) {
-        for (part, seat, gap) in LOOSE {
+    pub(super) fn rattle(&mut self, t: f64, (gun, kind): (i32, &'static str), speed: impl Fn(f32) -> f32, g: f32, at: V3, rng: &mut Rng) {
+        for (n, (part, seat, gap)) in LOOSE.iter().enumerate() {
             let (Some(a), Some(b)) = (named(&format!("{kind}.{part}")), named(&format!("{kind}.{seat}"))) else { continue };
             let mut v = speed(a.mass + b.mass) * rng.spread(0.3);
             if v < 0.06 {
@@ -419,18 +420,14 @@ impl Engine {
                     break;
                 }
                 let two = [a, b].map(|x| &x.points[(rng.uni() * x.points.len() as f32) as usize % x.points.len()]);
-                let face = |x: &'static Thing, p: &'static Point| {
-                    let name = stuff(&x.name);
-                    Face { ring: Some((x, p.shape.as_slice())), ..Face::of(&self.mats.list[self.mats.id(name)], name, 4e-3) }
-                };
-                let pulses = blow(face(a, two[0]), face(b, two[1]), 1.0 / m, v);
+                let (pulses, less) = self.knock(kind, n, (a, b), m, v);
                 for (x, p) in [a, b].into_iter().zip(two) {
-                    let i = self.gun_part(gun, x, at);
-                    let Some(w) = self.bodies[i].what.clone() else { continue };
-                    for q in &pulses {
+                    let voice = self.gun_part(gun, x);
+                    let i = self.wake(&voice, at);
+                    for q in pulses.iter() {
                         let mut pulse = *q;
-                        pulse.scale(g * gets_out(&x.name));
-                        let weight = w.weights(p, 1.0, 0.0);
+                        pulse.scale(less * g * gets_out(&x.name));
+                        let weight = voice.what.weights(p, 1.0, 0.0);
                         self.bodies[i].push(Push { t0: t + (when + q.from) as f64, pulse, weight, direct: 0.0, thrown: Thrown::default(), spares: 0.9 });
                     }
                 }
@@ -439,17 +436,35 @@ impl Engine {
         }
     }
 
+    /// How a loose part knocks on what holds it, remembered for steps of a quarter in the speed, and what of that the knock is.
+    fn knock(&mut self, kind: &'static str, n: usize, (a, b): (&'static Thing, &'static Thing), m: f32, v: f32) -> (Rc<Vec<Pulse>>, f32) {
+        let step = (4.0 * v.ln()).round();
+        let near = (step / 4.0).exp();
+        let key = (kind, n, step as i16);
+        if let Some(x) = self.knocked.get(&key) {
+            return (x.clone(), v / near);
+        }
+        let face = |x: &'static Thing| {
+            let name = stuff(&x.name);
+            let p = &x.points[mix(step.to_bits() as u64) as usize % x.points.len()];
+            Face { ring: Some((x, p.shape.as_slice())), ..Face::of(&self.mats.list[self.mats.id(name)], name, 4e-3) }
+        };
+        let x = Rc::new(blow(face(a), face(b), 1.0 / m, near));
+        self.knocked.insert(key, x.clone());
+        (x, v / near)
+    }
+
     /// The part of a gun that meets the floor when it falls.
-    pub(super) fn outside(&mut self, gun: i32, at: V3, rng: &mut Rng) -> Option<usize> {
+    pub(super) fn outside(&mut self, gun: i32, rng: &mut Rng) -> Option<Voice> {
         let kind = self.guns.get(&gun).copied().unwrap_or("pistol");
         let skin: &[&str] = if kind == "pistol" { &["slide", "frame", "frame", "slide", "magazine"] } else { &["barrel", "frame", "frame", "handle", "magazine"] };
         let thing = named(&format!("{kind}.{}", skin[(rng.uni() * 4.99) as usize]))?;
-        Some(self.gun_part(gun, thing, at))
+        Some(self.gun_part(gun, thing))
     }
 
-    fn gun_part(&mut self, gun: i32, thing: &'static Thing, at: V3) -> usize {
+    fn gun_part(&mut self, gun: i32, thing: &'static Thing) -> Voice {
         let part = thing.name.bytes().fold(gun as u64, |h, b| mix(h ^ b as u64)) >> 8;
-        self.thing(key(GUN, 0) ^ part, at, |e, rng| {
+        self.thing(key(GUN, 0) ^ part, |e, rng| {
             let name = stuff(&thing.name);
             let mat = &e.mats.list[e.mats.id(name)];
             if name == "brass" {

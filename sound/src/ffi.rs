@@ -74,6 +74,7 @@ pub extern "C" fn sound_set_prop(h: *mut Handle, id: i32, prop: u32) -> i32 {
     let e = &mut at(h).engine;
     let Some(known) = e.room.props.get(prop as usize) else { return 1 };
     e.known.insert(id, *known);
+    e.whats.clear();
     0
 }
 #[no_mangle]

@@ -18,7 +18,7 @@ globalThis.fetch = async (url, o) => {
   const f = String(url).endsWith('sim.wasm') ? path.resolve(wasm) : fileURLToPath(url);
   return fs.existsSync(f) ? new Response(o?.method === 'HEAD' ? null : fs.readFileSync(f)) : new Response(null, { status: 404 });
 };
-const server = await createServer({ root: web, logLevel: 'error', cacheDir: `/tmp/vite-moment-${process.pid}`, server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } });
+const server = await createServer({ root: web, logLevel: 'error', cacheDir: `/tmp/vite-moment-${process.pid}`, server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } });
 const [{ Engine }, { Game }, { DO }] = await Promise.all(['engine', 'game', 'protocol'].map((n) => server.ssrLoadModule(`/src/sim/${n}.ts`)));
 /** What worker.ts does, in this thread. */
 globalThis.Worker = class {
@@ -35,7 +35,13 @@ let code = 0;
 try {
   const t0 = performance.now(), game = await Game.start(base, take.people ?? null, take.settle ?? 1.2, take.people?.length === 0 ? null : 'brain.bin');
   await game.ask({ run: 0 });
-  const cues = take.acts.map((a) => ({ after: Math.round(a.t / game.step), deed: [DO[a.do], a.who ?? 0, ...(a.at ?? []), ...(a.args ?? [])] })).sort((a, b) => a.after - b.after);
+  // As in studio.ts.
+  const cues = take.acts.flatMap((a) => {
+    const at = a.at ?? [], point = 'who' in at ? at.off ?? [0, 0, 0] : at, on = 'who' in at ? { on: { person: at.who, segment: at.seg } } : {};
+    const deed = [DO[a.do], a.who ?? 0, ...(a.at ? point : []), ...(a.args ?? [])], list = [];
+    for (let s = a.t; s <= (a.to ?? a.t) + 1e-9; s += 1 / 60) list.push({ after: Math.round(s / game.step), deed, ...on });
+    return list;
+  }).sort((a, b) => a.after - b.after);
   let at = 0, now;
   for (const t of times(take)) {
     const tick = Math.round(t / game.step), mine = [];

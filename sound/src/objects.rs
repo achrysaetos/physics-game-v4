@@ -189,6 +189,8 @@ pub struct What {
     /// Modes carried on above the solved ones.
     above: Vec<Mode>,
     hums: Vec<Hum>,
+    /// Rms pressure at one metre per newton second of a short tap on a middling spot.
+    pub loudness: f32,
 }
 
 impl What {
@@ -212,7 +214,11 @@ impl What {
             hums.push(Hum { f: 1.41 * f, sigma: PI * 1.41 * f * tail.eta, gain: (0.5 * count).sqrt() * tail.shape * tail.gain });
             f *= 2.0;
         }
-        What { tune, air: None, tube: false, bulk, edge: 1e-3, side: 5e-3, joint: 0.0, rest: 90.0, spares: 0.8, above, hums, ring }
+        let n = t.points.len() as f32;
+        let mean = |i: usize| t.points.iter().map(|p| p.shape[i] * p.shape[i]).sum::<f32>() / n;
+        let rings: f32 = t.modes.iter().enumerate().filter(|m| m.1.hz < 20e3).map(|(i, m)| m.gain * m.gain * mean(i)).sum();
+        let hum: f32 = hums.iter().filter(|h| h.f < 20e3).map(|h| h.gain * h.gain).sum();
+        What { loudness: (rings + hum).sqrt(), tune, air: None, tube: false, bulk, edge: 1e-3, side: 5e-3, joint: 0.0, rest: 90.0, spares: 0.8, above, hums, ring }
     }
 
     pub fn modes(&self) -> Vec<Mode> {
@@ -262,13 +268,6 @@ impl What {
         let of = all.iter().filter(|p| off(p) <= best).count();
         let pick = (rng.uni() * of as f32) as usize;
         all.iter().filter(|p| off(p) <= best).nth(pick.min(of - 1)).unwrap_or(&all[0])
-    }
-    /// Rms pressure at one metre per newton second of a short tap on a middling spot.
-    pub fn loudness(&self) -> f32 {
-        let t: &Thing = &self.ring;
-        let n = t.points.len() as f32;
-        let sum: f32 = t.modes.iter().enumerate().filter(|m| m.1.hz < 20e3).map(|(i, m)| m.gain * m.gain * t.points.iter().map(|p| p.shape[i] * p.shape[i]).sum::<f32>() / n).sum();
-        (sum + self.hums.iter().filter(|h| h.f < 20e3).map(|h| h.gain * h.gain).sum::<f32>()).sqrt()
     }
 }
 
