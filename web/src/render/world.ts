@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CutGroup, WorldDefs } from './frame';
 import { bake, classify, extra, loadBake, loadGlb, loadTexture, meshes, surfaceOf } from './art';
-import { blockoutLook, propGeometry, roomChunks } from './blockout';
+import { blockoutLook, propGeometry, roomCaps, roomChunks } from './blockout';
 import type { BloodMesh } from './blood';
 import { u } from './gl';
 import { BONE_NAMES, hullPerson, type PersonSpec } from './people';
@@ -66,6 +66,11 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     }
   } else for (const c of roomChunks(world.room))
     batches.push(factory.batch(c.geometry, { mat: id(c.material), ...blockoutLook(c.material), dust: 0.25, ...cut(c.cut, `core_${c.material}`), ...(c.grain ? { grain: c.grain } : {}) }, { kind: 'static' }));
+
+  for (const c of roomCaps(world.room)) {
+    const b = factory.batch(c.geometry, { ...blockoutLook(c.material), procedural: false, mat: id(c.material), ...cut(c.cut, `core_${c.material}`) }, { kind: 'static' }, false);
+    b.mesh.frustumCulled = false; batches.push(b);
+  }
 
   const props = new Map(world.room.props.map((p) => [p.mesh, p]));
   const capsuleOf = new Map<string, PropCapsule | null>();

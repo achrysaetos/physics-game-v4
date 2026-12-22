@@ -17,6 +17,10 @@ flat out vec4 vTurn;         // local to world
 out float vAmount;
 #endif
 uniform mat4 modelMatrix;
+#ifdef CAP
+in vec2 aSpan;               // bottom and top of the sliced solid
+uniform vec4 uCut;
+#endif
 
 #ifdef INSTANCED
 uniform sampler2D uPoses;    // 4 texels: pos id | quat | prev pos, extra | prev quat
@@ -72,6 +76,10 @@ flat out vec4 vExtra;
 
 void main() {
   vec3 p = position, n = normal;
+#ifdef CAP
+  p.y = uCut.w;
+  if (p.y <= aSpan.x || p.y >= aSpan.y) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+#endif
   vec3 world, prev, wn;
   ivec2 id = ivec2(uKind, uIndex);
   vec4 extra = vec4(0.0);

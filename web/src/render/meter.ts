@@ -6,7 +6,7 @@ export class Meter {
   private last = 0;
   private times: number[] = [];
 
-  show(r: THREE.WebGLRenderer, w: number, h: number): void {
+  show(r: THREE.WebGLRenderer, w: number, h: number, spent: ReadonlyMap<string, number>): void {
     const now = performance.now();
     if (this.last) this.times.push(now - this.last);
     this.last = now;
@@ -18,7 +18,7 @@ export class Meter {
     }
     const s = [...this.times].sort((a, b) => a - b), at = (q: number) => (s[Math.floor((s.length - 1) * q)] ?? 0).toFixed(1);
     const i = r.info;
-    this.box.textContent = `${w}x${h}\n${at(0.5)} ms median, ${at(0.95)} ms worst 5%\n${i.render.calls} draws, ${(i.render.triangles / 1000).toFixed(0)}k triangles\n${i.memory.textures} textures, ${i.programs?.length ?? 0} programs`;
+    this.box.textContent = `${w}x${h}\n${at(0.5)} ms median, ${at(0.95)} ms worst 5%\n${i.render.calls} draws, ${(i.render.triangles / 1000).toFixed(0)}k triangles\n${i.memory.textures} textures, ${i.programs?.length ?? 0} programs${[...spent].map(([k, ms]) => `\n${ms.toFixed(2).padStart(6)} ms  ${k}`).join('')}`;
   }
   hide(): void { this.box?.remove(); this.box = null; this.last = 0; this.times = []; }
 }

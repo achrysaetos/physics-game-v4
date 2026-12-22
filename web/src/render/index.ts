@@ -1,2 +1,2 @@
-export { createRenderer, type Renderer } from './renderer';
+export { createRenderer, type Renderer, type RendererSetup } from './renderer';
 export * from './frame';
