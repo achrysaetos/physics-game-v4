@@ -41,7 +41,7 @@ vec3 evalLight(Pixel s, vec3 l, vec3 e, float shadow, float edge) {
     float tl = dot(t, l), tv = dot(t, s.v), th = dot(t, h);
     float sinTH1 = sqrt(saturate(1.0 - sq(th + 0.06))), sinTH2 = sqrt(saturate(1.0 - sq(th - 0.10)));
     float wrap = saturate((nl + 0.08) / 1.51);
-    vec3 r = vec3(0.046) * pow(sinTH1, 36.0) * 0.25 + s.albedo * pow(sinTH2, 12.0) * 0.45;
+    vec3 r = vec3(0.046) * pow(sinTH1, 36.0) * 0.12 + s.albedo * pow(sinTH2, 12.0) * 0.15;
     return e * shadow * (diffuse * wrap / PI + r * wrap * (0.5 + 0.5 * saturate(1.0 - tv * tv)));
   }
   if (nl <= 0.0) return vec3(0.0);
@@ -61,7 +61,7 @@ vec3 evalLight(Pixel s, vec3 l, vec3 e, float shadow, float edge) {
   if (s.cls == CLASS_CLOTH) {
     float inv = 1.0 / 0.45, sin2 = 1.0 - nh * nh;
     float ch = (2.0 + inv) * pow(max(sin2, 1e-4), inv * 0.5) / (2.0 * PI);
-    c += s.params.x * mix(vec3(0.6), s.albedo, 0.5) * ch / (4.0 * (nls + s.nv - nls * s.nv) + 1e-3);
+    c += s.params.x * mix(vec3(0.1), s.albedo, 0.5) * ch / (4.0 * (nls + s.nv - nls * s.nv) + 1e-3);
   } else if (s.params.x > 0.0) {
     float fc = s.params.x * (0.04 + 0.96 * pow(1.0 - vh, 5.0));
     c = c * (1.0 - fc) + fc * D_GGX(0.0004, nh) * V_Smith(0.0004, s.nv, nls);
