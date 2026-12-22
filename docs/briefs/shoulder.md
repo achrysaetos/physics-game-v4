@@ -11,11 +11,12 @@ stored reactions, no pose that is reached because the page says so. If two hits 
 `web/takes/shoulder.mjs`: he stands between the bench and the east wall, 9 m from the gun, and backs away from it. The shooter puts one round
 into his left shoulder while a foot is in the air. The bench with the open box of screws is 0.5 m to his left, the wall 1.5 m behind him.
 
-    cd web && node tools/capture.mjs takes/shoulder.mjs OUT                                    # the film
+    cd web && node tools/capture.mjs takes/shoulder.mjs OUT fps=30                             # the film
     node tools/capture.mjs takes/shoulder.mjs OUT only=sheet sheet=6x4 size=640x360           # a look in 70 seconds
     ... t=2.05   dz=0.08   dy=-0.1   back=0   side=1   slow=0.1                                # another step, another hit, another side
 
-On 2026-12-22 at 17:22 UTC, before any of this was built, he was hit, put a hand on the stair rail and stood there.
+The shooter really aims and really misses: at this range his first shot lands up to 15 cm high, so `dy` starts at -0.15. Always check that there is a
+wound before you judge what he does. With one, on 2026-12-22 at 18:15 UTC, he goes down in some takes and stays up in others.
 
 ## The beats
 
