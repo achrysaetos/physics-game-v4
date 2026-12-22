@@ -37,7 +37,7 @@ import { Skeletons } from './people';
 import { PoseTable } from './poses';
 import { TexturePress } from './press';
 import { SunShadow, draw } from './sun';
-import { Kind, SurfaceFactory, type Batch } from './surfaces';
+import { clearFilm, Kind, SurfaceFactory, type Batch } from './surfaces';
 import { View } from './view';
 import { loadWorld } from './world';
 
@@ -81,6 +81,7 @@ class ShopRenderer implements Renderer {
   private readonly overlay = new THREE.Scene();
   private batches: Batch[] = [];
   private fixed: Batch[] = [];
+  private films: THREE.Mesh[] = [];
   private world: WorldDefs | null = null;
   private pending: Promise<void> = Promise.resolve();
   private settled!: () => void;
@@ -244,6 +245,7 @@ class ShopRenderer implements Renderer {
       this.gi.setBaked(loaded.grid);
       this.fixed = loaded.batches; this.scars.clear(); this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces;
       this.skeletons.setPeople(loaded.specs);
+      this.films = loaded.films.map((f) => clearFilm(f.geometry, f.person, { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU }));
       this.blood.setPeople(loaded.specs, loaded.blood);
       this.occluders.setWorld(loaded.specs, loaded.capsules);
       this.press.release();
@@ -331,7 +333,7 @@ class ShopRenderer implements Renderer {
     this.pass.ssr.run(r, this.ssr);
     this.haze.pass.run(r, this.air);
     this.pass.composite.run(r, this.hdr);
-    if (this.debug.value === 0) this.over(this.hdr, [...this.shards.glass(), this.rafts.mesh, this.glass.mesh, this.haze.grains]);
+    if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.shards.glass(), this.rafts.mesh, this.glass.mesh, this.haze.grains]);
 
     const [now, last] = this.history;
     const tu = this.pass.taa.material.uniforms;

@@ -52,7 +52,8 @@ void main() {
       float s = (float(i) + jitter) / float(N) * reach;
       vec3 p = vWorld + v * (s * 2.0 - 1.0) * half_;
       vec3 q = (p - vBall.xyz) / vBall.w;
-      float n = fbm(q * 1.7 + seed * 61.0 + vec3(0.0, -uTime * 0.15, 0.0));
+      // Threads take their noise from the room, so neighbouring beads agree and read as one ribbon.
+      float n = kind == GR_SMOKE ? fbm(p * 70.0 + vec3(seed * 61.0, -uTime * 9.0, 0.0)) : fbm(q * 1.7 + seed * 61.0 + vec3(0.0, -uTime * 0.15, 0.0));
       float edge = 1.0 - smoothstep(0.35, 1.0, length(q) + (n - 0.5) * 0.9);
       float dens = edge * (0.35 + 1.3 * n);
       float k = exp(-dens * vLook.x * 3.2 * 2.0 * half_ / vBall.w * reach / float(N));

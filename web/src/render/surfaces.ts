@@ -6,6 +6,9 @@ import surfaceFs from './glsl/surface.frag.glsl?raw';
 import shadowFs from './glsl/shadow.frag.glsl?raw';
 import blockoutChunk from './glsl/blockout.glsl?raw';
 import layersChunk from './glsl/layers.glsl?raw';
+import lightChunk from './glsl/light.glsl?raw';
+import probesChunk from './glsl/probes.glsl?raw';
+import clearFs from './glsl/clear.frag.glsl?raw';
 import type { CutGroup } from './frame';
 import type { TexturePress } from './press';
 
@@ -134,6 +137,17 @@ export class SurfaceFactory {
     if (placement.kind !== 'static') mesh.frustumCulled = false;
     return { mesh, surface: s, gbuffer, sun, cube, placement, cut: s.cut ?? null, base, hidden: false };
   }
+}
+
+/** A skin of clear fluid on a person, which only reflects. `light` holds everything the light and probe chunks read. */
+export function clearFilm(geometry: THREE.BufferGeometry, person: number, light: Uniforms): THREE.Mesh {
+  const mesh = new THREE.Mesh(geometry, new THREE.RawShaderMaterial({
+    name: 'clear', glslVersion: THREE.GLSL3, defines: { SKINNED: '' }, uniforms: { ...light, uPerson: u(person), uKind: u(0), uIndex: u(0) }, side: THREE.DoubleSide,
+    depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    vertexShader: glsl(surfaceVs), fragmentShader: glsl(lightChunk, probesChunk, clearFs),
+  }));
+  mesh.matrixAutoUpdate = mesh.frustumCulled = false;
+  return mesh;
 }
 
 /** Shares buffers of `g` but carries its own instance count. */

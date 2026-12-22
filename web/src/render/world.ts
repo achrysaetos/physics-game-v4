@@ -17,6 +17,8 @@ export interface Loaded {
   /** Blend shape weights of each person, in the order `FACE`. */
   faces: THREE.IUniform<number[]>[];
   blood: Map<number, BloodMesh[]>;
+  /** Corneas and tear lines: geometry and whose they are. */
+  films: { geometry: THREE.BufferGeometry; person: number }[];
   /** Baked irradiance probes, when there are any. */
   grid: Float32Array | null;
 }
@@ -47,7 +49,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     const c = group ? CORES[core] : undefined, map = c && slices.get(c[0]), cutMap = map && { map, metres: [c[1], c[2]] as const };
     return { cut: group, ...(cutMap ? { cutMap } : {}) }; };
 
-  const details = new Map(await Promise.all(['concrete', 'brick', 'plaster', 'paper'].map(async (n) => [n, await loadTexture(`${base}room/tex/detail_${n}.webp`, false)] as const)));
+  const details = new Map(await Promise.all([...['concrete', 'brick', 'plaster', 'paper'].map((n) => ['room', n]), ...['denim', 'flannel', 'fleece', 'canvas'].map((n) => ['people', n])].map(async ([dir, n]) => [n!, await loadTexture(`${base}${dir}/tex/detail_${n}.webp`, false)] as const)));
   /** `extras.detail` on a material: map name, repeats across uv in u and v, strength. */
   const detail = (m: THREE.Material): Pick<Surface, 'detail'> => {
     const d = m.userData.detail as [string, number, number, number] | undefined, map = d && details.get(d[0]);
@@ -103,21 +105,21 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
 
   const specs = await Promise.all(world.people.map(personSpec));
   const art = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadGlb(`${base}people/${p}.glb`)] as const)));
-  const blood = new Map<number, BloodMesh[]>();
+  const blood = new Map<number, BloodMesh[]>(), films: Loaded['films'] = [];
   const faces = world.people.map(() => u([0, 0, 0, 0, 0, 0, 0, 0]));
   world.people.forEach((name, person) => {
     const root = art.get(name), spec = specs[person];
-    if (root) { const list: BloodMesh[] = []; blood.set(person, list); batches.push(...skinned(root, person, factory, id, faces[person]!, list)); }
+    if (root) { const list: BloodMesh[] = []; blood.set(person, list); batches.push(...skinned(root, person, factory, id, faces[person]!, list, films, detail)); }
     else if (spec) batches.push(factory.batch(hullPerson(spec), { mat: id('cloth'), ...blockoutLook('cloth'), cls: Cls.Cloth, sheen: 0.4 }, { kind: 'skinned', person }));
   });
 
   batches.push(...poses.batches());
-  return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, grid: light?.grid ?? null };
+  return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, grid: light?.grid ?? null };
 }
 
-function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[]): Batch[] {
+function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>): Batch[] {
   const list = meshes(root), side = Math.ceil(Math.sqrt(list.length));
-  return list.map((o, i) => {
+  return list.flatMap((o, i) => {
     const m = o as THREE.SkinnedMesh, material = Array.isArray(m.material) ? m.material[0]! : m.material;
     const cls = classify(`${material.name} ${m.name}`), g = m.geometry;
     if (!g.userData.remapped) {
@@ -132,7 +134,8 @@ function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, 
       g.setAttribute('skinIndex', new THREE.BufferAttribute(idx, 4));
       g.setAttribute('skinWeight', new THREE.BufferAttribute(w, 4));
     }
-    const surface = surfaceOf(material, id(cls === Cls.Skin ? 'skin' : 'cloth'), cls);
+    if (material.userData.clear) { films.push({ geometry: g, person }); return []; }
+    const surface: Surface = { ...surfaceOf(material, id(cls === Cls.Skin ? 'skin' : 'cloth'), cls), ...detail(material) };
     if (cls !== Cls.Eye && cls !== Cls.Hair && g.hasAttribute('uv')) {
       const tile = [(i % side) / side, Math.floor(i / side) / side, 1 / side] as const;
       surface.bloodTile = tile; blood.push({ geometry: g, tile, skin: cls === Cls.Skin });

@@ -88,6 +88,7 @@ function grid(data: Uint8Array, x: number, y: number, z: number): THREE.Data3DTe
 }
 const emptyGrid = () => grid(new Uint8Array(1), 1, 1, 1);
 
+const BEADS = 56;
 /** Beads of smoke along the thread that rises from each case still hot. A pure function of the frame. */
 function threads(f: FrameInput): number[] {
   const S = STRIDE.rounds, R = f.rounds, out: number[] = [], t = f.time;
@@ -97,10 +98,12 @@ function threads(f: FrameInput): number[] {
     // The open mouth is the case's +Z end.
     const x = R[o + 4]!, y = R[o + 5]!, z = R[o + 6]!, w = R[o + 7]!, m = 0.009, seed = (o * 0.6180339) % 1;
     const px = R[o + 1]! + 2 * (x * z + w * y) * m, py = R[o + 2]! + 2 * (y * z - w * x) * m, pz = R[o + 3]! + (1 - 2 * (x * x + y * y)) * m;
-    for (let i = 0; i < 34; i++) {
-      const s = (i / 34) * (0.10 + 0.16 * heat), k = s * 26, wave = s * s * 14;
+    // Beads widen as they climb, and their spacing widens with them, so they always overlap.
+    const rise = 0.10 + 0.16 * heat, grow = Math.log(1 + (rise * 0.035) / 0.0018) / BEADS;
+    for (let i = 0; i < BEADS; i++) {
+      const s = (0.0018 / 0.035) * (Math.exp(grow * i) - 1), k = s * 26, wave = s * s * 14;
       out.push(px + wave * 0.05 * Math.sin(k - t * 7 + seed * 20) + 0.02 * s, py + s, pz + wave * 0.05 * Math.sin(k * 0.8 - t * 5.4 + seed * 31),
-        0.0018 + s * 0.035, 0.5 * heat * (1 - i / 34), GRAIN.smoke, 0, (seed + i * 0.0137) % 1);
+        0.0018 + s * 0.035, 0.42 * heat * (1 - s / rise), GRAIN.smoke, 0, seed);
     }
   }
   return out;

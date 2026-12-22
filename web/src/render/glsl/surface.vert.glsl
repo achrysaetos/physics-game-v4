@@ -31,6 +31,9 @@ in vec4 skinIndex;
 in vec4 skinWeight;
 uniform sampler2D uBones;    // one row a person: quat, offset for now, then for the last frame
 uniform int uPerson;
+// Contract segment of every bone past the 22: fingers, eyes, then the helper joints.
+const int HELPS[8] = int[8](7, 8, 14, 15, 11, 12, 18, 19);
+int segmentOf(int b) { return b < 22 ? b : b < 37 ? 9 : b < 52 ? 13 : b < 54 ? 5 : HELPS[b - 54]; }
 vec3 bonePoint(int b, vec3 p, bool prev) {
   int x = b * 2 + (prev ? 128 : 0);
   return qrot(texelFetch(uBones, ivec2(x, uPerson), 0), p) + texelFetch(uBones, ivec2(x + 1, uPerson), 0).xyz;
@@ -103,7 +106,7 @@ void main() {
     wn += w * qrot(texelFetch(uBones, ivec2(b * 2, uPerson), 0), n);
     if (w > best) { best = w; seg = b; }
   }
-  id = ivec2(2, uPerson * 32 + (seg < 22 ? seg : seg < 37 ? 9 : 13));
+  id = ivec2(2, uPerson * 32 + segmentOf(seg));
   extra.x = float(seg);
 #else
   world = (modelMatrix * vec4(p, 1.0)).xyz; wn = mat3(modelMatrix) * n; prev = world;
