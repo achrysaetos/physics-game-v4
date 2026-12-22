@@ -4,7 +4,8 @@ layout(location = 0) out vec4 o;    // film (1 = 0.3 mm), stain, dryness, torn
 uniform sampler2D uState, uPos, uNrm, uBones;
 uniform int uPerson, uWoundCount;
 uniform vec4 uWoundA[12];           // rest position, radius
-uniform vec4 uWoundB[12];           // mL this step, seed
+uniform vec4 uWoundB[12];           // mL this step, seed, mL so far
+uniform vec3 uWoundN[12];           // way out
 uniform float uStep;
 vec4 at(ivec2 c) { return texelFetch(uState, clamp(c, ivec2(0), textureSize(uState, 0) - 1), 0); }
 vec4 posAt(ivec2 c) { return texelFetch(uPos, clamp(c, ivec2(0), textureSize(uPos, 0) - 1), 0); }
@@ -35,20 +36,26 @@ void main() {
   // Surface tension pulls the film together.
   vec4 e = at(c + ivec2(1, 0)), w = at(c - ivec2(1, 0)), n = at(c + ivec2(0, 1)), z = at(c - ivec2(0, 1));
   float around = 0.25 * (e.r * float(okX) + w.r * float(okX) + n.r * float(okY) + z.r * float(okY));
-  film += (skin ? 0.04 : 0.10) * (around - film) * step(0.05, around);
+  if (skin) film += 0.04 * (around - film) * step(0.05, around);
   float stain = s.g, torn = s.a;
   for (int i = 0; i < uWoundCount; i++) {
-    vec3 at3 = P.xyz - uWoundA[i].xyz; float R = uWoundA[i].w, dist = length(at3);
-    float spread = R * 0.9 + 0.003;
-    film += uWoundB[i].x * 1e-6 / 3e-4 / (PI * spread * spread) * exp(-sq(dist / spread));
+    // Shirt and skin under the same hole both take part, whatever lies between them; the far side of a hand does not.
+    vec3 to = P.xyz - uWoundA[i].xyz; float deep = dot(to, uWoundN[i]), R = uWoundA[i].w, dist = length(to - uWoundN[i] * deep * 0.85);
+    if (dot(N.xyz, uWoundN[i]) < 0.0) continue;
+    // Through cloth it comes out over a patch that grows with what was lost, seams or not.
+    float spread = R * 0.9 + 0.003 + (skin ? 0.0 : 0.62 * sqrt(uWoundB[i].z * 1e-6 / (PI * 4.5e-4)));
+    float far = dist / spread; if (!skin) far *= 0.7 + 0.6 * vnoise(P.xyz * 38.0);
+    film += uWoundB[i].x * 1e-6 / 3e-4 / (PI * spread * spread) * (skin ? exp(-far * far) : smoothstep(1.4, 0.7, far));
     float edge = R * (0.8 + 0.5 * vnoise(P.xyz * 900.0 + uWoundB[i].y * 40.0));
     torn = max(torn, 1.0 - smoothstep(edge * 0.8, edge, dist));
   }
   if (!skin) {
-    float take = min(film * 0.9 * uStep, film);
-    stain += take * 0.8; film -= take * 0.55;
-    float near = 0.25 * (e.g + w.g + n.g + z.g);
-    stain += saturate(near - stain) * smoothstep(0.22 + 0.4 * grain, 0.75, near) * min(uStep * 5.0, 0.7);
+    // A shirt holds as much as 0.45 mm of film. What it cannot hold lies on it and pushes outward; what it holds creeps along the yarn.
+    vec2 len = vec2(dot(du, du), dot(dv, dv)) + 1e-9, ok = vec2(okX, okY), press = ok * min(1.5e-4 * uStep / len, vec2(0.22)), creep = ok * min(1.6e-5 * (0.4 + 1.2 * grain) * uStep / len, vec2(0.22));
+    vec2 X = e.rg + w.rg - 2.0 * s.rg, Y = n.rg + z.rg - 2.0 * s.rg;
+    film += press.x * X.r + press.y * Y.r; stain += creep.x * X.g + creep.y * Y.g;
+    float take = min(max(film, 0.0) / 1.5, 1.0 - saturate(stain)) * min(3.0 * uStep, 1.0);
+    stain += take; film -= 1.5 * take;
   } else stain = max(stain, min(film * 1.4, 0.75));
   float wet = step(0.02, film + stain);
   float dry = s.b + wet * uStep / (60.0 + 260.0 * saturate(film)) * (1.0 - s.b);
