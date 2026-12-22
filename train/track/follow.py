@@ -10,7 +10,7 @@ import torch
 from net import *
 
 # Practice share per second of clip. Standing is short in the library and long in the game.
-SHARE = [('Neutral_ID', 10), ('StartStop_ID', 6), ('40_1*', 3), ('137_28', 3), ('139_0[234]', 4), ('139_2[67]', 4), ('77_0[24]', 4), ('111_28', 5), ('113_21', 5), ('141_20', 5), ('82_08', 3), ('140_06', 0), ('140_07', 0),
+SHARE = [('Neutral_ID', 10), ('StartStop_ID', 6), ('40_1*', 3), ('137_28', 3), ('139_0[234]', 4), ('139_2[67]', 4), ('77_0[24]', 4), ('111_28', 5), ('113_21', 5), ('141_20', 1), ('23_14', .3), ('82_08', 3), ('140_06', 0), ('140_07', 0),
          ('83_*', 5), ('76_*', 2.5), ('69_1[6-9]', 3), ('StartStop_*', 0.6), ('Neutral_*', 0.5), ('Crouched_ID', 2), ('Crouched_*', 0.35), ('132_13', 0.4), ('91_2[456]', 0.6), ('91_59', 3), ('22_12', 3), ('23_12', 3), ('104_13', 2), ('16_*', 2), ('133_1*', 2), ('131_0*', 2),
          # Lying, sitting and tumbling have their own lesson later.
          ('114_*', 0), ('140_*', 0), ('111_0*', 0), ('111_12', 0), ('82_05', 0), ('113_08', 0), ('77_1[678]', 0), ('90_*', 0), ('80_08', 0), ('*', 1)]
@@ -32,15 +32,17 @@ class Follow:
     def __init__(self, n, threads, hz, seed, lib, clips):
         self.lib = ctypes.CDLL(lib)
         self.lib.follow_new.restype = vp
-        d = (ctypes.c_size_t * 5)()
+        self.lib.follow_rows.restype = ctypes.c_size_t
+        d = (ctypes.c_size_t * 7)()
         self.lib.follow_dims(d)
-        self.no, self.np, self.na, self.ni, self.nself = list(d)
+        self.no, self.np, self.na, self.ni, self.nself, self.ns, self.nr = list(d)
         b, w = shares(clips)
         m = open(ROOT + '/spec/materials.json', 'rb').read()
         self.g = vp(self.lib.follow_new(ctypes.c_size_t(n), ctypes.c_size_t(threads), ctypes.c_double(hz), ctypes.c_uint64(seed), b, ctypes.c_size_t(len(b)), w.ctypes.data_as(vp), m, ctypes.c_size_t(len(m))))
         self.n = n
         f = lambda k: torch.zeros(n, k)
         self.obs, self.pri, self.last, self.info, self.rew, self.done = f(self.no), f(self.np), f(self.np), f(self.ni), torch.zeros(n), torch.zeros(n, dtype=torch.uint8)
+        self.state = f(self.ns)
         self.lib.follow_observe(self.g, ptr(self.obs), ptr(self.pri))
 
     def task(self, push, vary, hurt, load, effort, hop):
@@ -49,7 +51,7 @@ class Follow:
 
     def step(self, a):
         a = a.contiguous()
-        self.lib.follow_step(self.g, ptr(a), *[ptr(x) for x in (self.obs, self.pri, self.rew, self.done, self.last, self.info)])
+        self.lib.follow_step(self.g, ptr(a), *[ptr(x) for x in (self.obs, self.pri, self.rew, self.done, self.last, self.info, self.state)])
 
 
 def main():
