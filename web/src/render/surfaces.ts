@@ -131,7 +131,7 @@ export class SurfaceFactory {
     if (placement.kind === 'slotted') { defines.INSTANCED = ''; defines.SLOTTED = ''; }
     if (placement.kind === 'skinned') { defines.SKINNED = ''; if (s.morph) defines.MORPH = ''; if (s.folds) defines.FOLDS = ''; if (s.soft) defines.SOFT = ''; }
     const vertexOnly = { ...defines };
-    if (placement.kind === 'slotted' && placement.object !== Kind.Prop) defines.WALLED = '';
+    if (placement.kind === 'slotted' || placement.kind === 'instanced' && placement.object === Kind.Prop) defines.WALLED = '';
     if (s.normalMap && has('uv')) defines.NORMALMAP = '';
     if (s.orm) { defines.ORM = ''; if (s.ormAo) defines.ORM_AO = ''; }
     if (s.lightMap && has('uv1')) defines.LIGHTMAP = '';
