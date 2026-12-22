@@ -937,7 +937,7 @@ pub fn settle(w: &mut World, grains: &[failure::Grain], n: V3, rng: &mut failure
 /// The breech opens on a barrel that still holds a little gas, and it comes out where the case does. A hand opens the
 /// pump gun so late that its smoke only drifts.
 pub fn vent(w: &mut World, at: V3, out: V3, v: V3, gun: u32) {
-    let (area, speed) = [(1.5e-4, 22.0), (3.0e-4, 22.0), (4.0e-4, 2.5)][gun.min(2) as usize];
+    let (area, speed) = [(1.5e-4, 22.0), (3.0e-4, 22.0), (2.0e-4, 9.0)][gun.min(2) as usize];
     w.gas.breath(w.tick, at, out, v, area, speed, (0.012, 0.045));
 }
 
