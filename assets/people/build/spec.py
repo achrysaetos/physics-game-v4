@@ -6,36 +6,13 @@ sys.path.insert(0, os.path.dirname(__file__))
 import body as B
 import fit
 from persons import SOLE
+from spec_weights import segment_weights
 
 OUT = os.path.join(os.path.dirname(__file__), "../../../spec/people")
 # cloth, boot leather or hair between skin and the outside, metres
 COVER = dict(pelvis=.010, abdomen=.012, thorax=.012, chest=.011, neck=.004, head=.006, clav=.010, uarm=.012,
              farm=.010, hand=.0, thigh=.009, shank=.013)
 TORSO = ["pelvis", "abdomen", "thorax", "chest"]
-
-
-def segment_of_bone(n):
-    side = {"L": "_l", "R": "_r"}.get(n.split(".")[-1], "") if "." in n else ""
-    stem = n.split(".")[0]
-    for keys, seg in ((("neck",), "neck"), (("clavicle", "shoulder"), "clav"), (("upperarm",), "uarm"),
-                      (("lowerarm",), "farm"), (("wrist", "metacarpal", "finger"), "hand"), (("upperleg",), "thigh"),
-                      (("lowerleg",), "shank"), (("foot",), "foot"), (("toe",), "toes"),
-                      (("root", "spine", "pelvis", "breast"), "torso")):
-        if stem.startswith(keys):
-            return seg + (side if seg not in ("neck", "torso") else "")
-    return "head"
-
-
-def segment_weights():
-    """{segment: weight per body vertex}; the four trunk segments are lumped as `torso`."""
-    W = {}
-    for n, pairs in B.rig_weights().items():
-        w = W.setdefault(segment_of_bone(n), np.zeros(B.N_BODY))
-        for i, x in pairs:
-            if i < B.N_BODY:
-                w[i] += x
-    tot = sum(W.values())
-    return {k: w / np.maximum(tot, 1e-9) for k, w in W.items()}
 
 
 def normals(v, t):
