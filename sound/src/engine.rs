@@ -3,6 +3,7 @@
 use crate::dsp::*;
 use crate::ear::Ear;
 use crate::field::Field;
+use crate::haze::{Bus, Haze, SORTS};
 use crate::materials::Materials;
 use crate::objects::{Known, What};
 use crate::room::*;
@@ -56,6 +57,7 @@ pub struct Engine {
     pub emitters: Vec<Emitter>,
     pub pools: Vec<Pool>,
     field: Field,
+    haze: Haze,
     /// The listener as heard: glides after `me`, unless that jumped.
     ears: [Listener; 2],
     jump: Jump,
@@ -141,6 +143,7 @@ impl Engine {
         let me = Listener::new([-2.0, 1.7, 2.0], [1.0, -0.2, -0.4], [0.0, 1.0, 0.0]);
         Engine {
             field: Field::new(&room),
+            haze: Haze::new(),
             mats,
             room,
             me,
@@ -293,6 +296,7 @@ impl Engine {
             *p = Pool::new();
         }
         self.field.clear();
+        self.haze.clear();
         self.jump = Jump::Land;
         self.split = [Split::default(); 2];
         self.ear.clear();
@@ -577,6 +581,7 @@ impl Engine {
         self.turn = (self.turn + 1) % count;
         let mut rest: Ears = [[[0.0; MAX_BLOCK]; 4]; 2];
         let mut mix = [Mixer::new(), Mixer::new()];
+        let mut buses: [Bus; SORTS] = std::array::from_fn(|_| Bus::new());
         let mut near: Ears = [[[0.0; MAX_BLOCK]; 4]; 2];
         let mut out = [[0.0f32; MAX_BLOCK]; 2];
         self.stats.taps = 0;
@@ -597,10 +602,11 @@ impl Engine {
                 budget -= if e.fresh() { 0 } else { 1 };
                 e.look(&now, &self.field);
             }
-            e.hear(b, &self.map, &now, &mut self.field, &mut mix, &mut near, &mut rest);
+            e.hear(b, &self.map, &now, &mut self.field, &mut near, &mut buses);
             e.outer_ear(&mut near, b.n, &now, &k, &mut out);
             self.stats.taps += e.tap_count();
         }
+        self.haze.run(b, &self.map, &self.field.bands, self.room.open, &mut buses, &mut rest);
         if !self.room.open {
             self.field.run(b, &self.map, &k, &mut mix, &mut rest);
         }
