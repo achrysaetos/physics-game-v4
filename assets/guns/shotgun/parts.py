@@ -4,10 +4,12 @@ import barrel
 import cartridge
 import dims as d
 import furniture
+import kit
 import lock
 import magazine
 import receiver
 
+kit.HAIR = 0.02  # texels are 0.2 mm here, so slightly thicker triangles still show as rows of odd pixels
 ORIGIN = {p["id"]: [1000 * x for x in p["origin"]] for p in d.SPEC["parts"]}
 ZERO = (0, 0, 0)
 

@@ -86,6 +86,8 @@ pub struct Pair {
     pub clear: f64,
     /// The tick at which the last contact point went.
     left: Option<u64>,
+    /// Force over the last reporting window, N.
+    pub slide_f: f64,
     man: Vec<ContactManifold<(), ()>>,
 }
 
@@ -120,7 +122,7 @@ impl Pair {
             hz: (ma.hz * a.firm).min(mb.hz * b.firm), runs: 0.0, light: 0.0,
             crr: match (round, ma.hz.min(mb.hz) < 60.0) { (true, true) => 0.002, (true, false) => 0.00011 + 0.8 / ma.hz.min(mb.hz).powi(2) + crimp, (false, true) => 0.004, _ => 0.0 } + a.drag + b.drag,
             round, n: V3::Y, t1: V3::X, t2: V3::Z, pts: ArrayVec::new(), flat: None, lt: V3::ZERO, d: V3::ZERO, ls: 0.0, da: 0.0, ca_r: V3::ZERO, cb_r: V3::ZERO, kt: 1.0, ks: 1.0, patch: 0.0, lr: V3::ZERO, kr: 0.0,
-            fresh: true, touching: false, since: 1.0, give: 0.0, hit_t: -1.0, hit_j: 0.0, hit_v: 0.0, slide_n: 0.0, slide_v: 0.0, pace: 1.0, clear: 0.0, left: Some(0), man: vec![],
+            fresh: true, touching: false, since: 1.0, give: 0.0, hit_t: -1.0, hit_j: 0.0, hit_v: 0.0, slide_n: 0.0, slide_v: 0.0, slide_f: 0.0, pace: 1.0, clear: 0.0, left: Some(0), man: vec![],
         }
     }
 

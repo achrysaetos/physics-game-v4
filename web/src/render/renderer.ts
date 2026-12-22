@@ -394,6 +394,7 @@ class ShopRenderer implements Renderer {
   resetHistory(): void { this.reset = true; this.frame = 0; this.view.reset(); this.prev = null; this.skeletons.forget(); this.drapery.forget(); this.outside?.reset(); }
 
   private inner: THREE.Box3 | null = null;
+  private pillar: THREE.Box3 | null = null;
   /** What the loaded art was made for. */
   private made = '';
   private setWorld(world: WorldDefs): void {
@@ -405,7 +406,7 @@ class ShopRenderer implements Renderer {
     }
     this.made = made;
     for (const b of this.fixed) b.mesh.geometry.dispose();
-    this.inner = null;
+    this.inner = this.pillar = null;
     this.world = world; this.open = false;
     this.sun.fit(room);
     (this.probesU.uRoomMin!.value as THREE.Vector3).set(-room.size[0] / 2, 0, -room.size[2] / 2);
@@ -466,30 +467,44 @@ class ShopRenderer implements Renderer {
     this.giDirty = false;
   }
 
-  /** How far the inner wall stands between the lens and any of these points, 0 to 1. */
-  private between(points: Vec3[]): number {
-    const cam = this.view.camera.position, box = this.inner ??= this.world!.room.solids.filter((s) => s.cut === 'partition' && s.shape === 'box').reduce((b, s) => b.union(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(...s.pos!), new THREE.Vector3(...s.size!))), new THREE.Box3());
+  /** What stands free in the room. */
+  private stand(group: 'partition' | 'column'): THREE.Box3 {
+    const box = new THREE.Box3(), at = new THREE.Vector3();
+    for (const s of this.world!.room.solids) {
+      if (group === 'column' ? s.look !== group : s.cut !== group || s.shape !== 'box') continue;
+      const mid = new THREE.Vector3(...s.pos!);
+      if (s.shape === 'box') box.union(new THREE.Box3().setFromCenterAndSize(mid, new THREE.Vector3(...s.size!)));
+      for (const p of s.points ?? []) box.expandByPoint(at.set(...p).add(mid));
+    }
+    return box;
+  }
+
+  /** How far a thing that stands in the room is between the lens and any of these points, 0 to 1. */
+  private between(points: Vec3[], box: THREE.Box3): number {
     if (box.isEmpty()) return 0;
-    const x = (box.min.x + box.max.x) / 2;
+    const cam = this.view.camera.position, x = (box.min.x + box.max.x) / 2, half = (box.max.x - box.min.x) / 2, near = THREE.MathUtils.smoothstep;
     let most = 0;
     for (const p of points) {
-      const s = (x - cam.x) / (p[0] - cam.x);
+      // The place on the line of sight that comes closest to its middle.
+      const [dx, dz] = [p[0] - cam.x, p[2] - cam.z], wide = box.max.z - box.min.z > 4 * half;
+      const s = wide ? (x - cam.x) / dx : ((x - cam.x) * dx + ((box.min.z + box.max.z) / 2 - cam.z) * dz) / (dx * dx + dz * dz);
       if (!(s > 0 && s < 1)) continue;
-      const y = cam.y + (p[1] - cam.y) * s, z = cam.z + (p[2] - cam.z) * s, near = THREE.MathUtils.smoothstep(Math.min(z - box.min.z, box.max.z - z, box.max.y - y), -0.45, -0.1);
-      most = Math.max(most, near * THREE.MathUtils.smoothstep(Math.abs(p[0] - x), 0.05, 0.25));
+      const at = [cam.x + dx * s, cam.y + (p[1] - cam.y) * s, cam.z + dz * s] as const;
+      const inside = Math.min(half - Math.abs(at[0] - x), at[2] - box.min.z, box.max.z - at[2], box.max.y - at[1]);
+      most = Math.max(most, near(inside, -0.45, -0.1) * near(wide ? Math.abs(dx) * (1 - s) : Math.hypot(dx, dz) * (1 - s) - half, 0.05, 0.25));
     }
     return most;
   }
 
   private cuts(options: RenderOptions, frame: FrameInput, camera: CameraState): void {
-    const room = this.world!.room, cam = this.view.camera.position, H = room.size[1];
+    const room = this.world!.room, cam = this.view.camera.position, H = room.size[1], inner = this.inner ??= this.stand('partition'), pillar = this.pillar ??= this.stand('column'), keep = options.keep ?? [];
     const auto = (nx: number, nz: number, d: number) => {
       const v = new THREE.Vector2(cam.x - nx * d, cam.z - nz * d);
       return THREE.MathUtils.smoothstep((v.x * nx + v.y * nz) / Math.max(v.length(), 0.01), -0.05, 0.12);
     };
     const amount: Record<CutGroup, number> = {
       west: auto(-1, 0, room.size[0] / 2), east: auto(1, 0, room.size[0] / 2), north: auto(0, -1, room.size[2] / 2), south: auto(0, 1, room.size[2] / 2),
-      ceiling: THREE.MathUtils.smoothstep(cam.y, H - 0.5, H + 0.1), partition: this.between(options.keep ?? []),
+      ceiling: THREE.MathUtils.smoothstep(cam.y, H - 0.5, H + 0.1), partition: this.between(keep, inner), column: this.between(keep, pillar),
     };
     // With the ceiling off, the walls end where it hung.
     const top = THREE.MathUtils.lerp(H + 1, H - 0.001, options.cut?.ceiling ?? amount.ceiling);
@@ -510,9 +525,10 @@ class ShopRenderer implements Renderer {
       this.factory.cutPlanes[g].value.set(0, 1, 0, THREE.MathUtils.lerp(top, low, a));
     }
     if (this.outside) { this.outside.stand(camera, cam, this.w / this.h, options.keep ?? [], this.factory.cutPlanes); this.glass.own.uWestCut!.value = this.factory.cutPlanes.west.value.w; }
-    const stands = this.factory.cutPlanes, V = this.view.uniforms, inner = this.inner!;
+    const stands = this.factory.cutPlanes, V = this.view.uniforms;
     (V.uStands!.value as THREE.Vector4).set(stands.west.value.w, stands.east.value.w, stands.north.value.w, stands.south.value.w);
     if (!inner.isEmpty()) (V.uStandsIn!.value as THREE.Vector4).set((inner.min.x + inner.max.x) / 2, (inner.max.x - inner.min.x) / 2, inner.min.z, stands.partition.value.w);
+    if (!pillar.isEmpty()) (V.uPillar!.value as THREE.Vector4).set((pillar.min.x + pillar.max.x) / 2, (pillar.min.z + pillar.max.z) / 2, (pillar.max.x - pillar.min.x) / 2, stands.column.value.w);
   }
 
   render(frame: FrameInput, camera: CameraState, options: RenderOptions = {}): void {
@@ -525,7 +541,8 @@ class ShopRenderer implements Renderer {
     clock.begin();
     this.frame++;
     this.exposure(this.outside?.aim(camera, room, options.ev ?? 9.9) ?? options.ev ?? 9.9, room);
-    if (frame.time < this.lastTime) this.resetHistory();
+    // Wound back a little, the last picture still tells what this one looks like.
+    if (Math.abs(frame.time - this.lastTime) > 0.25) this.resetHistory();
     if (this.mirrorsDirty && this.fixed.length) { this.photograph(frame); this.outside?.aim(camera, room, 0); }
     this.view.update(camera, room, this.w, this.h, this.frame, this.outside?.sight);
     this.view.uniforms.uTime!.value = frame.time;
@@ -787,15 +804,15 @@ class ShopRenderer implements Renderer {
     p.end();
   }
   private bullets(f: FrameInput): void {
-    const S = STRIDE.bullets, B = f.bullets, n = B.length / S, pose = new Float32Array(n * 7), was = new Float32Array(n * 7), z = new THREE.Vector3(0, 0, 1), v = new THREE.Vector3(), q = new THREE.Quaternion();
+    const S = STRIDE.bullets, B = f.bullets, n = B.length / S, back = f.paused ? 0 : f.time < this.lastTime ? -f.dt : f.dt, pose = new Float32Array(n * 7), was = new Float32Array(n * 7), z = new THREE.Vector3(0, 0, 1), v = new THREE.Vector3(), q = new THREE.Quaternion();
     for (let i = 0; i < n; i++) {
       const o = i * S; v.set(B[o + 3]!, B[o + 4]!, B[o + 5]!);
       q.setFromUnitVectors(z, v.clone().normalize());
       pose.set([B[o]!, B[o + 1]!, B[o + 2]!, q.x, q.y, q.z, q.w], i * 7);
-      was.set([B[o]! - v.x * f.dt, B[o + 1]! - v.y * f.dt, B[o + 2]! - v.z * f.dt, q.x, q.y, q.z, q.w], i * 7);
+      was.set([B[o]! - v.x * back, B[o + 1]! - v.y * back, B[o + 2]! - v.z * back, q.x, q.y, q.z, q.w], i * 7);
     }
     // Faster than about a hand's width in one exposure it is a streak too thin to see, as in life.
-    const seen = (i: number) => Math.hypot(B[i * S + 3]!, B[i * S + 4]!, B[i * S + 5]!) * f.dt < 0.2;
+    const seen = (i: number) => Math.hypot(B[i * S + 3]!, B[i * S + 4]!, B[i * S + 5]!) * Math.abs(back) < 0.2;
     this.poses.add(n, (i) => (seen(i) ? `bullet:${B[i * S + 7]! > 0.3 ? 'spent' : 'whole'}:${Math.round(B[i * S + 6]! * 1e4)}` : ''), pose, was, 7, 0, () => 0);
   }
   private remember(f: FrameInput): void {
