@@ -43,9 +43,9 @@ pub struct Stuff {
 /// bits of masonry for 25 to 110 ms with their strongest lines from 0.6 to 1.4 kHz.
 pub const GLASS: Stuff = Stuff { flat: true, f: 3400.0, t60: 0.075, slope: 0.0, tilt: 0.0, bite: 28e-6, loud: 5.0, corners: (2.0, 5.0) };
 pub const CHINA: Stuff = Stuff { flat: true, f: 2300.0, t60: 0.10, slope: 0.1, tilt: 0.1, bite: 38e-6, loud: 4.0, corners: (2.0, 5.0) };
-pub const BRICK: Stuff = Stuff { flat: false, f: 1500.0, t60: 0.034, slope: 0.4, tilt: 0.6, bite: 70e-6, loud: 7.0, corners: (2.0, 4.0) };
+pub const BRICK: Stuff = Stuff { flat: false, f: 1500.0, t60: 0.034, slope: 0.4, tilt: 0.3, bite: 48e-6, loud: 7.0, corners: (2.0, 4.0) };
 pub const CONCRETE: Stuff = Stuff { flat: false, f: 2500.0, t60: 0.016, slope: 0.4, tilt: 0.4, bite: 42e-6, loud: 8.0, corners: (1.0, 3.0) };
-pub const PLASTER: Stuff = Stuff { flat: false, f: 900.0, t60: 0.007, slope: 0.5, tilt: 1.0, bite: 160e-6, loud: 3.4, corners: (2.0, 6.0) };
+pub const PLASTER: Stuff = Stuff { flat: false, f: 900.0, t60: 0.007, slope: 0.5, tilt: 0.7, bite: 115e-6, loud: 3.4, corners: (2.0, 6.0) };
 
 impl Stuff {
     pub fn named(name: &str) -> Option<Stuff> {
@@ -66,7 +66,7 @@ impl Stuff {
         for (i, l) in lines.iter_mut().enumerate() {
             let u = (i as f32 + if i > 0 { 0.8 * own.uni() } else { 0.0 }) / LINES as f32;
             let f = if self.flat { least + (top - least) * u } else { least * (top / least).powf(u) };
-            let t60 = self.t60 * whole * (f / 2000.0).powf(-self.slope) * own.spread(0.5);
+            let t60 = self.t60 * whole * (f / 2000.0).powf(-self.slope) * own.spread(0.4);
             *l = (f, 6.9 / t60.clamp(0.003, 0.6));
         }
         lines
@@ -131,7 +131,7 @@ impl Engine {
             }
             let m = body(a) * rng.range(0.6, 1.4);
             let mut land = |t: f32, v: f32, at: u8, hush: f32, rng: &mut Rng| {
-                let whole = s.stuff.loud * (m * v * v).sqrt() * hush * rng.spread(0.8).min(2.5);
+                let whole = s.stuff.loud * (m * v * v).sqrt() * hush * rng.spread(0.7).min(1.7);
                 if a > 0.5 * most && chips.len() < worth {
                     chips.push((t, m, whole, at));
                     return;
@@ -227,7 +227,7 @@ impl Engine {
             let bite = bite * rng.spread(0.4);
             let mut give = [0.0; LINES];
             for (g, (f, _)) in give.iter_mut().zip(&lines) {
-                *g = rng.gauss() * (f / lines[0].0).powf(-s.tilt) / (1.0 + (2.0 * f * bite).powi(2));
+                *g = if rng.next() & 1 == 0 { rng.range(0.35, 1.2) } else { -rng.range(0.35, 1.2) } * (f / lines[0].0).powf(-s.tilt) / (1.0 + (2.0 * f * bite).powi(2));
             }
             let whole = give.iter().map(|g| g * g).sum::<f32>().sqrt().max(1e-9);
             give.iter_mut().for_each(|g| *g *= 0.55 * p * hard / whole);

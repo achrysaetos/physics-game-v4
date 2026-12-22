@@ -74,6 +74,8 @@ pub struct Engine {
     pub clinks: Vec<Clink>,
     /// Pieces that came down just now: when the last did, and their pressures at one metre squared and added up.
     pub(crate) hail: (f64, f32),
+    /// Where a bullet last went into a coat of plaster, and when.
+    pub(crate) skim: (f64, V3),
     pub panels: Vec<Panel>,
     pub whines: Vec<Whine>,
     pub people: People,
@@ -165,6 +167,7 @@ impl Engine {
             knocks: Vec::with_capacity(MAX_KNOCKS),
             clinks: Vec::with_capacity(MAX_CLINKS),
             hail: (0.0, 0.0),
+            skim: (-1.0, [0.0; 3]),
             panels: Vec::with_capacity(MAX_PANELS),
             whines: Vec::with_capacity(6),
             people: People::default(),
@@ -285,6 +288,7 @@ impl Engine {
         self.knocks.clear();
         self.clinks.clear();
         self.hail = (0.0, 0.0);
+        self.skim = (-1.0, [0.0; 3]);
         self.panels.clear();
         self.whines.clear();
         self.people.clear();

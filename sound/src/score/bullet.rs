@@ -268,6 +268,12 @@ impl Engine {
             "brick" => Fracture { p: 150.0, w: 50e-6, dig: 75e-6, chips: 60, fine: (9e-6, 60e-6), share: 0.40, after: 100, tail: 9e-3, late: 0.22, ring: Some(CLINKER) },
             _ => Fracture { p: 170.0, w: 35e-6, dig: 60e-6, chips: 70, fine: (3e-6, 28e-6), share: 0.5, after: 90, tail: 6e-3, late: 0.2, ring: Some(FLAKE) },
         };
+        // Brick under plaster breaks behind what is still coming off in front of it: duller, and with less of its clink.
+        let covered = name != "plaster" && (h.t - self.skim.0).abs() < 2e-3 && len(sub(h.at, self.skim.1)) < 0.06;
+        let f = if covered { Fracture { p: 0.75 * f.p, w: 1.8 * f.w, fine: (2.5 * f.fine.0, 1.8 * f.fine.1), ring: None, ..f } } else { f };
+        if name == "plaster" {
+            self.skim = (h.t, h.at);
+        }
         self.fracture(h, &Fracture { p: f.p * less, ..f }, rng);
         if body <= 0 && h.lost > 20.0 {
             let (id, d, place) = self.part_at(h, mat, m);
@@ -276,6 +282,7 @@ impl Engine {
             let wall = if d[2] < 0.03 { Plate { h: 0.215, rho: 1900.0, e: [12e9; 2], ..wall } } else { wall };
             if h.n[1] < 0.8 {
                 let bite = match name {
+                    _ if covered => 260e-6,
                     "concrete" => 85e-6,
                     "brick" => 130e-6,
                     _ => 260e-6,
