@@ -482,20 +482,43 @@ def deck_boards():
     S.lay(tone(c, (.25, .165, .095), .9, 1.2), .9, n); S.col *= (1 - .3 * smooth(.2, 1.6, S.n(.5, 3)))[..., None]; S.save('deck_boards', 82)
 
 
-def enamel(S, col, seed, chips=.0, wood=True, gloss=.36, under=(.50, .47, .38), drag=1.0):
+def knocks(S, seed, amount=1.0):
+    """Where paint is knocked off a door or a frame, 0 at the rim of a chip and 1 in its middle: small chips with corners, most
+    of them in groups where something has hit twice, a few flakes along the grain, thin scrapes. Per square metre, wraps round."""
+    r = np.random.default_rng(seed); px = S.w / S.W; out = np.zeros((S.h, S.w), f32); rough = .6 * S.n(.004, seed + 60) + .4 * S.n(.0016, seed + 61)
+    chips = []
+    for _ in range(int(11 * amount)):
+        c = r.random(2) * (S.W, S.H); lean = r.uniform(0, np.pi)
+        chips += [(c + r.normal(0, .016, 2) * (1.6, .8), min(.0085, .0024 * np.exp(r.normal(0, .55))), r.uniform(1.0, 2.4), lean + r.normal(0, .5)) for _ in range(r.integers(2, 8))]
+    chips += [(r.random(2) * (S.W, S.H), .0016 * np.exp(r.normal(0, .5)), r.uniform(1, 2), r.uniform(0, np.pi)) for _ in range(int(45 * amount))]
+    for _ in range(int(9 * amount)):   # a flake is a row of them that have run together
+        c = r.random(2) * (S.W, S.H); at = 0
+        for _ in range(r.integers(3, 9)): size = r.uniform(.0014, .0042); chips.append((c + (at, r.normal(0, .0016)), size, r.uniform(1.0, 2.2), r.normal(0, .35))); at += size * r.uniform(1.0, 2.6)
+    chips += [(r.random(2) * (S.W, S.H), .0007, r.uniform(16, 60), r.normal(1.2, .5)) for _ in range(int(9 * amount))]
+    for c, size, long, a in chips:
+        reach = int(size * long * 1.8 * px) + 3; x0, y0 = int(c[0] * px), int(c[1] * px); X, Y = np.meshgrid(np.arange(x0 - reach, x0 + reach + 1), np.arange(y0 - reach, y0 + reach + 1))
+        x, y = X / px - c[0], Y / px - c[1]; u, v = (x * np.cos(a) + y * np.sin(a)) / (size * long), (-x * np.sin(a) + y * np.cos(a)) / size
+        k = r.integers(4, 7); t = np.arctan2(v, u); side = np.cos((t - r.random() * 6 + np.pi / k) % (2 * np.pi / k) - np.pi / k); d = np.hypot(u, v) * (.55 + .45 * side)   # corners, not an ellipse
+        at = (Y % S.h, X % S.w); out[at] = np.maximum(out[at], 1 - d + (.22 if long < 10 else .55) * rough[at])
+    return out
+
+
+def enamel(S, col, seed, chips=.0, wood=True, gloss=.36, under=(.50, .47, .38), drag=1.0, grime=.30):
     """Thick old gloss: brush drag along x, chips to undercoat then substrate, grime in the hollows."""
     br = drag * np.asarray(Image.fromarray(noise(S.h, max(8, S.w // 60), 4, .5, seed + 1)).resize((S.w, S.h), Image.BICUBIC), f32); w = S.wear('SurfaceImperfections003', .8, seed + 2, kind='opacity'); S.lay(np.array(col, f32) * (1 + .05 * br + .06 * S.n(.4, seed + 3))[..., None], gloss + .10 * np.tanh(w) + .04 * br)
-    S.hgt += .00006 * br; src = S.hexed('wood_peeling_paint_weathered' if wood else 'rusty_metal_04', .762 if wood else 1.4, seed + 4, spin=not wood, kinds=('diff',))[0]; q = (src[..., 0] - src[..., 2]) / (lum(src) + .02); q = (q - q.mean()) / q.std()
-    a = smooth(1.0, 1.5, q + chips + .55 * S.n(.35, seed + 5)); b = smooth(1.5, 1.9, q + chips + .55 * S.n(.35, seed + 5)); S.lay(under, .6, None, -.00025, mask=a); base = (.40, .26, .14) if wood else (.17, .075, .035); S.lay(np.array(base, f32) * (1 + .2 * br[..., None]), .85, None, -.00025, mask=b)
-    S.lay((.30, .27, .22), .9, mask=smooth(.5, 2.4, w) * .30); return a, b
+    S.hgt += .00006 * br; base = (.40, .26, .14) if wood else (.17, .075, .035)
+    if wood: q = knocks(S, seed + 4, 1 + chips); a, b = smooth(.02, .12, q), smooth(.30, .42, q + .10 * S.n(.05, seed + 5)) * (q > .02)
+    else: q = S.hexed('rusty_metal_04', 1.4, seed + 4, spin=True, kinds=('diff',))[0]; q = (q[..., 0] - q[..., 2]) / (lum(q) + .02); q = (q - q.mean()) / q.std() + chips + .55 * S.n(.35, seed + 5); a, b = smooth(1.0, 1.5, q), smooth(1.5, 1.9, q)
+    S.lay(under, .6, None, -.00025, mask=a); S.lay(np.array(base, f32) * (1 + .2 * br[..., None]), .85, None, -.00025, mask=b)
+    S.lay((.30, .27, .22), .9, mask=smooth(.5, 2.4, w) * grime); return a, b
 
 
 @job
-def frame_painted(): S = Surf(1.0, 1.0, 1024, 22); enamel(S, (.045, .062, .066), 1, -1.15); S.save('frame_painted', 82)
+def frame_painted(): S = Surf(1.0, 1.0, 1024, 22); enamel(S, (.045, .062, .066), 1, grime=.16); S.save('frame_painted', 82)
 
 
 @job
-def cream_painted(): S = Surf(1.0, 1.0, 1024, 23); enamel(S, (.60, .555, .44), 1, -.95, under=(.105, .135, .11)); S.save('cream_painted', 82)
+def cream_painted(): S = Surf(1.0, 1.0, 1024, 23); enamel(S, (.60, .555, .44), 31, .25, under=(.105, .135, .11)); S.save('cream_painted', 82)
 
 
 @job
