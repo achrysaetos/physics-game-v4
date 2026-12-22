@@ -192,8 +192,8 @@ impl Engine {
     fn masonry(&mut self, h: &Hit, name: &str, mat: usize, m: &Mat, body: i32, rng: &mut Rng) {
         let less = if h.skipped { 0.6 } else { 1.0 };
         let f = match name {
-            "plaster" => Fracture { p: 34.0, w: 100e-6, dig: 130e-6, chips: 40, fine: (18e-6, 110e-6), share: 0.32, after: 100, tail: 9e-3, late: 0.16, ring: None },
-            "brick" => Fracture { p: 62.0, w: 42e-6, dig: 75e-6, chips: 60, fine: (5e-6, 42e-6), share: 0.40, after: 100, tail: 6e-3, late: 0.15, ring: None },
+            "plaster" => Fracture { p: 38.0, w: 100e-6, dig: 130e-6, chips: 40, fine: (18e-6, 110e-6), share: 0.32, after: 100, tail: 9e-3, late: 0.16, ring: None },
+            "brick" => Fracture { p: 68.0, w: 42e-6, dig: 75e-6, chips: 60, fine: (5e-6, 42e-6), share: 0.40, after: 100, tail: 6e-3, late: 0.15, ring: None },
             _ => Fracture { p: 78.0, w: 30e-6, dig: 60e-6, chips: 70, fine: (2.5e-6, 28e-6), share: 0.5, after: 100, tail: 5e-3, late: 0.13, ring: None },
         };
         self.fracture(h, &Fracture { p: f.p * less, ..f }, rng);
@@ -220,7 +220,7 @@ impl Engine {
     }
 
     fn tile(&mut self, h: &Hit, _mat: usize, m: &Mat, _body: i32, rng: &mut Rng) {
-        let f = Fracture { p: 80.0, w: 15e-6, dig: 30e-6, chips: 60, fine: (3e-6, 22e-6), share: 0.4, after: 80, tail: 8e-3, late: 0.16, ring: Some(Ring { f: (1800.0, 12_000.0), t60: (0.02, 0.16), share: 0.4 }) };
+        let f = Fracture { p: 64.0, w: 19e-6, dig: 30e-6, chips: 60, fine: (3e-6, 22e-6), share: 0.4, after: 80, tail: 8e-3, late: 0.16, ring: Some(Ring { f: (1800.0, 12_000.0), t60: (0.02, 0.16), share: 0.4 }) };
         self.fracture(h, &f, rng);
         let r = 2.9e-3 * h.lost.cbrt();
         let s = Spill { rho: m.rho, mass: m.rho * 3.14 * r * r * 0.005, most: 0.6 * r, speed: 26.0, open: (0.3, 1.35), touch: 36e-6, ring: (55.0, 0.012), clings: 0.2 };
@@ -266,7 +266,7 @@ impl Engine {
         } else if d[0] > 5.0 * d[1] && d[2] > 0.012 {
             // Posts and rails are tubes: they bend as bars and their walls ring above that.
             let wall = 0.0025;
-            let bar = Plate { a: d[0].min(1.6), b: d[1], h: d[2], rho: m.rho * 4.0 * wall / d[1].max(d[2]), e: [m.e * 7.0 * wall / d[1].max(d[2]); 2], held: [false, false], eta: 0.004, leak: 9.0, baffled: false };
+            let bar = Plate { a: d[0].min(1.6), b: d[1], h: d[2], rho: m.rho * 4.0 * wall / d[1].max(d[2]), e: [m.e * 7.0 * wall / d[1].max(d[2]); 2], held: [false, false], eta: 0.004, leak: 14.0, baffled: false };
             self.sound_out(h, id, place, &bar, (60.0, 9000.0), len, 1.0);
         } else {
             let p = Plate { a: d[0].min(1.5), b: d[1], h: d[2].min(0.02), rho: m.rho, e: [m.e; 2], held: [false, false], eta: 0.006, leak: 30.0, baffled: false };
@@ -277,7 +277,7 @@ impl Engine {
     fn wood(&mut self, h: &Hit, mat: usize, m: &Mat, body: i32, rng: &mut Rng) {
         let ply = self.mats.name(mat) == "plywood";
         // Fibres are pushed aside and tear one bundle after another.
-        let f = Fracture { p: 34.0, w: 80e-6, dig: 170e-6, chips: 40, fine: (22e-6, 130e-6), share: 0.4, after: 50, tail: 7e-3, late: 0.16, ring: None };
+        let f = Fracture { p: 44.0, w: 80e-6, dig: 170e-6, chips: 40, fine: (22e-6, 130e-6), share: 0.4, after: 50, tail: 7e-3, late: 0.16, ring: None };
         self.fracture(h, &f, rng);
         if body <= 0 {
             let (id, d, place) = self.part_at(h, mat, m);
@@ -302,9 +302,9 @@ impl Engine {
     fn whine(&mut self, h: &Hit, id: i32, vin: f32, vout: f32, mass: f32, rng: &mut Rng) {
         // What it lost at one end set it turning.
         let long = 0.0155 * (mass / 0.008).cbrt();
-        let turn = (vin - vout).max(0.1 * vin) / long / 6.28 * rng.range(0.35, 0.95);
+        let turn = (vin - vout).max(0.1 * vin) / long / 6.28 * rng.log_range(0.2, 0.65);
         // Broadside it drags far more than end on, and a force that swings is what radiates.
-        let drag = 0.48 * vout * vout * long * 0.6 * long;
+        let drag = 0.2 * vout * vout * long * 0.6 * long;
         let pa = drag * 2.0 * turn * 6.28 / (4.0 * 3.14 * 344.0) * rng.range(0.6, 1.2);
         if self.lost(h.at, pa) || self.whines.len() > 5 {
             return;
@@ -321,7 +321,8 @@ impl Engine {
             e: h.e,
             id,
             t0: h.t,
-            end: h.t + 0.9,
+            // Until it meets something. Its next hit may come sooner and ends it then.
+            end: h.t + (self.room.flight(add(h.at, mul(h.n, 0.03)), go) / vout).clamp(0.004, 0.9) as f64,
             turn,
             tau: rng.log_range(0.06, 0.19),
             last: rng.range(0.5, 0.8),

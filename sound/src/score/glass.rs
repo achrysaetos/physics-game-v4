@@ -39,7 +39,7 @@ impl Engine {
     pub(super) fn craze(&mut self, t: f64, pane: i32, at: V3, area: f32, rng: &mut Rng) {
         let area = area.clamp(0.02, 12.0);
         let tough = self.toughened(pane);
-        let pa = if tough { 34.0 } else { 26.0 };
+        let pa = if tough { 44.0 } else { 26.0 };
         if self.lost(at, pa) {
             return;
         }
@@ -54,10 +54,10 @@ impl Engine {
                 list.push(WEDGED.knock(STEP * rng.uni(), w, p, rng));
             }
             // The dice are now too wide for the frame. They shift and tick until the pane lets go.
-            for _ in 0..(8.0 + 85.0 * area).min(130.0) as usize {
+            for _ in 0..(25.0 + 80.0 * area).min(130.0) as usize {
                 let u = rng.expo().powf(1.4);
                 let w = rng.log_range(4e-6, 60e-6);
-                let p = pa * k * 0.07 * rng.spread(0.9) / (1.0 + u);
+                let p = pa * k * 0.11 * rng.spread(0.9) / (1.0 + 0.7 * u);
                 list.push(WEDGED.knock(0.0015 + 0.10 * u, w, p, rng));
             }
         } else {
