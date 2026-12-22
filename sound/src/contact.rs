@@ -14,6 +14,15 @@ pub const STEPS: usize = 40;
 /// Modes slower than this many per contact time move enough to matter.
 const REACH: f32 = 7.0;
 const MOST: usize = 28;
+
+/// Four modes that give way under a blow: how far each moves the spot struck, its stiffness, where it stands, its speed.
+#[derive(Clone, Copy, Default)]
+struct Four {
+    shape: [f32; 4],
+    stiff: [f32; 4],
+    at: [f32; 4],
+    goes: [f32; 4],
+}
 /// Hard things press harder while they close than while they part, by this much per m/s: 0.08 to 0.32 for steel,
 /// bronze and ivory (Hunt and Crossley 1975), here with oil and dirt between them.
 const LOSS: f32 = 1.5 * 0.2;
@@ -214,7 +223,7 @@ pub fn blow(a: Face, b: Face, give: f32, v: f32) -> Vec<Pulse> {
     let k = 4.0 / 3.0 * stiff * round.sqrt();
     // Depth and force at which the softer side starts to sink.
     let soft_at = (PI * hard / (2.0 * stiff)).powi(2) * round;
-    let soft_force = k * soft_at.powf(1.5);
+    let soft_force = k * soft_at * soft_at.sqrt();
     let sink = PI * hard * round;
 
     // Rigid bodies without loss set the scale of time; whichever law is softer at this speed rules.
@@ -225,7 +234,7 @@ pub fn blow(a: Face, b: Face, give: f32, v: f32) -> Vec<Pulse> {
     let rough = a.rough + b.rough;
     let filled = |deep: f32| 1.0 - (-deep / rough).exp();
 
-    let mut modes = [[0.0f32; 4]; MOST];
+    let mut modes = [Four::default(); MOST / 4];
     let mut n = 0;
     let mut local = give;
     for (t, shape) in a.ring.iter().chain(b.ring.iter()) {
@@ -234,13 +243,13 @@ pub fn blow(a: Face, b: Face, give: f32, v: f32) -> Vec<Pulse> {
             if m.hz * scale > REACH {
                 break;
             }
-            modes[n] = [*s, (2.0 * PI * m.hz).powi(2), 0.0, 0.0];
+            (modes[n / 4].shape[n % 4], modes[n / 4].stiff[n % 4]) = (*s, (2.0 * PI * m.hz).powi(2));
             local += s * s;
             n += 1;
         }
     }
-    let modes = &mut modes[..n];
-    let fastest = modes.iter().map(|m| m[1]).fold(0.0, f32::max).sqrt();
+    let modes = &mut modes[..n.div_ceil(4)];
+    let fastest = modes.iter().flat_map(|m| m.stiff).fold(0.0, f32::max).sqrt();
     let deepest = v * scale * 0.4;
     let tight = (local * 1.5 * k * deepest.min(4.0 * soft_at).sqrt()).sqrt();
     let h = (scale / 60.0).min(0.35 / fastest.max(1.0)).min(0.35 / tight);
@@ -254,21 +263,29 @@ pub fn blow(a: Face, b: Face, give: f32, v: f32) -> Vec<Pulse> {
     let mut each = 1;
     let limit = (24.0 * scale).min(3e-3).max(3.0 * scale);
     while t < limit && out.len() < 4 {
-        let deep = x - modes.iter().map(|m| m[0] * m[2]).sum::<f32>();
+        let (mut gave, mut gives) = ([0.0f32; 4], [0.0f32; 4]);
+        for m in modes.iter() {
+            for k in 0..4 {
+                gave[k] += m.shape[k] * m.at[k];
+                gives[k] += m.shape[k] * m.goes[k];
+            }
+        }
+        let deep = x - gave.iter().sum::<f32>();
         let f = if deep <= 0.0 {
             0.0
         } else if deep >= most {
             most = deep;
-            most_force = filled(deep) * if deep < soft_at { k * deep.powf(1.5) } else { soft_force + sink * (deep - soft_at) };
+            most_force = filled(deep) * if deep < soft_at { k * deep * deep.sqrt() } else { soft_force + sink * (deep - soft_at) };
             most_force
         } else if most <= soft_at {
-            filled(deep) * k * deep.powf(1.5)
+            filled(deep) * k * deep * deep.sqrt()
         } else {
             // The dent is rounder than the surface was, and part of it stays. Grains let go one after another.
-            let springs = (most * (most_force / (k * most.powf(1.5))) + 0.3 * rough).min(most);
-            most_force * ((deep - most + springs) / springs).max(0.0).powf(1.5)
+            let springs = (most * (most_force / (k * most * most.sqrt())) + 0.3 * rough).min(most);
+            let left = ((deep - most + springs) / springs).max(0.0);
+            most_force * left * left.sqrt()
         };
-        let closing = u - modes.iter().map(|m| m[0] * m[3]).sum::<f32>();
+        let closing = u - gives.iter().sum::<f32>();
         let f = f * (1.0 + LOSS * closing).clamp(0.0, 3.0);
         if f > 0.0 {
             if len == 0 {
@@ -292,13 +309,15 @@ pub fn blow(a: Face, b: Face, give: f32, v: f32) -> Vec<Pulse> {
         u -= f * give * h;
         x += (u - f * drain) * h;
         for m in modes.iter_mut() {
-            m[3] += (f * m[0] - m[1] * m[2]) * h;
-            m[2] += m[3] * h;
+            for k in 0..4 {
+                m.goes[k] += (f * m.shape[k] - m.stiff[k] * m.at[k]) * h;
+                m.at[k] += m.goes[k] * h;
+            }
         }
         t += h;
         if f == 0.0 && u < 0.0 {
             // Gone for good once no swing of its surface can bring it back.
-            let swing: f32 = modes.iter().map(|m| m[0].abs() * (m[2] * m[2] + m[3] * m[3] / m[1]).sqrt()).sum();
+            let swing: f32 = modes.iter().flat_map(|m| [0, 1, 2, 3].map(|k| m.shape[k].abs() * (m.at[k] * m.at[k] + m.goes[k] * m.goes[k] / m.stiff[k].max(1.0)).sqrt())).sum();
             if x + swing < 0.0 {
                 break;
             }
