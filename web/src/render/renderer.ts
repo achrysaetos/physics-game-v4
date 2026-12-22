@@ -47,7 +47,7 @@ import { Occluders } from './occluders';
 import { foldWeights, Skeletons } from './people';
 import { Drapery } from './soft/hang';
 import { PoseTable } from './poses';
-import { TexturePress } from './press';
+import { TexturePress, type Packing } from './press';
 import { SunShadow, draw } from './sun';
 import { clearFilm, Kind, SurfaceFactory, type Batch } from './surfaces';
 import { FINEST, Governor, PICTURE, sharpness, TIERS, type Tier } from './quality';
@@ -92,15 +92,15 @@ const SPHERE = new THREE.Sphere();
 const DEBUG: Record<Exclude<DebugView, 'linear'>, number> = { albedo: 1, normal: 2, rough: 3, irradiance: 4, ao: 5, sun: 6, ssr: 7, velocity: 9, air: 10, flash: 11 };
 
 export interface RendererSetup {
-  /** false keeps pictures as they came, for machines where packing them takes longer than drawing them. */
-  compress?: boolean;
+  /** 'none' keeps pictures as they came, for machines where packing them takes longer than drawing them. */
+  compress?: Packing;
   /** GPU milliseconds a frame may cost. The renderer then picks the finest quality that stays inside. Left out, it is always the finest. */
   budget?: number;
   /** false skips the hidden first run that builds every shader, for tools that only want a still. */
   rehearse?: boolean;
 }
 export function createRenderer(canvas: HTMLCanvasElement, assetsBase: string, setup: RendererSetup = {}): Renderer {
-  return new ShopRenderer(canvas, assetsBase, setup.compress ?? true, setup.budget, setup.rehearse ?? true);
+  return new ShopRenderer(canvas, assetsBase, setup.compress ?? 'pack', setup.budget, setup.rehearse ?? true);
 }
 
 /** Noise as grain has it: each speck a little over a pixel wide. The mean of four throws, so it falls off like a bell. */
@@ -193,7 +193,7 @@ class ShopRenderer implements Renderer {
   /** Everything is on the GPU. Until then the canvas stays black. */
   private open = false;
 
-  constructor(canvas: HTMLCanvasElement, private readonly assetsBase: string, compress: boolean, budget: number | undefined, private readonly rehearses: boolean) {
+  constructor(canvas: HTMLCanvasElement, private readonly assetsBase: string, compress: Packing, budget: number | undefined, private readonly rehearses: boolean) {
     const r = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
     r.autoClear = false;
     r.sortObjects = false;

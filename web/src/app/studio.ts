@@ -43,7 +43,7 @@ const AGAIN = 1 / 60;
 
 export async function studio(canvas: HTMLCanvasElement, base: string): Promise<void> {
   canvas.style.cssText = 'width:auto;height:auto';
-  const renderer = createRenderer(canvas, base, { compress: false });
+  const renderer = createRenderer(canvas, base, { compress: 'none' });
   let game: Game, take: Take, now: Moment, cues: Cue[] = [], begun = 0, still = 0, times: number[] = [], warm = false, worked = 0;
   const heard: number[][] = [];
   const crane = new Crane();

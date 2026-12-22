@@ -14,7 +14,7 @@ declare global { interface Window { shoot: (query: string) => Promise<Shot[]> } 
 
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const page = new URLSearchParams(location.search);
-const renderer = createRenderer(canvas, page.get('assets') ?? './assets/', { compress: page.has('press'), rehearse: page.has('rehearse'), ...(page.has('budget') ? { budget: Number(page.get('budget')) } : {}) });
+const renderer = createRenderer(canvas, page.get('assets') ?? './assets/', { compress: page.get('press') === 'halve' ? 'halve' : page.has('press') ? 'pack' : 'none', rehearse: page.has('rehearse'), ...(page.has('budget') ? { budget: Number(page.get('budget')) } : {}) });
 /** `~x_y_z_yaw_tilt_tall`: the app's own camera, as takes give it. */
 const craned = (name: string): CameraState | null => {
   if (!name.startsWith('~')) return null;
