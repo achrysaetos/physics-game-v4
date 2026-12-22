@@ -2,11 +2,13 @@
 
 use crate::cart::{at_x, p2, pitch, turn, zy, Cart, Round};
 use crate::core::{lever, slider, Coord, Core, Inputs, Loose, Output, Row, Side, Works};
-use crate::events::{Event, Hit, Part};
+use crate::events::{Event, Part};
+use crate::feed::Bore;
 use crate::guns::AnyMagazine;
 use crate::magazine::{Accumulator, Column, Magazine, MassProps};
 use crate::shot::Shot;
 use crate::spec::Spec;
+use crate::walls::Clear;
 use glam::{DMat3, DQuat, DVec2, DVec3};
 use std::sync::Arc;
 
@@ -65,11 +67,9 @@ pub(crate) struct Sides {
 #[derive(Clone)]
 pub struct Pistol {
     pub spec: Arc<Spec>,
-    pub(crate) col: Arc<Column>,
+    pub(crate) fix: Arc<Fixed>,
     pub(crate) k: Core<N>,
-    /// Barrel velocity per unit of its coordinate: rise and nose-up turn.
-    pub(crate) rise: f64,
-    pub(crate) swing: f64,
+    pub(crate) now: Now,
     pub(crate) sides: Sides,
     /// The firing pin is in front of its block.
     pub(crate) pin_past: bool,
@@ -79,7 +79,33 @@ pub struct Pistol {
     pub(crate) mag: Option<Magazine>,
     pub(crate) loose: [Option<Cart>; 3],
     pub(crate) shot: Option<Shot>,
-    pub(crate) strut0: f64,
+    /// The top round and the loose ones, where they stand clear of the barrel and of the magazine's mouth.
+    pub(crate) clear: [[Clear; 2]; 4],
+}
+
+/// What never changes in a gun, worked out once.
+pub(crate) struct Fixed {
+    pub col: Column,
+    pub bore: Bore,
+    /// The parts that hardly move the centre of mass.
+    body: Accumulator,
+    /// From the hammer's pivot to the strut, with the hammer down.
+    strut: DVec2,
+    /// Length of the strut from the hammer to its seat, with the hammer down.
+    pub strut0: f64,
+}
+
+/// What follows from the positions, worked out by `rows` for the forces of the next inner step.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Now {
+    /// Barrel velocity per unit of its coordinate: rise and nose-up turn.
+    pub rise: f64,
+    pub swing: f64,
+    /// Height of the barrel at the cam, and its pose.
+    pub drop: f64,
+    pub barrel: (DVec2, DVec2),
+    /// Direction the hammer's face looks in.
+    pub hammer: DVec2,
 }
 
 impl Pistol {
@@ -92,12 +118,11 @@ impl Pistol {
 
     /// An empty gun without a magazine, its hammer at rest on the half cock notch. `seed` drives shot to shot variation.
     pub fn new(spec: Arc<Spec>, seed: u64) -> Pistol {
-        let col = Arc::new(Column::new(&spec));
+        let fix = Arc::new(Fixed::new(&spec));
         let mut gun = Pistol {
-            col,
+            fix,
             k: Core::new(seed),
-            rise: 0.0,
-            swing: 0.0,
+            now: Now::default(),
             sides: Sides { full: Side::Past, half: Side::Past, tab: Side::Behind, lug: Side::Behind, notch: Side::Past, latch: Side::Past },
             pin_past: false,
             sear_grip: 0.0,
@@ -106,14 +131,14 @@ impl Pistol {
             mag: None,
             loose: [None; 3],
             shot: None,
-            strut0: 0.0,
+            clear: [[Clear::default(); 2]; 4],
             spec,
         };
+        gun.fixed_rows();
         let s = &gun.spec;
         gun.k.q[D::Pin as usize] = -s.firing_pin.rest_gap;
         gun.k.q[D::Hammer as usize] = s.hammer.half + 1.0e-4;
         gun.sides.half = Side::Behind;
-        gun.strut0 = gun.strut_length(0.0).0;
         gun.k.props = gun.weigh();
         gun
     }
@@ -132,7 +157,7 @@ impl Pistol {
             let top = &mut mag.rounds[mag.n - 1];
             *top = Cart::new(&self.spec.cartridge, top.round, top.side, top.head(), DVec2::X);
             let need = top.at(0.0, self.spec.cartridge.rim_r).y - press + 0.0012;
-            let by = self.col.down * (need / -self.col.down.y);
+            let by = self.fix.col.down * (need / -self.fix.col.down.y);
             mag.shift(by);
             for c in &mut mag.rounds[..mag.n] {
                 c.rail = crate::cart::Rail::Under;
@@ -183,11 +208,11 @@ impl Pistol {
             _ => return Err(mag),
         };
         let mut mag = mag;
-        let by = self.col.down * deep;
+        let by = self.fix.col.down * deep;
         mag.shift(by);
         for c in &mut mag.rounds {
             c.rail = crate::cart::Rail::Front;
-            c.v = self.col.down * vel.dot(s.magazine.axis);
+            c.v = self.fix.col.down * vel.dot(s.magazine.axis);
             self.k.welcome(c);
         }
         let i = D::Mag as usize;
@@ -325,7 +350,7 @@ impl Pistol {
             Part::GuideRod => (DVec3::new(0.0, s.recoil_spring.y, s.guide_rod.z0), DQuat::IDENTITY),
             Part::Hammer => (s.hammer.pivot, up(q(D::Hammer))),
             Part::Strut => {
-                let (_, p) = self.strut_length(q(D::Hammer));
+                let (_, p) = strut(s, &self.fix, turn(q(D::Hammer)));
                 let d = (zy(s.mainspring.seat) - p).normalize();
                 (at_x(0.0, p), pitch(d.perp()))
             }
@@ -362,28 +387,50 @@ impl Pistol {
 
     pub(crate) fn barrel_pose(&self) -> (DVec2, DVec2) {
         let b = self.k.q[D::Barrel as usize];
-        let (y, tilt) = cam(&self.spec, b).0;
-        let a = turn(tilt);
-        (p2(b, y) + DVec2::X * self.spec.barrel.cam_z - a * self.spec.barrel.cam_z, a)
+        barrel_pose(&self.spec, b, cam(&self.spec, b).0)
     }
 
-    pub(crate) fn strut_length(&self, h: f64) -> (f64, DVec2) {
-        let m = &self.spec.mainspring;
-        let (s0, c0) = (libm::sin(m.strut_phase), libm::cos(m.strut_phase));
-        let t = turn(h);
-        let r = p2(-c0, s0);
-        let p = zy(self.spec.hammer.pivot) + (t * r.x + t.perp() * r.y) * m.strut_r;
-        ((p - zy(m.seat)).length(), p)
-    }
-
-    pub(crate) fn strike(&mut self, hit: Hit, energy: f64, speed: f64, pos: DVec3) {
-        self.k.hits.emit(hit, energy, speed, pos);
+    /// Rows of the parts whose direction never changes.
+    fn fixed_rows(&mut self) {
+        let s = &*self.spec;
+        let k = &mut self.k;
+        let (z, y, down) = (DVec2::X, DVec2::Y, self.fix.col.down);
+        let mut put = |i: D, r: (Row, f64), at: DVec2| {
+            k.u[i as usize] = r.0;
+            k.d[i as usize] = r.1;
+            k.at[i as usize] = at;
+        };
+        let mut slide = |i: D, mass: f64, dir: DVec2, at: DVec2| put(i, slider(mass, dir, at), at);
+        let g = &s.magazine;
+        // A third of a spring's mass moves with its free end, here and in `weigh`.
+        slide(D::Slide, s.slide.mass + s.extractor.mass + s.recoil_spring.mass / 3.0, z, zy(s.slide.com));
+        slide(D::Bar, s.trigger_bar.drop_mass, y, p2(-0.045, -0.022));
+        slide(D::Disc, s.disconnector.mass, y, p2(s.disconnector.z, -0.017));
+        slide(D::Pin, s.firing_pin.mass, z, DVec2::ZERO);
+        slide(D::Follower, g.follower_mass + g.spring_mass / 3.0, down, self.fix.col.lip);
+        slide(D::Mag, g.mass + g.spring_mass * 2.0 / 3.0, down, zy(g.com));
+        put(D::Hammer, (Row::ZERO, s.hammer.inertia), zy(s.hammer.pivot));
+        put(D::Sear, lever(s.sear.mass, s.sear.inertia, zy(s.sear.pivot), p2(0.002, 0.003), -1.0), zy(s.sear.pivot));
+        let t = &s.trigger;
+        let mut row = lever(t.mass, t.inertia, zy(t.pivot), p2(0.0, -0.0085), -1.0);
+        let bar = slider(s.trigger_bar.mass, z * t.bar_r, zy(s.trigger_bar.com));
+        row.0 += bar.0;
+        row.1 += bar.1;
+        put(D::Trigger, row, zy(t.pivot));
+        let st = &s.slide_stop;
+        put(D::Stop, lever(st.mass, st.inertia, zy(st.pivot), p2(-0.012, 0.0), -1.0), zy(st.pivot));
+        // These move sideways or hardly at all.
+        put(D::Extractor, (Row::ZERO, s.extractor.eff_mass), DVec2::ZERO);
+        put(D::Catch, (Row::ZERO, s.mag_catch.mass), DVec2::ZERO);
+        put(D::Decock, (Row::ZERO, s.decocker.inertia), DVec2::ZERO);
     }
 }
 
 impl Works<N> for Pistol {
     const CRAWL: [f64; N] = {
         let mut c = [3.0e-3; N];
+        // The follower goes with the rounds, see `still`.
+        c[D::Follower as usize] = f64::MAX;
         let turning = [D::Hammer, D::Sear, D::Trigger, D::Stop, D::Decock];
         let mut i = 0;
         while i < turning.len() {
@@ -402,62 +449,34 @@ impl Works<N> for Pistol {
     }
 
     fn split(&mut self) -> (&mut Core<N>, impl Iterator<Item = &mut Cart>) {
-        let held = self.mag.iter_mut().flat_map(|m| m.rounds[..m.n].iter_mut());
+        let held = self.mag.iter_mut().flat_map(|m| m.movers());
         (&mut self.k, held.chain(self.loose.iter_mut().flatten()))
     }
 
     fn rows(&mut self) {
-        let s = &*self.spec;
-        let k = &mut self.k;
+        let Pistol { spec, fix, k, now, mag, .. } = self;
+        let (s, col) = (&**spec, &fix.col);
+        let z = DVec2::X;
+        let i = |d: D| d as usize;
         let q = k.q;
-        let (z, y) = (DVec2::X, DVec2::Y);
-        let mut put = |i: D, r: (Row, f64), at: DVec2| {
-            k.u[i as usize] = r.0;
-            k.d[i as usize] = r.1;
-            k.at[i as usize] = at;
-        };
-        let mut slide = |i: D, mass: f64, dir: DVec2, at: DVec2| put(i, slider(mass, dir, at), at);
-        let g = &s.magazine;
-        let down = self.col.down;
-        // A third of a spring's mass moves with its free end, here and in `weigh`.
-        slide(D::Slide, s.slide.mass + s.extractor.mass + s.recoil_spring.mass / 3.0, z, zy(s.slide.com) + z * q[D::Slide as usize]);
-        slide(D::Bar, s.trigger_bar.drop_mass, y, p2(-0.045, -0.022));
-        slide(D::Disc, s.disconnector.mass, y, p2(s.disconnector.z, -0.017));
-        slide(D::Pin, s.firing_pin.mass, z, z * (q[D::Pin as usize] - 0.5 * s.firing_pin.length));
-        slide(D::Follower, g.follower_mass + g.spring_mass / 3.0, down, self.col.lip + down * (q[D::Follower as usize] + 0.012));
-        slide(D::Mag, g.mass + g.spring_mass * 2.0 / 3.0, down, zy(g.com) + down * q[D::Mag as usize]);
+        // A part that slides keeps its row wherever it is.
+        k.at[i(D::Slide)] = zy(s.slide.com) + z * q[i(D::Slide)];
+        k.at[i(D::Pin)] = z * (q[i(D::Pin)] - 0.5 * s.firing_pin.length);
+        k.at[i(D::Follower)] = col.lip + col.down * (q[i(D::Follower)] + 0.012);
+        k.at[i(D::Mag)] = zy(s.magazine.com) + col.down * q[i(D::Mag)];
 
-        let b = q[D::Barrel as usize];
-        let (barrel, (rise, swing, bend)) = barrel_row(s, b);
-        put(D::Barrel, barrel, zy(s.barrel.com) + z * b);
-        put(D::Hammer, hammer_row(s, q[D::Hammer as usize]), zy(s.hammer.pivot));
-        put(D::Sear, lever(s.sear.mass, s.sear.inertia, zy(s.sear.pivot), p2(0.002, 0.003), -1.0), zy(s.sear.pivot));
-        let t = &s.trigger;
-        let mut row = lever(t.mass, t.inertia, zy(t.pivot), p2(0.0, -0.0085), -1.0);
-        let bar = slider(s.trigger_bar.mass, z * t.bar_r, zy(s.trigger_bar.com));
-        row.0 += bar.0;
-        row.1 += bar.1;
-        put(D::Trigger, row, zy(t.pivot));
-        let st = &s.slide_stop;
-        put(D::Stop, lever(st.mass, st.inertia, zy(st.pivot), p2(-0.012, 0.0), -1.0), zy(st.pivot));
-        // These move sideways or hardly at all.
-        put(D::Extractor, (Row::ZERO, s.extractor.eff_mass), DVec2::ZERO);
-        put(D::Catch, (Row::ZERO, s.mag_catch.mass), DVec2::ZERO);
-        put(D::Decock, (Row::ZERO, s.decocker.inertia), DVec2::ZERO);
-        k.bend = k.v[D::Barrel as usize].powi(2) * s.barrel.mass * bend;
-        k.on[D::Follower as usize] = self.mag.is_some();
-        k.on[D::Mag as usize] = self.mag.is_some();
-        (self.rise, self.swing) = (rise, swing);
-    }
-
-    fn row(&self, i: usize, q: f64) -> Option<Row> {
-        const BARREL: usize = D::Barrel as usize;
-        const HAMMER: usize = D::Hammer as usize;
-        match i {
-            BARREL => Some(barrel_row(&self.spec, q).0 .0),
-            HAMMER => Some(hammer_row(&self.spec, q).0),
-            _ => None,
-        }
+        let b = q[i(D::Barrel)];
+        let (pose, slope) = cam(s, b);
+        let (rise, swing, bend) = slope;
+        (k.u[i(D::Barrel)], k.d[i(D::Barrel)]) = barrel_row(s, b, slope);
+        k.at[i(D::Barrel)] = zy(s.barrel.com) + z * b;
+        k.bend = k.v[i(D::Barrel)].powi(2) * s.barrel.mass * bend;
+        let hammer = turn(q[i(D::Hammer)]);
+        let h = &s.hammer;
+        k.u[i(D::Hammer)] = lever(h.mass, h.inertia, zy(h.pivot), hammer.perp() * h.com_r, 1.0).0;
+        k.on[i(D::Follower)] = mag.is_some();
+        k.on[i(D::Mag)] = mag.is_some();
+        *now = Now { rise, swing, drop: pose.0, barrel: barrel_pose(s, b, pose), hammer };
     }
 
     fn touch(&mut self, inp: &Inputs) {
@@ -508,42 +527,33 @@ impl Works<N> for Pistol {
 
     fn weigh(&self) -> MassProps {
         let s = &*self.spec;
-        let mut acc = Accumulator::new();
+        let mut acc = self.fix.body.clone();
         let small = |m: f64, r: f64| DMat3::from_diagonal(DVec3::splat(m * r * r));
-        acc.add(s.frame.mass, s.frame.com, DMat3::from_diagonal(s.frame.inertia));
-        acc.add(s.guide_rod.mass, DVec3::new(0.0, s.recoil_spring.y, 0.5 * (s.guide_rod.z0 + s.guide_rod.z1)), DMat3::from_diagonal(DVec3::new(8.2e-6, 8.2e-6, 6.0e-8)));
         let sz = self.k.q[D::Slide as usize];
         let ms = s.slide.mass + s.recoil_spring.mass / 3.0;
-        acc.add(2.0 / 3.0 * s.recoil_spring.mass, DVec3::new(0.0, s.recoil_spring.y, 0.060), small(s.recoil_spring.mass, 0.02));
         acc.add(ms, s.slide.com + DVec3::Z * sz, DMat3::from_diagonal(DVec3::new(8.6e-4, 8.7e-4, 4.6e-5) * (ms / 0.34)));
         let (o, a) = self.barrel_pose();
         acc.add(s.barrel.mass, at_x(0.0, o + a * s.barrel.com.z), DMat3::from_diagonal(DVec3::new(s.barrel.inertia, s.barrel.inertia, 4.5e-6)));
         let up = turn(self.k.q[D::Hammer as usize]).perp();
         acc.add(s.hammer.mass, at_x(0.0, zy(s.hammer.pivot) + up * s.hammer.com_r), small(s.hammer.mass, 0.011));
-        acc.add(s.sear.mass, s.sear.pivot, small(s.sear.mass, 0.006));
-        acc.add(s.trigger.mass, s.trigger.pivot - DVec3::Y * 0.0085, small(s.trigger.mass, 0.010));
-        acc.add(s.trigger_bar.mass, s.trigger_bar.com, small(s.trigger_bar.mass, 0.022));
-        acc.add(s.disconnector.mass, DVec3::new(-0.0108, -0.017, s.disconnector.z), small(s.disconnector.mass, 0.003));
         acc.add(s.firing_pin.mass, DVec3::new(0.0, 0.0, self.k.q[D::Pin as usize] - 0.5 * s.firing_pin.length), small(s.firing_pin.mass, 0.017));
         acc.add(s.extractor.mass, s.extractor.pivot + DVec3::Z * (sz + 0.01), small(s.extractor.mass, 0.009));
-        acc.add(s.slide_stop.mass, s.slide_stop.pivot - DVec3::Z * 0.012, small(s.slide_stop.mass, 0.015));
-        acc.add(s.decocker.mass, s.decocker.pivot, small(s.decocker.mass, 0.009));
-        acc.add(s.mag_catch.mass, DVec3::new(0.0, s.mag_catch.y, s.mag_catch.z), small(s.mag_catch.mass, 0.009));
         if let Some(m) = &self.mag {
-            let mut m = m.clone();
-            m.follower = self.k.q[D::Follower as usize] - self.k.q[D::Mag as usize];
-            let by = self.col.down * self.k.q[D::Mag as usize];
-            m.shift(-by);
-            m.accumulate(s, by, &mut acc);
+            let sunk = self.k.q[D::Mag as usize];
+            m.accumulate(s, &self.fix.col, self.k.q[D::Follower as usize], sunk, &mut acc);
         }
         for c in self.loose.iter().flatten() {
-            acc.add_cart(c, DVec2::ZERO);
+            acc.add_cart(c);
         }
         acc.finish()
     }
 
     fn release(&mut self, inp: &Inputs, out: &mut Output) {
         let s = self.spec.clone();
+        if let Some(m) = &mut self.mag {
+            m.follow(&self.fix.col);
+            m.blink();
+        }
         for slot in &mut self.loose {
             let Some(c) = slot else { continue };
             let reach = 0.5 * c.len(&s.cartridge) + 0.004;
@@ -568,7 +578,8 @@ impl Works<N> for Pistol {
         let i = D::Mag as usize;
         if self.mag.is_some() && self.k.q[i] > s.magazine.well_length + 5.0e-4 {
             let mut mag = self.mag.take().unwrap();
-            let by = self.col.down * self.k.q[i];
+            mag.bulk = None;
+            let by = self.fix.col.down * self.k.q[i];
             mag.shift(-by);
             mag.follower = self.k.q[D::Follower as usize] - self.k.q[i];
             mag.follower_v = 0.0;
@@ -578,41 +589,81 @@ impl Works<N> for Pistol {
             }
             let pos = s.magazine.origin + at_x(0.0, by);
             let com = at_x(0.0, zy(s.magazine.com) + by);
-            out.magazine = Some(Loose {
+            out.magazine = Some(Box::new(Loose {
                 what: AnyMagazine::Pistol(mag, s.clone()),
                 pos,
                 rot: DQuat::IDENTITY,
                 vel: inp.lin + inp.ang.cross(com) + s.magazine.axis * self.k.v[i],
                 ang: inp.ang,
-            });
+            }));
             self.sides.latch = Side::Past;
             self.k.v[i] = 0.0;
             self.k.wake();
         }
     }
 
+    fn rest(&mut self) {
+        if let Some(m) = &mut self.mag {
+            m.join(&self.spec, &self.fix.col, self.k.q[D::Mag as usize]);
+        }
+    }
+
     fn still(&self) -> bool {
-        let held = self.mag.iter().flat_map(|m| m.rounds[..m.n].iter());
-        self.shot.is_none() && held.chain(self.loose.iter().flatten()).all(|c| c.fly.is_none() && c.v.length() < 4.0e-3 && c.w.abs() < 0.6)
+        // Nobody sees the last millimetres per second of the column under a closed slide.
+        let hidden = if self.in_battery() { 5.0 } else { 1.0 };
+        let slow = |c: &Cart, much: f64| c.fly.is_none() && c.v.length() < 4.0e-3 * much && c.w.abs() < 0.6 * much;
+        let held = || self.mag.iter().flat_map(|m| m.rounds[..m.n].iter());
+        self.shot.is_none()
+            && self.k.v[D::Follower as usize].abs() < 3.0e-3 * hidden
+            && self.loose.iter().flatten().all(|c| slow(c, 1.0))
+            && held().all(|c| slow(c, hidden))
     }
 }
 
-fn hammer_row(s: &Spec, q: f64) -> (Row, f64) {
-    let h = &s.hammer;
-    lever(h.mass, h.inertia, zy(h.pivot), turn(q).perp() * h.com_r, 1.0)
+impl Fixed {
+    fn new(s: &Spec) -> Fixed {
+        let small = |m: f64, r: f64| DMat3::from_diagonal(DVec3::splat(m * r * r));
+        let mut body = Accumulator::new();
+        body.add(s.frame.mass, s.frame.com, DMat3::from_diagonal(s.frame.inertia));
+        body.add(s.guide_rod.mass, DVec3::new(0.0, s.recoil_spring.y, 0.5 * (s.guide_rod.z0 + s.guide_rod.z1)), DMat3::from_diagonal(DVec3::new(8.2e-6, 8.2e-6, 6.0e-8)));
+        body.add(2.0 / 3.0 * s.recoil_spring.mass, DVec3::new(0.0, s.recoil_spring.y, 0.060), small(s.recoil_spring.mass, 0.02));
+        body.add(s.sear.mass, s.sear.pivot, small(s.sear.mass, 0.006));
+        body.add(s.trigger.mass, s.trigger.pivot - DVec3::Y * 0.0085, small(s.trigger.mass, 0.010));
+        body.add(s.trigger_bar.mass, s.trigger_bar.com, small(s.trigger_bar.mass, 0.022));
+        body.add(s.disconnector.mass, DVec3::new(-0.0108, -0.017, s.disconnector.z), small(s.disconnector.mass, 0.003));
+        body.add(s.slide_stop.mass, s.slide_stop.pivot - DVec3::Z * 0.012, small(s.slide_stop.mass, 0.015));
+        body.add(s.decocker.mass, s.decocker.pivot, small(s.decocker.mass, 0.009));
+        body.add(s.mag_catch.mass, DVec3::new(0.0, s.mag_catch.y, s.mag_catch.z), small(s.mag_catch.mass, 0.009));
+        let m = &s.mainspring;
+        let strut = p2(-libm::cos(m.strut_phase), libm::sin(m.strut_phase)) * m.strut_r;
+        let strut0 = (zy(s.hammer.pivot) + strut - zy(m.seat)).length();
+        Fixed { col: Column::new(s), bore: Bore::new(&s.chamber), body, strut, strut0 }
+    }
 }
 
-/// Row and inertia, then (rise, swing, curvature of the cam) per unit of travel.
-fn barrel_row(s: &Spec, q: f64) -> ((Row, f64), (f64, f64, f64)) {
+/// Row and inertia of the barrel at a travel, for the slope of its cam there.
+fn barrel_row(s: &Spec, q: f64, (rise, swing, _): Slope) -> (Row, f64) {
     let b = &s.barrel;
-    let (rise, swing, bend) = cam(s, q).1;
     let j = p2(1.0, rise + swing * (b.com.z - b.cam_z));
     let at = zy(b.com) + DVec2::X * q;
     let row = Row::new(b.mass, b.mass * j.y, b.mass * at.perp_dot(j) + b.inertia * swing);
-    ((row, b.mass * (1.0 + j.y * j.y) + b.inertia * swing * swing), (rise, swing, bend))
+    (row, b.mass * (1.0 + j.y * j.y) + b.inertia * swing * swing)
 }
 
+fn barrel_pose(s: &Spec, b: f64, (y, tilt): Pose) -> (DVec2, DVec2) {
+    let a = turn(tilt);
+    (p2(b, y) + DVec2::X * s.barrel.cam_z - a * s.barrel.cam_z, a)
+}
+
+/// Length of the mainspring's strut and where it stands on the hammer, for a hammer that looks along `fwd`.
+pub(crate) fn strut(s: &Spec, fix: &Fixed, fwd: DVec2) -> (f64, DVec2) {
+    let p = zy(s.hammer.pivot) + fwd.rotate(fix.strut);
+    ((p - zy(s.mainspring.seat)).length(), p)
+}
+
+/// Height and tilt of the barrel at its cam.
 type Pose = (f64, f64);
+/// Rise, swing and curvature of the cam per unit of travel.
 type Slope = (f64, f64, f64);
 
 /// Height and tilt of the barrel at the cam for a rearward travel, with derivatives.

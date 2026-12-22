@@ -1,7 +1,7 @@
 /**
  * How long the browser's simulation takes for one picture at 60 a second, without the renderer:
  * node tools/speed.mjs [scene ...]     scenes: quiet, panic, stroll (a magazine while walking to and fro, the last of it through the glass partition), floor (ten bodies and 500 cases), spill (the box of screws swept off the bench)
- * BARE=1 leaves clothes and flesh stiff, to see what they cost.
+ * BARE=1 leaves clothes and flesh stiff, to see what they cost. NEAR=1 lays the skin of the hands point by point, as for a camera close to them.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -23,7 +23,7 @@ function open(cast, armed = true) {
   }
   if (armed) x.sim_arm(w, 0, 15, 0);
   const n = Math.round(DT / x.sim_dt(w)), p = x.play_new(w, 1.2);
-  return { p, step() { const t = performance.now(); x.play_run(p, n); x.play_view(p); return performance.now() - t; } };
+  return { p, step() { const t = performance.now(); x.play_run(p, n); x.play_view(p, +!!process.env.NEAR); return performance.now() - t; } };
 }
 const all = [{ id: 'shooter', at: shooter.pos, yaw: shooter.yaw }, ...people.slice(0, 4).map((s, i) => ({ id: `p0${i + 1}`, at: s.pos, yaw: s.yaw }))];
 const time = (g, s, act = () => {}) => Array.from({ length: Math.round(s / DT) }, (_, k) => { act(k * DT, k); return g.step(); });

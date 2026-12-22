@@ -1,5 +1,7 @@
 //! A small feed-forward network trained offline (see train/). Pure f32 arithmetic with a fixed
 //! evaluation order, so native and wasm agree bit for bit.
+use crate::four::F4;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Policy {
     mean: Vec<f32>,
@@ -19,6 +21,25 @@ fn elu(x: f32) -> f32 {
     let e = 1.0 + f * (1.0 + f * (0.5 + f * (1.0 / 6.0 + f * (1.0 / 24.0 + f * (1.0 / 120.0 + f / 720.0)))));
     let e = e * f32::from_bits(((k + 127) << 23) as u32);
     if x > 0.0 { x } else { e - 1.0 }
+}
+
+const ROWS: usize = 4;
+
+/// `x` times each of `N` rows, every row in eight sums side by side. Each comes out the same whatever `N` is.
+#[inline(always)]
+fn dots<const N: usize>(rows: &[f32], x: &[f32]) -> [f32; N] {
+    let whole = x.len() / 8 * 8;
+    let rows: [&[f32]; N] = std::array::from_fn(|r| &rows[r * x.len()..][..x.len()]);
+    let four = |x: &[f32], at: usize| F4::of(x[at..at + 4].try_into().unwrap());
+    let mut acc = [[F4::all(0.0); 2]; N];
+    for at in (0..whole).step_by(8) {
+        let q = [four(x, at), four(x, at + 4)];
+        for r in 0..N { for h in 0..2 { acc[r][h] = acc[r][h] + four(rows[r], at + 4 * h) * q[h]; } }
+    }
+    std::array::from_fn(|r| {
+        let all: f32 = acc[r].iter().flat_map(|x| x.list()).sum();
+        all + rows[r][whole..].iter().zip(&x[whole..]).map(|(p, q)| p * q).sum::<f32>()
+    })
 }
 
 impl Policy {
@@ -55,13 +76,10 @@ impl Policy {
         let n = self.layers.len();
         for (i, l) in self.layers.iter().enumerate() {
             let mut y = l.b.clone();
-            for r in 0..l.rows {
-                let row = &l.w[r * l.cols..(r + 1) * l.cols];
-                let mut acc = [0f32; 8];
-                let (a, b) = (row.chunks_exact(8), x.chunks_exact(8));
-                let tail: f32 = a.remainder().iter().zip(b.remainder()).map(|(p, q)| p * q).sum();
-                for (p, q) in a.zip(b) { for k in 0..8 { acc[k] += p[k] * q[k]; } }
-                y[r] += acc.iter().sum::<f32>() + tail;
+            // Four rows at a time: one row alone would wait for each of its own additions.
+            for (y, rows) in y.chunks_mut(ROWS).zip(l.w.chunks(ROWS * l.cols)) {
+                if y.len() == ROWS { for (y, s) in y.iter_mut().zip(dots::<ROWS>(rows, &x)) { *y += s; } }
+                else { for (y, row) in y.iter_mut().zip(rows.chunks(l.cols)) { *y += dots::<1>(row, &x)[0]; } }
             }
             if i + 1 < n { for v in y.iter_mut() { *v = elu(*v); } }
             x = y;

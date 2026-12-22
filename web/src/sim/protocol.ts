@@ -38,7 +38,7 @@ export type Move =
   /** To a moment that has been, for looking only; ask again until it comes. `spacing` is how far apart, in base steps, pictures are wanted. */
   | { look: number; spacing: number };
 
-export interface Ask { n: number; deeds: readonly Deed[]; move: Move; overlay: boolean; spare: ArrayBuffer | null }
+export interface Ask { n: number; deeds: readonly Deed[]; move: Move; overlay: boolean; /** Near enough to see the skin of a hand give way. */ fine: boolean; spare: ArrayBuffer | null }
 
 export interface Reply {
   n: number;

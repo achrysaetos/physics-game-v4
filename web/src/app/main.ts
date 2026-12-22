@@ -3,7 +3,8 @@ import { createRenderer, type PickResult, type RenderOptions, type Vec3 } from '
 import { STEADY } from '../render/quality';
 import { brain, Game, type Moment } from '../sim/game';
 import { DO, type Deed } from '../sim/protocol';
-import { CLOSE, Crane } from './camera';
+import { Diary } from './diary';
+import { CLOSE, Crane, nearSkin } from './camera';
 import { Controls } from './controls';
 import { Mark, posesOf, type Poses, type Spot } from './cursor';
 import { Grip } from './grip';
@@ -43,6 +44,7 @@ if (query.has('studio')) void studio(canvas, base); else if (query.has('measure'
 async function play(): Promise<void> {
   // 60 pictures a second leave 16.6 ms; the browser and the screen need the rest.
   const renderer = createRenderer(canvas, base, { outside: query.has('world'), ...(query.has('scale') ? { compress: query.has('raw') ? 'none' : 'pack', rehearse: !query.has('plain') } : { budget: STEADY }) });
+  const diary = query.has('diary') ? new Diary(renderer.three) : null;
   const crane = new Crane(), hands = new Controls(canvas, crane);
   const size = () => renderer.resize(innerWidth, innerHeight, Number(query.get('scale') ?? 1), devicePixelRatio);
   addEventListener('resize', size);
@@ -146,7 +148,7 @@ async function play(): Promise<void> {
       } else if (acts.length) away = true;
 
       // The next moment is worked out while this one is drawn.
-      const next = game.ask(move, deeds, overlay), wanted = crane.goal;
+      const next = game.ask(move, deeds, overlay, nearSkin(crane.tall, canvas.clientHeight)), wanted = crane.goal;
       if (moving && riding && !self || crane.goal > CLOSE) close.clear();
       view = crane.update(dt, { aspect, room: game.room.size, pointer: [hands.x, hands.y], under: subject?.point ?? null, level: (subject?.normal[1] ?? 1) > 0.7, self: chest, walking: moving && !past, ride: close.spot(poses)?.point ?? null, centre: self, turning: hands.turning });
       if (wanted < lens && wanted < CLOSE && subject) {
@@ -163,7 +165,9 @@ async function play(): Promise<void> {
       now.frame.people.forEach((p, i) => { if ((p.wounds?.length ?? 0) > (drawn.frame.people[i]?.wounds?.length ?? 0)) struck = i; });
       const options: RenderOptions = { keep: [riding?.point, handled?.point].filter((p) => p !== undefined), watch: [...new Set([ME, pointed, struck])].filter((i) => i >= 0), overlay: now.overlay, detail: DETAIL, dt };
       canvas.style.cursor = grip.holding ? 'grabbing' : tool ? 'grab' : 'crosshair';
+      const begun = performance.now();
       renderer.render(now.frame, view, options);
+      diary?.note(now.frame, begun, now.cost);
       window.seen?.({ tick: now.tick, head: now.head, aim: goal, under: spot, view, yaw: crane.yaw, tall: crane.tall, at: crane.at, cost: now.cost, rate: reins.rate, held: reins.held, holding: grip.holding, chest, light: now.frame.light.length, paused: now.frame.paused, drawn: now.overlay ? (now.overlay.lines!.length + now.overlay.arrows!.length + now.overlay.arcs!.length) / 7 : 0, close: close.spot(poses), watch: options.watch }, canvas, now.frame);
       s?.frame(now.frame, view, now.tick < drawn.tick ? 0 : reins.rate);
       drawn = now;

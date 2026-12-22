@@ -71,9 +71,9 @@ export class Game {
   get busy(): boolean { return this.waiting !== null; }
 
   /** One picture. Only one question at a time; the arrays of the moment before last are used again. */
-  async ask(move: Move, deeds: readonly Deed[] = [], overlay = false): Promise<Moment> {
+  async ask(move: Move, deeds: readonly Deed[] = [], overlay = false, fine = true): Promise<Moment> {
     if (this.waiting) throw new Error('still working on the last picture');
-    const ask: Ask = { n: ++this.asked, deeds, move, overlay, spare: this.spare };
+    const ask: Ask = { n: ++this.asked, deeds, move, overlay, fine, spare: this.spare };
     this.spare = null;
     const reply = await new Promise<Reply>((yes, no) => {
       this.waiting = { yes, no };

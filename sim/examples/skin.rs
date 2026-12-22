@@ -75,10 +75,10 @@ fn main() {
             if shot.is_none() && w.guns[g].fired > 0 { shot = Some(w.tick); }
         }
         let p = &w.people[id];
-        let bones = Skeleton::of(p, &w, true);
+        let bones = Skeleton::of(&Joints::of(&p.def), p, &w, true);
         let mut sent = vec![];
         let clock = std::time::Instant::now();
-        sim::soft::show(p, &w, &mut sent);
+        sim::soft::show(p, &w, true, &mut sent);
         let took = clock.elapsed();
         let nodes = &sent[1..];
         let cloth = nodes.len() / 4 - if flag("stiff") { nodes.len() / 4 } else { hung.nodes };
@@ -103,7 +103,7 @@ fn main() {
         }
         println!("  mm (middle, most)");
         let metal = w.guns[g].metal(&w, &field);
-        let gap: Vec<Option<(f32, F3)>> = (0..v.len()).map(|i| part[i].and_then(|_| metal.gap(at[i]))).collect();
+        let gap: Vec<Option<(f32, F3)>> = (0..v.len()).map(|i| part[i].and_then(|_| metal.gap(at[i], 1.0))).collect();
         let pose = w.guns[g].pose(&w);
         println!("{t:.4} s after the shot, gun at {:.4?}, laid in {took:.1?}", pose.translation.to_array());
         for side in 0..2 {

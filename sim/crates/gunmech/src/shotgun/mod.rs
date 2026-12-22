@@ -87,6 +87,7 @@ struct Sides {
 #[derive(Clone)]
 pub struct Shotgun {
     pub spec: Arc<ShotgunSpec>,
+    shape: Arc<feed::Shape>,
     k: Core<N>,
     sides: Sides,
     sear_grip: f64,
@@ -122,6 +123,7 @@ impl Shotgun {
         k.q[D::Stop.at()] = s.stop.open;
         k.q[D::Follower.at()] = s.tube.follower_z;
         let mut gun = Shotgun {
+            shape: Arc::new(feed::Shape::new(s)),
             k,
             sides: Sides { full: Side::Past, tab: Side::Past, lugs: Side::Behind, bar: Side::Past, held: [None; 2], kick: None },
             sear_grip: 0.0,
@@ -454,16 +456,6 @@ impl Works<N> for Shotgun {
         }
     }
 
-    fn row(&self, i: usize, q: f64) -> Option<Row> {
-        const HAMMER: usize = D::Hammer as usize;
-        const LIFTER: usize = D::Lifter as usize;
-        match i {
-            HAMMER => Some(hammer_row(&self.spec, q).0),
-            LIFTER => Some(lifter_row(&self.spec, q).0),
-            _ => None,
-        }
-    }
-
     fn touch(&mut self, inp: &Inputs) {
         let s = self.spec.clone();
         let k = &mut self.k;
@@ -545,7 +537,7 @@ impl Works<N> for Shotgun {
             tube::weigh(s, &self.below[i], self.k.q[PARTS + i], &mut acc);
         }
         for c in self.top.iter().chain(self.loose.iter().flatten()) {
-            acc.add_cart(c, DVec2::ZERO);
+            acc.add_cart(c);
         }
         acc.finish()
     }
