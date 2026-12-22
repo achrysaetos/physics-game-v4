@@ -29,7 +29,7 @@ fn drill(name: &str) -> Drill {
         "check" => Drill { end: 4.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| (3.5..3.6).contains(&t), acts: &[(1.0, Act::PressCheck)], rounds: 16, firm: |_| 1.0 },
         "drop" => Drill { end: 3.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |_| false, acts: &[(1.0, Act::Drop)], rounds: 16, firm: |_| 1.0 },
         // Lets it fall, then fetches it from wherever it came to lie. GX, GZ, GY and GS lay it down elsewhere, turned, on its left side (-1) or right (1).
-        "fetch" => Drill { end: 9.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| (8.0..8.1).contains(&t), acts: &[(1.0, Act::Drop), (2.2, Act::Fetch(0))], rounds: 16, firm: |_| 1.0 },
+        "fetch" => Drill { end: 11.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| (10.0..10.1).contains(&t), acts: &[(1.0, Act::Drop), (2.2, Act::Fetch(0))], rounds: 16, firm: |_| 1.0 },
         n => panic!("no drill {n}"),
     }
 }
@@ -50,8 +50,8 @@ fn main() {
     let who = std::env::var("WHO").unwrap_or("shooter".into());
     let def: PersonDef = serde_json::from_slice(&std::fs::read(format!("{root}/../spec/people/{}.json", who)).unwrap()).unwrap();
     let id = person::spawn(&mut w, Arc::new(def), V3::ZERO, 0.0);
-    // The learned body of the game, or the plain stepping controller with BRAIN=0.
-    if env("BRAIN", 1.0) > 0.0 { w.people[id].set_brain(Brain::read(&std::fs::read(format!("{root}/../web/public/assets/brain.bin")).unwrap())); }
+    // The learned body, with BRAIN=1 while a gun is held too, or the stepping controller alone with BRAIN=0.
+    if env("BRAIN", 2.0) > 0.0 { w.people[id].set_brain(Brain::read(&std::fs::read(format!("{root}/../web/public/assets/brain.bin")).unwrap())); if let Some(l) = w.people[id].life.as_mut() { l.unarmed = env("BRAIN", 2.0) == 2.0; } }
     let s = Arc::new(gunmech::Spec::pistol());
     let mech = gunmech::Pistol::new(s.clone(), 1).with_magazine(gunmech::Magazine::loaded(&s, drill(&a[1]).rounds, 1)).with_chambered(gunmech::Round::live(0.3)).with_hammer_cocked();
     let g = sim::gun::add(&mut w, mech, v3(0.0, 1.5, 0.5), Q::IDENTITY);
@@ -113,6 +113,7 @@ fn main() {
             (k.q, k.rot, k.x, k.v, k.w) = (q, M3::from_quat(q), v3(env("GX", 0.0), env("HIGH", 0.0) + 0.03, env("GZ", 0.0)) + q * com, V3::ZERO, V3::ZERO);
         }
         w.step();
+        if env("DBG", 0.0) > 0.0 && i % 600 == 0 { let p = &w.people[id]; let h = w.origin(p.seg[HEAD]).y / p.def.joint(HEAD).y; if h < 0.7 && p.shooter.as_ref().unwrap().stoop.is_none() { println!("   DOWN {t:.2} {h:.2} heading {:.2} yaw {:.2}", p.cmd.heading, yaw_of(w.kin[p.seg[0] as usize].q)); } }
         if env("FALL", 0.0) > 0.0 && t > env("FALL", 0.0) { let k = &w.kin[w.guns[g].body as usize]; let m = &w.guns[g].mech; println!("{t:.5} y {:.4} v {:.2?} w {:.1?} slide {:.2} trig {:.3} hammer {:.3}", k.x.y, k.v.to_array(), k.w.to_array(), m.worked().0 * 1e3, pull(m), m.hammer().0); }
         if let Some(sh) = w.people[id].shooter.as_ref() { let now = sh.jobs.front().copied(); if now != step { println!("{t:.3} {now:?}, left hand {:?}, slide {:.1} mm, magazine {:?}, chamber {}", sh.hands[0].on, w.guns[g].mech.worked().0 * 1e3, w.guns[g].mech.magazine_travel().map(|m| (m.0 * 1e3, m.2)), match w.guns[g].mech.chambered() { None => "empty", Some(r) if !r.spent => "live", _ => "fired" }); step = now; } }
         if w.guns[g].fired > shots { shots = w.guns[g].fired; println!("shot {shots} at {t:.4}, {:.4} after the last; muzzle {:.2} deg up before it, {:5.2} up {:5.2} left at the shot", t - last_shot, peak, aim[0], aim[1]); last_shot = t; peak = 0.0; }
@@ -150,6 +151,8 @@ fn main() {
     for (n, m) in mean.iter().enumerate().take(13) {
         if joints { let m = m.map(|v| v / count as f64); println!("{:8} at {:6.3} asked {:6.3} | torque {:6.1} pushed {:6.1}, uneven by {:5.1}", NAMES[n + 1], m[0], m[1], m[2], m[3], (m[4] - m[3] * m[3]).max(V3::ZERO).powf(0.5)); }
     }
+    let p = &w.people[id];
+    println!("head at {:.2} of its height, hands on {:?}", w.origin(p.seg[HEAD]).y / p.def.joint(HEAD).y, p.shooter.as_ref().unwrap().hands.each_ref().map(|h| h.on));
     println!("{:.1} us a step; {} shots; slide locked {}", start.elapsed().as_secs_f64() * 1e6 / (d.end * hz), shots, w.guns[g].mech.locked_open());
     if let Some(mut o) = out { drop(o.stdin.take()); o.wait().unwrap(); }
 }

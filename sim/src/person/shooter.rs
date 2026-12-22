@@ -51,6 +51,10 @@ pub struct Shooter {
     pub seek: Option<Seek>,
     pub low: f64,
     pub stoop: Option<Stoop>,
+    /// After fetching a gun: how long the body has stood well, until it is fit to aim. The gun stays close till then.
+    pub gather: Option<f64>,
+    /// Off balance on the way up, and not yet caught.
+    pub stumbles: bool,
     /// Where the gun was when it was taken, and how long ago: it comes to where it belongs from there.
     pub lift: Option<(Pose, f64)>,
     /// How far the magazine in the hand should be from home, along the well.
@@ -63,7 +67,7 @@ pub struct Shooter {
     pub gaze: Option<V3>,
     pub shape: [HandShape; 2],
     pub grasps: Grasps,
-    chain: [Chain; 2],
+    pub(super) chain: [Chain; 2],
     neck: Chain,
     pub(super) arm: [Plan; 2],
     head: Plan,
@@ -113,7 +117,7 @@ impl Shooter {
         let gun = w.guns.first().map_or_else(|| std::sync::Arc::new(crate::gun::Shape::pistol()), |g| g.shape.clone());
         Shooter {
             order, gun: None, lost: vec![], known: w.mags.len(), hands: [Hand::new(), Hand::new()], finger: Finger::default(), aim: Aim::new(p.cmd.heading, order.raise),
-            jobs: VecDeque::new(), job_t: 0.0, seek: None, low: 0.0, stoop: None, lift: None, deep: 0.0, pouch: vec![], thumb: [0.0; 2], pressed: [0.0; 2], gaze: None,
+            jobs: VecDeque::new(), job_t: 0.0, seek: None, low: 0.0, stoop: None, gather: None, stumbles: false, lift: None, deep: 0.0, pouch: vec![], thumb: [0.0; 2], pressed: [0.0; 2], gaze: None,
             grasps: Grasps::new(&shape, &gun), shape, chain, neck: Chain::new(p, w, CHEST, &[3, 4]),
             arm: [Plan::still(ARM_REST); 2], ends: (ARM_REST, Pose::IDENTITY), head: Plan::still([V3::ZERO; MAX]), taken: [0.0; 2], miss: [0.0; 2],
             felt: vec![], eyes: (0.0, 0.0), since_shot: 9.0, kick: 4.0, square: p.cmd.heading, hips: p.cmd.heading,
@@ -179,6 +183,13 @@ impl Shooter {
         w.sleep_now_dirty();
     }
 
+    /// Kilograms of the gun in each hand.
+    pub fn carried(&self, w: &World) -> [f64; 2] {
+        let on = [0, 1].map(|i| (self.hands[i].on == On::Gun) as u8 as f64);
+        let m = self.gun.map_or(0.0, |g| w.bodies[w.guns[g].body as usize].m);
+        on.map(|x| m * x / (on[0] + on[1]).max(1.0))
+    }
+
     pub fn update(&mut self, p: &mut Person, w: &mut World) {
         let h = w.rates.h;
         let every = (1.0 / (RATE * h)).round() as u64;
@@ -222,8 +233,9 @@ impl Shooter {
         let load = self.gun.map(|g| { let b = w.guns[g].body as usize; (w.bodies[b].m, goal.translation + goal.rotation * w.bodies[b].com) });
         if let Some(mut s) = self.stoop.take() {
             let holds = s.update(p, w, self.low, dt);
-            if self.low == 0.0 && s.deep.x < 0.02 && s.deep.v.abs() < 0.1 { s.end(p); } else if holds { self.stoop = Some(s); }
-        } else { self.feet_and_trunk(p, w, load, dt); }
+            if self.low == 0.0 && s.calm { s.end(p); } else if holds { self.stoop = Some(s); } else { self.stumbles = true; }
+        } else if !self.stumbles { self.feet_and_trunk(p, w, load, dt); }
+        self.collect(p, w, dt);
         self.arms(p, w, &chest, &goal, load, dt);
         self.head_up(p, w, &chest, &goal, dt);
     }
@@ -275,7 +287,7 @@ impl Shooter {
             let eager = if h.on == On::Gun { self.aim.eager() } else { (h.vel.length() / 0.4).min(1.0) };
             let sent = h.sent();
             // On its way a free hand turns as it comes easiest, and its elbow keeps clear of the ribs.
-            let way = if h.on == On::Nothing && matches!(self.jobs.front(), Some(Step::Regrip | Step::Fetch | Step::Pass)) { ((h.goal.translation - h.at.translation).length() / 0.10).min(1.0) } else { 0.0 };
+            let way = if h.on == On::Nothing && matches!(self.jobs.front(), Some(Step::Regrip | Step::Fetch | Step::Pass)) { ((h.goal.translation - h.at.translation).length() / 0.10).min(1.0) } else if matches!(self.jobs.front(), Some(Step::Rise | Step::Pass)) { 1.0 } else { 0.0 };
             let tight = self.aim.work.x.max(way);
             let mut to = hand_goal(i, &sent, goal, if h.on == On::Gun { 30.0 } else { 14.0 * (1.0 - 0.95 * way) }, tight);
             // An elbow that would sink into the ribs is brought out beside them.
@@ -315,6 +327,21 @@ impl Shooter {
         }
     }
 
+    /// Up from the floor with a gun: stand, turn to where it is wanted, and only then hold it out.
+    fn collect(&mut self, p: &mut Person, w: &World, dt: f64) {
+        let Some(t) = self.gather else { return };
+        if self.seek.is_some() || self.stoop.is_some() { self.gather = Some(0.0); let o = w.origin(p.seg[0]); p.cmd.anchor = [o.x, o.z]; return; }
+        if self.gun.is_none() { self.gather = None; self.stumbles = false; return; }
+        let to = self.order.target - p.com(w).0;
+        p.cmd.heading = atan2(to.x, to.z) - BLADE;
+        let pel = &w.kin[p.seg[0] as usize];
+        let upright = (w.kin[p.seg[CHEST] as usize].q * V3::Y).y > 0.9 && [FOOT_L, FOOT_R].iter().all(|&s| p.load[s] + p.load[s + 1] > 0.2);
+        let well = upright && turn(yaw_of(pel.q) - p.cmd.heading).abs() < 1.0 && p.com(w).1.length() < 0.25 && pel.w.length() < 1.2;
+        let t = if well { t + dt } else { 0.0 };
+        self.gather = (t < 0.1).then_some(t);
+        self.stumbles &= self.gather.is_some();
+    }
+
     /// Turn the feet when the arms and spine would have to twist too far, twist the spine for the rest.
     fn feet_and_trunk(&mut self, p: &mut Person, w: &World, load: Option<(f64, V3)>, dt: f64) {
         let up = self.aim.up.x;
@@ -322,20 +349,24 @@ impl Shooter {
         // The feet set off for where the target is, not for where the swing has come to.
         let off = turn(self.aim.was.0 - BLADE * up - p.cmd.heading);
         let moving = p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05;
-        if self.seek.is_none() && off.abs() > if moving { 0.15 } else { 0.55 } { p.cmd.heading += off; }
+        if self.seek.is_none() && self.gather.is_none() && self.gun.is_some() && off.abs() > if moving { 0.15 } else { 0.55 } { p.cmd.heading += off; }
         // Raised arms more than double the body's turning inertia. The hips hold it still, and drive a planned swing.
         let turning = |spin: f64| (1.6 * self.aim.yaw.a - 40.0 * (spin - 0.7 * self.aim.yaw.v)) * up;
         let (hips, chest) = (turning(self.felt[0].hips), turning(self.felt[0].w.y));
         // Only a foot that bears weight can turn the body.
         let on = [FOOT_L, FOOT_R].map(|s| p.load[s] + p.load[s + 1]);
         let left = if on[0] + on[1] > 0.05 { on[0] / (on[0] + on[1]) } else { 0.5 };
-        p.muscles[13].push.z = -left * hips;
-        p.muscles[17].push.z = (1.0 - left) * hips;
+        // A learned body knows raised arms and their load, and moves its own hips.
+        let learned = p.life.is_some();
+        if !learned {
+            p.muscles[13].push.z = -left * hips;
+            p.muscles[17].push.z = (1.0 - left) * hips;
+        }
         let pel = yaw_of(w.kin[p.seg[0] as usize].q);
         // Only a real turn of the hips changes the twist asked of the spine, not their sway.
         let gone = turn(pel - self.hips);
         self.hips += (gone - gone.clamp(-0.12, 0.12)) * dt / 0.1;
-        let twist = turn(want - self.hips).clamp(-0.65, 0.65);
+        let twist = if self.gun.is_some() { turn(want - self.hips).clamp(-0.65, 0.65) } else { 0.0 };
         for (j, z) in [(0, 0.16), (1, 0.24), (2, 0.34)] {
             // The balance sense knows the weight of the body's own parts, not of what the hands hold.
             let push = load.map_or(V3::ZERO, |(m, at)| {
@@ -344,9 +375,10 @@ impl Shooter {
                 ax.conjugate() * (at - w.origin(p.seg[j + 1])).cross(v3(0.0, m * G, 0.0))
             });
             let m = &mut p.muscles[j];
-            m.stiff = V3::ONE + v3(1.5, 1.5, 3.0) * up;
             // Bracing stiffens the trunk about its own posture and leaves what balance asks for as it was.
-            m.push = push + V3::Z * chest - (m.stiff - V3::ONE) * m.kp * m.want;
+            let hard = if learned { v3(0.0, 0.0, 3.0) } else { v3(1.5, 1.5, 3.0) } * up;
+            m.stiff = V3::ONE + hard;
+            m.push = if learned { V3::ZERO } else { push } + V3::Z * chest - hard * m.kp * m.want;
             m.bias = v3(up * (0.03 - 0.10 * self.aim.pitch.x), 0.0, twist * z);
         }
     }
@@ -380,7 +412,7 @@ impl Shooter {
     }
 }
 
-/// The body between hips and shoulders as an upright oval, for arms to go round.
+/// The body between hips and shoulders as an oval round its own axis, for arms to go round.
 pub struct Trunk { low: V3, high: V3, face: Q }
 
 impl Trunk {
@@ -388,10 +420,14 @@ impl Trunk {
 
     /// How far out a point is, 1 where a hand or an arm just clears the skin, and which way is out.
     pub fn out(&self, x: V3) -> (f64, V3) {
-        let mid = self.low.lerp(self.high, ((x.y - self.low.y) / (self.high.y - self.low.y)).clamp(0.0, 1.0));
-        let d = self.face.conjugate() * (x - mid);
-        let d = v3(d.x / 0.26, 0.0, d.z / 0.27);
-        (d.length(), self.face * d.normalize_or_zero())
+        let up = (self.high - self.low).normalize();
+        let side = (self.face * V3::X - up * up.dot(self.face * V3::X)).normalize();
+        let front = side.cross(up);
+        let d = x - self.low;
+        let along = d.dot(up);
+        let past = along - along.clamp(0.0, (self.high - self.low).length());
+        let d = v3(d.dot(side) / 0.26, past / 0.27, d.dot(front) / 0.27);
+        (d.length(), (side * d.x + up * d.y + front * d.z).normalize_or_zero())
     }
 
     /// Which way an elbow that would end up on the belly has to go to be beside it, and how far.

@@ -18,6 +18,7 @@ fn main() {
             "--epochs" => p.epochs = f() as usize, "--batches" => p.batches = f() as usize, "--kl" => p.kl = f() as f32, "--std" => p.std = f() as f32, "--least" => p.least = f() as f32,
             "--style" => p.style = f() as f32, "--entropy" => p.entropy = f() as f32, "--every" => p.every = f() as usize, "--lr" => p.lr = f() as f32, "--even" => p.even = f() as f32, "--keep-to" => p.keep_to = f() as f32, "--warm" => p.warm = f() as usize,
             "--level" => p.level = Some([f(), a.next().unwrap().parse().unwrap()]),
+            "--aid" => p.aid = Some([f() as f32, a.next().unwrap().parse().unwrap()]),
             _ => panic!("no option {k}"),
         }
     }

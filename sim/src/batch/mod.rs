@@ -193,7 +193,7 @@ pub struct Batch {
     // Body constants.
     im: [F; SEGS], inertia: [S; SEGS], inv_i: [S; SEGS], hull: [[V; HULL]; SEGS],
     la: [V; JOINTS], lb: [V; JOINTS], fr: [Q; JOINTS], lo: [V; JOINTS], hi: [V; JOINTS], k_soft: [V; JOINTS], damp: [V; JOINTS],
-    kp0: [V; JOINTS], kd0: [V; JOINTS], tneg0: [V; JOINTS], tpos0: [V; JOINTS], vmax: [F; JOINTS], dry: [F; JOINTS],
+    pub kp0: [V; JOINTS], pub kd0: [V; JOINTS], tneg0: [V; JOINTS], tpos0: [V; JOINTS], vmax: [F; JOINTS], dry: [F; JOINTS],
     rod_a: [V; SEGS], rod_b: [V; SEGS], rod_r: [F; SEGS],
     /// Distance of the furthest hull point from the centre of mass.
     bound: [F; SEGS],
@@ -215,6 +215,8 @@ pub struct Batch {
     pub want: [V; JOINTS], pub lag: [V; JOINTS],
     /// Left leg, trunk, arms, right leg.
     pub brace: [F; 4], pub brace_lag: [F; 4],
+    /// Share of the stretch reflex in each joint.
+    pub quick: [F; JOINTS],
     pub cap: [F; JOINTS],
     pub tired_neg: [V; JOINTS], pub tired_pos: [V; JOINTS],
     pub tone: F, pub vigor: F, pub reflex_gain: f32,
@@ -246,7 +248,7 @@ impl Batch {
             kp0: zj, kd0: zj, tneg0: zj, tpos0: zj, vmax: [F::ONE; JOINTS], dry: [F::ZERO; JOINTS], rod_a: [V::ZERO; SEGS], rod_b: [V::ZERO; SEGS], rod_r: [F::ZERO; SEGS], bound: [F::ZERO; SEGS], weight: F::ONE,
             mu: [F::ONE; SEGS], hz: [F::of(45.0); SEGS], plane_n, plane_d: [F::ZERO; PLANES], planes: 1,
             x: [V::ZERO; SEGS], q: [Q::ONE; SEGS], v: [V::ZERO; SEGS], w: [V::ZERO; SEGS], rot: [r1; SEGS], ii: [S::ZERO; SEGS], force: [V::ZERO; SEGS], torque: [V::ZERO; SEGS], pushed: false,
-            c: zj, cdot: zj, tau: zj, want: zj, lag: zj, brace: [F::ONE; 4], brace_lag: [F::ONE; 4], cap: [F::ONE; JOINTS], tired_neg: zj, tired_pos: zj, tone: F::ONE, vigor: F::ONE, reflex_gain: 0.03,
+            c: zj, cdot: zj, tau: zj, want: zj, lag: zj, brace: [F::ONE; 4], brace_lag: [F::ONE; 4], quick: [F::ONE; JOINTS], cap: [F::ONE; JOINTS], tired_neg: zj, tired_pos: zj, tone: F::ONE, vigor: F::ONE, reflex_gain: 0.03,
             target: zj, kp: zj, kd: zj, tneg: zj, tpos: zj, past: vec![zj; ring], past_i: 0, link: [LINK; JOINTS], patch: vec![EMPTY; SEGS * PLANES], active: vec![], touch, touching: vec![], stale: true, sums: SUMS,
         })
     }
@@ -279,7 +281,7 @@ impl Batch {
         }
         for j in 0..JOINTS {
             self.la[j].set(l, s.la[j]); self.lb[j].set(l, s.lb[j]); self.fr[j].set(l, s.f[j]); self.lo[j].set(l, s.lo[j]); self.hi[j].set(l, s.hi[j]);
-            self.k_soft[j].set(l, s.k_soft[j]); self.damp[j].set(l, s.damp[j]); self.kp0[j].set(l, s.kp[j]); self.kd0[j].set(l, s.kd[j]);
+            self.k_soft[j].set(l, s.k_soft[j]); self.damp[j].set(l, s.damp[j]); self.kp0[j].set(l, s.kp[j]); self.kd0[j].set(l, s.kd[j]); self.quick[j].set(l, 1.0);
             self.tneg0[j].set(l, s.tneg[j]); self.tpos0[j].set(l, s.tpos[j]); self.vmax[j].set(l, s.vmax[j]); self.dry[j].set(l, s.dry[j]);
             self.cap[j].set(l, 1.0);
         }
@@ -373,7 +375,7 @@ impl Batch {
                 *self.past[slot][i].at_mut(k) = cd;
                 let lag = self.lag[i].at_mut(k);
                 *lag = (self.want[i].at(k) - *lag).mla(k_lag, *lag);
-                *self.target[i].at_mut(k) = *lag - (old * rg).clamp(F::of(-0.2), F::of(0.2));
+                *self.target[i].at_mut(k) = *lag - (old * rg * self.quick[i]).clamp(F::of(-0.2), F::of(0.2));
                 let v = cd * iv;
                 let hill = |v: F| {
                     let short = ((one - v) / v.mla(F::of(1.3), one)).max(zero);

@@ -229,14 +229,21 @@ impl Shot {
             self.pressure = ((c * self.burnt * b.force - (b.gamma - 1.0) * work) / volume).max(1.0e5);
             self.peak = self.peak.max(self.pressure);
             let base = self.pressure / (1.0 + c / (3.0 * m));
-            let drag = if x < 0.0015 { b.engrave_force } else { b.bore_friction } * self.drag;
             let push = base * b.area;
-            let moving = x > 0.0 || self.pressure > b.start_pressure;
-            let (force, grip) = if moving { (push - drag, drag) } else { (0.0, push) };
+            let most = if x <= 0.0 && self.pressure <= b.start_pressure {
+                b.start_pressure * b.area
+            } else if x < 0.0015 {
+                b.engrave_force * self.drag
+            } else {
+                b.bore_friction * self.drag
+            };
+            // Case neck and bore only hold the bullet back, they never drive it.
+            let grip = (push + m * v / h).clamp(-most, most);
+            let force = push - grip;
             self.v += force / m * h;
             self.z += self.v * h;
             // Half of the charge follows the bullet, whatever part of the push the bore takes.
-            sum.breech += (push + 0.5 * c * force / m) / N as f64;
+            sum.breech += (push + 0.5 * c * force / m).max(0.0) / N as f64;
             sum.bullet += force / N as f64;
             sum.barrel += grip / N as f64;
         }
