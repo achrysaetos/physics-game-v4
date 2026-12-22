@@ -450,14 +450,7 @@ fn look(mat: Material, layer: Layer, p: DVec3) -> Look {
             MineralWool => matt(c(0.72, 0.62, 0.36)),
             _ => matt(c(0.17, 0.22, 0.38)),
         },
-        Layer::Behind => {
-            if mat == Tile {
-                matt(c(0.50, 0.49, 0.46) * (1.0 + 0.08 * grit(p, 0.002, 51)))
-            } else {
-                matt(c(0.56, 0.50, 0.42) * (1.0 + 0.12 * grit(p, 0.003, 52)))
-            }
-        }
-        Layer::Crack => matt(c(0.03, 0.03, 0.03)),
+        Layer::Behind | Layer::Crack => matt(c(0.03, 0.03, 0.03)),
     }
 }
 

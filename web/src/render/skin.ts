@@ -9,8 +9,8 @@ export interface Spot { z: number; n: [number, number, number]; uv: [number, num
 
 type Weights = [number, number, number];
 const BINS = 12;
-/** How far behind the simulation's plain solid the thing drawn may lie, m. */
-const DEEP = 0.07;
+/** How far behind the simulation's plain solid the thing drawn may lie, m, and how far in front of it. Loose cloth hangs well clear of its box, and only its own draws are asked. */
+const DEEP = 0.07, FRONT = 0.03, LOOSE = 0.08;
 const boxes = new WeakMap<THREE.BufferGeometry, THREE.Box3>();
 const I = new THREE.Matrix4();
 
@@ -30,13 +30,14 @@ export class Skin {
 
   static find(hosts: readonly Batch[], frame: ArrayLike<number>, reach: number, mat: number): Skin | null {
     const o = new THREE.Vector3(frame[0], frame[1], frame[2]), into = new THREE.Matrix4().makeBasis(vec(frame, 3), vec(frame, 6), vec(frame, 9)).setPosition(o).invert();
-    const size = reach + 0.004, near = new THREE.Sphere(o, Math.hypot(size, size, 0.03));
+    const size = reach + 0.004, near = new THREE.Sphere(o, Math.hypot(size, size, LOOSE));
     let best: Skin | null = null, least = Infinity;
     for (const b of hosts) {
       const g = b.mesh.geometry, world = b.placement.kind === 'static' ? b.mesh.matrixWorld : I;
       let box = boxes.get(g);
       if (!box) { g.computeBoundingBox(); boxes.set(g, (box = g.boundingBox!.clone())); }
       if (!box.clone().applyMatrix4(world).intersectsSphere(near)) continue;
+      const front = b.placement.kind === 'static' ? FRONT : LOOSE;
       const m = into.clone().multiply(world), e = m.elements, pos = g.getAttribute('position'), ix = g.index, last = Math.min(ix ? ix.count : pos.count, g.drawRange.start + g.drawRange.count);
       const skin = new Skin(b, size); skin.flat.setFromMatrix4(m);
       let score = Infinity;
@@ -48,14 +49,14 @@ export class Skin {
         }
         const [x0, x1, x2] = X as [number, number, number], [y0, y1, y2] = Y as [number, number, number], [z0, z1, z2] = Z as [number, number, number];
         if (Math.max(x0, x1, x2) < -size || Math.min(x0, x1, x2) > size || Math.max(y0, y1, y2) < -size || Math.min(y0, y1, y2) > size) continue;
-        if (Math.max(z0, z1, z2) < -DEEP || Math.min(z0, z1, z2) > 0.03) continue;
+        if (Math.max(z0, z1, z2) < -DEEP || Math.min(z0, z1, z2) > front) continue;
         const nz = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0), long = Math.hypot((y1 - y0) * (z2 - z0) - (y2 - y0) * (z1 - z0), (z1 - z0) * (x2 - x0) - (z2 - z0) * (x1 - x0), nz);
         if (!(nz > 0.2 * long)) continue;
         const z = skin.keep(X, Y, Z, V);
         // Another material a hair in front is a sheet that hides what was hit: the wool in a door is not painted steel.
         const other = b.surface.mat !== mat, hides = other && b.placement.kind === 'static' && z !== null && z > 4e-4;
         // A label or a line of paint on the thing itself lies on top, and is what the eye sees.
-        if (z !== null && !hides) score = Math.min(score, (z > 0 && z < 0.003 ? -z : Math.abs(z)) + (z > 0.025 ? 1 : 0) + (other ? 0.004 : 0));
+        if (z !== null && !hides) score = Math.min(score, (z > 0 && z < 0.003 ? -z : Math.abs(z)) + (z > front - 0.005 ? 1 : 0) + (other ? 0.004 : 0));
       }
       if (score < least && score < DEEP) { least = score; best = skin; }
     }

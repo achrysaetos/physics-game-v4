@@ -15,12 +15,14 @@ export interface Patch {
   /** Three numbers a vertex: the same spot in the baked light of the face round the corner, and the share of that light. */
   farLight?: Float32Array | undefined;
   color?: Float32Array | undefined;
+  /** Three numbers a vertex of a glass shard: where it was in its pane, room space. */
+  home?: Float32Array | undefined;
   index: ArrayLike<number>;
 }
 
 const CHUNK = 24000;
 /** What only some welds carry, and how many numbers of it a vertex. */
-const EXTRAS = { uv: 2, uv1: 2, farLight: 3, color: 4 } as const;
+const EXTRAS = { uv: 2, uv1: 2, farLight: 3, color: 4, home: 3 } as const;
 export type Extra = keyof typeof EXTRAS;
 
 interface Chunk { batch: Batch; geometry: THREE.BufferGeometry; verts: number; tris: number; room: number; triRoom: number }
@@ -73,7 +75,7 @@ export class Weld {
     put('aLayer', p.layer);
     put('aSky', p.sky ?? new Uint8Array(n * 4).map((_, i) => [127, 127, 254, 0][i & 3]!));
     put('aSlot', new Float32Array(n).fill(p.slot));
-    for (const k of this.extras) put(k, p[k] ?? new Float32Array(n * EXTRAS[k]).fill(k === 'farLight' ? 0 : 1));
+    for (const k of this.extras) put(k, p[k] ?? new Float32Array(n * EXTRAS[k]).fill(k === 'farLight' || k === 'home' ? 0 : 1));
     const ix = c.geometry.index!;
     for (let i = 0; i < t; i++) ix.array[c.tris + i] = p.index[i]! + c.verts;
     ix.addUpdateRange(c.tris, t); ix.needsUpdate = true;

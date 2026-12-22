@@ -193,7 +193,7 @@ vec3 layerSurface(inout Surf s, Core c, int layer, vec3 q, float deep, vec3 n, v
   }
   s.metal = 0.0; s.rough = 0.95; s.coat = 0.0;
   if (layer == LAYER_BROKEN) return broken(s, c, lookAt(c, deep + min(1.4e-3, 0.4 * c.to.x) * (vnoise(ASKEW * q * 380.0) - 0.03)), q, deep, n, up);
-  if (layer == LAYER_BEHIND) { c.known = false; return broken(s, c, uMatId == MAT_TILE ? LOOK_ADHESIVE : LOOK_BASE, q, deep, n, up); }
+  if (layer == LAYER_BEHIND) { s.albedo = vec3(0.022, 0.021, 0.020); s.ao *= 0.35; return vec3(0.0); }
   bool pressed = layer == LAYER_CRUSHED && (uMatId == MAT_PINE || uMatId == MAT_PLY);
   if (layer == LAYER_CRUSHED && !pressed) { vec3 lean = broken(s, c, uMatId, q, deep, n, up); s.albedo = mix(s.albedo, powderOf(uMatId), uMatId == MAT_SKIN || uMatId == MAT_RUBBER ? 0.1 : 0.6); return 0.6 * lean; }
   if (layer == LAYER_PAPER) {

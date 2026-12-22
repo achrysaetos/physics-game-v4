@@ -293,7 +293,7 @@ pub enum Layer {
     GlassEdge = 8,
     /// Loose threads.
     Thread = 9,
-    /// Something behind the material seen in the hole: mortar bed, lath, board.
+    /// The dark between a thin loose sheet and what stopped the bullet behind it.
     Behind = 10,
     /// A crack drawn as a thin dark sliver.
     Crack = 11,

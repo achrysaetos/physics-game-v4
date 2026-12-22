@@ -73,6 +73,8 @@ pub struct Dice {
     pub origin: DVec2,
     pub squeeze: f64,
     pub reach: f64,
+    /// The side of the pane the first bullet left by, 1 for +n or -1. The hole opens out that way.
+    pub way: f64,
 }
 
 impl Dice {
@@ -214,11 +216,15 @@ impl Shard {
         // Cracks run through the thickness at a slant, which is why they glint.
         let slant = |p: DVec2, z: f64| {
             let e = DVec2::new(noise2(self.dice.seed ^ 11, p / 0.07), noise2(self.dice.seed ^ 13, p / 0.07));
-            e * (0.55 * z)
+            e * (0.55 * z) + self.cone(p) * m::pow(0.5 + 0.5 * z * self.dice.way / h, 1.6)
         };
         let ring = |z: f64, k: f64, layer: Layer, out: &mut Mesh| {
-            let r: Vec<DVec3> = rim.iter().map(|p| (*p + slant(*p, z) - self.centre - (*p - self.centre).normalize_or_zero() * k).extend(z)).collect();
-            out.ring(&r, layer, 1.0)
+            let first = out.pos.len() as u32;
+            for p in &rim {
+                let crushed = if layer == Layer::Face { 1.0 } else { m::smooth(0.034, 0.016, (*p - self.dice.origin).length()) };
+                out.vert((*p + slant(*p, z) - self.centre - (*p - self.centre).normalize_or_zero() * k).extend(z), layer, crushed);
+            }
+            first
         };
         for (z, up) in [(h, true), (-h, false)] {
             let r = ring(z, 0.2e-3, Layer::Face, &mut out);
@@ -241,22 +247,38 @@ impl Shard {
         out.finish()
     }
 
-    /// The outline of an annealed shard with the slight wander of a real crack. Both sides of a
-    /// crack get the same curve, because it depends only on where the crack is.
+    /// The outline of an annealed shard with the slight wander of a real crack, chipped where the bullet went by. Both
+    /// sides of a crack get the same curve, because it depends only on where the crack is.
     pub fn rim(&self) -> Vec<DVec2> {
-        let mut out = Vec::with_capacity(self.poly.len() * 6);
+        let mut out = Vec::with_capacity(self.poly.len() * 10);
         for i in 0..self.poly.len() {
             let (a, b) = (self.poly[i], self.poly[(i + 1) % self.poly.len()]);
             let len = (b - a).length();
-            let steps = ((len / 0.02) as usize).clamp(1, 10);
-            for s in 0..steps {
-                let t = s as f64 / steps as f64;
-                let p = a.lerp(b, t);
+            let mut t = 0.0;
+            while t < len - 0.4e-3 {
+                let p = a.lerp(b, t / len);
                 let sway = DVec2::new(noise2(self.dice.seed, p / 0.045), noise2(self.dice.seed ^ 7, p / 0.045));
-                out.push(p + sway * 0.0022 * m::smooth(0.0, 0.03, (len * t).min(len * (1.0 - t))));
+                out.push(p + sway * 0.0022 * m::smooth(0.0, 0.03, t.min(len - t)) + self.chip(p));
+                t += (0.11 * (p - self.dice.origin).length()).clamp(1.1e-3, 0.02);
             }
         }
         out
+    }
+
+    /// How far the edge at a point is chipped away from the middle of the hole.
+    fn chip(&self, p: DVec2) -> DVec2 {
+        let d = p - self.dice.origin;
+        let e = d.normalize_or_zero();
+        let n = |k: f64, s: u32| noise2(self.dice.seed ^ s, e * k);
+        e * (1.6e-3 * n(1.7, 17) + 1.6e-3 * n(4.5, 19) + 1.2e-3 * n(13.0, 23)) * m::smooth(0.05, 0.018, d.length())
+    }
+
+    /// How much wider the hole is on the side the bullet left by.
+    fn cone(&self, p: DVec2) -> DVec2 {
+        let d = p - self.dice.origin;
+        let e = d.normalize_or_zero();
+        let n = |k: f64, s: u32| noise2(self.dice.seed ^ s, e * k);
+        e * self.thick * (1.0 + 0.7 * n(2.3, 29) + 0.35 * n(9.0, 31)).max(0.15) * m::smooth(0.04, 0.015, d.length())
     }
 
     /// What a hard landing leaves: at most two smaller shards and loose dice, with offsets in the
@@ -374,6 +396,8 @@ pub struct Strike {
     pub at: DVec2,
     pub time: f64,
     pub hole: f64,
+    /// The side the bullet left by, as in `Dice::way`.
+    pub way: f64,
 }
 
 /// A shard that has just come away, ready to become a rigid body.
@@ -427,8 +451,8 @@ impl Pane {
         self.whole() || (self.quiet > 900 && self.time - self.strikes.last().map_or(0.0, |s| s.time) > 0.01)
     }
     fn dice(&self) -> Dice {
-        let origin = self.strikes.first().map_or(DVec2::ZERO, |s| s.at);
-        Dice { seed: self.seed, pitch: self.spec.dice_size(), origin, squeeze: 0.55, reach: 0.09 }
+        let (origin, way) = self.strikes.first().map_or((DVec2::ZERO, 1.0), |s| (s.at, s.way));
+        Dice { seed: self.seed, pitch: self.spec.dice_size(), origin, squeeze: 0.55, reach: 0.09, way }
     }
     /// Radius the first crack front has reached.
     pub fn front(&self) -> f64 {
@@ -474,7 +498,8 @@ impl Pane {
     pub fn strike(&mut self, at: DVec3, impulse: DVec3, hole: f64, energy: f64, rng: &mut Rng) -> Shed {
         let p = self.to_pane(at);
         let first = self.whole();
-        self.strikes.push(Strike { at: p, time: self.time, hole });
+        let push = self.spec.frame.dir_to_local(impulse);
+        self.strikes.push(Strike { at: p, time: self.time, hole, way: if push.z < 0.0 { -1.0 } else { 1.0 } });
         self.quiet = 0;
         self.calm = 0.0;
         let mut out = Shed::default();
@@ -489,7 +514,6 @@ impl Pane {
                 self.recrack(i, p, energy, rng);
             }
         }
-        let push = self.spec.frame.dir_to_local(impulse);
         let reach = if tempered { 0.075 } else { 0.05 } + 1.5 * hole;
         let near: Vec<(usize, f64)> = (0..self.shards.len())
             .filter(|&i| self.nodes[i].standing)
@@ -561,7 +585,7 @@ impl Pane {
     /// Convex Voronoi clumps on a jittered lattice, finer round the strike.
     fn clumps(&self, at: DVec2, rng: &mut Rng) -> Vec<Vec<DVec2>> {
         let pitch = self.spec.clump;
-        let flat = Dice { seed: rng.u64() as u32, pitch, origin: at, squeeze: 0.0, reach: 1.0 };
+        let flat = Dice { seed: rng.u64() as u32, pitch, origin: at, squeeze: 0.0, reach: 1.0, way: 1.0 };
         let fine = Dice { squeeze: 0.5, reach: 2.6 * pitch, ..flat };
         let h = self.spec.size * 0.5;
         let (nx, ny) = ((h.x / pitch) as i32 + 4, (h.y / pitch / 0.92) as i32 + 4);
@@ -600,7 +624,7 @@ impl Pane {
         let angles: Vec<f64> = (0..full).map(|i| m::TAU * (i as f64 + turn + rng.range(-0.27, 0.27)) / full as f64).collect();
         let dir = |a: f64| DVec2::new(m::cos(a), m::sin(a));
         let mut rings = Vec::new();
-        let mut r = rng.range(0.013, 0.022);
+        let mut r = rng.range(0.010, 0.016);
         while r < 0.42 * size {
             rings.push(r);
             r *= rng.range(1.6, 2.5);

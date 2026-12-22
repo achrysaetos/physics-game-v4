@@ -18,6 +18,7 @@ struct Surf {
 
 #define MK_BLOOD 6
 #define MK_SMEAR 7
+#define MK_SPILL 8
 #define MK_CUT 9
 
 struct Mark { vec3 pos, n, t; float size, depth, seed, powder, deep, ragged, broken; int kind; };
@@ -98,7 +99,7 @@ vec3 powderOf(int look) {
     case MAT_TILE: return vec3(0.80, 0.76, 0.70);
     case LOOK_BASE: return vec3(0.62, 0.58, 0.51);
     case LOOK_ADHESIVE: return vec3(0.50, 0.495, 0.475);
-    case LOOK_CEMENT: return vec3(0.455, 0.45, 0.43);
+    case LOOK_CEMENT: return vec3(0.53, 0.525, 0.505);
   }
   return vec3(0.6, 0.55, 0.48);
 }
@@ -117,12 +118,24 @@ void powder(Mark m, vec2 q, inout Surf s) {
     float pour = int(m.powder) == LOOK_CEMENT ? 1.0 : 0.0, x = dot(q, vec2(-down.y, down.x)), y = dot(q, down), run = 0.6 * vnoise(vec3(x * 160.0 + 11.0 * vnoise(vec3(q * 60.0, 3.0)), y * 26.0, m.size * 577.0)) + 0.4 * vnoise(vec3(x * 420.0, y * 70.0, 4.0));
     x /= 1.0 + pour * (0.4 + max(y, 0.0) / (2.6 * rim));
     float wide = smoothstep(1.15, 0.0, abs(x) / (rim * (0.7 + 0.6 * run)));
-    cover = max(cover, steep * wide * smoothstep(0.0, rim, y) * exp(-out_ / (rim * (0.25 + 1.9 * run * run) * (1.0 + 7.0 * pour))) * (0.72 + 0.6 * pour));
+    cover = max(cover, steep * wide * smoothstep(0.0, rim, y) * exp(-out_ / (rim * (0.25 + 0.6 * pour + 1.9 * run * run) * (1.0 + 7.0 * pour))) * (0.72 + 0.8 * pour));
   }
   cover = much * smoothstep(0.0, 0.70, cover - 0.46 * fine);
   if (cover < 0.004) return;
   s.albedo = mix(s.albedo, powderOf(int(m.powder)) * (0.9 + 0.2 * fine), 0.88 * cover);
   s.rough = mix(s.rough, 0.96, cover); s.metal *= 1.0 - cover; s.coat *= 1.0 - cover;
+}
+
+/** A little heap of powder: a soft cone with lumps in it, thin and blotchy where it ran out over the floor. */
+void spill(Mark m, vec2 q, inout Surf s) {
+  if (m.size < 1e-4) return;
+  vec3 k = vec3(q, m.seed * 7.0); q.x -= 0.25 * max(q.x, 0.0);
+  float r = length(q) / m.size + 0.55 * (vnoise(k * 45.0) - 0.5) + 0.30 * (vnoise(k * 170.0) - 0.5), lump = vnoise(k * 520.0), fine = vnoise(k * 1700.0);
+  float cover = max(smoothstep(0.95, 0.60, r), 0.9 * smoothstep(1.5, 0.6, r) * smoothstep(0.35, 0.75, 0.5 * lump + 0.5 * fine));
+  s.albedo = mix(s.albedo, powderOf(LOOK_CEMENT) * (0.84 + 0.18 * lump + 0.12 * fine), cover);
+  s.rough = mix(s.rough, 0.97, cover); s.metal *= 1.0 - cover; s.coat *= 1.0 - cover;
+  vec2 lean = normalize(q + 1e-6) * 2.0 * m.depth / m.size * smoothstep(0.0, 0.25, r) * smoothstep(1.1, 0.6, r) + 0.9 * (vec2(vnoise(k * 300.0), vnoise(k * 300.0 + 9.0)) - 0.5);
+  s.n = normalize(s.n + fromLocal(m, vec3(lean, 0.0)) * cover);
 }
 
 struct Wet { float film, depth, flat_, inside; vec3 lean; };
@@ -144,6 +157,7 @@ bool applyMarks(uint run, inout Surf s, vec3 p) {
     bool smear = m.kind == MK_SMEAR;
     float reach = m.size * (smear ? 4.0 : 1.6) + 0.002, r = length(q.xy);
     if (r > reach || abs(q.z) > 0.012 || dot(s.n, m.n) < 0.25) continue;
+    if (m.kind == MK_SPILL) { spill(m, q.xy, s); continue; }
     vec2 e = smear ? q.xy / vec2(m.size * 3.0, m.size) : q.xy / m.size;
     float streak = smear ? vnoise(vec3(q.x * 25.0, q.y * 420.0, m.seed * 13.0)) : 0.5;
     float edge = length(e) + 0.34 * (fbm(vec3(q.xy / m.size * 1.6, m.seed * 19.0)) - 0.5) + 0.7 * (smear ? 0.5 - streak : 0.0);

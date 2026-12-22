@@ -246,7 +246,7 @@ class ShopRenderer implements Renderer {
       tone: new Pass('tone', glsl(postChunk, holdChunk, airborneChunk, toneFs), { ...all, uMeter: t(), ...this.tex, ...this.veil.drawn, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
-    this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
+    this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU, this.flash.uniforms, { ...this.glass.own, ...this.glass.film });
     this.scars = new Scars(this.factory);
     this.rafts = new Rafts(this.lightU, this.tex, this.probesU, this.sun.casterUniforms);
     this.glass.shade(this.rafts.shade);
@@ -528,7 +528,7 @@ class ShopRenderer implements Renderer {
     clock.mark('composite');
     this.pass.composite.run(r, this.hdr);
     clock.mark('glass, dust');
-    if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.shards.glass(), ...lenses, this.rafts.mesh, this.glass.mesh, this.haze.grains]);
+    if (this.debug.value === 0) this.over(this.hdr, [...this.films, this.glass.mesh, ...this.shards.glass(), ...lenses, this.rafts.mesh, this.haze.grains]);
 
     clock.mark('anti-aliasing');
     const [now, last] = this.history;

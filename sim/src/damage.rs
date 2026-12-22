@@ -17,6 +17,13 @@ use std::sync::Arc;
 pub const PERSON_MARK: i32 = 100_000;
 pub const MARK_BLOOD: u32 = 6;
 pub const MARK_SMEAR: u32 = 7;
+/// Powder heaped up under a hole in a sack. `depth` is its height, `t` points away from the sack.
+pub const MARK_SPILL: u32 = 8;
+/// How long a sack goes on running, s, and how many times in between the heap below it is made bigger.
+const RUNS: f64 = 1.3;
+const HEAPED: u32 = 24;
+/// Grains seen falling out of a sack, a second.
+const TRICKLE: f64 = 140.0;
 /// Loose pieces smaller than this across stay particles.
 const PIECE: f64 = 0.007;
 
@@ -77,8 +84,13 @@ pub struct Sheet {
 #[derive(Clone, Copy, Debug)]
 pub struct Mark { pub kind: u32, pub body: i32, pub pos: V3, pub n: V3, pub t: V3, pub size: f64, pub depth: f64, pub seed: f64 }
 
+/// A sack running out by a hole onto the heap that is `marks[heap]`.
+#[derive(Clone, Copy, Debug)]
+pub struct Leak { at: V3, n: V3, heap: u32, since: f64, full: f64 }
+
 #[derive(Clone, Default)]
 pub struct Damage {
+    leaks: Vec<Leak>,
     pub flying: Vec<Flying>,
     pub scars: Vec<Arc<Mark3>>,
     /// Scars by collider, so that a second bullet finds the first one's hole.
@@ -186,7 +198,7 @@ pub fn stuff(mat: u16) -> Stuff { Stuff::from_index(mat as u32).expect("material
 pub fn frame_in(f: &Frame, x: V3, q: Q) -> Frame { let r = q.inverse(); Frame { o: r * (f.o - x), u: r * f.u, v: r * f.v, n: r * f.n } }
 
 impl Damage {
-    pub fn idle(&self) -> bool { self.flying.is_empty() && self.panes.iter().all(|p| p.pane.settled()) }
+    pub fn idle(&self) -> bool { self.flying.is_empty() && self.leaks.is_empty() && self.panes.iter().all(|p| p.pane.settled()) }
 
     pub fn add_pane(&mut self, w: &World, id: usize, collider: u32) {
         let c = &w.colliders[collider as usize];
@@ -203,6 +215,7 @@ impl Damage {
         if self.idle() { return; }
         let now = std::mem::take(&mut self.flying);
         for f in now { self.fly(w, f, h); }
+        self.pour(w, h);
         for i in 0..self.panes.len() { if !self.panes[i].pane.settled() { self.relax(w, i, h); } }
     }
 
@@ -334,6 +347,7 @@ impl Damage {
         };
         self.apply(w, &f, &r, body, mat, normal, speed);
         if let Some(c) = collider { if !inside { self.scar(w, &r.scar, body, c, mat, f.left); } }
+        if w.bodies[body as usize].wrap == Some(failure::Wrap::Paper) { self.leak(w, body, b.pos, normal, &mut rng); }
         for p in &r.pieces { self.piece(w, p, r.scar.frame, body, &mut rng); }
         crate::gas::settle(w, &r.grains, normal, &mut rng);
         for x in &r.fragments { if x.vel.length() > 25.0 && x.mass > 3e-5 { self.flying.push(Flying { b: x.clone(), wait: 0.0, id: f.id | 0x8000_0000, left: None }); } }
@@ -370,6 +384,13 @@ impl Damage {
     fn define(&mut self, tick: u64, mat: u16, look: Look, from: Option<Origin>) {
         let at = match &look { Look::Mesh(m) => m.pos.first().map_or(V3::ZERO, |p| v3(p[0] as f64, p[1] as f64, p[2] as f64)), Look::Raft(s) => s.centre.extend(s.area) };
         self.defs.push(Arc::new(Def { name: name(tick, self.defs.len(), at, mat as u64), mat, look, from }));
+    }
+
+    /// The look of a piece of a pane. `hole` is the frame of the pane, moved to where the first bullet went through.
+    fn glazing(&mut self, tick: u64, s: &Shard, hole: Option<Frame>) {
+        let look = if s.material == Stuff::GlassTempered { Look::Raft(s.clone()) } else { Look::Mesh(s.mesh()) };
+        let from = hole.map(|face| Origin { prop: -1, face, lay: Frame { o: (s.centre - s.dice.origin).extend(0.0), u: V3::X, v: V3::Y, n: V3::Z } });
+        self.define(tick, s.material as u16, look, from);
     }
 
     fn scar(&mut self, w: &World, s: &Scar, body: u32, c: u32, mat: u16, left: Option<(V3, V3, f64)>) {
@@ -486,9 +507,8 @@ impl Damage {
     /// Every shard of a pane needs a look, including ones that a second hit has just made.
     fn sort_shards(&mut self, tick: u64, i: usize) {
         for k in self.panes[i].defs.len()..self.panes[i].pane.shards.len() {
-            let sh = &self.panes[i].pane.shards[k];
-            let (mat, look) = (sh.material as u16, if sh.material == Stuff::GlassTempered { Look::Raft(sh.clone()) } else { Look::Mesh(sh.mesh()) });
-            self.define(tick, mat, look, None);
+            let (sh, f) = (self.panes[i].pane.shards[k].clone(), self.panes[i].pane.spec.frame);
+            self.glazing(tick, &sh, Some(Frame { o: f.to_world(sh.dice.origin.extend(0.0)), ..f }));
             self.panes[i].defs.push(self.defs.len() as u32 - 1);
         }
     }
@@ -589,12 +609,12 @@ impl Damage {
         let Some(broken) = g.shatter(energy, rng) else { return };
         let (at, q) = c.pose(w, 0.0);
         let (x, v, spin) = (c.x, c.v, c.w);
+        let hole = self.defs[c.def as usize].from.map(|o| o.face);
         w.debris.remove(id);
         let vel = |p: V3| v + spin.cross(p - x);
         for s in broken.shards {
             let pos = at + q * (s.centre - g.centre).extend(0.0);
-            let look = if s.material == Stuff::GlassTempered { Look::Raft(s.clone()) } else { Look::Mesh(s.mesh()) };
-            self.define(w.tick, s.material as u16, look, None);
+            self.glazing(w.tick, &s, hole);
             let def = self.defs.len() as u32 - 1;
             let turn = rng.unit3() * 2.5;
             w.debris.add(w.tick, def, &s.hull().verts, s.mass(), s.material as u16, (pos, q), (vel(pos) + rng.unit3() * 0.25, spin + turn), Some(Arc::new(s)));
@@ -605,6 +625,38 @@ impl Damage {
             x.vel = vel(x.pos) + q * x.vel;
         }
         crate::gas::settle(w, &grains, V3::Y, rng);
+    }
+
+    fn leak(&mut self, w: &World, sack: u32, at: V3, n: V3, rng: &mut failure::Rng) {
+        let out = v3(n.x, 0.0, n.z).normalize_or_zero();
+        if out == V3::ZERO { return; }
+        let o = at + out * 0.03;
+        let Some(hit) = w.cast(o, -V3::Y, 1.5, |c, _| w.colliders[c as usize].body != sack).filter(|h| h.normal.y > 0.7) else { return };
+        let (q, x) = (w.kin[hit.body as usize].q.inverse(), w.origin(hit.body));
+        let full = rng.range(0.046, 0.062);
+        self.leaks.push(Leak { at: at + n * 2e-3, n, heap: self.marks.len() as u32, since: 0.0, full });
+        self.marks.push(Mark { kind: MARK_SPILL, body: if hit.body == 0 { -1 } else { hit.body as i32 }, pos: q * (o - V3::Y * hit.t - x), n: q * hit.normal, t: q * out, size: 0.0, depth: 0.0, seed: rng.f() });
+    }
+
+    fn pour(&mut self, w: &mut World, dt: f64) {
+        let mut rng = self.rng.take();
+        for l in &mut self.leaks {
+            let step = |t: f64| (t / RUNS * HEAPED as f64) as u32;
+            let was = step(l.since);
+            l.since += dt;
+            if step(l.since) != was {
+                let m = &mut self.marks[l.heap as usize];
+                m.size = l.full * (l.since / RUNS).min(1.0).cbrt();
+                m.depth = 0.3 * m.size;
+            }
+            let Some(rng) = &mut rng else { continue };
+            if rng.chance(TRICKLE * dt) {
+                let g = failure::Grain { kind: failure::GrainKind::Crumb, material: Stuff::Concrete, pos: l.at, vel: l.n * rng.range(0.1, 0.35) + rng.unit3() * 0.06, size: rng.range(0.25e-3, 0.7e-3), mass: 1e-6, opacity: 1.0, heat: 0.0 };
+                w.specks.add(w.tick, Speck::from_grain(&g, rng));
+            }
+        }
+        self.rng = rng;
+        self.leaks.retain(|l| l.since < RUNS);
     }
 
     /// Wet a surface with some blood, mL. Drops that fall on a wet spot widen it.

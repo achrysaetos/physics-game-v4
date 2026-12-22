@@ -18,7 +18,7 @@ export const STRIDE = {
 } as const;
 
 /** Broken material is geometry (`scars`); only what lies on a surface is a mark. */
-export const MARK = { blood: 6, smear: 7 } as const;
+export const MARK = { blood: 6, smear: 7, spill: 8 } as const;
 
 /**
  * `marks[].body`: -1 is the fixed room in world space, 0..n is an index into `bodies` with the

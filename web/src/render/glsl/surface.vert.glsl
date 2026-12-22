@@ -22,6 +22,10 @@ flat out int vLayer;
 flat out vec4 vTurn;         // local to world
 out float vAmount;
 #endif
+#ifdef PANE_LIGHT
+in vec3 home;                // where this point of a shard was in its pane, room space
+out vec3 vHome;
+#endif
 uniform mat4 modelMatrix;
 #ifdef CAP
 in vec2 aSpan;               // bottom and top of the sliced solid
@@ -204,6 +208,9 @@ void main() {
   vUv = vec2(0.0);
 #endif
   vExtra = extra;
+#ifdef PANE_LIGHT
+  vHome = home;
+#endif
 #if defined(BLOOD) && !defined(SHADOW)
   vRest = position; vNormalRest = normal;
 #endif

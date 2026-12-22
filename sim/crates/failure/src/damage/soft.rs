@@ -28,6 +28,8 @@ pub struct Threads {
     pub dent: f64,
     /// Threads lie along the weave (true) or anyhow (false).
     pub woven: bool,
+    /// What the bottom of a hole shows that does not go through.
+    pub under: Layer,
 }
 
 fn close(ring: u32, floor: f64, layer: Layer, out: &mut Mesh) {
@@ -116,13 +118,15 @@ impl Threads {
             Some(h) => {
                 let (a, b) = (out.ring(&edge, Layer::Thread, 1.0), out.ring(h, Layer::Thread, 1.0));
                 out.band(a, b, N as u32);
-                wipe(&ring(1.35, -0.73 * pucker), &edge, 0.55, 1.0, out);
             }
             None => {
-                let id = out.ring(&ring(0.7, -pucker - 0.3 * self.radius), Layer::Broken, 1.0);
+                let id = out.ring(&ring(0.7, -pucker - 0.3 * self.radius), self.under, 1.0);
                 out.band(prev, id, N as u32);
-                close(id, -pucker - 0.45 * self.radius, Layer::Broken, out);
+                close(id, -pucker - 0.45 * self.radius, self.under, out);
             }
+        }
+        if hole.is_some() || self.under == Layer::Behind {
+            wipe(&ring(1.35, -0.73 * pucker), &edge, 0.55, 1.0, out);
         }
         for _ in 0..self.count {
             let i = rng.int(0, N - 1);
@@ -200,6 +204,7 @@ impl Job<'_, '_> {
             // The pocket must not poke out of the back.
             dent: if caught { (r * 0.7).min(0.85 * self.cx.thick - 0.8 * r).max(0.0) } else { 0.0 },
             woven: mat != Material::Leather,
+            under: if caught { Layer::Broken } else { Layer::Behind },
         };
         self.front(Face::Threads(threads), r * 5.0);
         let fan = self.back_fan(5.0, r, (0.0, 1.0));
@@ -225,7 +230,7 @@ impl Job<'_, '_> {
 
     pub(super) fn wool(&mut self) {
         let r = self.hole(0.55);
-        let threads = Threads { radius: r, count: 40, length: 9.0e-3, dent: 0.0, woven: false };
+        let threads = Threads { radius: r, count: 40, length: 9.0e-3, dent: 0.0, woven: false, under: Layer::Broken };
         self.front(Face::Threads(threads), r * 6.0);
         if self.through() {
             self.back(Face::Threads(Threads { count: 60, length: 14.0e-3, ..threads }), r * 7.0);
