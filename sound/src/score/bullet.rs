@@ -69,6 +69,16 @@ pub(super) struct Hit {
     pub skipped: bool,
 }
 
+impl Hit {
+    /// How long the bullet pushes on what it goes into. Wood holds on to it for longer than a sheet
+    /// does, and for longer still the more it has to give.
+    fn stays(&self, wood: bool, rng: &mut Rng) -> f32 {
+        // Grain and knots differ more from spot to spot than a rolled sheet does.
+        let deep = if wood { 0.045 * self.size.max(0.4) * rng.spread(0.45) } else { 0.035 * rng.spread(0.25) };
+        (deep / self.v).clamp(60e-6, 1e-3)
+    }
+}
+
 impl Engine {
     pub(super) fn push_of(&self, push: f32) -> f32 {
         if self.raw { 1.0 } else { push }
@@ -110,8 +120,7 @@ impl Engine {
     }
 
     /// Sets a built-in part ringing. `band` is the span of pitches worth having at full speed.
-    fn sound_out(&mut self, h: &Hit, id: i32, place: [f32; 2], plate: &Plate, band: (f32, f32), len: f32, rng: &mut Rng) {
-        let len = len * rng.spread(0.25);
+    fn sound_out(&mut self, h: &Hit, id: i32, place: [f32; 2], plate: &Plate, band: (f32, f32), len: f32) {
         // Slowed down, the part needs modes higher up. It gets a second set, keyed by the speed.
         let slow = (self.dt() * 48_000.0) as f32;
         let gear = (-slow.log2() / 1.7).round().max(0.0);
@@ -173,14 +182,14 @@ impl Engine {
             return;
         }
         if body > 0 && lost > 2.0 && m.family != Family::Soft {
-            // Wood holds on to the bullet for longer than a sheet does.
-            let deep = if m.family == Family::Wood { 0.07 * h.size.max(0.4) } else { 0.035 };
-            let len = (deep / h.v).clamp(60e-6, 1e-3);
+            let len = h.stays(m.family == Family::Wood, rng);
             self.knock_loose(t, body, &m, mat, 1.0, h.j, len, at, rng.uni(), rng);
         }
-        let name = self.mats.name(mat).to_string();
+        let name = self.inside(body, mat);
         match (m.family, name.as_str()) {
-            (Family::Stone, "tile") => self.tile(&h, &m, rng),
+            (_, "powder") => self.fracture(&h, &Fracture { p: 16.0, w: 260e-6, dig: 250e-6, chips: 24, fine: (30e-6, 220e-6), share: 0.35, after: 90, tail: 14e-3, late: 0.16, ring: None }, rng),
+            (_, "furniture") => self.wood(&h, mat, &m, body, rng),
+            (_, "tile") => self.tile(&h, &m, rng),
             (Family::Stone, _) => self.masonry(&h, &name, mat, &m, body, rng),
             (Family::Board | Family::Paper, _) => self.board(&h, mat, &m, body, rng),
             (Family::Metal, _) => self.metal(&h, mat, &m, body, rng),
@@ -192,6 +201,21 @@ impl Engine {
         if skipped && vout > 60.0 {
             self.whine(&h, ids.0, vin, vout, mass, rng);
         }
+    }
+
+    /// What a bullet finds in a loose thing. The simulation knows the outside; the weight tells the rest.
+    fn inside(&self, body: i32, mat: usize) -> String {
+        let name = self.mats.name(mat);
+        let Some(k) = self.known.get(&body).filter(|_| body > 0) else { return name.into() };
+        let packed = k.mass / (8.0 * k.half[0] * k.half[1] * k.half[2]);
+        match name {
+            // Rubble and mix in bags; loose chunks weigh far less.
+            "plaster" if k.mass > 12.0 => "powder",
+            "cardboard" if packed > 1200.0 => "tile",
+            "cloth" if k.mass > 30.0 => "furniture",
+            _ => name,
+        }
+        .into()
     }
 
     fn masonry(&mut self, h: &Hit, name: &str, mat: usize, m: &Mat, body: i32, rng: &mut Rng) {
@@ -209,7 +233,7 @@ impl Engine {
             let wall = if d[2] < 0.03 { Plate { h: 0.215, rho: 1900.0, e: [12e9; 2], ..wall } } else { wall };
             if h.n[1] < 0.8 {
                 let id = if d[2] < 0.03 { 800 + (h.n[0].abs() > 0.5) as i32 } else { id };
-                self.sound_out(h, id, place, &wall, (40.0, 3200.0), 160e-6 * h.size.max(0.5), rng);
+                self.sound_out(h, id, place, &wall, (40.0, 3200.0), 160e-6 * h.size.max(0.5) * rng.spread(0.2));
             }
         }
         // Crater radius per cube root of joule and depth to radius, as the simulation carves it.
@@ -243,7 +267,7 @@ impl Engine {
             let bay = place[1] * bays;
             let id = id * 8 + bay.min(7.0) as i32 + 2000;
             let p = Plate { a: d[0].min(2.4), b: d[1] / bays, h: d[2], rho: m.rho, e: [2.6e9, 2.1e9], held: [true; 2], eta: 0.032, leak: 20.0, baffled: true };
-            self.sound_out(h, id, [place[0], bay.fract().clamp(0.05, 0.95)], &p, (60.0, 16_000.0), (0.035 / h.v).clamp(60e-6, 400e-6), rng);
+            self.sound_out(h, id, [place[0], bay.fract().clamp(0.05, 0.95)], &p, (60.0, 16_000.0), h.stays(false, rng));
         }
         let r = 0.0045 + 2.4e-3 * h.lost.cbrt();
         let s = Spill { rho: m.rho, mass: m.rho * 3.14 * r * r * 0.007, most: 0.5 * r, speed: 14.0, open: (0.0, 0.9), touch: 260e-6, ring: (0.0, 0.0), clings: 0.4 };
@@ -259,23 +283,23 @@ impl Engine {
         }
         let (id, d, place) = self.part_at(h, mat, m);
         // The bullet is through sooner, but the dent around the hole goes on forming.
-        let len = ((0.042 + 2.0 * d[2].min(0.004)) / h.v).clamp(120e-6, 500e-6);
+        let len = ((0.042 + 2.0 * d[2].min(0.004)) / h.v).clamp(120e-6, 500e-6) * rng.spread(0.15);
         let held = [true, true];
         if d[2] < 0.0035 && d[0] * d[1] > 0.3 {
             // A sheet that size built in is the skin of a door: two of them on a light core, which
             // stiffens the whole and soaks up part of what the skin does by itself.
             let skin = Plate { a: d[0], b: d[1], h: d[2], rho: m.rho, e: [m.e; 2], held, eta: 0.002, leak: 7.0, baffled: true };
-            self.sound_out(h, id, place, &skin, (330.0, 22_000.0), len, rng);
+            self.sound_out(h, id, place, &skin, (330.0, 22_000.0), len);
             let door = Plate { h: 0.048, rho: 460.0, e: [1.0e10; 2], eta: 0.012, leak: 9.0, ..skin };
-            self.sound_out(h, 700, place, &door, (40.0, 2500.0), 3.0 * len, rng);
+            self.sound_out(h, 700, place, &door, (40.0, 2500.0), 3.0 * len);
         } else if d[0] > 5.0 * d[1] && d[2] > 0.012 {
             // Posts and rails are tubes: they bend as bars and their walls ring above that.
             let wall = 0.0025;
             let bar = Plate { a: d[0].min(1.6), b: d[1], h: d[2], rho: m.rho * 4.0 * wall / d[1].max(d[2]), e: [m.e * 7.0 * wall / d[1].max(d[2]); 2], held: [false, false], eta: 0.004, leak: 14.0, baffled: false };
-            self.sound_out(h, id, place, &bar, (60.0, 9000.0), len, rng);
+            self.sound_out(h, id, place, &bar, (60.0, 9000.0), len);
         } else {
             let p = Plate { a: d[0].min(1.5), b: d[1], h: d[2].min(0.02), rho: m.rho, e: [m.e; 2], held: [false, false], eta: 0.006, leak: 30.0, baffled: false };
-            self.sound_out(h, id, place, &p, (60.0, 22_000.0), len, rng);
+            self.sound_out(h, id, place, &p, (60.0, 22_000.0), len);
         }
     }
 
@@ -291,7 +315,7 @@ impl Engine {
             let place = [(place[0] * d[0] / long).fract().clamp(0.04, 0.96), place[1]];
             let e = if ply { [6.5e9, 4.0e9] } else { [10.5e9, 0.55e9] };
             let p = Plate { a: long, b: d[1].min(0.6), h: d[2], rho: m.rho, e, held: [true, d[1] > 0.5], eta: 0.014, leak: 20.0, baffled: d[1] > 0.5 };
-            self.sound_out(h, id, place, &p, (60.0, 16_000.0), (0.045 / h.v * h.size.max(0.4)).clamp(90e-6, 1e-3), rng);
+            self.sound_out(h, id, place, &p, (60.0, 16_000.0), h.stays(true, rng));
         }
         let s = Spill { rho: m.rho, mass: 0.35e-3 * h.size.powi(2), most: 0.006 * h.size, speed: 9.0, open: (0.2, 1.2), touch: 190e-6, ring: (0.0, 0.0), clings: 0.15 };
         self.spill(h.t, h.at, h.n, &s, rng);
