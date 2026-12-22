@@ -106,6 +106,13 @@ pub fn soft(k_eff: f64, hz: f64, zeta: f64, h: f64) -> Soft {
     Soft { gamma: 1.0 / (h * d), beta: k / d }
 }
 
+/// Takes the points out. Copies only those that are there: the room for eight of them is a kilobyte, and most pairs have none.
+fn drained(pts: &mut ArrayVec<Point, 8>) -> ArrayVec<Point, 8> {
+    let old = pts.iter().copied().collect();
+    pts.clear();
+    old
+}
+
 impl Pair {
     pub fn new(key: u64, ca: u32, cb: u32, a: &Collider, b: &Collider, mats: &[Material]) -> Self {
         let (ma, mb) = (&mats[a.mat as usize], &mats[b.mat as usize]);
@@ -150,9 +157,15 @@ impl Pair {
         self.pace = steps;
     }
 
-    /// Distance between the two solids.
+    /// Distance between the two solids, or for thin rods a little less.
     pub fn gap(&self, a: &Collider, b: &Collider, ka: &Kin, kb: &Kin) -> f64 {
-        distance(&(body_pose(ka) * a.local), &*a.shape, &(body_pose(kb) * b.local), &*b.shape).map_or(0.0, |d| d.distance)
+        let (pa, pb) = (body_pose(ka) * a.local, body_pose(kb) * b.local);
+        match (a.round.filter(|_| a.rod), b.round.filter(|_| b.rod), a.half, b.half) {
+            (Some(r), Some(s), _, _) => crate::rods::rods_apart(&r, &pa, &s, &pb).max(0.0),
+            (Some(r), _, _, Some(h)) => crate::rods::rod_off_box(h, &pb, &r, &pa).max(0.0),
+            (_, Some(r), Some(h), _) => crate::rods::rod_off_box(h, &pa, &r, &pb).max(0.0),
+            _ => distance(&pa, &*a.shape, &pb, &*b.shape).map_or(0.0, |d| d.distance),
+        }
     }
 
     /// After `collide`: notes when the two come within reach of each other and when they part.
@@ -183,7 +196,7 @@ impl Pair {
             if let (Some(r), Some(half)) = (rc.round, bc.half) {
                 if let Some(f) = find_flat(&r, rp, half, bp, box_is_a, was(bp, box_is_a), margin) {
                     self.flat = Some(f);
-                    let old = std::mem::take(&mut self.pts);
+                    let old = drained(&mut self.pts);
                     for i in 0..4 {
                         let prev = old.iter().find(|p| p.fid == i as u64);
                         self.pts.push(Point { fid: i as u64, ra_l: V3::ZERO, rb_l: V3::ZERO, ra: V3::ZERO, rb: V3::ZERO, sep: 1.0,
@@ -205,7 +218,7 @@ impl Pair {
                 _ => None,
             };
             if let Some(touch) = found {
-                let old = std::mem::take(&mut self.pts);
+                let old = drained(&mut self.pts);
                 let Some(t) = touch else { return };
                 self.set_normal(t.n);
                 let total: f64 = old.iter().map(|p| p.ln).sum();
@@ -229,7 +242,7 @@ impl Pair {
             let (hk, hc, ho) = if box_is_a { (kb, b, &pb) } else { (ka, a, &pa) };
             let bk = if box_is_a { ka } else { kb };
             self.set_normal(if box_is_a { nf } else { -nf });
-            let old = std::mem::take(&mut self.pts);
+            let old = drained(&mut self.pts);
             let verts = hc.verts.as_ref().unwrap();
             for (i, sep) in list {
                 let q = ho.transform_point(verts[i]);
@@ -246,7 +259,7 @@ impl Pair {
         }
         let p12 = pa.inv_mul(&pb);
         let _ = DefaultQueryDispatcher.contact_manifolds(&p12, &*a.shape, &*b.shape, margin, &mut self.man, &mut None);
-        let old = std::mem::take(&mut self.pts);
+        let old = drained(&mut self.pts);
         let mut deepest = None;
         for (i, m) in self.man.iter().enumerate() {
             for p in m.points.iter() {
