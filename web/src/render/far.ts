@@ -25,6 +25,9 @@ export async function loadFar(base: string, factory: SurfaceFactory): Promise<Fa
   let houses: Batch | null = null;
   if (mesh) {
     const g = bake(mesh, root!); g.deleteAttribute('color');
+    // The even colours in the last rows are pointed at by their left edge, where half of the black beside them mixes in.
+    const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i++) if (uv.getY(i) > 1 - 12 / 2048) uv.setX(i, uv.getX(i) + 5 / 2048);
     houses = factory.batch(g, { mat: 0, map: map!, rough: 1, cls: Cls.Far, cutPlane: plane }, { kind: 'static' }, { sun: false, cube: false });
   }
   return { houses, plane, sky, band: sky ? low!.elevation : [0, 0] };

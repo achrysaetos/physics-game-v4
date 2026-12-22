@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { surfaceOf } from './art';
 import { u, type Uniforms } from './gl';
+import type { TexturePress } from './press';
 import { Cls, type Surface } from './surfaces';
 
 /** Edges of the two sizes a picture may have. Others are brought to the nearer one above. */
@@ -46,23 +47,27 @@ export class LookBook {
   }
 
   /** Puts the pictures on the graphics card. Nothing can be added after. */
-  async upload(r: THREE.WebGLRenderer): Promise<void> {
+  async upload(r: THREE.WebGLRenderer, press: TexturePress): Promise<void> {
     const names = [['uMaps', 'uNormals', 'uOrms'], ['uMapsL', 'uNormalsL', 'uOrmsL']] as const;
     for (const [big, trios] of this.trios.entries()) {
       // Pictures that are all small, as stand-ins are, need no large array.
       const widest = Math.max(4, ...trios.flat().map((t) => (t?.image as ImageBitmap | undefined)?.width ?? 0)), size = Math.min(SIZES[big]!, 2 ** Math.ceil(Math.log2(widest)));
-      for (const [k] of KINDS.entries()) this.uniforms[names[big]![k]!]!.value = await array(r, trios.map((t) => t[k] ?? null), size, k === 0, k === 1 ? [128, 128, 255, 255] : [255, 255, 255, 255]);
+      for (const [k] of KINDS.entries()) this.uniforms[names[big]![k]!]!.value = await array(r, press, trios.map((t) => t[k] ?? null), size, k === 0, k === 1 ? [128, 128, 255, 255] : [255, 255, 255, 255]);
     }
     for (const t of this.trios.flat(2)) t?.dispose();
   }
 }
 
 /** Pictures of one size as the layers of one texture. */
-async function array(r: THREE.WebGLRenderer, list: readonly (THREE.Texture | null)[], size: number, srgb: boolean, blank: readonly number[]): Promise<THREE.Texture> {
+async function array(r: THREE.WebGLRenderer, press: TexturePress, list: readonly (THREE.Texture | null)[], size: number, srgb: boolean, blank: readonly number[]): Promise<THREE.Texture> {
   const gl = r.getContext() as WebGL2RenderingContext, levels = Math.floor(Math.log2(size)) + 1, images = await Promise.all(list.map(async (t) => {
     const i = t?.image as ImageBitmap | undefined;
     return i && (i.width !== size || i.height !== size) ? createImageBitmap(i, { resizeWidth: size, resizeHeight: size, resizeQuality: 'high', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }) : i ?? null;
   }));
+  if (press.able && size >= 16 && images.length) return press.layers(images.map((i) => {
+    const t = i ? new THREE.Texture(i) : new THREE.DataTexture(new Uint8Array(size * size * 4).map((_, k) => blank[k & 3]!), size, size);
+    t.flipY = false; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; return t;
+  }), size, srgb);
   const texture = gl.createTexture()!, T = gl.TEXTURE_2D_ARRAY, flat = images.length && images.every((i) => i) ? null : new Uint8Array(size * size * 4).map((_, i) => blank[i & 3]!);
   r.state.activeTexture(gl.TEXTURE0); r.state.bindTexture(T, texture);
   gl.texStorage3D(T, levels, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, size, size, Math.max(images.length, 1));

@@ -100,7 +100,7 @@ const EVERY: Passes = { seen: true, sun: true, cube: true };
 
 export class SurfaceFactory {
   readonly cutPlanes: Record<CutGroup, THREE.IUniform<THREE.Vector4>>;
-  constructor(readonly shared: Uniforms, readonly sunU: Uniforms, readonly cubeU: Uniforms, readonly blood: Uniforms, private readonly press: TexturePress, private readonly extra: Record<string, string> = {}) {
+  constructor(readonly shared: Uniforms, readonly sunU: Uniforms, readonly cubeU: Uniforms, readonly blood: Uniforms, readonly press: TexturePress, private readonly extra: Record<string, string> = {}) {
     const plane = () => u(new THREE.Vector4(0, 1, 0, 1e6));
     this.cutPlanes = { west: plane(), east: plane(), north: plane(), south: plane(), ceiling: plane(), partition: plane(), column: plane() };
   }
