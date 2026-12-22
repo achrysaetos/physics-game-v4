@@ -61,6 +61,8 @@ pub struct Hand {
     pub squeeze: f64,
     pub bend: [Bend; 5],
     pub to: [Bend; 5],
+    /// The same, with the pads staying where they press on what the hand holds while it moves in the grip.
+    pub shown: [Bend; 5],
     /// Where a free hand is sent, and its planned motion there. Wrist frame, world axes.
     pub goal: Pose,
     pub at: Pose,
@@ -80,7 +82,7 @@ pub struct Hand {
 
 impl Hand {
     pub fn new() -> Self {
-        Hand { on: On::Nothing, hold: None, seat: Pose::IDENTITY, grip: 0.0, squeeze: 0.0, bend: LAX, to: LAX, goal: Pose::IDENTITY, at: Pose::IDENTITY, vel: V3::ZERO, spin: V3::ZERO, nudge: V3::ZERO, lean: V3::ZERO, was: V3::ZERO, along: V3::ZERO, anchor: V3::ZERO, push: V3::ZERO, felt: V3::ZERO }
+        Hand { on: On::Nothing, hold: None, seat: Pose::IDENTITY, grip: 0.0, squeeze: 0.0, bend: LAX, to: LAX, shown: LAX, goal: Pose::IDENTITY, at: Pose::IDENTITY, vel: V3::ZERO, spin: V3::ZERO, nudge: V3::ZERO, lean: V3::ZERO, was: V3::ZERO, along: V3::ZERO, anchor: V3::ZERO, push: V3::ZERO, felt: V3::ZERO }
     }
 
     /// Move the planned hand toward its goal as fast as an arm can throw and stop it, going along with a goal that moves.
@@ -198,6 +200,9 @@ pub struct Spare { pub mag: usize, pub hold: u32 }
 pub(super) const HANDS: [usize; 2] = [HAND_L, HAND_R];
 
 pub fn body_pose(w: &World, b: u32) -> Pose { Pose::from_parts(w.origin(b), w.kin[b as usize].q) }
+
+/// Fingers on their way to closing on something.
+fn half(b: &[Bend; 5]) -> [Bend; 5] { std::array::from_fn(|f| std::array::from_fn(|k| 0.5 * (OPEN[f][k] + b[f][k]))) }
 
 pub(super) fn off(want: &Pose, is: &Pose) -> (f64, f64) { ((want.translation - is.translation).length(), qlog(want.rotation * is.rotation.conjugate()).length()) }
 
@@ -327,11 +332,18 @@ impl Shooter {
             h.squeeze += (h.grip * can - h.squeeze) * (dt / 0.045).min(1.0);
             for f in 0..5 { for k in 0..4 { let e = h.to[f][k] - h.bend[f][k]; h.bend[f][k] += e.clamp(-14.0 * dt, 14.0 * dt); } }
             let s = h.squeeze;
+            h.shown = h.bend;
             let Some(t) = h.hold else { continue };
             let seat = h.seat;
             let body = match h.on { On::Mag(m) => w.mags[m].body, _ => w.guns[self.gun.unwrap()].body };
             let (hand, com) = (p.seg[HANDS[i]] as usize, w.bodies[body as usize].com);
             let hc = w.bodies[hand].com;
+            let is = body_pose(w, hand as u32).inv_mul(&body_pose(w, body));
+            for f in 0..5 {
+                let pad = self.shape[i].inside(f, &self.shape[i].finger(f, &h.bend[f]), 2, 0.55);
+                let e = is.transform_point(seat.transform_point(pad)) - pad;
+                h.shown[f] = self.shape[i].along(f, &h.bend[f], e.clamp_length_max(0.015) * (s * 2.0).min(1.0));
+            }
             let t = &mut w.holds[t as usize];
             let (k, c, ka, ca, f, m) = match (h.on, i) { (On::Mag(_), _) => (2.0e4, 90.0, 60.0, 0.4, 140.0, 6.0), (_, 1) => (7.5e4, 230.0, 105.0, 1.2, 570.0, 24.0), _ => (4.2e4, 145.0, 60.0, 0.72, 390.0, 14.0) };
             // Flesh and tendons are the stiffer the harder they are pressed.
@@ -555,7 +567,7 @@ impl Shooter {
                         let (there, roll) = (self.stance(p, chest, self.aim.yaw.x, self.aim.pitch.x, self.aim.up.x, soon), cant(soon));
                         let aside = v3(0.06, -0.04, 0.0) * (roll / cant(1.0));
                         self.hands[0].goal = there * Pose::from_parts(V3::ZERO, qexp(V3::Z * -roll)) * Pose::from_parts(aside, Q::IDENTITY) * self.grasps.gun[0].0;
-                        self.hands[0].to = OPEN;
+                        self.hands[0].to = half(&self.grasps.gun[0].1);
                         let at = gun.pose(w) * self.grasps.gun[0].0;
                         let (d, a) = off(&at, &hand);
                         if d < 0.05 { let h = self.hands[0].goal; self.hands[0].steer(&h, &hand, 0.09, 5.0, dt); }

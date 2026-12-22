@@ -126,7 +126,7 @@ impl Shooter {
         }
     }
 
-    pub fn bends(&self) -> [[Bend; 5]; 2] { [self.hands[0].bend, self.hands[1].bend] }
+    pub fn bends(&self) -> [[Bend; 5]; 2] { [self.hands[0].shown, self.hands[1].shown] }
 
     pub fn gaze(&self) -> (f64, f64) { self.eyes }
 

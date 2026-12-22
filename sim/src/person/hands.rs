@@ -177,6 +177,17 @@ impl HandShape {
         best.0
     }
 
+    /// Bends that take the pad of a finger along by `e`, relative to the wrist, a little in every joint.
+    pub fn along(&self, f: usize, b: &Bend, e: V3) -> Bend {
+        let pad = |b: &Bend| self.inside(f, &self.finger(f, b), 2, 0.55);
+        let (p, h) = (pad(b), 1e-4);
+        let cols: [V3; 4] = std::array::from_fn(|k| { let mut c = *b; c[k] += h; (pad(&c) - p) / h });
+        let mut m = M3::IDENTITY * 6e-5;
+        for c in cols { m += M3::from_cols(c * c.x, c * c.y, c * c.z); }
+        let y = m.inverse() * e;
+        std::array::from_fn(|k| b[k] + cols[k].dot(y).clamp(-0.4, 0.4))
+    }
+
     /// Bends that lay the last pad of a finger on a point given relative to the wrist, starting from `b`.
     pub fn point_at(&self, f: usize, mut b: Bend, at: V3) -> Bend {
         let pad = |b: &Bend| { let l = self.finger(f, b); l[2].0.lerp(l[3].0, 0.55) };
