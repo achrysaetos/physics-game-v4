@@ -100,8 +100,9 @@ impl Engine {
         }
         let mut list = Vec::with_capacity(f.chips + f.after + 4);
         let knock = |t: f32, w: f32, p: f32, rng: &mut Rng| match f.ring {
-            Some(ring) => ring.knock(t, w, p, rng),
-            None => Knock { t, w, p, ..Default::default() },
+            // Every other break only parts something, and frees nothing that could ring.
+            Some(ring) if rng.next() & 1 == 0 => ring.knock(t, w, p, rng),
+            _ => Knock { t, w, p, ..Default::default() },
         };
         // Stone or paste, nail or knot: no two spots give way at the same pace.
         let s = h.pace * rng.spread(0.28);
@@ -234,8 +235,8 @@ impl Engine {
     fn masonry(&mut self, h: &Hit, name: &str, mat: usize, m: &Mat, body: i32, rng: &mut Rng) {
         let less = if h.skipped { 0.6 } else { 1.0 };
         let f = match name {
-            "plaster" => Fracture { p: 90.0, w: 140e-6, dig: 170e-6, chips: 40, fine: (30e-6, 180e-6), share: 0.32, after: 100, tail: 14e-3, late: 0.14, ring: None },
-            "brick" => Fracture { p: 130.0, w: 50e-6, dig: 75e-6, chips: 60, fine: (9e-6, 60e-6), share: 0.40, after: 90, tail: 8e-3, late: 0.12, ring: Some(CLINKER) },
+            "plaster" => Fracture { p: 90.0, w: 140e-6, dig: 170e-6, chips: 40, fine: (38e-6, 190e-6), share: 0.32, after: 100, tail: 14e-3, late: 0.18, ring: None },
+            "brick" => Fracture { p: 150.0, w: 50e-6, dig: 75e-6, chips: 60, fine: (9e-6, 60e-6), share: 0.40, after: 100, tail: 9e-3, late: 0.22, ring: Some(CLINKER) },
             _ => Fracture { p: 170.0, w: 35e-6, dig: 60e-6, chips: 70, fine: (3e-6, 28e-6), share: 0.5, after: 130, tail: 8e-3, late: 0.2, ring: None },
         };
         self.fracture(h, &Fracture { p: f.p * less, ..f }, rng);
@@ -262,7 +263,7 @@ impl Engine {
     }
 
     fn tile(&mut self, h: &Hit, m: &Mat, rng: &mut Rng) {
-        let f = Fracture { p: 150.0, w: 19e-6, dig: 30e-6, chips: 60, fine: (3e-6, 22e-6), share: 0.4, after: 80, tail: 8e-3, late: 0.1, ring: Some(Ring { f: (2200.0, 11_000.0), t60: (0.03, 0.3), share: 0.7 }) };
+        let f = Fracture { p: 150.0, w: 19e-6, dig: 30e-6, chips: 60, fine: (3e-6, 22e-6), share: 0.4, after: 80, tail: 8e-3, late: 0.1, ring: Some(Ring { f: (2200.0, 11_000.0), t60: (0.03, 0.25), share: 0.45 }) };
         self.fracture(h, &f, rng);
         let r = 2.9e-3 * h.lost.cbrt();
         let s = Spill { rho: m.rho, mass: m.rho * 3.14 * r * r * 0.005, most: 0.6 * r, speed: 26.0, open: (0.3, 1.35), touch: 36e-6, ring: (55.0, 0.005), clings: 0.2 };

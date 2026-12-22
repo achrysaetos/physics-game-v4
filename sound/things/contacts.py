@@ -102,21 +102,61 @@ CARBINE = {
     "ejector_stop": {"ejector": ((3.2, -1.5, -11.8), z), "bolt": ((3, -1.5, -15), Z)},
 }
 
-# On a cartridge or its case: z runs from the head to the mouth.
-ROUND = {
-    "firing_pin_primer": ((0, 0, 0), z),
-    "breech_round": ((3.8, 0, 0), z),
-    "case_ejector": ((-4.2, 0, 0.4), z),
-    "extractor_snap": ((4.9, 0, 1.0), X),
+SHOTGUN = {
+    "sear_break": {"sear": ((0, -37, -98), Y), "hammer": ((0, -45, -106), y)},
+    "hammer_firing_pin": {"firing_pin": ((0, 0, -101.8), z), "hammer": ((0, 0, -97), Z)},
+    "hammer_slide": {"hammer": ((0, -6, -95), Z), "bolt": ((0, -6, -100), z), "carrier": ((0, -12, -98.5), z)},
+    "hammer_cock": {"sear": ((0, -37, -98), Y), "hammer": ((0, -45, -106), y)},
+    "hammer_rear_stop": {"hammer": ((0, -10, -110), z), "frame": ((0, -47, -125), Y)},
+    "firing_pin_primer": {"firing_pin": ((0, 0, -1.8), Z)},
+    "firing_pin_return": {"firing_pin": ((2.4, 0, -90), Z), "bolt": ((3, 0, -92), z)},
+    "breech_round": {"bolt": ((6, -4, 0), Z)},
+    "round_stripped": {"frame": ((0, -43, -6.5), z)},
+    "extractor_snap": {"extractor": ((-9.5, 0, 3.5), X)},
+    "extractor_rest": {"extractor": ((-13, 0, -20), x), "bolt": ((-10, 0, -25), x)},
+    "case_ejector": {"ejector": ((8.8, -5.5, -69), Z)},
+    "case_port": {"frame": ((-17, 0, -45), x)},
+    "follower_stop": {"follower": ((0, -42.6, -5), z), "frame": ((0, -43, -6.5), z)},
+    "trigger_rear_stop": {"trigger": ((0, -45, -150), Y), "frame": ((0, -50, -155), Y)},
+    "trigger_front_stop": {"trigger": ((0, -40, -135), Y), "frame": ((0, -50, -130), Y)},
+    "disconnector": {"disconnector": ((6.6, -38.5, -125), Y), "trigger": ((6.6, -42, -137), X)},
+    "rounds_rattle": {"frame": ((12.9, -31, 200), X)},
+    "trigger_bar_sear": {"disconnector": ((6.6, -41, -106), Z), "sear": ((6.6, -42, -106), z)},
+    "carrier_bolt": {"carrier": ((0, -9, -60), Y), "bolt": ((0, -12, -60), y)},
+    "bolt_lugs": {"lock_block": ((0, 14, -31), Z), "barrel": ((0, 13.5, -30.7), z)},
+    "bolt_home": {"bolt": ((8, 8, 0), Z), "barrel": ((9, 9, -4.2), z)},
+    "bolt_guide": {"lock_block": ((0, -8, -36), y), "frame": ((9, -14, -80), Y), "bolt": ((0, -12, -36), y)},
+    "safety_stop": {"safety": ((16, -57, -152), X), "frame": ((11, -58, -152), X)},
+    "ejector_stop": {"ejector": ((9, -5, -139), z), "frame": ((12, -5, -139), X)},
+    "forend_rear_stop": {"forend": ((0, -50, 112), z), "frame": ((0, -44, 14), Z)},
+    "forend_front_stop": {"forend": ((0, -50, 298), Z), "frame": ((0, -44, 300), y), "barrel": ((0, -46, 404), z)},
+    "forend_carrier": {"forend": ((13, -20, -95), z), "carrier": ((11.6, -15, -90), X)},
+    "lock_cam": {"lock_block": ((0, -8, -34), y), "carrier": ((0, -9, -45), Y)},
+    "lock_seat": {"lock_block": ((0, 15, -36), Y), "barrel": ((0, 14, -41), Z), "bolt": ((0, 12, -36), Y)},
+    "action_lock": {"action_lock": ((13, -26, -97), Y), "forend": ((13.3, -32, -97), y)},
+    "action_unlock": {"action_lock": ((13.3, -58, -97), y), "frame": ((13, -48, -101), y)},
+    "shell_latch": {"shell_latch": ((9.4, -31, -11), x), "shell_stop": ((-9.4, -31, -8), X)},
+    "shell_latch_snap": {"shell_latch": ((14, -31, -20), X), "shell_stop": ((-14, -31, -20), x), "frame": ((17, -31, -20), X)},
+    "shell_tube": {"frame": ((12.9, -31, 60), X)},
+    "shell_lifter": {"lifter": ((0, -43.6, -40), Y)},
+    "shell_chamber": {"barrel": ((11.4, 0, 1.8), z)},
+    "lifter_up": {"lifter": ((-14, -20, -140), Y), "frame": ((-14, -10, -140), x)},
+    "lifter_down": {"lifter": ((0, -45.4, -50), y), "frame": ((0, -46, -76), Y)},
+    "lifter_dog": {"lifter_dog": ((-13.5, -21, -126), y), "forend": ((-13.3, -21, -96), Y)},
 }
 
 
 def of_part(gun, part):
-    table = {"pistol": PISTOL, "carbine": CARBINE}[gun]
+    table = {"pistol": PISTOL, "carbine": CARBINE, "shotgun": SHOTGUN}[gun]
     return [(name, *sides[part]) for name, sides in table.items() if part in sides]
 
 
-def of_round(length, mouth):
-    return [(k, *v) for k, v in ROUND.items()] + [
-        ("round_feed_ramp", (0, -mouth, length), (0, -0.6, 0.8)), ("round_chamber", (mouth, 0, length), Z),
-        ("case_port", (-mouth, 0, 0.93 * length), x), ("round_stripped", (4.8, 0, 0.3 * length), X), ("rounds_rattle", (0, 4.8, 0.55 * length), Y)]
+def of_round(length, mouth, body=4.8, loaded=False):
+    """On a cartridge or its case: z runs from the head to the mouth; body and mouth are radii."""
+    ramp = ((0, -0.6 * mouth, 0.93 * length), (0, -0.6, 0.8)) if loaded else ((0, -mouth, length), (0, -0.6, 0.8))
+    out = [
+        ("firing_pin_primer", (0, 0, 0), z), ("breech_round", (0.8 * body, 0, 0), z), ("case_ejector", (-0.88 * body, 0, 0.4), z),
+        ("extractor_snap", (1.03 * body, 0, 1.0), X), ("round_feed_ramp", *ramp), ("rounds_rattle", (0, body, (0.3 if loaded else 0.55) * length), Y),
+        ("round_stripped", (body, 0, 0.3 * length), X), ("shell_latch", (1.09 * body, 0, 1.0), X), ("shell_tube", (body, 0, 0.9 * length), X),
+        ("shell_lifter", (0, -body, 0.4 * length), y), ("shell_chamber", (0, mouth, length), Z)]
+    return out if loaded else out + [("round_chamber", (mouth, 0, length), Z), ("case_port", (-mouth, 0, 0.93 * length), x)]

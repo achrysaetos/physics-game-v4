@@ -55,6 +55,7 @@ void main() {
   }
   if (!found) discard;
   vec3 hit = at + dir * t, w = vWorld + toWorld(dir) * t;
+  if (cutDown(w, 0.2)) discard;
   float zs = texelFetch(gDepth, ivec2(gl_FragCoord.xy), 0).r;
   float behind = (zs < 1.0 ? linearDepth(zs) : 1e4) - dot(w - uCam, uCamFwd);
   if (behind < -0.0015) discard;

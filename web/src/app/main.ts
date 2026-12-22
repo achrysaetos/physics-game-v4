@@ -12,6 +12,7 @@ import { measure } from './measure';
 import { Reins } from './reins';
 import { dot, length, seen, sight, sub, unit, type Sight } from './space';
 import { studio } from './studio';
+import { Watch } from './watch';
 import { openAreas } from '../world/area';
 
 declare global { interface Window { /** Told about every picture by the tools that play the app. */ seen?: (what: object, canvas: HTMLCanvasElement, frame: Moment['frame']) => void } }
@@ -21,13 +22,9 @@ const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const query = new URLSearchParams(location.search);
 /** Index of the shooter among the people, and of his chest and hands among the segments. */
 const ME = 0, CHEST = 3, HANDS = [9, 13] as const;
-/** Hips, chest, head and knees: the pointer is at somebody when it is near one of them. */
-const AT = [0, 3, 5, 15, 19] as const;
 const WALK = 1.45, HURRY = 2.6;
 /** The wall in front of a thing he had hold of stays away while the pointer is this near to it, as a share of the picture's height. */
 const LINGERS = 0.3;
-/** Whoever the pointer comes this near to is not hidden by anything, m across the picture, and stays so until it is this far off. */
-const NEAR = 0.35, OFF = 0.7;
 /** Within this share of the picture's height the pointer is on his gun, which is a few pixels long from afar. */
 const ON_GUN = 0.03;
 /** Real seconds after which a pointer that moves less than `SLOW` a picture means what it is on, and how far it goes before a zoom is about something else, as shares of the picture's height. */
@@ -72,14 +69,12 @@ async function play(): Promise<void> {
 
   /** One life of the room, until it is reset. */
   async function round(game: Game, ears: () => Sound | null): Promise<void> {
-    const reins = new Reins(game.step, LONGEST), grip = new Grip(game.room);
+    const reins = new Reins(game.step, LONGEST), grip = new Grip(game.room), watch = new Watch(ME, game.step);
     /** What is under the pointer, the last thing there that is not himself, where that was when the pointer last rested, what was zoomed in on, and what the hand touched. */
     const under = new Mark(), aim = new Mark(), meant = new Mark(), close = new Mark(), touched = new Mark();
     let now: Moment = await game.ask({ run: 0 }), drawn = now, view = crane.state();
     let overlay = false, firing = false, away = false, met = false, resting = false, looks = false, clock = performance.now();
     let asked = 0, answered = 0, last = [hands.x, hands.y], from = last, rests = 0, lens = crane.goal;
-    /** Whom the pointer is at, and who was hit last. */
-    let pointed = -1, struck = -1;
 
     const find = (p: PickResult | null, at: Poses) => {
       if (!p) return under.clear();
@@ -160,10 +155,10 @@ async function play(): Promise<void> {
       }
       lens = crane.goal;
       if (handled && !grip.busy && off(seen(view, handled.point, aspect)) > LINGERS) touched.clear();
-      const distance = now.frame.people.map((_, i) => (i === ME ? Infinity : crane.tall * Math.min(...AT.map((k) => off(seen(view, bone(now, i, k), aspect))))));
-      if (!(distance[pointed]! < OFF)) pointed = distance.findIndex((d) => d < NEAR && d === Math.min(...distance));
-      now.frame.people.forEach((p, i) => { if ((p.wounds?.length ?? 0) > (drawn.frame.people[i]?.wounds?.length ?? 0)) struck = i; });
-      const options: RenderOptions = { keep: [riding?.point, handled?.point].filter((p) => p !== undefined), watch: [...new Set([ME, pointed, struck])].filter((i) => i >= 0), overlay: now.overlay, detail: DETAIL, dt };
+      const options: RenderOptions = {
+        keep: [riding?.point, handled?.point].filter((p) => p !== undefined), watch: watch.look(now, drawn, eye, spot),
+        ...(handled?.hit.kind === 'prop' ? { hold: handled.hit.index } : {}), overlay: now.overlay, detail: DETAIL, dt,
+      };
       canvas.style.cursor = grip.holding ? 'grabbing' : tool ? 'grab' : 'crosshair';
       const begun = performance.now();
       renderer.render(now.frame, view, options);

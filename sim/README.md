@@ -80,12 +80,30 @@ node tests/wasm.mjs target/wasm32-unknown-unknown/quick/sim.wasm 12000
 
 ## Teaching
 
-`examples/tune` searches the balance constants. `train/ppo.py` teaches the part that adds to them:
+`web/public/assets/brain.bin` holds what the body has learned, in two parts (`Skills` in `src/person/track.rs`): one network for
+everything on the feet, and a small one that gets up from the floor. Both map 0.02 s old senses, what the body knows of itself and
+what is asked of it to joint angles; the muscles do the rest. Everything is written in Rust and needs AVX-512 and AMX:
 
 ```
-cargo build --profile quick --lib
-tools/heavy.sh python train/ppo.py --run NAME --minutes 90 --lib sim/target/quick/libsim.so
-tools/heavy.sh python train/ppo.py --run NAME2 --from /tmp/train/NAME/last.pt --falls 1 --hurt 0.4
+RUSTFLAGS="-C target-cpu=native" cargo build --release --example dream --example rise --example fallen --example proof
 ```
 
-The second line continues with falls played out to the floor and injured joints. `last.bin` is what the engine reads.
+Practice runs in `src/batch`, a copy of the solver for sixteen bodies at a time. A model of the body's next moment is fitted to it, and
+the networks improve by sending their misses back through 0.64 s of that model (`src/batch/dream.rs`).
+
+Getting up, from motion data to the game. `clips4.bin` holds six ways to get up (CMU 77_16, 113_08, 140_01, 03, 04, 08, 09), cut to where the
+movement starts, and the same 1.35 times faster:
+
+```
+dream --low --run A --clips clips4.bin --minutes 600                        # a large network that follows the clips
+dream --low --run B --clips clips4.bin --from A/last.bin --riser small.net --fallen fallen.bin   # the small one, which never sees a clip
+fallen brain.bin fallen.bin 300                                            # how people lie in the game after 300 falls, for --fallen
+dream --low --from B/last.bin --export B/last.net && rise --run B --feet brain.bin --export new.bin
+proof new.bin OUT armed down floor                                         # films and tables, all five people
+```
+
+What made it work: people push 1.5 times as hard while they get up (`ZEAL`), a body that has strayed from its clip goes on from the
+nearest frame of any clip (`Lane::resume`), and lying or sitting evenly it always takes the same side, because a network that
+is shown both sides does neither.
+
+Going down is not learned. `src/person/tumble.rs` says how far hips and knees want to bend once the feet cannot catch the weight.
