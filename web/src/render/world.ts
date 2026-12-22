@@ -222,9 +222,7 @@ function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, 
     if (!g.userData.remapped) {
       g.userData.remapped = true;
       const from = g.getAttribute('skinIndex'), weight = g.getAttribute('skinWeight');
-      // Sleeves that the simulation moves end at the wrist and go with the forearm (WRIST in assets/people/build/soft.py).
-      const cloth = m.name !== 'skin' && hang?.sheets.some((s) => s.mesh === m.name);
-      const names = m.skeleton.bones.map((b) => Math.max(BONE_NAMES.indexOf(cloth ? b.name.replace(/^(?:hand|finger)_([lr]).*/, 'farm_$1') : b.name), 0));
+      const names = m.skeleton.bones.map((b) => Math.max(BONE_NAMES.indexOf(b.name), 0));
       const idx = new Float32Array(from.count * 4), w = new Float32Array(from.count * 4);
       for (let v = 0; v < from.count; v++) for (let k = 0; k < 4; k++) {
         idx[v * 4 + k] = names[from.getComponent(v, k)] ?? 0;

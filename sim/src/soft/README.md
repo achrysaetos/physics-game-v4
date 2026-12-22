@@ -46,7 +46,7 @@ node unpack.mjs ../../../web/public/assets/people/p01.glb /tmp/people/soft/p01
 
 Both start with `SOFT`, the length of the header as a 32-bit number, and a JSON header. `places` in the header gives the byte offset and the number of values of every array after it.
 
-- `people/soft/<id>.cage` is what the simulation reads (`cage.rs`). For sheet `k`: rest places, normals, bones and weights of the nodes, the bones that hold each (`by`, without the hand for a cuff), the body behind it (`back*`, `radius`, `room`, `axis`), stiffness (`grip`, `loss`), edges (`pair`, `length`, `chord`, `pull`), triangles and fold offsets. Nodes come in order: `free` ones move, those up to `held` are skin that free ones pull on, the rest only carry the drawn mesh.
+- `people/soft/<id>.cage` is what the simulation reads (`cage.rs`). For sheet `k`: rest places, normals, bones and weights of the nodes, the bones that hold each (`by`), the body behind it (`back*`, `radius`, `room`, `axis`), stiffness (`grip`, `loss`), edges (`pair`, `length`, `chord`, `pull`), triangles and fold offsets. Nodes come in order: `free` ones move, those up to `held` are skin that free ones pull on, the rest only carry the drawn mesh.
 - `people/soft/<id>.hang` is what the renderer reads (`web/src/render/soft/hang.ts`): eight nodes and eight weights for every drawn vertex.
 
 The view `SOFT` has for each person the number of nodes and then four words a node: offset in rest space, crease, turn, crease, as eight 16-bit fractions.
