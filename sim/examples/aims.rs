@@ -27,7 +27,7 @@ fn main() {
         w.people[id].set_brain(Some(brain.clone()));
         let g = sim::gun::add(&mut w, mech, v3(0.0, 1.5, 0.5), Q::IDENTITY);
         let mags: Vec<usize> = (0..2).map(|n| { sim::gun::add_magazine(&mut w, gunmech::AnyMagazine::loaded(0, 16, 5 + n), v3(1.0 + n as f64, 0.5, 0.0), Q::IDENTITY); n as usize }).collect();
-        let (yaw, pitch) = (r.range(-0.7, 0.7), if r.f() < 0.5 { r.range(-0.2, 0.2) } else { r.range(-1.05, 0.55) });
+        let (yaw, pitch) = (r.range(-0.7, 0.7), if r.f() < 0.5 { r.range(-0.2, 0.2) } else { r.range(-1.05, 0.95) });
         let raise = match r.f() { x if x < 0.65 => 1.0, x if x < 0.75 => 0.0, _ => r.f() };
         let at = v3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * 6.0 + v3(0.0, 1.45, 0.0);
         sim::person::shooter::arm(&mut w, id, g, &mags, Order::at(at, raise));
