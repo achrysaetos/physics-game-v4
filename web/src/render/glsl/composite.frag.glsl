@@ -34,6 +34,9 @@ void main() {
     vec3 env = probeRadiance(p, r, rough);
     if (uFlashOn > 0.0) env += giRadiance(uFlashGi, p, r);
     vec2 ab = envBrdf(rough, nv);
+#ifdef OUTSIDE
+    ab.y *= grazed(p, rough);
+#endif
     vec3 F = f0 * ab.x + saturate(50.0 * f0.g) * ab.y;
     vec3 ms = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.05) - 1.0);
     bool coated = (cls == CLASS_STD || cls == CLASS_COAT || cls == CLASS_ANISO || cls == CLASS_EYE) && g4.x > 0.0;
@@ -45,6 +48,9 @@ void main() {
       vec3 envc = probeRadiance(p, reflect(-v, n), 0.08) * so;
       c *= 1.0 - fc; spec = spec * (1.0 - fc) + fc * (ssr.rgb + envc * (1.0 - ssr.a));
     }
+#ifdef OUTSIDE
+    if (cls == CLASS_FAR) spec = vec3(0.0);
+#endif
     if (uDebug == 0 && cls != CLASS_CUT) c += spec;
     if (uDebug == 8) c = seen * 0.3;
     if (uDebug == 9) { vec2 m = texelFetch(gMotion, px, 0).xy * uRes.xy; c = vec3(max(m, vec2(0.0)), max(-m.x, -m.y)) * 0.1; }

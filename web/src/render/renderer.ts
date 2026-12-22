@@ -544,7 +544,7 @@ class ShopRenderer implements Renderer {
     // Wound back a little, the last picture still tells what this one looks like.
     if (Math.abs(frame.time - this.lastTime) > 0.25) this.resetHistory();
     if (this.mirrorsDirty && this.fixed.length) { this.photograph(frame); this.outside?.aim(camera, room, 0); }
-    this.view.update(camera, room, this.w, this.h, this.frame, this.outside?.box);
+    this.view.update(camera, room, this.w, this.h, this.frame, this.outside?.sight);
     this.view.uniforms.uTime!.value = frame.time;
     const paused = frame.paused === true, still = this.view.still && paused && !this.reset;
     if (paused) this.prev = null;
@@ -736,7 +736,7 @@ class ShopRenderer implements Renderer {
         m.uTiles!.value = this.tiles[1].texture; into(this.pass.motion);
       }
       if (now === seen) into(this.pass.copy);
-      this.over(last, [this.haze.motes]);
+      if ((this.outside?.air ?? 1) === 1) this.over(last, [this.haze.motes]);
       this.veil.draw(r, this.view.camera, last, shutter);
     }
     this.clock.mark('glow');
