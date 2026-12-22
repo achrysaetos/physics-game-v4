@@ -59,20 +59,20 @@ impl Skeleton {
 }
 
 /// Weights of the targets on the left half of a garment, then on the right.
-pub fn fold_weights(drive: &Drive, turns: &[Q; SEGS]) -> [[f32; TARGETS]; 2] {
+pub fn fold_weights(drive: &Hinges, turns: &[Q; SEGS]) -> [[f32; TARGETS]; 2] {
     let mut out = [[0.0; TARGETS]; 2];
-    for (half, side) in ["l", "r"].into_iter().enumerate() {
+    for half in 0..2 {
         let flip = if half == 1 { -1.0 } else { 1.0 };
-        let relative = |parent: &str, child: &str, rest: [f64; 3]| {
-            let v = turns[segment(parent, side)].conjugate() * (turns[segment(child, side)] * v3(rest[0] * flip, rest[1], rest[2]));
+        let relative = |pair: &[[usize; 2]; 2], rest: [f64; 3]| {
+            let v = turns[pair[half][0]].conjugate() * (turns[pair[half][1]] * v3(rest[0] * flip, rest[1], rest[2]));
             v3(v.x * flip, v.y, v.z)
         };
-        for h in &drive.hinge {
-            let d = relative(&h.parent, &h.child, h.rest);
+        for (pair, h) in &drive.hinge {
+            let d = relative(pair, h.rest);
             out[half][h.target] = (atan2(d.dot(arr(h.toward)), d.dot(arr(h.rest))) / h.full).clamp(0.0, 1.15) as f32;
         }
-        let Some(r) = &drive.reach else { continue };
-        let d = relative(&r.parent, &r.child, r.keys[0]);
+        let Some((pair, r)) = &drive.reach else { continue };
+        let d = relative(pair, r.keys[0]);
         let near: Vec<f64> = r.keys.iter().map(|k| exp(r.sharp * (d.dot(arr(*k)) - 1.0))).collect();
         for (t, m) in r.targets.iter().zip(&r.mix) { out[half][*t] = m.iter().zip(&near).map(|(m, n)| m * n).sum::<f64>().clamp(0.0, 1.1) as f32; }
     }

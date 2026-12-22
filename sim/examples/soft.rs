@@ -7,7 +7,7 @@ use sim::math::*;
 use sim::person::{self, *};
 use sim::play::{Input, Play};
 use sim::scene;
-use sim::soft::{bones::*, cage::*, lanes::*, layer::draped};
+use sim::soft::{bones::*, cage::*, lanes::*};
 use sim::world::*;
 use std::io::Write;
 use std::sync::Arc;
