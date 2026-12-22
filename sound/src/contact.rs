@@ -22,6 +22,9 @@ pub struct Face<'a> {
     pub stiff: f32,
     /// Pressure at which the surface gives way for good, Pa.
     pub hard: f32,
+    /// Something narrower than this, m, has to tear so much fiber at its rim that the surface is harder for it.
+    /// Zero but for wood, whose hardness is told by a ball 11 mm wide.
+    pub fiber: f32,
     /// Radius of the spot that touches, m.
     pub round: f32,
     /// Height of the grit and the grain on it: until the surfaces are that close they meet at few spots only, m.
@@ -36,7 +39,8 @@ impl Face<'_> {
     pub fn of(m: &Mat, name: &str, round: f32) -> Face<'static> {
         // Wood is met across its grain.
         let e = if m.family == Family::Wood { m.e * 0.09 } else { m.e };
-        Face { stiff: e / (1.0 - m.nu * m.nu), hard: hardness(name), round, rough: roughness(name), ring: None, drain: 0.0 }
+        let fiber = if m.family == Family::Wood { 1.5e-3 } else { 0.0 };
+        Face { stiff: e / (1.0 - m.nu * m.nu), hard: hardness(name), fiber, round, rough: roughness(name), ring: None, drain: 0.0 }
     }
 }
 
@@ -126,10 +130,12 @@ impl Pulse {
 /// shot over for years, glazed tile, sawn wood; metal parts as machined or drawn.
 fn roughness(name: &str) -> f32 {
     match name {
-        "concrete" | "brick" => 45e-6,
+        "concrete" | "brick" => 60e-6,
         "plaster" | "drywall" => 60e-6,
         "pine" | "plywood" => 40e-6,
-        "tile" => 12e-6,
+        "tile" => 15e-6,
+        // Mouth and rim of a case: burrs, crimp marks and dents.
+        "brass" => 25e-6,
         "glass_tempered" | "glass_annealed" => 1e-6,
         _ => 3e-6,
     }
@@ -140,7 +146,8 @@ fn roughness(name: &str) -> f32 {
 pub fn blow(a: Face, b: Face, give: f32, v: f32) -> Vec<Pulse> {
     let stiff = 1.0 / (1.0 / a.stiff + 1.0 / b.stiff);
     let round = 1.0 / (1.0 / a.round + 1.0 / b.round);
-    let hard = a.hard.min(b.hard);
+    let hard = [a, b].map(|f| f.hard * (1.0 + f.fiber / round));
+    let hard = hard[0].min(hard[1]);
     let k = 4.0 / 3.0 * stiff * round.sqrt();
     // Depth and force at which the softer side starts to sink.
     let soft_at = (PI * hard / (2.0 * stiff)).powi(2) * round;
@@ -194,8 +201,8 @@ pub fn blow(a: Face, b: Face, give: f32, v: f32) -> Vec<Pulse> {
         } else if most <= soft_at {
             filled(deep) * k * deep.powf(1.5)
         } else {
-            // The dent is rounder than the surface was, and part of it stays.
-            let springs = most * (most_force / (k * most.powf(1.5))).min(1.0);
+            // The dent is rounder than the surface was, and part of it stays. Grains let go one after another.
+            let springs = (most * (most_force / (k * most.powf(1.5))) + 0.3 * rough).min(most);
             most_force * ((deep - most + springs) / springs).max(0.0).powf(1.5)
         };
         if f > 0.0 {
@@ -266,7 +273,7 @@ mod tests {
     use crate::things::named;
 
     fn plain(stiff: f32, hard: f32, round: f32) -> Face<'static> {
-        Face { stiff, hard, round, rough: 1e-9, ring: None, drain: 0.0 }
+        Face { stiff, hard, fiber: 0.0, round, rough: 1e-9, ring: None, drain: 0.0 }
     }
 
     #[test]

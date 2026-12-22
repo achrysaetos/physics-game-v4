@@ -72,7 +72,8 @@ impl Engine {
         if id <= 0 {
             let (sid, dims) = self.solid(at, mat);
             let direct = give_way(&m, dims[2]);
-            if m.family == Family::Stone && self.mats.name(mat) != "tile" {
+            // Tiles too: bedded in mortar they have no bending waves of their own that anyone could hear.
+            if m.family == Family::Stone {
                 return End { body: None, what: None, along: 0.0, face, direct };
             }
             let i = self.fixed_body(sid, mat, dims, at);
@@ -197,7 +198,7 @@ impl Engine {
         let (id, dims) = self.solid(at, mat);
         let direct = give_way(m, dims[2]);
         let push = direct * 2.0 * j / len;
-        if m.family == Family::Stone && self.mats.name(mat) != "tile" {
+        if m.family == Family::Stone {
             if !self.lost(at, push) {
                 let pulse = Pulse::smooth(len, j * self.loud(push));
                 let e = self.emitter(at, None);
@@ -221,7 +222,6 @@ impl Engine {
                     let (a, b, h) = (dims[0].max(0.2), dims[1].max(0.03), dims[2].min(0.006).max(0.0012));
                     (Kind::Sheet { a, b, h }, m.rho * a * b * h * 1.6)
                 }
-                Family::Stone => (Kind::Sheet { a: 0.17, b: 0.11, h: 0.009 }, 0.12),
                 _ => {
                     let (a, b, h) = (dims[0].clamp(0.2, 2.4), dims[1].clamp(0.04, 0.8), dims[2].clamp(0.004, 0.05));
                     (Kind::Sheet { a, b, h }, m.rho * a * b * h)
@@ -229,18 +229,18 @@ impl Engine {
             };
             let mut thing = made(kind, &m, mass, rng);
             // Fixings, neighbours and the wall behind take energy out of anything built in.
+            // Boards of a floor or a wall lie on joists, screws and each other.
+            let rubs = if m.family == Family::Wood { 0.06 } else { 0.0 };
             let extra = match m.family {
                 Family::Metal => 1.6,
                 Family::Glass => 45.0,
-                // A tile bedded in mortar hands what it takes up to the slab within a few waves.
-                Family::Stone => 6000.0,
                 Family::Board => 60.0,
                 _ => 38.0,
             };
             for m in &mut thing.modes {
-                m.eta += extra / (PI * m.hz);
+                m.eta += rubs + extra / (PI * m.hz);
             }
-            thing.tail.eta += extra / (PI * thing.tail.from_hz);
+            thing.tail.eta += rubs + extra / (PI * thing.tail.from_hz);
             let mut w = What::new(Ring::Made(Rc::new(thing)), 0.0, rng);
             (w.rest, w.spares) = (30.0, 1.0);
             w

@@ -226,8 +226,8 @@ impl What {
     /// Speed of each of `modes()` per newton second at point `p`, for a blow of which the share `flank` goes
     /// square into the wall and `axial` along the thing.
     pub fn weights(&self, p: &Point, flank: f32, axial: f32) -> Vec<f32> {
-        // A tube bends sideways; pushed along its axis its lip moves a sixth as much.
-        let square = if self.tube { (flank * flank + 0.028 * axial * axial).sqrt() } else { 1.0 };
+        // A tube bends sideways. Pushed along its axis its lip is still dragged sideways by friction, a third of the push.
+        let square = if self.tube { (flank * flank + 0.12 * axial * axial).sqrt() } else { 1.0 };
         let mut out: Vec<f32> = p.shape.iter().take(MODES - 2 - self.above.len()).map(|s| s * square).collect();
         let mut rng = Rng::new(mix(p.at.iter().fold(7, |h, x| mix(h ^ x.to_bits() as u64))));
         out.extend(self.above.iter().map(|_| self.ring.tail.shape * rng.gauss() * square));
@@ -339,12 +339,15 @@ impl Maker<'_> {
     /// falls once the object is smaller than the wave it makes.
     fn put(&mut self, f: f32, weight: f32) {
         let f = f * (1.0 + 0.02 * self.rng.bi());
-        if !(20.0..600e3).contains(&f) || self.out.len() >= 40 {
-            return;
-        }
         let ka = 2.0 * PI * f / SOUND * self.size;
         let chi = self.chi * ka / (1.0 + ka * ka).sqrt();
         let gain = AIR * 2.0 * PI * f * self.area * chi / (4.0 * PI) * 2.0 / self.mass.sqrt() * self.rng.range(0.6, 1.3);
+        self.add(f, weight, gain);
+    }
+    fn add(&mut self, f: f32, weight: f32, gain: f32) {
+        if !(20.0..600e3).contains(&f) || self.out.len() >= 40 {
+            return;
+        }
         self.out.push(crate::things::Mode { hz: f, eta: self.eta * self.rng.range(0.75, 1.35), gain });
         self.pull.push(weight);
     }
@@ -442,11 +445,12 @@ pub fn made(kind: Kind, m: &Mat, mass: f32, rng: &mut Rng) -> Thing {
         }
         Kind::Sheet { a, b, h } => {
             long = 0.5 * a.max(b);
+            // Across the grain a board is a tenth as stiff, a crossed ply a third; the mean of both ways counts.
+            let c = c * if m.family != Family::Wood { 1.0 } else if h < 0.02 { 0.8 } else { 0.55 };
             // Modes per hertz of a plate.
             per_hz = 1.73 * a * b / (c * h);
             k.area = a * b;
             k.size = 0.5 * b;
-            k.chi = 0.02;
             let d = PI / 2.0 * h * c / (12.0f32 * (1.0 - m.nu * m.nu)).sqrt();
             let mut all: Vec<f32> = Vec::new();
             for u in 1..18 {
@@ -455,8 +459,14 @@ pub fn made(kind: Kind, m: &Mat, mass: f32, rng: &mut Rng) -> Thing {
                 }
             }
             all.sort_by(f32::total_cmp);
+            // Bending waves faster than sound radiate as a piston does, slower ones only from the edges
+            // (Cremer, Heckl and Petersson, Structure-Borne Sound, 6.7).
+            let fast = SOUND * SOUND * 12f32.sqrt() / (2.0 * PI * c * h);
             for f in all.into_iter().take(36) {
-                k.put(f, 1.0);
+                let edges = (4.0 * (a + b) * SOUND / fast / (PI * PI * k.area) * (f / fast).sqrt()).min(1.0);
+                let sigma = if f < fast { edges.max((f / fast).powi(8)) } else { (1.0 / (1.0 - 0.8 * fast / f)).sqrt() };
+                let gain = AIR * SOUND * (sigma * k.area / (4.0 * PI * mass)).sqrt() * k.rng.range(0.7, 1.35);
+                k.add(f, 1.0, gain);
             }
         }
     }
