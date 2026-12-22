@@ -1,4 +1,6 @@
-"""Bakes the room's light with Cycles: bake.py [street] [map] [grid] [reflect] [--fast]. Units are kilolux and kilonits.
+"""Bakes the room's light with Cycles: bake.py [grid] [map] [finish] [--fast]. Units are kilolux.
+
+`map finish` only filters the last map's samples again.
 
 Everything holds skylight plus all bounced light, the sun's bounces included. The sun's own direct light is left out of the map and the grid.
 Loose props are left out as well, because they move.
@@ -11,7 +13,6 @@ from looks import LOOKS
 
 OUT = os.path.join(LY.REPO, 'web', 'public', 'assets', 'room', 'light'); TMP = '/tmp/room/build'
 CELLS, ORIGIN, STEP = (24, 7, 15), (-5.75, .12, -3.5), .5      # the renderer's own grid
-VIEWS = [('front', (-4.3, 1.4, .3)), ('glazed', (-1.7, 1.4, 2.0)), ('brick', (-.2, 1.4, -2.2)), ('middle', (2.9, 1.4, -.9)), ('bench', (3.6, 1.4, 2.2)), ('landing', (4.6, 2.0, -2.8))]
 FAST = '--fast' in sys.argv; Q = .1 if FAST else 1
 
 
@@ -68,16 +69,35 @@ def static_scene():
     SC.world(); SC.sun(); return groups, uv1, density, img, ob, mats
 
 
+def guide(ob, img, kind):
+    """World position or normal of every texel."""
+    SC.settings(1, 4, 0); bpy.context.scene.cycles.use_denoising = False; bpy.ops.object.select_all(action='DESELECT'); ob.select_set(True); bpy.context.view_layer.objects.active = ob; bpy.ops.object.bake(type=kind, normal_space='OBJECT', margin=0, use_clear=True); return read(img)
+
+
+def smooth(e, ok, P, N):
+    """Averages each texel with those around it on the same flat piece of surface, wider where the samples were few and noisy, as in the bays between studs."""
+    lum = e @ np.array([.2126, .7152, .0722], np.float32); out = [e]; rough = None
+    for hop in (1, 2, 4, 8):
+        a = out[-1]; s, w = np.zeros_like(a), np.zeros(ok.shape, np.float32); m1, m2 = np.zeros_like(w), np.zeros_like(w)
+        for dy, ky in zip(range(-2, 3), (1, 4, 6, 4, 1)):
+            for dx, kx in zip(range(-2, 3), (1, 4, 6, 4, 1)):
+                r = lambda q: np.roll(q, (dy * hop, dx * hop), (0, 1)); d = r(P) - P; k = ky * kx * r(ok) * ((r(N) * N).sum(-1) > .9) * np.exp(-((d * N).sum(-1) / .006) ** 2) * ((d * d).sum(-1) < (.024 * hop * 2.9) ** 2)
+                k = k.astype(np.float32); s += r(a) * k[..., None]; w += k
+                if rough is None: m1 += r(lum) * k; m2 += r(lum) ** 2 * k
+        out.append(np.where(ok[..., None], s / np.maximum(w, 1e-6)[..., None], a))
+        if rough is None: m1 /= np.maximum(w, 1e-6); rough = np.sqrt(np.maximum(m2 / np.maximum(w, 1e-6) - m1 * m1, 0)) / np.maximum(m1, 1e-5)
+    rough = np.where(ok, rough, 0); g = rough.copy()
+    for _ in range(3): g = np.maximum(g, .25 * sum(np.roll(g, d, x) for d in (-1, 1) for x in (0, 1)))
+    print('texel noise, median and worst tenth', np.percentile(rough[ok], [50, 90]).round(3)); at = np.clip(np.log2(np.maximum(g, 1e-3) / .08), 0, 3.999); i = at.astype(int); f = (at - i)[..., None]; o = np.stack(out); y, x = np.indices(i.shape); return o[i, y, x] * (1 - f) + o[i + 1, y, x] * f
+
+
 def light_map(st):
-    groups, uv1, density, img, ob, mats = st; import lightmap
-    a = bake(ob, img, True, 48); b = bake(ob, img, False, 128); np.savez_compressed(f'{TMP}/map.npz', sky=a.astype(np.float16), bounce=b.astype(np.float16)); e = a + b
-    # Tops of walls only show with the ceiling lifted off, so they get the light they would have then, dimmed to suit the exposure indoors.
-    top = {}
-    for k, g in groups.items():
-        m = (g['P'][:, 1] > LY.H - .001)[g['T']].all(1)
-        if m.any() and k[0] != 'ceiling': top[k] = {**g, 'T': g['T'][m]}
-    rest = {k: g for k, g in groups.items() if k[0] != 'ceiling'}; bpy.data.objects.remove(ob); low = one_mesh('low', rest, uv1, mats); t = one_mesh('top', top, uv1, mats); f = bake(t, img, True, 48) + bake(t, img, False, 48); m = f.sum(-1) > 0; up = f[m]; e[m] = up * SC.TOP_KLUX / up.mean(); bpy.data.objects.remove(t); bpy.data.objects.remove(low)
-    ok = e.sum(-1) > 3e-3; print('texels lit', ok.mean()); e, ok2 = spread(e, ok, 6); e = denoise(np.where(ok2[..., None], e, np.median(e[ok], 0))); write(f'{OUT}/lightmap.exr', e); return dict(file='lightmap.exr', size=lightmap.SIZE, texelsPerMetre=round(density, 1))
+    groups, uv1, density, img, ob, mats = st; import lightmap; raw = f'{TMP}/map.npz'
+    if 'finish' in sys.argv: z = np.load(raw); a, b = z['sky'].astype(np.float32), z['bounce'].astype(np.float32)
+    else: a = bake(ob, img, True, 48); b = bake(ob, img, False, 128); np.savez_compressed(raw, sky=a.astype(np.float16), bounce=b.astype(np.float16))
+    P, N = guide(ob, img, 'POSITION'), guide(ob, img, 'NORMAL') * 2 - 1; N /= np.maximum(np.linalg.norm(N, axis=-1, keepdims=True), 1e-6)
+    ok = (a + b).sum(-1) > 3e-3; print('texels lit', ok.mean()); e = smooth(a, ok, P, N) + smooth(b, ok, P, N)
+    e, ok2 = spread(e, ok, 6); e = denoise(np.where(ok2[..., None], e, np.median(e[ok], 0))); write(f'{OUT}/lightmap.exr', e); return dict(file='lightmap.exr', size=lightmap.SIZE, texelsPerMetre=round(density, 1))
 
 
 def inside(P):
@@ -109,25 +129,11 @@ def probe_grid(st):
     os.makedirs(OUT, exist_ok=True); G.transpose(2, 1, 0, 3).astype('<f4').tofile(f'{OUT}/grid.bin'); bpy.data.objects.remove(o); return dict(file='grid.bin', cells=CELLS, origin=ORIGIN, step=STEP, coefficients=9)
 
 
-def reflections(where=VIEWS):
-    SC.build(props=True); SC.settings(int(max(8, 160 * Q)), 2, 8); s = bpy.context.scene; s.render.film_transparent = False; c = bpy.data.objects.new('pano', bpy.data.cameras.new('pano')); s.collection.objects.link(c); s.camera = c; c.data.type = 'PANO'; c.data.panorama_type = 'EQUIRECTANGULAR'; s.render.resolution_x, s.render.resolution_y = 512, 256; s.render.resolution_percentage = 100; out = []
-    for name, p in where:
-        c.matrix_world = SC.B @ SC.Matrix.Translation(SC.Vector(p)) @ SC.Matrix(((0, 0, -1, 0), (0, 1, 0, 0), (1, 0, 0, 0), (0, 0, 0, 1))); f = s.render.image_settings; f.file_format = 'OPEN_EXR'; f.color_depth = '16'; f.color_mode = 'RGB'; f.exr_codec = 'DWAA'; s.render.filepath = f'{OUT}/reflect_{name}.exr'; bpy.ops.render.render(write_still=True); out.append(dict(file=f'reflect_{name}.exr', pos=p, boxMin=[-6, 0, -3.75], boxMax=[6, 3.2, 3.75]))
-    return out
-
-
-def street():
-    """The street as seen from the shop: turned so that its sun stands where ours does, sun disc removed, in kilonits."""
-    bpy.ops.wm.read_factory_settings(use_empty=True); SC.world(); a = read(bpy.data.images['street_nosun']); h, w = a.shape[:2]; W, Hh = 2048, 1024; d = -LY.sun_dir(); shift = math.atan2(d[2], d[0]) - math.radians(SC.HDR_SUN_AZ); u = ((np.arange(W) + .5) / W - shift / (2 * math.pi)) % 1; v = (np.arange(Hh) + .5) / Hh; k = max(1, w // W); a = a[:h // k * k, :w // k * k].reshape(h // k, k, w // k, k, 3).mean((1, 3)); x = u * a.shape[1] - .5; x0 = np.floor(x).astype(int); f = (x - x0)[None, :, None]; y = (v * a.shape[0]).astype(int); a = a[y]; write(f'{OUT}/street.exr', (a[:, x0 % a.shape[1]] * (1 - f) + a[:, (x0 + 1) % a.shape[1]] * f) * SC.SKY_KLUX / SC.HDR_SKY); return dict(file='street.exr')
-
-
 if __name__ == '__main__':
-    todo = [x for x in sys.argv[1:] if not x.startswith('-')] or ['street', 'map', 'grid', 'reflect']; p = f'{OUT}/light.json'; j = json.load(open(p)) if os.path.exists(p) else {}
-    j['units'] = {'irradiance': 'kilolux', 'radiance': 'kilonit'}; j['sun'] = dict(dir=LY.sun_dir().tolist(), kilolux=LY.SUN_LUX / 1000, colour=SC.kelvin_rgb(LY.SUN_K).tolist())
-    if 'street' in todo: j['street'] = street()
+    todo = [x for x in sys.argv[1:] if not x.startswith('-')] or ['map', 'grid']; p = f'{OUT}/light.json'; j = json.load(open(p)) if os.path.exists(p) else {}
+    j['units'] = {'irradiance': 'kilolux'}; j['sun'] = dict(dir=LY.sun_dir().tolist(), kilolux=LY.SUN_LUX / 1000, colour=SC.kelvin_rgb(LY.SUN_K).tolist())
     if 'map' in todo or 'grid' in todo:
         st = static_scene()
         if 'grid' in todo: j['grid'] = probe_grid(st)
         if 'map' in todo: j['map'] = light_map(st)        # last, it swaps the scene's meshes
-    if 'reflect' in todo: j['reflect'] = reflections()
     os.makedirs(OUT, exist_ok=True); json.dump(j, open(p, 'w'), indent=1); print('done')
