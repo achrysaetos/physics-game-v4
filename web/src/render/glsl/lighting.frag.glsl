@@ -1,8 +1,8 @@
-in vec2 vUv;
 layout(location = 0) out vec4 oColor;      // diffuse light plus highlights of real lights
-uniform sampler2D gAlbedo, gNormal, gIndirect, gParams, gDepth;
+uniform sampler2D gAlbedo, gNormal, gIndirect, gParams;
 uniform sampler2D uAo;                     // ambient visibility, half resolution, already filtered
 uniform sampler2D uOcclusion;              // soft shadows of bodies and props
+uniform sampler2D uSun;                    // how much of the sun's disc is in sight
 uniform samplerCube uFlashDistance;
 uniform vec3 uFlashPos;
 uniform vec3 uFlashDir;
@@ -62,34 +62,6 @@ vec3 evalLight(Pixel s, vec3 l, vec3 e, float shadow) {
   return e * nls * shadow * c;
 }
 
-float contactShadow(vec3 p, vec3 n, float jitter) {
-  // The last few centimetres that the shadow map's bias loses.
-  float dist = 0.045, nv = max(dot(n, normalize(uCam - p)), 0.08);
-  float px = length(uCam - p) * 2.0 * uProjInfo.y * uRes.w;
-  float slack = 0.0006 + px * sqrt(1.0 - nv * nv) / nv;   // depth the face itself gains across a pixel
-  if (slack > 0.02) return 1.0;
-  vec4 a = uViewProj * vec4(p + n * 0.0015, 1.0), b = uViewProj * vec4(p + n * 0.0015 + uSunDir * dist, 1.0);
-  vec3 A = a.xyz / a.w, B = b.xyz / b.w;
-  for (int i = 0; i < 8; i++) {
-    vec3 c = mix(A, B, (float(i) + jitter) / 8.0);
-    float z = textureLod(gDepth, c.xy * 0.5 + 0.5, 0.0).r;
-    float gap = linearDepth(c.z * 0.5 + 0.5) - linearDepth(z);
-    if (gap > slack && gap < 0.03) return 0.0;
-  }
-  return 1.0;
-}
-
-// The face's own normal, from whichever neighbours lie on the same surface.
-vec3 faceNormal(vec3 p, float d, vec3 fallback) {
-  vec2 t = uRes.zw;
-  float l = textureLod(gDepth, vUv - vec2(t.x, 0), 0.0).r, r = textureLod(gDepth, vUv + vec2(t.x, 0), 0.0).r;
-  float b = textureLod(gDepth, vUv - vec2(0, t.y), 0.0).r, a = textureLod(gDepth, vUv + vec2(0, t.y), 0.0).r;
-  vec3 dx = abs(l - d) < abs(r - d) ? p - worldAt(vUv - vec2(t.x, 0), l) : worldAt(vUv + vec2(t.x, 0), r) - p;
-  vec3 dy = abs(b - d) < abs(a - d) ? p - worldAt(vUv - vec2(0, t.y), b) : worldAt(vUv + vec2(0, t.y), a) - p;
-  vec3 n = normalize(cross(dx, dy));
-  return dot(n, fallback) > 0.5 ? n : fallback;
-}
-
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   float depth = texelFetch(gDepth, px, 0).r;
@@ -99,20 +71,13 @@ void main() {
   s.p = worldAt(vUv, depth);
   s.n = octDecode(g1.xy); s.rough = g1.z; s.metal = g1.w;
   s.albedo = g0.rgb * g0.rgb; s.cls = int(g0.a * 255.0 + 0.5);
-  // The slice is a drawing, not a surface in the room: even light.
-  if (s.cls == CLASS_CUT && uDebug == 0) { oColor = vec4(s.albedo * uSkyE * 0.28, 1.0); return; }
+  // The slice is a drawing, not a surface in the room: even light, dim enough to frame the picture.
+  if (s.cls == CLASS_CUT && uDebug == 0) { oColor = vec4(mix(vec3(luma(s.albedo)), s.albedo, 0.6) * uSkyE * (0.045 + 0.035 * s.n.y), 1.0); return; }
   s.v = normalize(uCam - s.p); s.nv = clamp(dot(s.n, s.v), 1e-3, 1.0);
   s.f0 = mix(vec3(0.04), s.albedo, s.metal); s.params = g4;
 
   float jitter = ign(gl_FragCoord.xy, uFrame);
-  float nl = dot(s.n, uSunDir);
-  float shadow = 0.0;
-  bool wraps = s.cls == CLASS_SKIN || s.cls == CLASS_HAIR;
-  if (nl > 0.0 || (wraps && nl > -0.4)) {
-    vec3 face = faceNormal(s.p, depth, s.n);
-    shadow = sunSoft(s.p, wraps ? normalize(s.n + uSunDir) : face, gl_FragCoord.xy, 16);
-    if (shadow > 0.0) shadow *= contactShadow(s.p, face, jitter);
-  }
+  float shadow = texelFetch(uSun, px, 0).r;
   vec3 c = evalLight(s, uSunDir, uSunE, shadow);
 
   float ao = textureLod(uAo, vUv, 0.0).r * g4.w;

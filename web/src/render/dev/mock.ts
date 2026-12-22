@@ -1,8 +1,9 @@
 import materials from '../../../../spec/materials.json';
 import roomJson from '../../../../spec/room.json';
 import { GRAIN, SEGMENTS, type CameraState, type FrameInput, type OverlayItems, type PersonView, type RoomSpec, type ScarView, type WorldDefs } from '../frame';
-import type { PersonSpec } from '../people';
+import { bends, type PersonSpec } from '../people';
 import poses from '../../../../assets/people/poses.json';
+import { gunDefs } from './guns';
 
 const room = roomJson as unknown as RoomSpec;
 const spawns = roomJson.spawns;
@@ -44,7 +45,7 @@ export const world: WorldDefs = {
   materials, room,
   bodyMeshes: room.props.map((p) => p.mesh),
   people: CAST,
-  guns: [{ id: 'pistol', parts: [] }],
+  guns: gunDefs,
   shardDefs: Array.from({ length: 260 }, (_, i) => {
     // A broken plate: an irregular outline, extruded.
     const glass = i < 200, r = glass ? 0.006 + 0.005 * hash(i) : 0.01 + 0.03 * hash(i), t = glass ? 0.005 : 0.0062, n = 4 + (i % 3), p: number[] = [], nor: number[] = [], layer: number[] = [], index: number[] = [];
@@ -65,17 +66,17 @@ function posed(person: string): PersonView {
     const v = rot(turn, [...bones.slice(o, o + 3)]), q = mul(turn, [...bones.slice(o + 3, o + 7)] as Q);
     bones.set([v[0] + x, v[1], v[2] + z, ...q], o);
   }
-  return { bones, fingers: new Float32Array(p.fingers), face: new Float32Array(p.face) };
+  return { bones, fingers: bends(p.fingers), face: new Float32Array(p.face) };
 }
 /** Real scars and glass from `tools/damage`, when the page has loaded them. */
-export const fixture: { scars: ScarView[]; glass: Float32Array } = { scars: [], glass: new Float32Array(0) };
+export const fixture: { scars: ScarView[]; glass: Float32Array; gun: { index: number; view: Float32Array; rounds: number[] } | null } = { scars: [], glass: new Float32Array(0), gun: null };
 
 /** A made-up but steady world: the room at rest, people swaying, a shot now and then. */
 export function mockFrame(time: number, dt: number): FrameInput {
   const bodies = new Float32Array(room.props.length * 8);
   room.props.forEach((p, i) => bodies.set([i, ...p.pos, ...p.quat], i * 8));
   const people: PersonView[] = [];
-  const add = (bones: Float32Array, curl = 0.35, face: number[] = [0.12, 0, 0, 0, 0, 0]) => people.push({ bones, fingers: new Float32Array(10).fill(curl), face: new Float32Array(face) });
+  const add = (bones: Float32Array, curl = 0.35, face: number[] = [0.12, 0, 0, 0, 0, 0]) => people.push({ bones, fingers: bends(new Array<number>(10).fill(curl)), face: new Float32Array(face) });
   const sway = Math.sin(time * 1.3) * 0.012, down = ax(0, 0, 1, -0.62), downR = ax(0, 0, 1, 0.62);
   // Aiming: both arms swung forward and in from the rest pose.
   add(pose(spawns.shooter.pos, spawns.shooter.yaw, { 1: ax(1, 0, 0, 0.05), 7: mul(ax(0, 1, 0, -1.25), ax(0, 0, 1, 0.72)), 8: ax(0, 1, 0, -0.35), 11: mul(ax(0, 1, 0, 1.25), ax(0, 0, 1, -0.72)), 12: ax(0, 1, 0, 0.35) }, rest(CAST[0]!)), 0.8);
@@ -88,7 +89,7 @@ export function mockFrame(time: number, dt: number): FrameInput {
   if (model.pose) people.forEach((_, i) => { people[i] = i === 1 ? posed(CAST[1]!) : { ...people[i]!, bones: pose([0, -40, 0], 0, {}, rest(CAST[i]!)) }; });
 
   const rounds: number[] = [];
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < (scene.has('empty') ? 0 : 40); i++) {
     const a = hash(i) * 6.283;
     rounds.push(1, -4.3 + hash(i + 50) * 1.6, 0.005, 0.5 + hash(i + 90) * 1.8, 0, Math.sin(a / 2), 0, Math.cos(a / 2), i > 37 ? 0.8 : 0);
   }
@@ -101,7 +102,7 @@ export function mockFrame(time: number, dt: number): FrameInput {
     const a = hash(i + 900) * 6.283, d = 0.9 * Math.sqrt(hash(i + 1500));
     rounds.push(1, -2.6 + d * Math.cos(a * 7), 0.005, 0.8 + d * Math.sin(a * 7), 0, Math.sin(a / 2), 0, Math.cos(a / 2), i % 40 ? 0 : 0.5);
   }
-  if (scene.has('dust')) for (let i = 0; i < 90; i++) {
+  if (scene.has('dust') && !fixture.gun) for (let i = 0; i < 90; i++) {
     const s = hash(i + 700), k = i % 3 === 0 ? GRAIN.smoke : GRAIN.dust + 16 * (i % 3 === 1 ? 3 : 4);
     const at = k === GRAIN.smoke ? [-3.7 + hash(i + 1) * 0.7, 1.45 + hash(i + 2) * 0.25, 0.1 + (hash(i + 3) - 0.5) * 0.25] : [1.45 - hash(i + 4) * 0.5, 1.3 + (hash(i + 5) - 0.7) * 0.7, 2.0 + (hash(i + 6) - 0.5) * 0.5];
     grains.push(...at, 0.04 + 0.12 * s, 0.05 + 0.25 * hash(i + 8), k, 0, hash(i + 9));
@@ -123,15 +124,20 @@ export function mockFrame(time: number, dt: number): FrameInput {
     shards.push(i, (g ? -2.9 : 1.2) + (hash(i + 402) - 0.5) * 0.8, g ? 0.006 : 0.008, (g ? 1.35 : 0.75) + (hash(i + 403) - 0.5) * 0.9, Math.sin(a / 2) * Math.SQRT1_2, Math.sin(b), Math.cos(a / 2) * Math.SQRT1_2, Math.SQRT1_2);
   }
   if (scene.has('bullet')) bullets.push(-3.75, 1.43, 0.1, 360, 0, 0, 0.009, 0);
+  const held = fixture.gun, away = (i: number) => new Float32Array((1 + gunDefs[i]!.parts.length) * 7).fill(-50);
+  if (held) rounds.push(...held.rounds);
   const panes = new Float32Array(room.panes.length * 8);
   if (scene.has('ruin')) panes.set([2], (room.panes.length - 1) * 8);
   if (scene.has('craze')) { panes.set([1, 0.23, 0.285, 9, 0.01], (room.panes.length - 1) * 8); panes.set([1, 0.1, 0.2, 0.61, 0.01], 0); }
   return {
-    time, dt, world, bodies, people, guns: [], rounds: new Float32Array(rounds), bullets: new Float32Array(bullets), shards: scene.has('ruin') ? fixture.glass : new Float32Array(shards),
+    time, dt, world, bodies, people: held ? [] : scene.has('empty') ? people.map(gone) : people, guns: held ? gunDefs.map((_, i) => (i === held.index ? held.view : away(i))) : [], rounds: new Float32Array(rounds), bullets: new Float32Array(bullets), shards: scene.has('ruin') ? fixture.glass : new Float32Array(shards),
     marks: new Float32Array(marks), grains: new Float32Array(grains), light: new Float32Array(light), events: new Float32Array(events), air: null,
     panes, scars: fixture.scars,
   };
 }
+
+/** A person out of sight, for pictures of the bare room. */
+const gone = (p: PersonView): PersonView => ({ ...p, bones: p.bones.map((v, i) => (i % 7 === 1 ? v - 50 : v)) });
 
 const orbit = (target: [number, number, number], az: number, el: number, dist: number, fovDeg: number, fStop = 0): CameraState => {
   const a = (az * Math.PI) / 180, e = (el * Math.PI) / 180;
@@ -196,6 +202,13 @@ export const views: Record<string, CameraState> = {
   run: orbit([3.6, 1.0, 0.1], -10, 18, 13, 13, 4),
   port: orbit([-3.7, 0.1, 1.2], -40, 30, 3, 8),
 };
+
+/** A camera written out in the address, metres and degrees: `@eye@target@fov`, each point as x_y_z. */
+export function placed(name: string): CameraState | null {
+  if (!name.startsWith('@')) return null;
+  const [eye, to, fov] = name.slice(1).split('@').map((p) => p.split('_').map(Number)) as [number[], number[], number[]];
+  return at(eye as [number, number, number], to as [number, number, number], fov[0]!);
+}
 
 /** Everything the physics overlay can show, for the shooter. */
 export function mockOverlay(f: FrameInput): OverlayItems {

@@ -78,9 +78,9 @@ Each segment's joint connects it to its parent at the segment's proximal joint c
 |---|---|---|
 | `bodies` | 8 | `def, px,py,pz, qx,qy,qz,qw` for every loose prop, `def` indexes `defs` |
 | `people[i].bones` | 7 × 22 | position of the segment's joint centre, rotation from rest |
-| `people[i].fingers` | 10 | curl 0 (straight) to 1 (fist): thumb, index, middle, ring, little of left, then right |
+| `people[i].fingers` | 30 | bend in radians of the three joints of thumb, index, middle, ring, little of left, then right |
 | `people[i].face` | 6 | `lids` 0 open to 1 shut, `jaw` 0..1, `grimace` 0..1, `gaze_yaw`, `gaze_pitch`, `pallor` 0..1 |
-| `guns[i]` | 7 × (1 + parts) | pose of the frame, then of each part in the order of `parts` in the gun's spec |
+| `guns[i]` | 7 × (1 + parts) | pose of the frame, then of each part in the order of `parts` in the gun's spec. A part with rotation 0,0,0,0 is not there; a magazine outside a gun is a row of its own with nothing but the magazine |
 | `rounds` | 9 | `kind, px..qw, heat` for every cartridge and case, in the gun, magazine or on the floor. kind 0 live 9 mm, 1 empty 9 mm, 2 live 5.56, 3 empty 5.56, 4 live 12 ga, 5 empty 12 ga |
 | `bullets` | 8 | `px,py,pz, vx,vy,vz, caliber, deform` in flight |
 | `shards` | 8 | `def, pose` pieces broken off things; `shardDefs[def]` has material and mesh |

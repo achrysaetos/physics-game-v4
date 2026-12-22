@@ -57,7 +57,7 @@ def one_mesh(name, groups, uv1, mats):
 
 def bake(ob, img, direct, spp):
     """Irradiance in kilolux: skylight alone when direct, all bounces of sun and sky otherwise."""
-    s = bpy.context.scene; print(time.strftime('%H:%M:%S'), flush=True); SC.settings(max(4, int(spp * Q)), 2, 10); s.cycles.use_denoising = False; s.cycles.use_adaptive_sampling = False; s.cycles.sample_clamp_indirect = 60; SC.sun(not direct); bpy.ops.object.select_all(action='DESELECT'); ob.select_set(True); bpy.context.view_layer.objects.active = ob
+    s = bpy.context.scene; print(time.strftime('%H:%M:%S'), flush=True); SC.settings(max(4, int(spp * Q)), 4, 10); s.cycles.use_denoising = False; s.cycles.use_adaptive_sampling = False; s.cycles.sample_clamp_indirect = 60; SC.sun(not direct); bpy.ops.object.select_all(action='DESELECT'); ob.select_set(True); bpy.context.view_layer.objects.active = ob
     bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT'} if direct else {'INDIRECT'}, margin=0, use_clear=True); print(ob.name, 'sky' if direct else 'bounce', time.strftime('%H:%M:%S'), flush=True); return read(img) * math.pi
 
 

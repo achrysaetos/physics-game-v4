@@ -62,6 +62,8 @@ const EYES = BONE_NAMES.indexOf('eye_l');
 const CURL: Record<Finger, readonly [number, number, number]> = {
   thumb: [0.35, 0.65, 0.95], index: [1.25, 1.65, 1.05], middle: [1.4, 1.7, 1.1], ring: [1.45, 1.7, 1.1], little: [1.45, 1.65, 1.1],
 };
+/** The bends of all finger joints, radians, for hands of which only the curl of each finger is known. */
+export const bends = (curls: ArrayLike<number>): Float32Array => Float32Array.from({ length: 30 }, (_, i) => Math.min(Math.max(curls[Math.floor(i / 3)] ?? 0, 0), 1.1) * CURL[FINGERS[Math.floor(i / 3) % 5]!][i % 3]!);
 const WIDTH = 256;
 
 const q0 = new THREE.Quaternion(), q1 = new THREE.Quaternion(), qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), roll = new THREE.Quaternion();
@@ -96,17 +98,17 @@ export class Skeletons {
         pos.set(b[o]!, b[o + 1]!, b[o + 2]!); q.set(b[o + 3]!, b[o + 4]!, b[o + 5]!, b[o + 6]!);
       };
       SEGMENTS.forEach((s, i) => { seg(i, q0, v0); put(i, q0, v0, spec.joints[s]); });
-      let bone = SEGMENTS.length, curl = 0;
+      let bone = SEGMENTS.length, bend = 0;
       for (const side of ['l', 'r'] as const) for (const f of FINGERS) {
         const j = spec.fingers[side][f], a = spec.finger_axes?.[side][f] ?? [0, 0, side === 'l' ? -1 : 1];
-        const axis = new THREE.Vector3(...a), c = THREE.MathUtils.clamp(p.fingers[curl++] ?? 0, 0, 1.1);
+        const axis = new THREE.Vector3(...a);
         seg(HAND[side], q0, v0);
         const hand = SEGMENTS[HAND[side]]!;
         let from: Vec3 = spec.joints[hand];
         for (let k = 0; k < 3; k++) {
           const at = j[k]!;
           v0.add(v1.set(at[0] - from[0], at[1] - from[1], at[2] - from[2]).applyQuaternion(q0));
-          q0.multiply(q1.setFromAxisAngle(axis, c * CURL[f][k]!));
+          q0.multiply(q1.setFromAxisAngle(axis, p.fingers[bend++] ?? 0));
           put(bone++, q0, v0, at);
           from = at;
         }

@@ -61,10 +61,15 @@ def material(name, spec):
     N('ShaderNodeOutputMaterial', b.outputs[0], out=None); return m
 
 
-def glass_material(name, tex, tint, rough_view=True):
-    """Clear pane plus a film of dust: the film scatters half forward, half back."""
-    m = bpy.data.materials.new(name); N = Nodes(m); uv = N('ShaderNodeUVMap', uv_map='UV0'); t = N.tex(tex + '_d.webp', uv, False, out=None); a = t.outputs[1]; o = N('ShaderNodeSeparateColor', N.tex(tex + '_o.webp', uv), out=None)
-    fr = N('ShaderNodeFresnel', 1.5); clear = N('ShaderNodeMixShader', fr, N('ShaderNodeBsdfTransparent', (*tint, 1)), N('ShaderNodeBsdfAnisotropic', (1, 1, 1, 1), .02)); film = N('ShaderNodeMixShader', .5, N('ShaderNodeBsdfDiffuse', t.outputs[0]), N('ShaderNodeBsdfTranslucent', t.outputs[0])); N('ShaderNodeOutputMaterial', N('ShaderNodeMixShader', a, clear, film), out=None); return m
+def glass_material(name, tex, tint):
+    """Clear pane plus a film of dust that scatters half forward, half back.
+
+    Everything happens at the face a ray meets first. A second Fresnel on the way out would see the straight ray inside
+    the pane as total reflection beyond 42 degrees, and the room would lose most of its skylight.
+    """
+    m = bpy.data.materials.new(name); N = Nodes(m); uv = N('ShaderNodeUVMap', uv_map='UV0'); t = N.tex(tex + '_d.webp', uv, False, out=None); a = t.outputs[1]
+    f = N('ShaderNodeFresnel', 1.5); f = N.math('DIVIDE', N.math('MULTIPLY', f, 2.0), N.math('ADD', f, 1.0)); clear = N('ShaderNodeMixShader', f, N('ShaderNodeBsdfTransparent', (*(c * c for c in tint), 1)), N('ShaderNodeBsdfAnisotropic', (1, 1, 1, 1), .02)); film = N('ShaderNodeMixShader', .5, N('ShaderNodeBsdfDiffuse', t.outputs[0]), N('ShaderNodeBsdfTranslucent', t.outputs[0]))
+    body = N('ShaderNodeMixShader', a, clear, film); back = N('ShaderNodeNewGeometry', out=None).outputs['Backfacing']; N('ShaderNodeOutputMaterial', N('ShaderNodeMixShader', back, body, N('ShaderNodeBsdfTransparent', (1, 1, 1, 1))), out=None); return m
 
 
 def mesh(name, d, mat, uv1=None):
@@ -72,7 +77,7 @@ def mesh(name, d, mat, uv1=None):
     for nm, u in (('UV0', UV), ('UV1', uv1)):
         if u is None: continue
         l = me.uv_layers.new(name=nm); w = u[T.ravel()].astype(np.float32).copy(); w[:, 1] = 1 - w[:, 1]; l.data.foreach_set('uv', w.ravel())
-    top = P[:, 1] > LY.H - .001 if not name.startswith('ceiling') else np.zeros(len(P)); me.attributes.new('Top', 'FLOAT', 'POINT').data.foreach_set('value', top.astype(np.float32))
+    top = (P[:, 1] > LY.H - .001) & (N_[:, 1] > .7) & (not name.startswith('ceiling')); me.attributes.new('Top', 'FLOAT', 'POINT').data.foreach_set('value', top.astype(np.float32))
     c = me.color_attributes.new('Col', 'FLOAT_COLOR', 'POINT'); c.data.foreach_set('color', C.astype(np.float32).ravel()); me.polygons.foreach_set('use_smooth', np.ones(len(T), bool)); n = np.stack([N_[:, 0], -N_[:, 2], N_[:, 1]], 1); me.normals_split_custom_set_from_vertices(n.astype(np.float32)); me.materials.append(mat); me.validate(); o = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(o); return o
 
 
@@ -156,6 +161,6 @@ def render(name, cd, w=960, h=540, exr=False):
 
 
 if __name__ == '__main__':
-    # scene.py [spp] [width] camera...
-    a = sys.argv[1:]; build(props='--bare' not in a); a = [x for x in a if x != '--bare']; settings(int(a[0])); w = int(a[1]); C = cameras()
-    for k in a[2:]: render('r_' + k, C[k], w, w * 9 // 16)
+    # scene.py [--bare] [--exr] [spp] [width] camera...      --exr also keeps the linear picture
+    a = sys.argv[1:]; build(props='--bare' not in a); exr = '--exr' in a; a = [x for x in a if x[:2] != '--']; settings(int(a[0])); w = int(a[1]); C = cameras()
+    for k in a[2:]: render('r_' + k, C[k], w, w * 9 // 16, exr)

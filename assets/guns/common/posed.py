@@ -4,7 +4,6 @@ import json
 import sys
 
 import bpy
-import cartridge
 import kit
 import look
 import parts
@@ -45,13 +44,10 @@ def node(name):
     return ob
 
 
-ROUND = {"live": cartridge.live, "case": cartridge.empty, "bullet": cartridge.bullet}
-
-
 class Gun:
     def __init__(self, names=None):
         self.ob = {n: node(n) for n in (names or parts.NODES)}
-        self.shape = {k: merged([f()], k, bevel=0.05, segments=1) for k, f in ROUND.items()}
+        self.shape = {k: merged([f()], k, bevel=0.05, segments=1) for k, (_, f) in parts.ROUND.items()}
         for o in self.shape.values():
             o.hide_render = True
         self.rounds = []
@@ -65,7 +61,7 @@ class Gun:
             ob.hide_render = p is None
             if p:
                 put(ob, p)
-        for n, s in zip(("recoil_spring", "mag_spring"), f["springs"]):
+        for n, s in zip(parts.SQUEEZED, f["springs"]):
             if n in self.ob:
                 self.ob[n].data.shape_keys.key_blocks["compress"].slider_min = -1
                 self.ob[n].data.shape_keys.key_blocks["compress"].value = s
@@ -73,7 +69,7 @@ class Gun:
             bpy.data.objects.remove(o)
         self.rounds = []
         for spent, p in f["rounds"]:
-            self._round("case" if spent else "live", p, put)
+            self._round("empty" if spent else "live", p, put)
         if f.get("bullet"):
             b = f["bullet"]
             self._round("bullet", (*b, 0, 0, 0, 1), put)
