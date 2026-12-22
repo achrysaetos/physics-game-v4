@@ -23,7 +23,7 @@ const RING: usize = 6;
 struct Frame { root: [f32; 3], yaw: f32, up: [f32; 3], tip: [f32; 4], vel: [f32; 3], spin: f32, c: [f32; ACTS], keys: [[f32; 3]; KEYS.len()], contact: [f32; 4] }
 
 /// One body in full, for the learned model of the dynamics: root, joints, muscle state, felt extras, costs, command, push, build, clip.
-pub const STATE: usize = 3 + 4 + 3 + 3 + 3 * ACTS + 3 + 36 + 4 + ACTS + 3 + 21 + JOINTS + 9 + 6 + 1;
+pub const STATE: usize = 3 + 4 + 3 + 3 + 3 * ACTS + 3 + 36 + 4 + ACTS + 3 + 21 + JOINTS + 9 + 6 + 1 + 1;
 /// Clip frame as the trainer sees it.
 pub const ROW: usize = 3 + 1 + 3 + 3 + 1 + ACTS + 4 + 24;
 
@@ -387,7 +387,7 @@ impl Lane {
         put(&p);
         put(&self.strength);
         put(&[(s.height - 1.72) * 5.0, (s.mass / (s.height * s.height) - 24.0) * 0.15, b.vigor.get(l), b.tone.get(l), self.mu, self.held[0], self.held[1], self.size as f32, s.leg]);
-        put(&[self.track as f32, self.at as f32, self.turn as f32, self.shift[0] as f32, self.shift[1] as f32, self.lift as f32, over]);
+        put(&[self.track as f32, self.at as f32, self.turn as f32, self.shift[0] as f32, self.shift[1] as f32, self.lift as f32, over, self.shape as f32]);
         debug_assert_eq!(n, STATE);
     }
 
@@ -540,6 +540,12 @@ impl Gym {
         (out, at)
     }
 
+    /// Lengths and weights of each practice body: joint offsets, centres of mass, share of the weight, corners of both soles, joint frames.
+    pub fn builds(&self) -> Vec<Vec<f32>> { self.shapes.iter().map(build).collect() }
+
+    /// Where each joint's three coordinates sit among the active axes.
+    pub fn places(&self) -> [[Option<usize>; 3]; JOINTS] { let mut p = [[None; 3]; JOINTS]; for (i, &(j, x)) in self.shapes[0].act.iter().enumerate() { p[j][x] = Some(i); } p }
+
     /// Neutral posture, output scale and range of each axis, which every body shares.
     pub fn axes(&self) -> [[f32; ACTS]; 5] {
         let s = &self.shapes[0];
@@ -555,6 +561,27 @@ impl Gym {
         v.sort_by(|a, b| b.1.total_cmp(&a.1));
         v
     }
+}
+
+pub const BUILD: usize = SEGS * 7 + 36 + 4 * JOINTS;
+/// Segment of each sole corner: four under the foot, two at the front of the toes, then the other side.
+pub const CORNER: [usize; 12] = [FOOT_L, FOOT_L, FOOT_L, FOOT_L, TOES_L, TOES_L, FOOT_R, FOOT_R, FOOT_R, FOOT_R, TOES_R, TOES_R];
+
+pub fn build(s: &Shape) -> Vec<f32> {
+    let mut o: Vec<f32> = s.off.iter().chain(&s.com).flatten().copied().collect();
+    o.extend(s.m.iter().map(|m| m / s.mass));
+    for (i, &g) in CORNER.iter().enumerate() {
+        // Hull points are about the centre of mass; corners are wanted from the joint.
+        let p: Vec<[f32; 3]> = s.hull[g].iter().map(|h| [0, 1, 2].map(|k| h[k] + s.com[g][k])).collect();
+        let low = p.iter().map(|q| q[1]).fold(f32::INFINITY, f32::min);
+        let k = i % 6;
+        let (sx, sz) = (if k % 2 == 0 { -1.0 } else { 1.0 }, if k / 2 == 0 { -1.0 } else { 1.0 });
+        let best = p.iter().filter(|q| q[1] < low + 0.012).max_by(|a, b| (a[0] * sx + a[2] * sz * 1.5).total_cmp(&(b[0] * sx + b[2] * sz * 1.5))).unwrap();
+        o.extend(best);
+    }
+    for f in s.f { let n = f.iter().map(|x| x * x).sum::<f32>().sqrt(); o.extend(f.map(|x| x / n)); }
+    assert_eq!(o.len(), BUILD);
+    o
 }
 
 /// Share of each coordinate in the pose error: big joints count most.

@@ -1,5 +1,7 @@
 //! A record of plain arithmetic on sixteen samples at once, so that slopes can be taken back through it.
+use super::follow::CORNER;
 use super::simd::*;
+use super::{FOOT_L, FOOT_R, HAND_L, HAND_R, JOINTS, PARENT, SEGS};
 
 /// `n` values in a row on the tape.
 #[derive(Clone, Copy, Debug)]
@@ -7,16 +9,16 @@ pub struct X { pub i: usize, pub n: usize }
 impl X { #[inline(always)] pub fn at(self, k: usize, n: usize) -> X { debug_assert!(k + n <= self.n); X { i: self.i + k, n } } }
 
 #[derive(Clone, Copy)]
-enum Op { Add, Sub, Mul, Each, Scale, Div, Sqrt, Clip, Soft, Abs, Len3, Sum, Turn, Exp }
+enum Op { Add, Sub, Mul, Each, Scale, Div, Sqrt, Clip, Soft, Abs, Len3, Sum, Turn, Exp, Rig }
 
 #[derive(Clone, Copy)]
 struct Rec { op: Op, n: u32, o: u32, a: u32, b: u32, k: f32 }
 
 #[derive(Default)]
-pub struct Tape { pub v: Vec<F>, pub d: Vec<F>, ops: Vec<Rec> }
+pub struct Tape { pub v: Vec<F>, pub d: Vec<F>, ops: Vec<Rec>, rigs: Vec<Rig> }
 
 impl Tape {
-    pub fn clear(&mut self) { self.v.clear(); self.ops.clear(); }
+    pub fn clear(&mut self) { self.v.clear(); self.ops.clear(); self.rigs.clear(); }
     pub fn mark(&self) -> usize { self.ops.len() }
     pub fn get(&self, x: X) -> &[F] { &self.v[x.i..x.i + x.n] }
     pub fn slope(&self, x: X) -> &[F] { &self.d[x.i..x.i + x.n] }
@@ -93,6 +95,17 @@ impl Tape {
         self.v.push(c * x + s * z); self.v.push(y); self.v.push(c * z - s * x);
         r
     }
+    /// Keeps one block's bones for `lay`.
+    pub fn rig(&mut self, r: Rig) -> usize { self.rigs.push(r); self.rigs.len() - 1 }
+
+    /// Places the bones of `rig` from the pelvis's turn and the joints' coordinates, about the pelvis's joint: `Rig::OUT` values.
+    pub fn lay(&mut self, rig: usize, q: X, c: X) -> X {
+        let r = self.rec(Op::Rig, Rig::OUT + Rig::MORE, q, c.i, rig as f32);
+        let mut o = [F::ZERO; Rig::OUT + Rig::MORE];
+        self.rigs[rig].lay(&self.v[q.i..q.i + 4], &self.v[c.i..c.i + c.n], &mut o);
+        self.v.extend_from_slice(&o);
+        X { i: r.i, n: Rig::OUT }
+    }
     /// Copies scattered values into a row.
     pub fn row(&mut self, x: &[X]) -> X {
         let mut n = 0;
@@ -124,6 +137,7 @@ impl Tape {
                 Op::Clip => for j in 0..n { let g = d[o + j]; let same = v[a + j].lt(v[o + j]).or(v[a + j].gt(v[o + j])).not(); d[a + j] += same.keep(g); },
                 Op::Len3 => for j in 0..n { let g = d[o + j] / v[o + j]; for q in 0..3 { d[a + 3 * j + q] += g * v[a + 3 * j + q]; } },
                 Op::Sum => { let g = d[o]; for j in 0..n { d[a + j] += g; } }
+                Op::Rig => self.rigs[k as usize].back(v, d, a, b, o),
                 Op::Turn => {
                     let (s, c) = (v[b] * k, v[b + 1]);
                     let (gx, gy, gz) = (d[o], d[o + 1], d[o + 2]);
@@ -133,5 +147,111 @@ impl Tape {
                 }
             }
         }
+    }
+}
+
+#[inline(always)] fn quat(v: &[F], i: usize) -> Q { Q { x: v[i], y: v[i + 1], z: v[i + 2], w: v[i + 3] } }
+#[inline(always)] fn vec3(v: &[F], i: usize) -> V { V { x: v[i], y: v[i + 1], z: v[i + 2] } }
+
+/// Half-angle terms of a joint rotation: `sn` is sin(r/2)/r of the bend r, `dsn` its slope in r squared, `c` cos(r/2), `s` and `k` sine and cosine of half the twist.
+struct Swing { ax: F, ay: F, c: F, sn: F, dsn: F, s: F, k: F }
+impl Swing {
+    #[inline(always)]
+    fn of(cx: F, cy: F, cz: F) -> Self {
+        let poly = |u: F, k: &[f32]| { let mut a = F::of(k[k.len() - 1]); for q in k[..k.len() - 1].iter().rev() { a = a.mla(u, F::of(*q)); } a };
+        const SI: [f32; 6] = [1.0, -1.0 / 6.0, 1.0 / 120.0, -1.0 / 5040.0, 1.0 / 362880.0, -1.0 / 39916800.0];
+        const DS: [f32; 5] = [-1.0 / 6.0, 1.0 / 60.0, -1.0 / 1680.0, 1.0 / 90720.0, -1.0 / 7983360.0];
+        const CO: [f32; 7] = [1.0, -0.5, 1.0 / 24.0, -1.0 / 720.0, 1.0 / 40320.0, -1.0 / 3628800.0, 1.0 / 479001600.0];
+        let u = (cx * cx + cy * cy) * 0.25;
+        let sn = poly(u, &SI) * 0.5;
+        let h = cz * 0.5;
+        let w = h * h;
+        Swing { ax: cx * sn, ay: cy * sn, c: poly(u, &CO), sn, dsn: poly(u, &DS) * 0.125, s: h * poly(w, &SI), k: poly(w, &CO) }
+    }
+}
+
+/// The bones of sixteen bodies.
+pub struct Rig { pub off: [V; SEGS], pub com: [V; SEGS], pub m: [F; SEGS], pub sole: [V; 12], pub f: [Q; JOINTS], pub place: [[Option<usize>; 3]; JOINTS] }
+
+#[inline(always)] fn put3(o: &mut [F], i: usize, v: V) { o[i] = v.x; o[i + 1] = v.y; o[i + 2] = v.z; }
+#[inline(always)] fn rot(q: Q, v: V) -> V { let u = V { x: q.x, y: q.y, z: q.z }; let c = u.cross(v) * F::of(2.0); v + c * q.w + u.cross(c) }
+#[inline(always)] fn addq(d: &mut Q, g: Q) { d.x += g.x; d.y += g.y; d.z += g.z; d.w += g.w; }
+/// Slope at q of g . (v turned by q).
+#[inline(always)]
+fn rot_back(q: Q, v: V, g: V) -> Q {
+    let u = V { x: q.x, y: q.y, z: q.z };
+    let c = u.cross(v) * F::of(2.0);
+    let d = (v.cross(g) * q.w + v.cross(g.cross(u))) * F::of(2.0) + c.cross(g);
+    Q { x: d.x, y: d.y, z: d.z, w: c.dot(g) }
+}
+
+impl Rig {
+    pub const COM: usize = 0;
+    pub const SOLES: usize = 3;
+    /// Feet and hands.
+    pub const ENDS: usize = 39;
+    /// Chest up, chest forward, head up.
+    pub const GEO: usize = 51;
+    pub const OUT: usize = 60;
+    const MORE: usize = 4 * JOINTS + 4 * SEGS;
+
+    fn lay(&self, q: &[F], c: &[F], out: &mut [F; Rig::OUT + Rig::MORE]) {
+        let mut o = [V::ZERO; SEGS];
+        let mut r = [quat(q, 0); SEGS];
+        for s in 1..SEGS {
+            let (a, j) = (PARENT[s], s - 1);
+            let [x, y, z] = self.place[j].map(|p| p.map_or(F::ZERO, |i| c[i]));
+            let w = Swing::of(x, y, z);
+            let w = Q { x: w.k * w.ax + w.ay * w.s, y: w.k * w.ay - w.ax * w.s, z: w.c * w.s, w: w.c * w.k };
+            let w = self.f[j].mul(w).mul(self.f[j].conj());
+            r[s] = r[a].mul(w);
+            o[s] = o[a] + rot(r[a], self.off[s]);
+            let k = Rig::OUT + 4 * j;
+            out[k] = w.x; out[k + 1] = w.y; out[k + 2] = w.z; out[k + 3] = w.w;
+        }
+        for s in 0..SEGS { let k = Rig::OUT + 4 * JOINTS + 4 * s; out[k] = r[s].x; out[k + 1] = r[s].y; out[k + 2] = r[s].z; out[k + 3] = r[s].w; }
+        let mut com = V::ZERO;
+        for s in 0..SEGS { com += (o[s] + rot(r[s], self.com[s])) * self.m[s]; }
+        put3(out, Rig::COM, com);
+        for (i, &g) in CORNER.iter().enumerate() { put3(out, Rig::SOLES + 3 * i, o[g] + rot(r[g], self.sole[i])); }
+        for (i, g) in [FOOT_L, FOOT_R, HAND_L, HAND_R].into_iter().enumerate() { put3(out, Rig::ENDS + 3 * i, o[g]); }
+        let (y, z) = (V::of(0.0, 1.0, 0.0), V::of(0.0, 0.0, 1.0));
+        put3(out, Rig::GEO, rot(r[3], y)); put3(out, Rig::GEO + 3, rot(r[3], z)); put3(out, Rig::GEO + 6, rot(r[5], y));
+    }
+
+    fn back(&self, v: &[F], d: &mut [F], q: usize, c: usize, out: usize) {
+        let w = |j: usize| quat(v, out + Rig::OUT + 4 * j);
+        let r = |s: usize| quat(v, out + Rig::OUT + 4 * JOINTS + 4 * s);
+        let g3 = |d: &[F], i: usize| vec3(d, out + i);
+        let mut go = [V::ZERO; SEGS];
+        let mut gr = [Q { x: F::ZERO, y: F::ZERO, z: F::ZERO, w: F::ZERO }; SEGS];
+        let com = g3(d, Rig::COM);
+        for s in 0..SEGS { let g = com * self.m[s]; go[s] += g; addq(&mut gr[s], rot_back(r(s), self.com[s], g)); }
+        for (i, &s) in CORNER.iter().enumerate() { let g = g3(d, Rig::SOLES + 3 * i); go[s] += g; addq(&mut gr[s], rot_back(r(s), self.sole[i], g)); }
+        for (i, s) in [FOOT_L, FOOT_R, HAND_L, HAND_R].into_iter().enumerate() { go[s] += g3(d, Rig::ENDS + 3 * i); }
+        let (y, z) = (V::of(0.0, 1.0, 0.0), V::of(0.0, 0.0, 1.0));
+        for (i, s, a) in [(0, 3, y), (3, 3, z), (6, 5, y)] { let g = g3(d, Rig::GEO + i); addq(&mut gr[s], rot_back(r(s), a, g)); }
+        for s in (1..SEGS).rev() {
+            let (a, j) = (PARENT[s], s - 1);
+            let g = go[s];
+            go[a] += g;
+            let ra = r(a);
+            let e = rot_back(ra, self.off[s], g);
+            addq(&mut gr[a], e);
+            let g = gr[s];
+            addq(&mut gr[a], g.mul(w(j).conj()));
+            let g = self.f[j].conj().mul(ra.conj().mul(g)).mul(self.f[j]);
+            let p = self.place[j];
+            let [cx, cy, cz] = p.map(|p| p.map_or(F::ZERO, |i| v[c + i]));
+            let w = Swing::of(cx, cy, cz);
+            let (gx, gy, gc) = (g.x * w.k - g.y * w.s, g.x * w.s + g.y * w.k, g.z * w.s + g.w * w.k);
+            let (gs, gk) = (g.x * w.ay - g.y * w.ax + g.z * w.c, g.x * w.ax + g.y * w.ay + g.w * w.c);
+            let gt = (gx * cx + gy * cy) * w.dsn - gc * w.sn * 0.25;
+            if let Some(i) = p[0] { d[c + i] += gx * w.sn + cx * gt * 2.0; }
+            if let Some(i) = p[1] { d[c + i] += gy * w.sn + cy * gt * 2.0; }
+            if let Some(i) = p[2] { d[c + i] += (gs * w.k - gk * w.s) * 0.5; }
+        }
+        let g = gr[0];
+        d[q] += g.x; d[q + 1] += g.y; d[q + 2] += g.z; d[q + 3] += g.w;
     }
 }

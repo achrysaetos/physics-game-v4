@@ -34,8 +34,8 @@ mod run {
         let a = Args(std::env::args().collect());
         let run: String = a.get("--run", "d".into());
         let from: String = a.get("--from", String::new());
-        let (envs, batch, span, every): (usize, usize, usize, usize) = (a.get("--envs", 4096), a.get("--batch", 1024), a.get("--span", 24), a.get("--every", 2));
-        let (minutes, lr): (f64, f32) = (a.get("--minutes", 60.0), a.get("--lr", 3e-4));
+        let (envs, batch, span, every): (usize, usize, usize, usize) = (a.get("--envs", 4096), a.get("--batch", 512), a.get("--span", 24), a.get("--every", 1));
+        let (minutes, lr, lessons): (f64, f32, usize) = (a.get("--minutes", 60.0), a.get("--lr", 1e-3), a.get("--study", 2));
         let clip = clips::read(&std::fs::read(a.get::<String>("--clips", "/tmp/work/clips.bin".into())).unwrap());
         let w: Vec<f32> = clip.iter().map(|c| share(&c.name)).collect();
         let mats: Vec<sim::body::Material> = serde_json::from_str(include_str!("../../spec/materials.json")).unwrap();
@@ -81,8 +81,18 @@ mod run {
             }
         };
         live(40, &mind, &mut desks, &mut past, &mut g, &mut obs, &mut falls, &mut seen, &mut ends);
-        if from.is_empty() { for _ in 0..6 { world.measure(&past, &mut rng); } }
+        if from.is_empty() { for _ in 0..6 { world.measure(&past, &cl, &mut rng); } }
         if a.0.iter().any(|x| x == "--check") { check(&mut desks, &mut world, &mut mind, &past, &cl, span); return; }
+        if a.0.iter().any(|x| x == "--probe") { 
+            for i in 0..8 {
+                probe(&mut desks, &mut world, &mut mind, &past, &cl, if i == 0 { 1000 } else { 200 });
+                falls = 0; seen = 0; ends.clear();
+                live(48, &mind, &mut desks, &mut past, &mut g, &mut obs, &mut falls, &mut seen, &mut ends);
+                let c = ends.len() as f32;
+                println!("  real: falls/min {:.1}, lasting {:.2} s, reward {:.3}", falls as f64 / (seen as f64 * 0.02 / 60.0), ends.iter().map(|x| x[13]).sum::<f32>() / c * 0.02, ends.iter().map(|x| x[0] / x[13]).sum::<f32>() / c);
+            }
+            return;
+        }
         let (t0, first, mut tick) = (Instant::now(), it, Instant::now());
         let mut log = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/log.txt")).unwrap();
         let (mut err, mut sum, mut size, mut n, mut m) = (0.0, vec![0.0; 1 + PARTS.len()], 0.0, 0, 0);
@@ -94,12 +104,14 @@ mod run {
             let s = Instant::now();
             let share = 1.0 / threads as f32;
             let k = if it < 200 { 1 } else if it < 400 { 4 } else { 8 };
-            let t = each(&mut desks, |_, w| w.study(&world, &past, k, share));
-            for x in &t { err += x[0] / threads as f64; }
-            let g_: Vec<Grad> = desks.iter_mut().map(|w| std::mem::take(&mut w.gw)).collect();
-            world.net.learn(&g_, 1e-3, 5.0);
-            for (w, g) in desks.iter_mut().zip(g_) { w.gw = g; }
-            m += 1;
+            for _ in 0..lessons {
+                let t = each(&mut desks, |_, w| w.study(&world, &past, &cl, k, share));
+                for x in &t { err += x[0] / threads as f64; }
+                let g_: Vec<Grad> = desks.iter_mut().map(|w| std::mem::take(&mut w.gw)).collect();
+                world.net.learn(&g_, 1e-3, 5.0);
+                for (w, g) in desks.iter_mut().zip(g_) { w.gw = g; }
+                m += 1;
+            }
             spent[1] += s.elapsed().as_secs_f64();
             let s = Instant::now();
             if it >= 300 {
@@ -140,13 +152,38 @@ mod run {
         }
     }
 
+    /// Turns of model study, dreaming and real practice in long blocks, to see each one's effect.
+    fn probe(desks: &mut [Worker], world: &mut World, mind: &mut Net, past: &Past, cl: &Clips, warm: usize) {
+        let k = 1.0 / desks.len() as f32;
+        let t = Instant::now();
+        let mut e = 0.0;
+        for i in 0..warm {
+            e = each(desks, |_, w| w.study(world, past, cl, if warm == 1000 && i < 400 { 1 } else { 8 }, k)[0]).iter().sum::<f64>() * k as f64;
+            let g: Vec<Grad> = desks.iter_mut().map(|w| std::mem::take(&mut w.gw)).collect();
+            world.net.learn(&g, 1e-3, 5.0);
+            for (w, g) in desks.iter_mut().zip(g) { w.gw = g; }
+        }
+        let mut out = format!("model {e:.2} dream");
+        let mut sum = vec![0.0; 1 + PARTS.len()];
+        for i in 0..100 {
+            let r = each(desks, |_, w| w.dream(world, mind, past, cl, 24, 0.0, k));
+            for x in &r { for (a, b) in sum.iter_mut().zip(x) { *a += b * k as f64 / 25.0; } }
+            let g: Vec<Grad> = desks.iter_mut().map(|w| std::mem::take(&mut w.gm)).collect();
+            mind.learn(&g, 1e-3, 1.0);
+            for (w, g) in desks.iter_mut().zip(g) { w.gm = g; }
+            if i % 25 == 24 { out += &format!(" {:.2}", sum[0]); if i < 99 { sum.fill(0.0); } }
+        }
+        println!("{out} | {} | {:.0}s", PARTS.iter().enumerate().map(|(i, p)| format!("{} {:.2}", p.0, sum[1 + i])).collect::<Vec<_>>().join(" "), t.elapsed().as_secs_f64());
+    }
+
     /// Slopes against small nudges of output offsets, which bfloat16 does not blur.
     fn check(desks: &mut [Worker], world: &mut World, mind: &mut Net, past: &Past, cl: &Clips, span: usize) {
         ready();
+        println!("senses from bones, mean error: {:?}", compare(past, cl, &mut Rng::new(4)));
         let w = &mut desks[0];
         for k in 0..2 {
             for j in [0usize, 1, 5, 20, 40] {
-                let f = |world: &World, mind: &Net, w: &mut Worker| { w.rng = Rng::new(99); if k == 0 { w.study(world, past, 4, 1.0)[0] } else { w.dream(world, mind, past, cl, span, 60.0, 1.0)[0] } };
+                let f = |world: &World, mind: &Net, w: &mut Worker| { w.rng = Rng::new(99); if k == 0 { w.study(world, past, cl, 4, 1.0)[0] } else { w.dream(world, mind, past, cl, span, 60.0, 1.0)[0] } };
                 let h = if k == 0 { 0.02 } else { 0.05 };
                 f(world, mind, w);
                 let g = if k == 0 { w.gw.offset(j) } else { w.gm.offset(j) };
@@ -156,7 +193,7 @@ mod run {
             }
         }
         let t = Instant::now();
-        for _ in 0..5 { w.study(world, past, 8, 1.0); }
+        for _ in 0..5 { w.study(world, past, cl, 8, 1.0); }
         println!("study {:.1} ms", t.elapsed().as_secs_f64() * 200.0);
         let t = Instant::now();
         for _ in 0..5 { w.dream(world, mind, past, cl, span, 60.0, 1.0); }
