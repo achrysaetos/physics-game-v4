@@ -181,6 +181,7 @@ impl Carbine {
             let mut c = Cart::new(&s.cartridge, mag.rounds[0], mag.side, s.place(0.0).head - DVec2::Y * deep, DVec2::X);
             c.x = mag.side * s.magazine.half_width;
             c.v = -DVec2::Y * v;
+            self.k.welcome(&mut c);
             c
         });
         self.n = mag.n.saturating_sub(1);
@@ -196,6 +197,7 @@ impl Carbine {
     pub fn with_chambered(mut self, round: Round) -> Carbine {
         let mut c = Cart::new(&self.spec.cartridge, round, 1.0, p2(2.0e-5, 0.0), DVec2::X);
         c.hook = Hook::Under;
+        self.k.welcome(&mut c);
         self.loose[0] = Some(c);
         self.k.q[D::Ejector.at()] = 0.0;
         self.k.wake();
@@ -600,10 +602,14 @@ impl Works<N> for Carbine {
         let s = self.spec.clone();
         for slot in &mut self.loose {
             let Some(c) = slot else { continue };
-            let Some(f) = &c.fly else { continue };
-            let p = f.pos;
             let reach = 0.5 * c.len(&s.cartridge) + 0.004;
             let well = s.magazine.origin.y - s.magazine.well_length;
+            // A hard knock can throw a round down through an empty well.
+            if c.fly.is_none() && c.c.y < well {
+                c.take_off();
+            }
+            let Some(f) = &c.fly else { continue };
+            let p = f.pos;
             if p.x < s.port.x_out - reach || p.x > 0.0129 + reach || p.y > 0.03 + reach || p.y < well {
                 out.rounds.push(c.leave(inp));
                 *slot = None;
