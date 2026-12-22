@@ -14,14 +14,14 @@
     "r": 0.0072, "start": 0.0015, "end": 0.006, "stop": 0.0068, "slack": 0.012
   },
   "buffer": {
-    "mass": 0.044, "weights": 0.078, "rub": 0.25, "slack": 0.0032, "travel": 0.0955, "length": 0.082, "z_front": -0.1805, "tube_end": -0.3525, "r": 0.0122
+    "mass": 0.044, "weights": 0.078, "rub": 0.25, "slack": 0.0032, "travel": 0.0955, "length": 0.0765, "z_front": -0.1805, "tube_end": -0.3525, "r": 0.0122
   },
   "buffer_spring": {
     "force0": 28.0, "rate": 420.0, "mass": 0.038, "damping": 0.25, "z_seat": -0.352, "z_front": -0.1805, "r": 0.0118, "wire": 0.0018, "coils": 37
   },
   "gas": {
     "port_z": 0.245, "port_area": 2.2e-06, "flow": 0.8, "volume": 9e-07, "area": 1.13e-04, "vent": 0.0095, "vent_area": 1.4e-05,
-    "spread": 0.62, "gamma": 1.25, "specific": 340.0, "temperature": 1500.0, "loss": 700.0, "y": 0.0235
+    "spread": 0.62, "gamma": 1.25, "specific": 340.0, "temperature": 1500.0, "loss": 700.0, "y": 0.0215
   },
   "piston": {
     "mass": 0.058, "travel": 0.0142, "gap": 0.0004, "spring0": 9.0, "rate": 650.0, "z_front": 0.236, "z_rear": -0.0036, "z_spring": 0.03, "r": 0.006
@@ -65,7 +65,7 @@
     "mass": 0.0085, "z": -0.0838, "low": -0.0116, "lift": 0.0046, "spring": 2.4, "x": 0.0072, "mu": 0.2, "reach": 0.0006, "pivot": [0.0182, -0.0195, -0.0838], "thumb": [0.0185, -0.0135, -0.0838]
   },
   "mag_catch": {
-    "mass": 0.0075, "z": -0.0865, "y": -0.0475, "travel": 0.0032, "overlap": 0.0022, "spring0": 9.0, "rate": 2100.0
+    "mass": 0.0075, "z": -0.0865, "y": -0.05, "travel": 0.0032, "overlap": 0.0022, "spring0": 9.0, "rate": 2100.0
   },
   "handle": {
     "mass": 0.043, "travel": 0.0935, "gap": 0.0012, "friction": 1.6, "y": 0.0222, "z_grab": -0.2035, "z_latch": -0.199, "latch_x": 0.013,
@@ -93,9 +93,9 @@
     "primer_r": 0.0022, "com_live": 0.0276, "com_case": 0.0186, "it_live": 2.75e-06, "ia_live": 1.25e-07, "it_case": 1.15e-06, "ia_case": 1.05e-07
   },
   "ballistics": {
-    "area": 2.48e-05, "chamber_volume": 1.86e-06, "force": 1040000.0, "gamma": 1.23, "covolume": 0.00098, "burn_time": 0.0019,
+    "area": 2.48e-05, "chamber_volume": 1.86e-06, "force": 1050000.0, "gamma": 1.23, "covolume": 0.00098, "burn_time": 0.0019,
     "burn_ref": 200000000.0, "burn_exp": 0.65, "progress": 5, "start_pressure": 30000000.0, "engrave_force": 1500.0, "bore_friction": 340.0,
-    "heat_loss": 0.08, "variation": 0.004, "ignition_delay": 0.0002, "gas_exit_speed": 1350.0, "gas_temperature": 1600.0,
+    "heat_loss": 0.08, "variation": 0.0025, "ignition_delay": 0.0002, "gas_exit_speed": 1350.0, "gas_temperature": 1600.0,
     "primer_force": 520, "primer_energy": 0.07, "primer_depth": 0.0005
   },
   "frame": {
@@ -111,14 +111,14 @@
     {"id": "ejector", "index": 5, "node": "ejector", "mass": 0.0019, "motion": "slides along z in the bolt", "origin": [0.0032, -0.0015, 0.0034], "travel": [-0.0004, 0.0034], "unit": "m", "on": "bolt"},
     {"id": "buffer", "index": 6, "node": "buffer", "mass": 0.122, "motion": "slides along z, with weights loose inside", "origin": [0, 0, 0], "travel": [-0.0955, 0.0], "unit": "m"},
     {"id": "buffer_spring", "index": 7, "node": "buffer_spring", "mass": 0.038, "motion": "shape key compress", "origin": [0.0, 0.0, -0.352], "travel": [0.0, 1.0], "unit": "1"},
-    {"id": "piston", "index": 8, "node": "piston", "mass": 0.058, "motion": "slides along z over the barrel", "origin": [0.0, 0.0235, 0.0], "travel": [-0.0142, 0.0], "unit": "m"},
-    {"id": "piston_spring", "index": 9, "node": "piston_spring", "mass": 0, "motion": "shape key compress", "origin": [0.0, 0.0235, 0.03], "travel": [0.0, 1.0], "unit": "1"},
+    {"id": "piston", "index": 8, "node": "piston", "mass": 0.058, "motion": "slides along z over the barrel", "origin": [0.0, 0.0215, 0.0], "travel": [-0.0142, 0.0], "unit": "m"},
+    {"id": "piston_spring", "index": 9, "node": "piston_spring", "mass": 0, "motion": "shape key compress", "origin": [0.0, 0.0215, 0.03], "travel": [0.0, 1.0], "unit": "1"},
     {"id": "hammer", "index": 10, "node": "hammer", "mass": 0.037, "motion": "turns about x", "origin": [0.0, -0.0335, -0.0835], "travel": [0.0, 1.0], "unit": "rad"},
     {"id": "trigger", "index": 11, "node": "trigger", "mass": 0.026, "motion": "turns about x", "origin": [0.0, -0.04, -0.1045], "travel": [0.0, 0.17], "unit": "rad"},
     {"id": "disconnector", "index": 12, "node": "disconnector", "mass": 0.0075, "motion": "turns about x on the trigger's pin", "origin": [0.0, -0.04, -0.1045], "travel": [0.0, 0.17], "unit": "rad", "on": "trigger"},
     {"id": "safety", "index": 13, "node": "safety", "mass": 0.012, "motion": "turns about x, 0 safe", "origin": [0.0, -0.0365, -0.1225], "travel": [0.0, 1.5708], "unit": "rad"},
     {"id": "bolt_catch", "index": 14, "node": "bolt_catch", "mass": 0.0085, "motion": "rocks about z, its arm rising along y", "origin": [0.0182, -0.0195, -0.0838], "travel": [0.0, 0.0046], "unit": "m"},
-    {"id": "mag_catch", "index": 15, "node": "mag_catch", "mass": 0.0075, "motion": "slides along x", "origin": [0.0, -0.0475, -0.0865], "travel": [0.0, 0.0032], "unit": "m"},
+    {"id": "mag_catch", "index": 15, "node": "mag_catch", "mass": 0.0075, "motion": "slides along x", "origin": [0.0, -0.05, -0.0865], "travel": [0.0, 0.0032], "unit": "m"},
     {"id": "handle", "index": 16, "node": "handle", "mass": 0.043, "motion": "slides along z", "origin": [0.0, 0.0222, 0.0], "travel": [-0.0935, 0.0], "unit": "m"},
     {"id": "handle_latch", "index": 17, "node": "handle_latch", "mass": 0, "motion": "turns about y on the handle", "origin": [0.013, 0.0222, -0.199], "travel": [0.0, 0.22], "unit": "rad", "on": "handle"},
     {"id": "cover", "index": 18, "node": "cover", "mass": 0.014, "motion": "turns about z", "origin": [-0.0162, -0.0098, -0.044], "travel": [0.0, 2.75], "unit": "rad"},
@@ -193,7 +193,7 @@
     "slide_grab": [[0.0215, 0.0222, -0.2035], [-0.0215, 0.0222, -0.2035]],
     "slide_stop_thumb": [0.0185, -0.0135, -0.0838],
     "decocker_thumb": [0.0175, -0.0365, -0.138],
-    "mag_catch_thumb": [-0.0185, -0.0475, -0.0865],
+    "mag_catch_thumb": [-0.0185, -0.05, -0.0865],
     "magazine_base": [0, -0.186, -0.0165],
     "fore_end": [0, -0.0245, 0.175],
     "butt": [0, -0.035, -0.432],

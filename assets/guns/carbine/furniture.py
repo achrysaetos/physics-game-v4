@@ -30,6 +30,9 @@ def hand_guard():
     s = prism("z", out, Z0, Z1, 0.5, 1.4)
     s = s + rail(Z0, Z1 - 1.5, Z0 + 5.0)
     cuts = [prism("z", inset(out, 2.6), Z0 - 1, Z1 + 1), prism("z", inset(out, 1.6), Z1 - 2.5, Z1 + 1)]
+    # Groove in the roof for the piston, wider over the gas block.
+    cuts.append(rod("z", (0, d.gas.y), 6.7, Z0 - 1, 217, n=56))
+    cuts.append(rod("z", (0, d.gas.y), 8.6, 215, Z1 + 1, n=64))
     # Slots along the facets. Their rims are broken by a wider, shallower cut.
     for angle, mid, _ in FACETS:
         a = math.radians(angle)
@@ -113,7 +116,7 @@ def tube():
     """Buffer tube with its lock ring. Under it a rib with the stops of the stock."""
     s = lathe("z", [(TUBE_END, 13.2), (TUBE_END + 0.8, 14.4), (-192.8, 14.4), (-192.8, 14.1), (-179.5, 14.1)], n=96)
     s = s + prism("x", outline([(TUBE_END + 1, -12), (TUBE_END + 1, -20.4, 1.5), (-206, -20.4, 3), (-200, -12)], 5), -5.0, 5.0, 0.6)
-    cuts = [lathe("z", [(TUBE_END + 3.5, 12.45), (-170, 12.45)], n=72), rod("z", (0, 0), 3.0, -360, -340, n=30)]
+    cuts = [lathe("z", [(TUBE_END + 3.5, 12.62), (-170, 12.62)], n=72), rod("z", (0, 0), 3.0, -360, -340, n=30)]
     for i in range(6):
         cuts.append(rod("y", (0, -226 - 17.0 * i), 3.1, -24, -16.6, n=36))
     return (s - cuts).paint("receiver")

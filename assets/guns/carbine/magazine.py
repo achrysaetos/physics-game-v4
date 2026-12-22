@@ -61,10 +61,10 @@ def body():
     cuts.append(on_round(prism("x", outline([(f, 12), (f, 0.0, 2.5), (f + 5.5, -d.mag.front_wall_drop, 3), (80, -d.mag.front_wall_drop + 0.4), (80, 12)], 5), -15, 15)))
     # Rear wall: open for the bolt's lugs, and at the left for the finger of the bolt catch.
     cuts.append(on_round(box(-6.6, 6.6, -1.4, 12, -6, 2.4)))
-    cuts.append(on_round(box(-1.0, 6.7, -14.5, 12, -6, 0.5)))
+    cuts.append(on_round(box(1.6, 8.7, -14.5, 12, -6, 0.5)))
     # Notch for the catch.
     z, y = d.catch.z + 21.0, d.catch.y
-    cuts.append(box(d.HALF - 0.6, 30, y - 3.3, y + 3.4, z - 5.2, z + 5.2))
+    cuts.append(box(d.HALF - 0.6, 30, y - 3.7, y + 3.4, z - 5.2, z + 5.2))
     # Ribs across the lower half, pressed out in a chequer on both faces.
     for side in (1, -1):
         w = d.HALF + WALL + 1.1
@@ -110,6 +110,8 @@ def follower():
     rings = [np.array([(x, y, e) for x, e in (top if y > -14 else low)]) for y in (-22.0, -14.1, -13.9, -R + 3.4)]
     s = stack(rings)
     s = s if s.volume() > 0 else type(s)(s.v, [f[::-1] for f in s.f])
+    # Lug that lifts the bolt catch, close along the back wall.
+    s = s + box(4.6, 7.8, -13.5, -2.0, -0.45, 1.5, 0.15)
     # One round's bed on the left, a raised shoulder on the right for the round beside it, a shelf for the bolt catch behind.
     s = s - rod("z", (d.mag.half_width, 0), R + 0.1, -5, 70, n=64)
     s = s - box(-0.2, 20, -R + 1.2, 10, -5, 70)
