@@ -11,7 +11,9 @@ pub mod hands;
 pub mod harm;
 pub mod limb;
 pub mod pickup;
+pub mod plight;
 pub mod policy;
+pub mod reflex;
 pub mod sense;
 pub mod shooter;
 pub mod stoop;
@@ -106,6 +108,8 @@ pub struct Person {
     pub cmd: Command,
     /// 1 awake, 0 unconscious or dead: every active torque is multiplied by it.
     pub tone: f64,
+    /// Share of their strength that the legs, left and right, put into holding the body up.
+    pub stand: [f64; 2],
     /// Global multiplier on strength (fitness, blood loss).
     pub vigor: f64,
     /// Co-contraction of left leg, trunk, arms and right leg.
@@ -199,7 +203,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
     let mut p = Person {
         harm: harm::Harm::new(&def, id), sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
         cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
-        tone: 1.0, vigor: 1.0, brace: [1.0; 4], brace_lag: [1.0; 4], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
+        tone: 1.0, stand: [1.0; 2], vigor: 1.0, brace: [1.0; 4], brace_lag: [1.0; 4], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
         action: vec![], policy: None, life: None, walls: vec![], wall_turn: 0, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None, instinct: None,
     };
     p.instinct = Some(Box::new(instinct::Instinct::new(&p, w)));

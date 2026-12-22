@@ -14,7 +14,7 @@ const ROUND: &[&str] = &[
     "thigh:p01:thigh_l:0,0:0:stand", "thigh_r:p05:thigh_r:0,0:0:stand", "shin:p02:shank_l:0,0:0:stand", "foot:p01:foot_l:0,0:0:stand",
     "uarm:p02:uarm_r:0,0:0:stand", "hand:p01:hand_l:0,0:0:stand", "shoulder:p05:clav_l:0.05,0:0:stand", "neck:p01:neck:0.03,0:0:stand",
     "head:p03:head:0,0.05:0:stand", "vest:p04:chest:0,0:0:stand", "back:p01:thorax:0.06,0:180:stand", "side:p02:thorax:0,0:90:stand",
-    "walk_thigh:p01:thigh_l:0,0:0:walk", "walk_chest:p02:chest:0.05,0:0:walk", "run_back:p05:chest:-0.05,0:180:run", "crouch_shoulder:p01:clav_r:-0.05,0:0:crouch",
+    "miss:p02:head:0.5,0.1:0:stand:3", "walk_thigh:p01:thigh_l:0,0:0:walk", "walk_chest:p02:chest:0.05,0:0:walk", "run_back:p05:chest:-0.05,0:180:run", "crouch_shoulder:p01:clav_r:-0.05,0:0:crouch",
 ];
 
 struct Case { name: String, who: String, seg: usize, off: [f64; 2], from: f64, state: String, shots: usize }
@@ -78,9 +78,10 @@ fn run(c: &Case, brain: &Option<Brain>, art: &Art, times: &[f64], secs: f64, wal
     let begun = w.tick;
     let mut fired = 0;
     let mut log = vec![];
-    let (mut shot, mut down, mut touch, mut last_move, mut kicks, mut kick, mut press) = (0, None, None, 0.0, 0, [false; 2], 0.0f64);
+    let (mut shot, mut down, mut touch, mut kicks, mut kick, mut press) = (0, None, None, 0, [false; 2], 0.0f64);
     let (mut still, mut peak) = (0.0f64, 0.0f64);
     let mut near_sum = (0.0, 0);
+    let mut stir = (0.0, 0);
     for ms in 0..=(secs * 1000.0).round() as u64 {
         let t = ms as f64 * 1e-3;
         if fired < c.shots && t >= 0.25 * fired as f64 {
@@ -109,18 +110,18 @@ fn run(c: &Case, brain: &Option<Brain>, art: &Art, times: &[f64], secs: f64, wal
             for y in 0..ch { let d = ((shot / cols * ch + y) * cw * cols + shot % cols * cw) * 3; sheet[d..d + cw * 3].copy_from_slice(&px[y * cw * 3..(y + 1) * cw * 3]); }
             let g = &p.harm;
             let fc = p.face(w.tick, w.rates.h);
-            log.push(format!("{t:.2} awake {:.2} pain {:.2} vigor {:.2} lost {:.0} press {:.2} effort {:.2} air {:+.2} face {} | {}", g.awake, g.pain, p.vigor, g.lost, g.pressure, g.effort, g.air, fc.iter().map(|x| format!("{x:.2}")).collect::<Vec<_>>().join(" "), p.instinct.as_ref().unwrap().tell(p, &w)));
+            log.push(format!("{t:.2} at ({:+.2} {:+.2}) goes ({:+.1} {:+.1}) crouch {:.2} stand {:.2} {:.2} awake {:.2} pain {:.2} vigor {:.2} lost {:.0} press {:.2} effort {:.2} air {:+.2} face {} | {}", o.x, o.z, p.cmd.vel[0], p.cmd.vel[1], p.cmd.crouch, p.stand[0], p.stand[1], g.awake, g.pain, p.vigor, g.lost, g.pressure, g.effort, g.air, fc.iter().map(|x| format!("{x:.2}")).collect::<Vec<_>>().join(" "), p.instinct.as_ref().unwrap().tell(p, &w)));
             shot += 1;
         }
         for _ in 0..(hz / 1000.0) as u64 { w.step(); }
         w.events.clear();
         let p = &w.people[id];
         let speed = p.seg.iter().map(|&b| w.kin[b as usize].v.length()).fold(0.0, f64::max);
-        if speed > 0.05 { last_move = t; }
         if t > 0.02 { peak = peak.max(p.com(&w).1.length()); }
         let low = w.origin(p.seg[CHEST]).y - p.balance.floor < 0.27 * high;
         if low && down.is_none() { down = Some(t); }
         if let Some(d) = down {
+            if t > d + 1.5 { stir.0 += speed; stir.1 += 1; }
             if t > d + 0.6 { for (i, s) in [FOOT_L, FOOT_R].into_iter().enumerate() {
                 let y = w.origin(p.seg[s]).y;
                 if y > 0.42 && !kick[i] { kick[i] = true; kicks += 1; } else if y < 0.25 { kick[i] = false; }
@@ -149,6 +150,6 @@ fn run(c: &Case, brain: &Option<Brain>, art: &Art, times: &[f64], secs: f64, wal
     o.wait().unwrap();
     let _ = begun;
     let x = p.harm.record.iter().map(|(_, x)| format!("{} pain {:.2} winded {:.2} flow {:.0} {:?} broke {:?}", NAMES[x.segment], x.pain, x.winded, x.flow, x.vitals, x.bones.iter().filter(|b| b.broken).map(|b| b.bone).collect::<Vec<_>>())).collect::<Vec<_>>().join(" + ");
-    format!("{:16} down {:>5} hand on it {:>5} ({:3.0}% of 1-4 s, {:3.0} N) peak com {:.2} m/s last move {:.2} high feet {kicks} awake {:.2} at {:.2} m | {x}",
-        c.name, down.map_or("-".into(), |t| format!("{t:.2}")), touch.map_or("-".into(), |t| format!("{t:.2}")), 100.0 * near_sum.0 / near_sum.1.max(1) as f64, still, peak, last_move, p.harm.awake, w.origin(p.seg[CHEST]).y)
+    format!("{:16} down {:>5} hand on it {:>5} ({:3.0}% of 1-4 s, {:3.0} N) peak com {:.2} m/s stirs {:.2} high feet {kicks} awake {:.2} at {:.2} m | {x}",
+        c.name, down.map_or("-".into(), |t| format!("{t:.2}")), touch.map_or("-".into(), |t| format!("{t:.2}")), 100.0 * near_sum.0 / near_sum.1.max(1) as f64, still, peak, stir.0 / stir.1.max(1) as f64, p.harm.awake, w.origin(p.seg[CHEST]).y)
 }

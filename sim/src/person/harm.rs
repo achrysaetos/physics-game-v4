@@ -31,6 +31,18 @@ pub struct Opening {
     wiped: V3,
 }
 
+/// A place that hurts: where something went in, came out, or was stopped by a vest.
+#[derive(Clone, Copy, Debug)]
+pub struct Spot {
+    pub seg: usize,
+    /// In the segment's own space.
+    pub at: V3,
+    pub n: V3,
+    /// Which entry of `Harm::record` made it, and mL/min that come out here.
+    pub wound: usize,
+    pub flow: f64,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Shock { joint: usize, axis: usize, up: bool, amount: f64, born: u64 }
 
@@ -40,6 +52,7 @@ pub struct Harm {
     pub openings: Vec<Opening>,
     /// Every wound as it happened, with its tick.
     pub record: Vec<(u64, Arc<Wound>)>,
+    pub spots: Vec<Spot>,
     /// Permanent share of strength left per joint and direction.
     left: [[V3; 2]; JOINTS],
     shock: Vec<Shock>,
@@ -53,6 +66,8 @@ pub struct Harm {
     lungs: f64,
     pub winded: f64,
     pub pain: f64,
+    /// What the pain settles to after the first of it.
+    ache: f64,
     pub effort: f64,
     /// Blood pressure and the oxygen left in the brain, 1 normal.
     pub pressure: f64,
@@ -62,6 +77,8 @@ pub struct Harm {
     /// Breathing: phase 0..1, flow in L/s (out is positive), hold in s.
     phase: f64,
     pub air: f64,
+    /// Litres in the lungs above what rests there.
+    pub fill: f64,
     hold: f64,
     blink: f64,
     rng: Rng,
@@ -81,9 +98,9 @@ impl Harm {
         }
         let mut rng = Rng::new(id as u64 * 104_729 + 5);
         Harm {
-            inside: Arc::new(Anatomy::new(&joint, &tip, &boxes)), openings: vec![], record: vec![], left: [[V3::ONE; 2]; JOINTS], shock: vec![],
-            grip_left: [1.0; 2], grip_shock: [(0.0, 0); 2], lost: 0.0, flow: 0.0, heart: false, brain: false, lungs: 1.0, winded: 0.0, pain: 0.0, effort: 0.08,
-            pressure: 1.0, oxygen: 1.0, awake: 1.0, phase: rng.f(), air: 0.0, hold: 0.0, blink: rng.range(1.0, 5.0), rng,
+            inside: Arc::new(Anatomy::new(&joint, &tip, &boxes)), openings: vec![], record: vec![], spots: vec![], left: [[V3::ONE; 2]; JOINTS], shock: vec![],
+            grip_left: [1.0; 2], grip_shock: [(0.0, 0); 2], lost: 0.0, flow: 0.0, heart: false, brain: false, lungs: 1.0, winded: 0.0, pain: 0.0, ache: 0.0, effort: 0.08,
+            pressure: 1.0, oxygen: 1.0, awake: 1.0, phase: rng.f(), air: 0.0, fill: 0.0, hold: 0.0, blink: rng.range(1.0, 5.0), rng,
         }
     }
 
@@ -127,6 +144,7 @@ impl Harm {
         }
         self.flow += w.flow;
         self.pain = self.pain.max(w.pain);
+        self.ache = self.ache.max(w.pain * if w.entry > 0.0 { 0.8 } else { 0.2 });
         self.winded = (self.winded + w.winded).min(1.0);
         self.hold = self.hold.max(2.6 * w.winded);
     }
@@ -160,8 +178,10 @@ pub fn shot(w: &mut World, person: usize, seg: usize, c: u32, b: &Bullet, normal
                 let site = Site { anatomy: &anatomy, segment: seg, pos, rot, from_inside: false, to_inside: false };
                 let hurt = blunt(BEHIND_ARMOUR * (r.energy.before - r.energy.bullet), &site);
                 tell(w, person, seg, &hurt, b.pos, normal);
-                w.people[person].harm.record.push((tick, Arc::new(hurt.clone())));
-                w.people[person].harm.take(tick, &hurt);
+                let harm = &mut w.people[person].harm;
+                harm.spots.push(Spot { seg, at: rot.inverse() * (b.pos - pos), n: rot.inverse() * normal, wound: harm.record.len(), flow: 0.0 });
+                harm.record.push((tick, Arc::new(hurt.clone())));
+                harm.take(tick, &hurt);
                 return r;
             }
         }
@@ -178,9 +198,12 @@ pub fn shot(w: &mut World, person: usize, seg: usize, c: u32, b: &Bullet, normal
     let holes = (hurt.entry > 0.0) as u32 + (hurt.exit > 0.0) as u32;
     let end = r.bullet.as_ref().map_or(b.pos, |x| x.pos);
     let harm = &mut w.people[person].harm;
-    let mut open = |at: V3, n: V3, radius: f64| harm.openings.push(Opening {
-        seg, at: back * (at - pos), n: back * n, radius, lost: 0.0, flow: hurt.flow_out / holes.max(1) as f64, born: tick, seed: rng.f(), drop: 0.0, wiped: V3::splat(1e9),
-    });
+    let wound = harm.record.len();
+    let mut open = |at: V3, n: V3, radius: f64| {
+        let (at, n, flow) = (back * (at - pos), back * n, hurt.flow_out / holes.max(1) as f64);
+        harm.spots.push(Spot { seg, at, n, wound, flow });
+        harm.openings.push(Opening { seg, at, n, radius, lost: 0.0, flow, born: tick, seed: rng.f(), drop: 0.0, wiped: V3::splat(1e9) });
+    };
     if hurt.entry > 0.0 { open(b.pos, normal, hurt.entry); }
     if hurt.exit > 0.0 { open(end, dir, hurt.exit); }
     harm.record.push((tick, Arc::new(hurt.clone())));
@@ -208,7 +231,7 @@ impl Person {
         if (w.tick + self.id as u64 * 13) % every != 0 { return; }
         let dt = every as f64 * h;
         self.breathe(w, dt);
-        if !self.harm.hurt() { return; }
+        if !self.harm.hurt() && self.stand == [1.0; 2] { return; }
         let g = &mut self.harm;
 
         for j in 0..JOINTS {
@@ -217,6 +240,8 @@ impl Person {
                 let k = 1.0 - s.amount * exp(-((w.tick - s.born) as f64) * h / NUMB);
                 if s.up { pos[s.axis] *= k } else { neg[s.axis] *= k }
             }
+            // Only what straightens the leg is let go.
+            if j >= 13 { let k = self.stand[(j >= 17) as usize]; neg.x *= k; neg.y *= k; pos.y *= k; }
             self.muscles[j].cap_neg = neg;
             self.muscles[j].cap_pos = pos;
         }
@@ -232,7 +257,8 @@ impl Person {
         let awake = if g.brain { 0.0 } else { ease(0.12, 0.5, g.oxygen) };
         // Once out, nobody comes round here.
         g.awake = if awake < g.awake { (g.awake - dt / if g.brain { 0.04 } else { 0.6 }).max(awake) } else { g.awake };
-        g.pain = (g.pain - dt * 0.006).max(0.0);
+        g.pain += (g.ache - g.pain) * dt / 5.0;
+        g.ache = (g.ache - dt * 0.004).max(0.0);
         g.winded = (g.winded - dt / 9.0).max(0.0);
         self.vigor = (1.0 - 0.55 * ease(0.08, 0.35, gone)) * (1.0 - 0.45 * g.winded) * (1.0 - 0.35 * (1.0 - g.pressure));
         let tone = g.awake;
@@ -311,6 +337,7 @@ impl Person {
             g.air = if g.phase < inn { -litres * rate * PI / (2.0 * inn) * sin(PI * g.phase / inn) }
                 else if g.phase < inn + out { litres * rate * PI / (2.0 * out) * sin(PI * (g.phase - inn) / out) } else { 0.0 };
         }
+        g.fill += (-g.air - g.fill / 6.0) * dt;
         if w.record_events && g.air.abs() > 0.02 {
             let head = self.seg[HEAD];
             let k = &w.kin[head as usize];
