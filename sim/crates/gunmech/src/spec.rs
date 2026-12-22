@@ -25,7 +25,7 @@ macro_rules! section {
 section!(Slide { mass, z_rear, z_front, y_bottom, y_top, width, travel, rail_y, channel_y, friction, friction_mu } vec { com });
 section!(Port { z_rear, z_front, y_low, x_top, wall_r });
 section!(Breech { recess_r, face_top });
-section!(Barrel { mass, inertia, length, travel, lock_travel, drop_end, drop, tilt, cam_z, lug_height, lug_clearance, hood_clearance, friction } vec { com });
+section!(Barrel { mass, inertia, length, twist, travel, lock_travel, drop_end, drop, tilt, cam_z, lug_height, lug_clearance, hood_clearance, friction } vec { com });
 section!(Chamber { face_z, r_mouth, r_front, depth_z, ramp_z0, ramp_y0, ramp_z1, ramp_y1, throat_r });
 section!(RecoilSpring { force0, rate, mass, damping, y, z_seat, z_front });
 section!(Rod { mass, z0, z1 });

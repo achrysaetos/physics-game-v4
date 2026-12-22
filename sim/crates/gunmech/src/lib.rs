@@ -13,6 +13,7 @@ mod pistol;
 pub mod rig;
 mod shot;
 mod spec;
+mod walls;
 
 pub use cart::Round;
 pub use events::{Event, Hit, Part};

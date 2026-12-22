@@ -1,9 +1,11 @@
 //! Fire control, slide, barrel, slide stop and catches: the parts with one coordinate each.
 
 use crate::cart::{p2, slip, turn, zy, at_x};
-use crate::core::{beside, bristle, Side};
+use crate::core::{beside, bristle, Coord, Core, Side};
 use crate::events::Hit;
 use crate::pistol::{cam, Pistol, D};
+use crate::shot::{prime, Shot, Striker};
+use crate::spec::{Hammer, MagCatch, MagazineSpec};
 use glam::DVec3;
 
 impl Pistol {
@@ -137,7 +139,6 @@ impl Pistol {
         let s = self.spec.clone();
         let (sz, sv) = self.k.get(D::Slide);
         let (b, bv) = self.k.get(D::Barrel);
-        let (h, _) = self.k.get(D::Hammer);
         let sl = &s.slide;
         let ba = &s.barrel;
 
@@ -175,36 +176,7 @@ impl Pistol {
             }
         }
 
-        // Hammer against the back of the slide and its underside.
-        let hm = &s.hammer;
-        let hp = zy(hm.pivot);
-        let fwd = turn(h);
-        let up = fwd.perp();
-        let face = |u: f64| hp + up * u - fwd * hm.face_offset;
-        let rear = sl.z_rear + sz;
-        let mut load = 0.0;
-        for (u, hit) in [(hm.strike_r, Hit::HammerSlide), (hm.length, Hit::HammerSlide)] {
-            let p = face(u);
-            let j = (p - hp).perp();
-            let (dz, dy) = (p.x - rear, p.y - sl.channel_y);
-            if dz <= 0.0 || dy <= 0.0 {
-                continue;
-            }
-            if dz < dy {
-                self.k.between(hit, dz, (D::Hammer, -j.x), (D::Slide, 1.0), at_x(0.0, p));
-            } else {
-                let n = self.k.stop(hit, dy, (D::Hammer, -j.y), at_x(0.0, p));
-                load += n;
-            }
-        }
-        let corner = p2(rear, sl.channel_y) - hp;
-        let along = corner.dot(up);
-        let depth = -(corner.dot(fwd) + hm.face_offset);
-        if along > 0.0 && along < hm.length && depth > 0.0 && depth < 0.004 {
-            // The corner pushes along the hammer's face normal.
-            let n = self.k.between(Hit::HammerSlide, depth, (D::Hammer, along), (D::Slide, fwd.x), at_x(0.0, corner + hp));
-            load += n * fwd.y.abs();
-        }
+        let load = sweep(&mut self.k, &s.hammer, D::Hammer, D::Slide, sl.z_rear + sz, sl.channel_y);
         let limit = sl.friction + sl.friction_mu * load;
         let held = bristle(&mut self.rail_grip, sv, limit, sl.mass);
         self.k.add(D::Slide, -held);
@@ -240,33 +212,16 @@ impl Pistol {
             self.k.between(Hit::HammerPin, p.x - (z - fp.length), (D::Hammer, -j.x), (D::Pin, 1.0), at_x(0.0, p));
         }
 
-        // Primer: yields plastically, and fires once enough work has gone into it.
-        let b = &s.ballistics;
-        let v = self.k.v[D::Pin as usize];
-        for i in 0..self.loose.len() {
-            let Some(c) = &mut self.loose[i] else { continue };
+        let pin = Striker { tip: z, v: self.k.v[D::Pin as usize], mass: fp.mass };
+        for c in self.loose.iter_mut().flatten() {
             let head = c.head();
-            if c.fly.is_some() || (head.y).abs() > 0.002 || (head.x - sz).abs() > 0.004 {
+            if c.fly.is_some() || head.y.abs() > 0.002 || (head.x - sz).abs() > 0.004 {
                 continue;
             }
-            let pen = z - head.x - 1.0e-4;
-            if pen <= 0.0 {
-                continue;
-            }
-            let k = 2.0e6;
-            let push = (k * (pen - c.round.dent)).clamp(0.0, b.primer_force);
-            let fresh = pen - push / k;
-            if c.round.dent == 0.0 && v > 0.3 {
-                self.k.hits.emit(Hit::PinPrimer, 0.5 * fp.mass * v * v, v, at);
-            }
-            c.round.dent = c.round.dent.max(fresh).min(b.primer_depth);
-            let bottomed = (k * (pen - b.primer_depth)).max(0.0);
-            let f = push.max(bottomed.min(4.0e3));
-            c.push(head, p2(f, 0.0));
-            let lit = !c.round.spent && self.shot.is_none() && c.round.dent * b.primer_force > b.primer_energy;
+            let (f, lit) = prime(&s.ballistics, c, &mut self.k.hits, &pin);
             self.k.tau[D::Pin as usize] -= f;
-            if lit {
-                self.shot = Some(crate::shot::Shot::new(&s, &mut self.k.rng));
+            if lit && self.shot.is_none() {
+                self.shot = Some(Shot::new(&s.ballistics, &s.cartridge, &mut self.k.rng));
             }
         }
     }
@@ -307,42 +262,71 @@ impl Pistol {
 
     fn magazine_catch(&mut self) {
         let s = self.spec.clone();
-        let mc = &s.mag_catch;
-        let (c, cv) = self.k.get(D::Catch);
-        let at = DVec3::new(0.0, mc.y, mc.z);
-        self.k.add(D::Catch, -mc.spring0 - mc.rate * c - slip(cv, 0.6, mc.mass));
-        self.k.stop(Hit::MagLatch, -c, (D::Catch, 1.0), at);
-        self.k.stop(Hit::MagRelease, c - mc.travel, (D::Catch, -1.0), at);
-        if self.mag.is_none() {
-            return;
-        }
-        let (m, mv) = self.k.get(D::Mag);
-        let free = c >= mc.overlap;
-        self.sides.latch = match self.sides.latch {
-            Side::Behind if free => Side::Past,
-            Side::Past if m <= 0.0 && c < mc.overlap - 2.0e-4 => {
-                self.strike(Hit::MagLatch, 0.5 * mc.mass * cv * cv, cv.abs().max(0.05), at);
-                Side::Behind
-            }
-            side => side,
-        };
-        if self.sides.latch == Side::Behind {
-            self.k.stop(Hit::MagRelease, m, (D::Mag, -1.0), at);
-        } else {
-            // The body of the magazine holds the catch aside until its window comes level.
-            let mg = &s.magazine;
-            let reach = (mc.y - mg.origin.y) / mg.axis.y;
-            let ramp = ((reach - m) / 0.0025).clamp(0.0, 1.0);
-            if m > 0.0 && ramp > 0.0 {
-                let slope = if ramp < 1.0 { mc.overlap / 0.0025 } else { 0.0 };
-                let n = self.k.between(Hit::MagRelease, mc.overlap * ramp - c, (D::Catch, 1.0), (D::Mag, slope), at);
-                self.k.add(D::Mag, -slip(mv, 0.15 * n, 0.08));
-            }
-        }
-        let mg = &s.magazine;
-        self.k.stop(Hit::MagSeat, -mg.insert_over - m, (D::Mag, 1.0), DVec3::new(0.0, -0.03, -0.02));
-        self.k.add(D::Mag, -slip(mv, mg.friction, 0.09));
+        latch(&mut self.k, &s.mag_catch, &s.magazine, D::Catch, self.mag.is_some().then_some(D::Mag), &mut self.sides.latch);
     }
-
 }
 
+/// Hammer against the back of the breech part that sweeps it down, and against its underside.
+/// Returns how hard it presses up on that part.
+pub(crate) fn sweep<const N: usize>(k: &mut Core<N>, hm: &Hammer, hammer: impl Coord, part: impl Coord, rear: f64, belly: f64) -> f64 {
+    let (h, _) = k.get(hammer);
+    let hp = zy(hm.pivot);
+    let fwd = turn(h);
+    let up = fwd.perp();
+    let mut load = 0.0;
+    for u in [hm.strike_r, hm.length] {
+        let p = hp + up * u - fwd * hm.face_offset;
+        let j = (p - hp).perp();
+        let (dz, dy) = (p.x - rear, p.y - belly);
+        if dz <= 0.0 || dy <= 0.0 {
+            continue;
+        }
+        if dz < dy {
+            k.between(Hit::HammerSlide, dz, (hammer, -j.x), (part, 1.0), at_x(0.0, p));
+        } else {
+            load += k.stop(Hit::HammerSlide, dy, (hammer, -j.y), at_x(0.0, p));
+        }
+    }
+    let corner = p2(rear, belly) - hp;
+    let along = corner.dot(up);
+    let depth = -(corner.dot(fwd) + hm.face_offset);
+    if along > 0.0 && along < hm.length && depth > 0.0 && depth < 0.004 {
+        // The corner pushes along the hammer's face normal.
+        let n = k.between(Hit::HammerSlide, depth, (hammer, along), (part, fwd.x), at_x(0.0, corner + hp));
+        load += n * fwd.y.abs();
+    }
+    load
+}
+
+/// Magazine catch: its spring and stops, its hold on a magazine in the well, and the seat.
+pub(crate) fn latch<const N: usize>(k: &mut Core<N>, mc: &MagCatch, mg: &MagazineSpec, catch: impl Coord, mag: Option<impl Coord>, side: &mut Side) {
+    let (c, cv) = k.get(catch);
+    let at = DVec3::new(0.0, mc.y, mc.z);
+    k.add(catch, -mc.spring0 - mc.rate * c - slip(cv, 0.6, mc.mass));
+    k.stop(Hit::MagLatch, -c, (catch, 1.0), at);
+    k.stop(Hit::MagRelease, c - mc.travel, (catch, -1.0), at);
+    let Some(mag) = mag else { return };
+    let (m, mv) = k.get(mag);
+    *side = match *side {
+        Side::Behind if c >= mc.overlap => Side::Past,
+        Side::Past if m <= 0.0 && c < mc.overlap - 2.0e-4 => {
+            k.hits.emit(Hit::MagLatch, 0.5 * mc.mass * cv * cv, cv.abs().max(0.05), at);
+            Side::Behind
+        }
+        side => side,
+    };
+    if *side == Side::Behind {
+        k.stop(Hit::MagRelease, m, (mag, -1.0), at);
+    } else {
+        // The body of the magazine holds the catch aside until its window comes level.
+        let reach = (mc.y - mg.origin.y) / mg.axis.y;
+        let ramp = ((reach - m) / 0.0025).clamp(0.0, 1.0);
+        if m > 0.0 && ramp > 0.0 {
+            let slope = if ramp < 1.0 { mc.overlap / 0.0025 } else { 0.0 };
+            let n = k.between(Hit::MagRelease, mc.overlap * ramp - c, (catch, 1.0), (mag, slope), at);
+            k.add(mag, -slip(mv, 0.15 * n, 0.08));
+        }
+    }
+    k.stop(Hit::MagSeat, -mg.insert_over - m, (mag, 1.0), DVec3::new(0.0, -0.03, -0.02));
+    k.add(mag, -slip(mv, mg.friction, 0.09));
+}
