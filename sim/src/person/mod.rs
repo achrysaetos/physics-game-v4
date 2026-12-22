@@ -332,7 +332,8 @@ impl Person {
         if w.tick % w.rates.collide == 0 { self.feel(w); }
         let brain = ((0.02 / h).round() as u64).max(1);
         if let Some(mut l) = self.life.take() {
-            if (w.tick + self.id as u64 * 7 % 10 * (brain / 10)) % brain == 0 {
+            // No order reaches the muscles of someone who is out.
+            if self.tone > 0.0 && (w.tick + self.id as u64 * 7 % 10 * (brain / 10)) % brain == 0 {
                 let n = self.load_n.max(1) as f64;
                 for s in 0..SEGS { self.load[s] = self.load_acc[s] / n / self.weight; self.load_acc[s] = 0.0; }
                 self.load_n = 0;
