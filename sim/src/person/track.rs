@@ -95,7 +95,8 @@ pub struct Wish {
     pub heading: f64,
     pub crouch: f64,
     pub anchor: [f64; 2],
-    pub busy: bool,
+    /// The share of the arms that somebody else moves.
+    pub busy: f64,
     /// Towards the wall, and how far it is from the pelvis.
     pub wall: [f64; 3],
     pub down: bool,
@@ -112,7 +113,7 @@ pub fn asked(k: &Wish, root: V3, yaw: f64, o: &mut [f32]) {
     let d = d * (REACH / d.length().max(REACH));
     let near = (NEAR - k.wall[2]).clamp(0.0, NEAR);
     let w = back * v3(k.wall[0], 0.0, k.wall[1]) * near;
-    for (o, x) in o.iter_mut().zip([v.x, v.z, sin(e), cos(e), k.crouch, d.x * 2.0, d.z * 2.0, k.busy as u8 as f64, w.x, w.z, near, k.down as u8 as f64, k.held[0] * 0.25, k.held[1] * 0.25]) { *o = x as f32; }
+    for (o, x) in o.iter_mut().zip([v.x, v.z, sin(e), cos(e), k.crouch, d.x * 2.0, d.z * 2.0, k.busy, w.x, w.z, near, k.down as u8 as f64, k.held[0] * 0.25, k.held[1] * 0.25]) { *o = x as f32; }
 }
 
 /// Pelvis height over leg length from which a body that was down is on its feet again.
@@ -351,7 +352,7 @@ impl Life {
         let arms = [5, 9].map(|a| (a..a + 4).any(|j| p.muscles[j].over_w.max_element() > 0.5));
         // What a busy hand holds is not a touch.
         for (i, h) in [HAND_L, HAND_R].into_iter().enumerate() { if arms[i] { p.load[h] = 0.0; } }
-        let busy = arms[0] || arms[1];
+        let busy = 0.5 * (arms[0] as u8 + arms[1] as u8) as f64;
         let held = p.shooter.as_ref().map_or(p.drives.carried, |s| s.carried(w));
         let s = self.snap(p, w);
         let mut o = [0f32; SELF + ASK];
@@ -373,7 +374,7 @@ impl Life {
         let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { heed(p, w, p.cmd.vel) } else { [0.0; 2] };
         let high = (s.o[0].y - s.floor) / p.leg;
         self.down = floored(self.down, high);
-        let reach = if busy { GAME } else { FREE };
+        let reach = if busy > 0.0 { GAME } else { FREE };
         let reach = if p.cmd.thrown { Reach { aside: THROWN, ..reach } } else { reach };
         let (vel, heading, crouch) = ease(&reach, self.eased.unwrap_or(([0.0; 2], *yaw, 0.0)), (vel, p.cmd.heading, p.cmd.crouch), *yaw);
         self.eased = Some(if self.down { ([0.0; 2], *yaw, 0.0) } else { (vel, heading, crouch) });
