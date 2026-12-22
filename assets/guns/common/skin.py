@@ -59,8 +59,8 @@ class Skin:
         self.lay(np.clip(t, 0, 0.94), col, rough, metal)
 
     def blast(self, depth=0.004, where=1.0):
-        """Skin left by blasting with fine glass bead."""
-        self.h += 1.2 * where * depth * (held(1 / 6.3, self.grain) * (value(self.p * 6.3, self.seed + 1) - 0.5) + 0.8 * held(1 / 12.1, self.grain) * (value(self.p * 12.1, self.seed + 2) - 0.5))
+        """Skin left by blasting with fine glass bead. Even where a texel is too big for it, chance from texel to texel looks right."""
+        self.h += 1.2 * where * depth * (value(self.p * 6.3, self.seed + 1) - 0.5 + 0.8 * (value(self.p * 12.1, self.seed + 2) - 0.5))
 
     def cut(self, axis, pitch, depth, where=1.0):
         """Tool marks as ridges across an axis, uneven as a real cut is."""

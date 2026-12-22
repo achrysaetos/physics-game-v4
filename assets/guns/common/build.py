@@ -15,9 +15,9 @@ import kit
 import look
 import parts
 import posed
-from noise import step
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
+from noise import step
 from scipy.spatial import cKDTree
 
 WIRE = ("spring",)
