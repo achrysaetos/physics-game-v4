@@ -61,4 +61,5 @@ def main():
             print(f"{k[0]:13}{k[1]:13} {v:8.3f} mm3  {t:5.2f} mm thick at {at}  t={ms} ms")
 
 
-main()
+if __name__ == "__main__":
+    main()
