@@ -1,22 +1,78 @@
 //! Where someone frightened goes: what floor can be walked on, which places the danger cannot see, and the way there.
 use super::*;
+use crate::body::Collider;
 use crate::damage::stuff;
 
-const CELL: f64 = 0.2;
-const NX: usize = 62;
-const NZ: usize = 40;
 /// Half a body's width with an elbow out.
 const GIRTH: f64 = 0.27;
+/// A foot can take this much from one cell to the next of the ground outdoors.
+const RISE: f64 = 0.07;
+
+/// Floor cut into square cells, and how hard each is to cross: 1 where it is bare, more where feet catch or elbows brush, infinite
+/// in furniture and walls.
+struct Plan { cell: f64, nx: usize, nz: usize, mid: V3, ok: Vec<f64>, /** Height of each cell's floor. */ y: Vec<f64> }
+
+impl Plan {
+    fn centre(&self, i: usize) -> V3 { v3(((i % self.nx) as f64 + 0.5 - self.nx as f64 * 0.5) * self.cell + self.mid.x, 0.0, ((i / self.nx) as f64 + 0.5 - self.nz as f64 * 0.5) * self.cell + self.mid.z) }
+    fn cell(&self, p: V3) -> usize {
+        let f = |x: f64, n: usize| ((x / self.cell + n as f64 * 0.5) as isize).clamp(0, n as isize - 1) as usize;
+        f(p.x - self.mid.x, self.nx) + self.nx * f(p.z - self.mid.z, self.nz)
+    }
+
+    /// The shop, wherever in it one stands.
+    fn shop(w: &World, floor: f64) -> Plan {
+        let mut plan = Plan { cell: 0.2, nx: 62, nz: 40, mid: V3::ZERO, ok: vec![1.0; 62 * 40], y: vec![floor; 62 * 40] };
+        plan.block(w, |_| true);
+        plan
+    }
+
+    /// With an area open: the ground around someone, as far as they look for a way.
+    fn around(w: &World, out: &crate::out::Out, at: V3, floor: f64) -> Plan {
+        let n = 80;
+        let mut plan = Plan { cell: crate::out::CELL, nx: n, nz: n, mid: out.middle(at) - v3(0.5, 0.0, 0.5) * crate::out::CELL, ok: vec![f64::INFINITY; n * n], y: vec![floor; n * n] };
+        for i in 0..n * n { let c = plan.centre(i); if let Some(g) = out.walk(c.x, c.z) { (plan.ok[i], plan.y[i]) = (1.0, g); } }
+        // What is fixed is on the map already, all but the glass.
+        plan.block(w, |c| c.body != 0 || stuff(c.mat).is_glass());
+        plan
+    }
+
+    /// Close the cells that furniture, walls and the like stand on.
+    fn block(&mut self, w: &World, counts: impl Fn(&Collider) -> bool) {
+        for c in &w.colliders {
+            let b = &w.bodies[c.body as usize];
+            if !c.alive || c.ghost || matches!(b.tag, Tag::Segment { .. }) || (c.body != 0 && b.m < 2.5) || !counts(c) { continue; }
+            let bb = c.shape.compute_aabb(&w.collider_pose(c));
+            let floor = self.y[self.cell((bb.mins + bb.maxs) * 0.5)];
+            if bb.mins.y > floor + 1.75 || bb.maxs.y < floor + 0.05 { continue; }
+            // What lies about is stepped over if need be.
+            let low = bb.maxs.y < floor + 0.22;
+            let wide = if low { 0.18 } else { GIRTH + 0.16 };
+            let (lo, hi) = (self.cell(bb.mins - v3(wide, 0.0, wide)), self.cell(bb.maxs + v3(wide, 0.0, wide)));
+            for z in lo / self.nx..=hi / self.nx { for x in lo % self.nx..=hi % self.nx {
+                let p = self.centre(x + self.nx * z);
+                let d = v3((bb.mins.x - p.x).max(p.x - bb.maxs.x).max(0.0), 0.0, (bb.mins.z - p.z).max(p.z - bb.maxs.z).max(0.0));
+                let k = &mut self.ok[x + self.nx * z];
+                if low { if d.length() < wide { *k = k.max(3.0); } }
+                else if d.length() < GIRTH { *k = f64::INFINITY; }
+                else if d.length() < wide { *k = k.max(1.8); }
+            } }
+        }
+    }
+
+    fn crowd(&mut self, others: &[Other]) {
+        for o in others {
+            for i in 0..self.ok.len() {
+                let d = o.near(self.centre(i));
+                let k = &mut self.ok[i];
+                if d < 0.34 && o.lies { *k = f64::INFINITY; } else if d < 0.55 { *k = k.max(3.0); }
+            }
+        }
+    }
+}
 
 /// A way over the floor, from the next corner to the last one.
 #[derive(Clone, Debug, Default)]
 pub struct Way { pub turns: Vec<[f64; 2]> }
-
-fn centre(i: usize) -> V3 { v3(((i % NX) as f64 + 0.5 - NX as f64 * 0.5) * CELL, 0.0, ((i / NX) as f64 + 0.5 - NZ as f64 * 0.5) * CELL) }
-fn cell(p: V3) -> usize {
-    let f = |x: f64, n: usize| ((x / CELL + n as f64 * 0.5) as isize).clamp(0, n as isize - 1) as usize;
-    f(p.x, NX) + NX * f(p.z, NZ)
-}
 
 /// Can one see from `a` to `b`? Glass, people and small things do not hide anything.
 pub fn seen(w: &World, a: V3, b: V3) -> bool {
@@ -48,73 +104,57 @@ impl Other {
     }
 }
 
-/// How hard each cell of the floor is to cross: 1 where it is bare, more where feet catch or elbows brush, infinite in
-/// furniture and walls.
-fn ground(w: &World, floor: f64, others: &[Other]) -> Vec<f64> {
-    let mut ok = vec![1.0f64; NX * NZ];
-    for c in &w.colliders {
-        let b = &w.bodies[c.body as usize];
-        if !c.alive || c.ghost || matches!(b.tag, Tag::Segment { .. }) || (c.body != 0 && b.m < 2.5) { continue; }
-        let bb = c.shape.compute_aabb(&w.collider_pose(c));
-        if bb.mins.y > floor + 1.75 || bb.maxs.y < floor + 0.05 { continue; }
-        // What lies about is stepped over if need be.
-        let low = bb.maxs.y < floor + 0.22;
-        let wide = if low { 0.18 } else { GIRTH + 0.16 };
-        let (lo, hi) = (cell(bb.mins - v3(wide, 0.0, wide)), cell(bb.maxs + v3(wide, 0.0, wide)));
-        for z in lo / NX..=hi / NX { for x in lo % NX..=hi % NX {
-            let p = centre(x + NX * z);
-            let d = v3((bb.mins.x - p.x).max(p.x - bb.maxs.x).max(0.0), 0.0, (bb.mins.z - p.z).max(p.z - bb.maxs.z).max(0.0));
-            let k = &mut ok[x + NX * z];
-            if low { if d.length() < wide { *k = k.max(3.0); } }
-            else if d.length() < GIRTH { *k = f64::INFINITY; }
-            else if d.length() < wide { *k = k.max(1.8); }
-        } }
-    }
-    for o in others {
-        for (i, k) in ok.iter_mut().enumerate() {
-            let d = o.near(centre(i));
-            if d < 0.34 && o.lies { *k = f64::INFINITY; } else if d < 0.55 { *k = k.max(3.0); }
-        }
-    }
-    ok
-}
-
 /// The best place to get away to from `at` while the danger is at `threat`, and the way there. `nerve` 0 to 1 weighs
 /// distance from the danger against time in the open. `others` are in the way and take the good places.
 pub fn escape(w: &World, at: V3, threat: V3, floor: f64, nerve: f64, others: &[Other], rng: &mut Rng) -> Option<Way> {
-    let ok = ground(w, floor, others);
-    let start = (0..NX * NZ).filter(|&i| ok[i].is_finite()).min_by(|&a, &b| flat(centre(a) - at).length_squared().total_cmp(&flat(centre(b) - at).length_squared()))?;
-    if flat(centre(start) - at).length() > 0.8 { return None; }
+    let (mut plan, far) = match &w.out { Some(out) => (Plan::around(w, out, at, floor), 13.0), None => (Plan::shop(w, floor), 9.0) };
+    plan.crowd(others);
+    let (nx, nz, n) = (plan.nx, plan.nz, plan.ok.len());
+    let ok = &plan.ok;
+    let start = (0..n).filter(|&i| ok[i].is_finite()).min_by(|&a, &b| flat(plan.centre(a) - at).length_squared().total_cmp(&flat(plan.centre(b) - at).length_squared()))?;
+    if flat(plan.centre(start) - at).length() > 0.8 { return None; }
     // Shortest ways from here, with the ground near the danger counting for more.
-    let mut cost = vec![f64::INFINITY; NX * NZ];
-    let mut from = vec![usize::MAX; NX * NZ];
+    let mut cost = vec![f64::INFINITY; n];
+    let mut from = vec![usize::MAX; n];
     let mut heap = std::collections::BinaryHeap::new();
     let key = |c: f64| std::cmp::Reverse((c * 1e6) as u64);
     cost[start] = 0.0;
     heap.push((key(0.0), start));
     while let Some((k, i)) = heap.pop() {
         if k < key(cost[i]) { continue; }
-        let (x, z) = ((i % NX) as isize, (i / NX) as isize);
+        let (x, z) = ((i % nx) as isize, (i / nx) as isize);
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
             let (u, v) = (x + dx, z + dz);
-            if u < 0 || v < 0 || u >= NX as isize || v >= NZ as isize { continue; }
-            let j = u as usize + NX * v as usize;
-            if [j, (x + dx) as usize + NX * z as usize, x as usize + NX * v as usize].iter().any(|&k| !ok[k].is_finite()) { continue; }
-            let near = flat(centre(j) - threat).length();
-            let c = cost[i] + CELL * ((dx * dx + dz * dz) as f64).sqrt() * (ok[j] + 6.0 * (1.0 - near / 3.0).max(0.0));
+            if u < 0 || v < 0 || u >= nx as isize || v >= nz as isize { continue; }
+            let j = u as usize + nx * v as usize;
+            if [j, (x + dx) as usize + nx * z as usize, x as usize + nx * v as usize].iter().any(|&k| !ok[k].is_finite()) || (plan.y[j] - plan.y[i]).abs() > RISE { continue; }
+            let near = flat(plan.centre(j) - threat).length();
+            let c = cost[i] + plan.cell * ((dx * dx + dz * dz) as f64).sqrt() * (ok[j] + 6.0 * (1.0 - near / 3.0).max(0.0));
             if c < cost[j] { cost[j] = c; from[j] = i; heap.push((key(c), j)); }
         }
     }
-    let eye = v3(threat.x, floor + 1.5, threat.z);
-    let mut best = (f64::NEG_INFINITY, start);
-    for i in (0..NX * NZ).filter(|i| (i % NX + i / NX * 2) % 3 == 0) {
+    let eye = v3(threat.x, w.out.as_ref().and_then(|o| o.walk(threat.x, threat.z)).unwrap_or(floor) + 1.5, threat.z);
+    let mut spots = vec![];
+    for i in (0..n).filter(|i| (i % nx + i / nx * 2) % if w.out.is_some() { 5 } else { 3 } == 0) {
         if !cost[i].is_finite() { continue; }
-        let p = centre(i);
-        let far = flat(p - threat).length();
-        let hid = [0.55, 1.05].map(|h| !seen(w, eye, p + v3(0.0, floor + h, 0.0)) as u8 as f64);
+        let p = plan.centre(i);
         // A place that somebody has, or is making for, is taken.
         let crowd: f64 = others.iter().map(|o| 2.5 * (1.0 - o.goal.map_or(o.near(p), |g| flat(g - p).length()) / 1.1).max(0.0)).sum();
-        let score = 2.2 * hid[0] + 1.3 * hid[1] + (0.38 + 0.2 * nerve) * far.min(9.0) - 0.28 * cost[i] - crowd - 0.4 * (ok[i] - 1.0) + rng.f() * 0.5;
+        let x = [(0.38 + 0.2 * nerve) * flat(p - threat).length().min(far), 0.28 * cost[i], crowd, 0.4 * (ok[i] - 1.0), rng.f() * 0.5];
+        spots.push((x[0] - x[1] - x[2] - x[3] + x[4], i, x));
+    }
+    // The most promising first, until none that is left could be better for being out of sight.
+    spots.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut best = (f64::NEG_INFINITY, start);
+    for &(most, i, x) in &spots {
+        if most + 3.9 < best.0 { break; }
+        let to = plan.centre(i) + v3(0.0, plan.y[i], 0.0);
+        // From twenty paces off low things hide only who lies down, and posts nobody: there it takes something as wide as a body.
+        let hid = if w.out.is_none() { [0.55, 1.05].map(|h| !seen(w, eye, to + v3(0.0, h, 0.0)) as u8 as f64) } else {
+            let side = flat(to - threat).cross(V3::Y).normalize_or_zero() * 0.2;
+            [0.75, 1.3].map(|h| [side, -side].iter().all(|s| !seen(w, eye, to + *s + v3(0.0, h, 0.0))) as u8 as f64)
+        };
+        let score = if w.out.is_none() { 2.2 } else { 1.6 } * hid[0] + if w.out.is_none() { 1.3 } else { 2.2 } * hid[1] + x[0] - x[1] - x[2] - x[3] + x[4];
         if score > best.0 { best = (score, i); }
     }
     let mut cells = vec![best.1];
@@ -122,15 +162,16 @@ pub fn escape(w: &World, at: V3, threat: V3, floor: f64, nerve: f64, others: &[O
     cells.reverse();
     // Straight lines wherever nothing is in the way, over nothing worse than the way itself crosses.
     let clear = |a: usize, b: usize, rough: f64| {
-        let (p, q) = (centre(a), centre(b));
+        let (p, q) = (plan.centre(a), plan.centre(b));
         let n = ((q - p).length() / 0.08).ceil().max(1.0) as usize;
-        (0..=n).all(|k| ok[cell(p + (q - p) * (k as f64 / n as f64))] <= rough)
+        let mut y = plan.y[a];
+        (0..=n).all(|k| { let c = plan.cell(p + (q - p) * (k as f64 / n as f64)); let level = (plan.y[c] - y).abs() <= RISE; y = plan.y[c]; ok[c] <= rough && level })
     };
     let (mut turns, mut k) = (vec![], 0);
     while k + 1 < cells.len() {
         let mut j = cells.len() - 1;
         while j > k + 1 && !clear(cells[k], cells[j], cells[k..=j].iter().map(|&c| ok[c]).fold(1.0, f64::max)) { j -= 1; }
-        let p = centre(cells[j]);
+        let p = plan.centre(cells[j]);
         turns.push([p.x, p.z]);
         k = j;
     }
