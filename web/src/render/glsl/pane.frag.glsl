@@ -5,6 +5,7 @@ flat in vec3 vNl;
 flat in vec3 vHalf;
 flat in vec4 vState;
 flat in vec4 vInfo;
+flat in vec2 vDice;
 flat in vec4 vQuat;
 layout(location = 0) out vec4 o;    // light, share of the background that is hidden
 uniform sampler2D gDepth;
@@ -25,20 +26,6 @@ vec3 outside(vec3 p, vec3 v) {
   }
   return mix(uSkyE * vec3(1.15, 1.0, 0.85), uSkyE * 0.7, saturate(v.y * 1.5));
 }
-// Distance to the nearest crack between fragments, and the fragment's own random numbers.
-vec4 dice(vec2 p) {
-  vec2 i = floor(p), f = p - i, best; float d = 8.0; vec3 id;
-  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-    vec3 h = hashi(ivec3(i + vec2(x, y), 9)); vec2 r = vec2(x, y) + 0.12 + 0.76 * h.xy - f;
-    float k = dot(r, r); if (k < d) { d = k; best = r; id = h; }
-  }
-  float e = 8.0;
-  for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
-    vec3 h = hashi(ivec3(i + vec2(x, y), 9)); vec2 r = vec2(x, y) + 0.12 + 0.76 * h.xy - f;
-    vec2 g = r - best; if (dot(g, g) > 1e-4) e = min(e, dot(0.5 * (r + best), normalize(g)));
-  }
-  return vec4(e, id);
-}
 void main() {
   if (vInfo.w > 0.5 && vWorld.y > uWestCut) discard;
   float zs = texelFetch(gDepth, ivec2(gl_FragCoord.xy), 0).r, here = dot(vWorld - uCam, uCamFwd);
@@ -55,17 +42,12 @@ void main() {
   }
   vec2 q = vLocal.xy;
   float front = vInfo.y;
-  float dirt = paneDirt(q, vHalf.xy, vState.w, front);
-  // Streaks where someone once wiped it, and fine speckle, only in the close picture.
-  float arc = vnoise(vec3(length(q - vec2(0.3, -0.9) * vHalf.xy) * 90.0, atan(q.y + 0.9 * vHalf.y, q.x) * 1.5, vState.w * 9.0));
-  dirt *= 0.72 + 0.35 * arc + 0.5 * smoothstep(0.72, 0.9, vnoise(vec3(q * 420.0, vState.w)));
-  dirt = saturate(dirt);
-  float path = 1.0 / max(nv, 0.12);
-  float cover = 1.0 - exp(-dirt * path * 0.8);
+  vec4 film = paneFilm(vWorld, front);
+  float path = 1.0 / max(nv, 0.12), dirt = min(film.a, 0.98), cover = 1.0 - pow(1.0 - dirt, path);
   float through = dot(uSunDir, v);        // looking toward the sun: light scattered forward by the dust
   float sun = front > 0.5 ? 1.0 : sunHard(vWorld);
-  vec3 lit = uSunE * sun * (dustPhase(through) * 0.9 + 0.03) + ambient / PI * 0.38;
-  if (front > 0.5) lit += uSkyE * 0.33;
+  vec3 lit = film.rgb * (uSunE * sun * (dustPhase(through) * 1.6 + 0.05) + ambient / PI * 0.7);
+  if (front > 0.5) lit += film.rgb * uSkyE * 0.55;
   if (uFlashOn > 0.0) { vec3 d = vWorld - uFlashPos; float r = length(d); lit += uFlashI / max(r * r, 0.01) * 0.08 * step(r, textureLod(uFlashDistance, d, 0.0).r + 0.05); }
   float F = 0.04 + 0.96 * pow(1.0 - nv, 5.0); F = 2.0 * F / (1.0 + F);
 
@@ -75,12 +57,11 @@ void main() {
     vec2 c = q - vState.yz; float r = length(c);
     if (vInfo.z > 0.5) {
       if (r < vInfo.x * 1500.0) {
-        float size = mix(0.007, 0.016, smoothstep(0.02, 0.6, r));
-        vec2 polar = vec2(atan(c.y, c.x) * max(r, 0.01), r);
-        vec4 d = dice(q / size + vState.w * 100.0);
-        float pxw = length(fwidth(q)) / size;
-        float crack = mix(1.0 - smoothstep(0.0, 0.09 + pxw, d.x), 0.55, saturate(pxw * 0.9 - 0.4));
-        nn = normalize(n + (d.yzw - 0.5) * 0.30);
+        Dice d = Dice(vState.yz, vDice.x, vDice.y);
+        ivec2 die = diceAt(d, q); vec3 id; diceSite(d, die, id);
+        float pxw = length(fwidth(q));
+        float crack = mix(1.0 - smoothstep(0.0, 0.0003 + pxw, diceJoint(d, die, q)), 0.55, saturate(pxw / vDice.x * 0.9 - 0.4));
+        nn = normalize(n + (id - 0.5) * 0.30);
         float glint = pow(saturate(dot(reflect(v, nn), uSunDir)), 220.0) * 30.0 + pow(saturate(dot(refract(v, -faceforward(nn, v, nn) * -1.0, 0.9), uSunDir)), 60.0) * 1.5;
         crushed = saturate(0.30 + 0.65 * crack + 0.4 * exp(-r * 60.0));
         add += uSunE * sun * glint * 0.06;

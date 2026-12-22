@@ -35,7 +35,10 @@ export interface Surface {
   procedural?: boolean;
   grain?: readonly [number, number, number];
   cut?: CutGroup | null;
-  cutColor?: readonly [number, number, number];
+  /** What a slice through the solid shows, laid over the cut in metres per repeat. */
+  cutMap?: { map: THREE.Texture; metres: readonly [number, number] };
+  /** Close-up structure over a big map: brightness ratio / 2, normal x, normal y; repeats per unit of `uv`. */
+  detail?: { map: THREE.Texture; repeat: readonly [number, number]; strength: number };
   morph?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
   /** Where this mesh's own 0..1 UV square sits in its person's blood sheet: x, y, size. */
   bloodTile?: readonly [number, number, number];
@@ -86,18 +89,20 @@ export class SurfaceFactory {
     if (s.orm) { defines.ORM = ''; if (s.ormAo) defines.ORM_AO = ''; }
     if (s.lightMap && has('uv1')) defines.LIGHTMAP = '';
     if (s.procedural) defines.PROCEDURAL = '';
-    if (s.cut) defines.CUT = '';
+    if (s.cut) { defines.CUT = ''; if (s.cutMap) defines.CUT_MAP = ''; }
+    if (s.detail && has('uv')) defines.DETAIL = '';
     const person = placement.kind === 'skinned' ? placement.person : 0;
     if (placement.kind === 'skinned' && s.bloodTile && has('uv')) defines.BLOOD = '';
 
     const base = u(0);
-    const c = s.color ?? [1, 1, 1], g = s.grain ?? [1, 0, 0], cc = s.cutColor ?? [0.5, 0.47, 0.43];
+    const c = s.color ?? [1, 1, 1], g = s.grain ?? [1, 0, 0];
     const own: Uniforms = {
       uMatId: u(s.mat), uColor: u(new THREE.Vector4(c[0], c[1], c[2], 1)), uRough: u(s.rough ?? 0.8), uMetal: u(s.metal ?? 0),
       uCoat: u(s.coat ?? 0), uSheen: u(s.sheen ?? 0), uAniso: u(s.aniso ?? 0), uNormalScale: u(s.normalScale ?? 1),
       uDust: u(s.dust ?? 0), uClass: u(s.cls ?? 0), uAlphaCut: u(0.5), uMap: u(s.map ?? null), uNormalMap: u(s.normalMap ?? null),
       uOrm: u(s.orm ?? null), uLightMap: u(s.lightMap ?? null), uLightMapScale: u(s.lightMapScale ?? 1),
-      uGrain: u(new THREE.Vector4(g[0], g[1], g[2], 1)), uCutColor: u(new THREE.Vector3(...cc)),
+      uGrain: u(new THREE.Vector4(g[0], g[1], g[2], 1)), uCutMap: u(s.cutMap?.map ?? null), uCutScale: u(new THREE.Vector2(1 / (s.cutMap?.metres[0] ?? 1), 1 / (s.cutMap?.metres[1] ?? 1))),
+      uDetail: u(s.detail?.map ?? null), uDetailInfo: u(new THREE.Vector3(...(s.detail?.repeat ?? [1, 1]), s.detail?.strength ?? 0)),
       uBase: base, uPerson: u(person), uKind: u(placement.kind === 'instanced' || placement.kind === 'slotted' ? placement.object : 0),
       uIndex: u(placement.kind === 'static' ? placement.id ?? 0 : 0), uBlood: this.blood(person), uBloodTile: u(new THREE.Vector3(...(s.bloodTile ?? [0, 0, 1]))),
       uMorph: u(s.morph?.texture ?? null), uMorphRows: u(s.morph?.rows ?? 0), uMorphWeight: s.morph?.weights ?? u([0, 0, 0, 0, 0, 0, 0, 0]),

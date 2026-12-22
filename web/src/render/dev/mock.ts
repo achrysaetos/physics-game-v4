@@ -1,6 +1,6 @@
 import materials from '../../../../spec/materials.json';
 import roomJson from '../../../../spec/room.json';
-import { SEGMENTS, type CameraState, type FrameInput, type OverlayItems, type PersonView, type RoomSpec, type ScarView, type WorldDefs } from '../frame';
+import { GRAIN, SEGMENTS, type CameraState, type FrameInput, type OverlayItems, type PersonView, type RoomSpec, type ScarView, type WorldDefs } from '../frame';
 import type { PersonSpec } from '../people';
 
 const room = roomJson as unknown as RoomSpec;
@@ -82,8 +82,8 @@ export function mockFrame(time: number, dt: number): FrameInput {
   const joules = 14 * (pulse(time - T0) - pulse(time - dt - T0));
   if (joules > 1e-6) light.push(...muzzle, 1, 0.01, 0, joules, 2900);
   if (scene.has('dust')) for (let i = 0; i < 90; i++) {
-    const s = hash(i + 700), k = i % 3 === 0 ? 1 : i % 3 === 1 ? 4 : 0;
-    const at = k === 1 ? [-3.7 + hash(i + 1) * 0.7, 1.45 + hash(i + 2) * 0.25, 0.1 + (hash(i + 3) - 0.5) * 0.25] : [1.45 - hash(i + 4) * 0.5, 1.3 + (hash(i + 5) - 0.7) * 0.7, 2.0 + (hash(i + 6) - 0.5) * 0.5];
+    const s = hash(i + 700), k = i % 3 === 0 ? GRAIN.smoke : GRAIN.dust + 16 * (i % 3 === 1 ? 3 : 4);
+    const at = k === GRAIN.smoke ? [-3.7 + hash(i + 1) * 0.7, 1.45 + hash(i + 2) * 0.25, 0.1 + (hash(i + 3) - 0.5) * 0.25] : [1.45 - hash(i + 4) * 0.5, 1.3 + (hash(i + 5) - 0.7) * 0.7, 2.0 + (hash(i + 6) - 0.5) * 0.5];
     grains.push(...at, 0.04 + 0.12 * s, 0.05 + 0.25 * hash(i + 8), k, 0, hash(i + 9));
   }
   if (scene.has('marks')) {
@@ -105,7 +105,7 @@ export function mockFrame(time: number, dt: number): FrameInput {
   if (scene.has('bullet')) bullets.push(-3.75, 1.43, 0.1, 360, 0, 0, 0.009, 0);
   const panes = new Float32Array(room.panes.length * 8);
   if (scene.has('ruin')) panes.set([2], (room.panes.length - 1) * 8);
-  if (scene.has('craze')) { panes.set([1, 0.25, 0.3, 0.37, 0.01], (room.panes.length - 1) * 8); panes.set([1, 0.1, 0.2, 0.61, 0.01], 0); }
+  if (scene.has('craze')) { panes.set([1, 0.23, 0.285, 9, 0.01], (room.panes.length - 1) * 8); panes.set([1, 0.1, 0.2, 0.61, 0.01], 0); }
   return {
     time, dt, world, bodies, people, guns: [], rounds: new Float32Array(rounds), bullets: new Float32Array(bullets), shards: scene.has('ruin') ? fixture.glass : new Float32Array(shards),
     marks: new Float32Array(marks), grains: new Float32Array(grains), light: new Float32Array(light), events: new Float32Array(events), air: null,
@@ -139,6 +139,9 @@ export const views: Record<string, CameraState> = {
   floorhit: orbit([3.0, 0, 0.6], -20, 30, 2.4, 7),
   floor: orbit([0, 0, 0.9], 10, 38, 6, 12),
   glass: orbit([-3, 1.4, 2.4], 60, 16, 9, 16),
+  ruin: orbit([-3, 1.0, 2.6], 60, 14, 9, 17),
+  dice: orbit([-2.8, 0.02, 2.4], 60, 30, 3, 9),
+  crack: orbit([-3, 1.45, 2.6], 70, 10, 3, 10),
   shards: orbit([-2.9, 0, 1.35], 30, 32, 6, 9),
   bullet: orbit([-3.8, 1.43, 0.1], 15, 10, 4, 4),
   cases: orbit([-3.7, 0.02, 1.2], -40, 26, 3, 9, 4),

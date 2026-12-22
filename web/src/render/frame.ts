@@ -101,7 +101,7 @@ export interface FrameInput {
   light: Float32Array;
   events: Float32Array;
   air: AirGrid | null;
-  /** Per pane, 8 each: state 0 whole, 1 crazed, 2 gone; impact u, v (m from the pane centre); seed; seconds since crazing; spare x3. */
+  /** Per pane, 8 each: state 0 whole, 1 crazed, 2 gone; impact u, v (m from the pane centre); seed; seconds since crazing; mean width of a die (0 means 8 mm); spare x2. */
   panes: Float32Array;
 }
 
@@ -130,9 +130,22 @@ export interface ScarView extends DamageMesh {
   back?: { frame: Float32Array; cut: Float32Array };
 }
 
-export interface ShardDef extends DamageMesh {
-  material: number;
+/**
+ * A clump of tempered glass, the failure crate's `Shard` with its `Dice`. The renderer works out the dice
+ * itself, so do not send their triangles. Pose: `centre` at the origin, x along u, y along v, z out of the pane.
+ */
+export interface Raft {
+  /** Corners in pane coordinates (metres from the pane's centre), convex, counter-clockwise. */
+  outline: Float32Array;
+  centreU: number; centreV: number;
+  thick: number;
+  /** Mean width of a die. */
+  pitch: number;
+  /** Where the pane was first struck. */
+  strikeU: number; strikeV: number;
+  seed: number;
 }
+export type ShardDef = { material: number } & (DamageMesh | { raft: Raft });
 
 /** Things that rarely change. Append-only while a world lives; a new object means a new world. */
 export interface WorldDefs {

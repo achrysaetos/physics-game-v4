@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Pass, glsl, u, type Uniforms } from './gl';
-import { AIR_FULL, STRIDE, type AirGrid, type FrameInput, type RoomSpec } from './frame';
+import { AIR_FULL, GRAIN, STRIDE, type AirGrid, type FrameInput, type RoomSpec } from './frame';
 import lightChunk from './glsl/light.glsl?raw';
 import mediumChunk from './glsl/airmedium.glsl?raw';
 import airFs from './glsl/air.frag.glsl?raw';
@@ -97,7 +97,7 @@ function threads(f: FrameInput): number[] {
     for (let i = 0; i < 34; i++) {
       const s = (i / 34) * (0.10 + 0.16 * heat), k = s * 26, wave = s * s * 14;
       out.push(px + wave * 0.05 * Math.sin(k - t * 7 + seed * 20) + 0.02 * s, py + s, pz + wave * 0.05 * Math.sin(k * 0.8 - t * 5.4 + seed * 31),
-        0.0018 + s * 0.035, 0.5 * heat * (1 - i / 34), 1, 0, (seed + i * 0.0137) % 1);
+        0.0018 + s * 0.035, 0.5 * heat * (1 - i / 34), GRAIN.smoke, 0, (seed + i * 0.0137) % 1);
     }
   }
   return out;

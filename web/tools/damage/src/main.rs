@@ -120,17 +120,16 @@ fn main() {
     let mut loose: Vec<(Shard, DVec3, DQuat, DVec3, DVec3, f64)> = Vec::new();
     let mut take = |s: failure::glass::Shed, t: f64| loose.extend(s.freed.into_iter().map(|f| (f.shard, f.pos, f.rot, f.vel, f.ang, t)));
     take(pane.strike(v(-3.005, 1.5, 2.5), v(1.2, 0.0, 0.0), 0.006, 60.0, rng), 0.0);
-    let (dt, until) = (1.0 / 6000.0, 0.34);
+    let (dt, until) = (1.0 / 6000.0, std::env::args().nth(2).map_or(0.34, |s| s.parse().unwrap()));
     for i in 0..(until / dt) as usize {
         take(pane.step(dt, rng), i as f64 * dt);
     }
     println!("glass: {} shards, {} loose after {until} s", pane.shards.len(), loose.len());
-    let mut verts = 0;
+    println!("dice pitch 10 mm {:.4}, 6 mm {:.4}", spec.dice_size(), PaneSpec { thick: 0.006, ..spec }.dice_size());
     let mut put = |s: &Shard, p: DVec3, q: DQuat| {
-        let m = s.mesh();
-        verts += m.pos.len();
-        let mesh = out.mesh(&m);
-        out.json.push(format!("{{\"material\":{},\"pose\":[{},{},{},{},{},{},{}],{mesh}}}", s.material as u8, p.x, p.y, p.z, q.x, q.y, q.z, q.w));
+        let o = out.f32s(s.poly.iter().flat_map(|p| [p.x as f32, p.y as f32]));
+        out.json.push(format!("{{\"material\":{},\"pose\":[{},{},{},{},{},{},{}],\"raft\":{{\"outline\":{o},\"centreU\":{},\"centreV\":{},\"thick\":{},\"pitch\":{},\"strikeU\":{},\"strikeV\":{},\"seed\":{}}}}}",
+            s.material as u8, p.x, p.y, p.z, q.x, q.y, q.z, q.w, s.centre.x, s.centre.y, s.thick, s.dice.pitch, s.dice.origin.x, s.dice.origin.y, s.dice.seed));
     };
     for (s, p, q, vel, ang, t) in &loose {
         let a = (until - t).max(0.0);
@@ -146,6 +145,5 @@ fn main() {
         let (p, q) = pane.pose(i);
         put(&pane.shards[i], p, q);
     }
-    println!("glass: {verts} vertices");
     out.save(&dir, "glass");
 }

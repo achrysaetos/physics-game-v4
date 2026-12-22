@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CutGroup, WorldDefs } from './frame';
-import { bake, classify, extra, loadGlb, meshes, surfaceOf } from './art';
+import { bake, classify, extra, loadGlb, loadTexture, meshes, surfaceOf } from './art';
 import { blockoutLook, propGeometry, roomChunks } from './blockout';
 import type { BloodMesh } from './blood';
 import { u } from './gl';
@@ -25,6 +25,13 @@ const specFiles = import.meta.glob<PersonSpec>('../../../spec/people/*.json', { 
 const personSpec = async (id: string): Promise<PersonSpec | null> => (await specFiles[`../../../spec/people/${id}.json`]?.()) ?? null;
 const cutOf = (v: unknown): CutGroup | null => (typeof v === 'string' && v !== 'none' ? (v as CutGroup) : null);
 
+/** What a slice through each material shows, and how many metres one picture of it covers. */
+const CORES: Record<string, readonly [string, number, number]> = {
+  concrete: ['core_concrete', 0.6, 0.6], brick: ['core_brick', 0.9, 0.45], plaster: ['core_plaster', 0.5, 0.5], drywall: ['core_gypsum', 0.25, 0.25],
+  pine: ['core_endgrain', 0.4, 0.1], plywood: ['ply_edge', 0.5, 0.072], mineral_wool: ['mineral_wool', 0.6, 0.6], steel: ['aluminium', 0.5, 0.5],
+  aluminium: ['aluminium', 0.5, 0.5], tile: ['core_gypsum', 0.25, 0.25], polymer: ['grime', 0.4, 0.4], cardboard: ['cardboard', 0.5, 0.5],
+};
+
 /** Builds every batch for a world: real art where the files exist, blockout where they do not. */
 export async function loadWorld(world: WorldDefs, base: string, factory: SurfaceFactory, poses: PoseTable): Promise<Loaded> {
   const matId = new Map(world.materials.map((m, i) => [m.id, i]));
@@ -33,16 +40,22 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   const [roomArt, propArt] = await Promise.all([loadGlb(`${base}room/room.glb`), loadGlb(`${base}room/props.glb`)]);
   const textured = (root: THREE.Object3D | null) => !!root && meshes(root).some((m) => m.geometry.hasAttribute('uv'));
 
+  const cores = new Map(await Promise.all([...new Set(world.room.solids.map((s) => s.mat))].map(async (m) => {
+    const c = CORES[m], map = c ? await loadTexture(`${base}room/tex/${c[0]}_d.webp`, true) : null;
+    return [m, c && map ? { map, metres: [c[1], c[2]] as const } : undefined] as const;
+  })));
+  const cut = (group: CutGroup | null, mat: string): Pick<Surface, 'cut' | 'cutMap'> => { const cutMap = group ? cores.get(mat) : undefined; return { cut: group, ...(cutMap ? { cutMap } : {}) }; };
+
   if (roomArt && textured(roomArt)) {
     for (const m of meshes(roomArt)) {
       if (extra(m, 'pane')) continue;
       const material = Array.isArray(m.material) ? m.material[0]! : m.material;
-      const b = factory.batch(m.geometry, { ...surfaceOf(material, id(extra(m, 'mat')), Cls.Std), cut: cutOf(extra(m, 'cut')) }, { kind: 'static' });
+      const b = factory.batch(m.geometry, { ...surfaceOf(material, id(extra(m, 'mat')), Cls.Std), ...cut(cutOf(extra(m, 'cut')), String(extra(m, 'mat'))) }, { kind: 'static' });
       b.mesh.matrix.copy(m.matrixWorld); b.mesh.matrixWorld.copy(m.matrixWorld);
       batches.push(b);
     }
   } else for (const c of roomChunks(world.room))
-    batches.push(factory.batch(c.geometry, { mat: id(c.material), ...blockoutLook(c.material), dust: 0.25, cut: c.cut, ...(c.grain ? { grain: c.grain } : {}) }, { kind: 'static' }));
+    batches.push(factory.batch(c.geometry, { mat: id(c.material), ...blockoutLook(c.material), dust: 0.25, ...cut(c.cut, c.material), ...(c.grain ? { grain: c.grain } : {}) }, { kind: 'static' }));
 
   const props = new Map(world.room.props.map((p) => [p.mesh, p]));
   const capsuleOf = new Map<string, PropCapsule | null>();

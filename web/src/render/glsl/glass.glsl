@@ -1,8 +1,6 @@
-// Dirt and breakage on a pane, shared by the picture and the sun's glass map. q: metres from the pane's centre.
-float paneDirt(vec2 q, vec2 half_, float seed, float front) {
-  vec2 e = half_ - abs(q);
-  float rim = exp(-min(e.x, e.y) * 14.0) + 0.7 * exp(-(q.y + half_.y) * 5.0);
-  float cloud = fbm(vec3(q * 2.3, seed * 40.0));
-  float grime = 0.10 + 0.34 * smoothstep(0.30, 0.75, cloud) + 0.35 * rim;
-  return front > 0.5 ? grime : grime * 0.22;
+// The film of dirt on a pane: its colour, and how much of the glass it covers. Painted over the whole shop
+// front, and over the glass partition.
+uniform sampler2D uFilmFront, uFilmInner;
+vec4 paneFilm(vec3 p, float front) {
+  return front > 0.5 ? texture(uFilmFront, vec2((3.75 - p.z) / 7.5, (2.95 - p.y) / 2.95)) : texture(uFilmInner, vec2((p.z - 1.70) / 2.06, (2.45 - p.y) / 2.45));
 }

@@ -29,6 +29,7 @@ import { MarkTable } from './marks';
 import { Meter } from './meter';
 import { Reflections } from './reflections';
 import { Overlay } from './overlay';
+import { Rafts } from './rafts';
 import { Scars } from './scars';
 import { Shards } from './shards';
 import { Occluders } from './occluders';
@@ -99,6 +100,7 @@ class ShopRenderer implements Renderer {
   private readonly occluders: Occluders;
   private readonly shards: Shards;
   private readonly scars: Scars;
+  private readonly rafts: Rafts;
   private readonly physics: Overlay;
   private readonly pickRt = target(2, 1, [{ type: THREE.FloatType, filter: THREE.NearestFilter }]);
   private readonly pickPass: Pass;
@@ -164,6 +166,8 @@ class ShopRenderer implements Renderer {
     this.pass.up.material.blendDst = THREE.OneFactor;
     this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
     this.scars = new Scars(this.factory);
+    this.rafts = new Rafts(this.lightU, this.tex, this.probesU, this.sun.casterUniforms);
+    this.glass.shade(this.rafts.shade);
     this.physics = new Overlay(this.view.uniforms, this.tex, this.out);
     this.pickPass = new Pass('pick', glsl(pickFs), { ...this.view.uniforms, ...this.tex, uAt: u(new THREE.Vector2()) });
     this.resize(canvas.width || 1280, canvas.height || 800);
@@ -229,7 +233,7 @@ class ShopRenderer implements Renderer {
     this.giDirty = true;
     this.haze.setRoom(room);
     this.glass.setRoom(room);
-    this.pending = loadWorld(world, this.assetsBase, this.factory, this.poses).then((loaded) => {
+    this.pending = Promise.all([loadWorld(world, this.assetsBase, this.factory, this.poses), this.glass.loadFilm(this.assetsBase)]).then(([loaded]) => {
       if (this.world !== world) return;
       this.fixed = loaded.batches; this.scars.clear(); this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces;
       this.skeletons.setPeople(loaded.specs);
@@ -298,6 +302,7 @@ class ShopRenderer implements Renderer {
     this.lightU.uFlashOn!.value = this.flash.lit ? 1 : 0;
     this.haze.update(frame, this.view.camera.position);
     this.glass.update(frame, this.view.camera.position);
+    this.rafts.update(frame, this.view.camera.position);
     this.lens(options);
 
     this.sun.render(r, this.batches);
@@ -313,7 +318,7 @@ class ShopRenderer implements Renderer {
     this.pass.ssr.run(r, this.ssr);
     this.haze.pass.run(r, this.air);
     this.pass.composite.run(r, this.hdr);
-    if (this.debug.value === 0) this.over(this.hdr, [...this.shards.glass(), this.glass.mesh, this.haze.grains]);
+    if (this.debug.value === 0) this.over(this.hdr, [...this.shards.glass(), this.rafts.mesh, this.glass.mesh, this.haze.grains]);
 
     const [now, last] = this.history;
     const tu = this.pass.taa.material.uniforms;

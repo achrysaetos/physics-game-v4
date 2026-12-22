@@ -47,13 +47,20 @@ uniform sampler2D uOrm;
 uniform sampler2D uLightMap;
 uniform float uLightMapScale;
 #endif
+#ifdef DETAIL
+uniform sampler2D uDetail;   // brightness ratio / 2, normal x, normal y
+uniform vec3 uDetailInfo;    // repeats per uv, strength
+#endif
 #ifdef BLOOD
 uniform sampler2D uBlood;
 uniform vec3 uBloodTile;
 #endif
 #ifdef CUT
 uniform vec4 uCut;           // keep where dot(xyz, p) < w
-uniform vec3 uCutColor;
+#ifdef CUT_MAP
+uniform sampler2D uCutMap;
+uniform vec2 uCutScale;
+#endif
 #endif
 
 mat3 cotangentFrame(vec3 n, vec3 p, vec2 uv) {
@@ -98,6 +105,10 @@ void main() {
   // Hashed alpha: noise turns coverage into dither that the temporal filter resolves.
   if (base.a < mix(uAlphaCut, ign(gl_FragCoord.xy, uFrame), 0.55)) discard;
 #endif
+#ifdef DETAIL
+  vec3 fine = texture(uDetail, vUv * uDetailInfo.xy).rgb;
+  base.rgb *= 1.0 + (fine.r * 2.0 - 1.0) * uDetailInfo.z;
+#endif
   s.albedo = base.rgb; s.rough = uRough; s.metal = uMetal; s.ao = 1.0; s.coat = uCoat;
 #ifdef ORM
   vec3 orm = texture(uOrm, vUv).rgb;
@@ -111,6 +122,9 @@ void main() {
   mat3 tbn = cotangentFrame(ng, vPos, vUv);
   #ifdef NORMALMAP
   vec3 nt = texture(uNormalMap, vUv).xyz * 2.0 - 1.0;
+  #ifdef DETAIL
+  nt.xy += (fine.gb - 0.5) * 2.0 * uDetailInfo.z;
+  #endif
   nt.xy *= uNormalScale;
   s.n = normalize(tbn * nt);
   #endif
@@ -174,8 +188,12 @@ void main() {
   }
 #ifdef CUT
   if (cap) {
-    float n = vnoise(s.p * 60.0) * 0.5 + vnoise(s.p * 230.0) * 0.5;
-    s.albedo = uCutColor * (0.85 + 0.3 * n); s.n = uCut.xyz; s.rough = 0.95; s.metal = 0.0; s.ao = 1.0; params = vec3(0.0);
+#ifdef CUT_MAP
+    s.albedo = texture(uCutMap, s.p.xz * uCutScale).rgb;
+#else
+    s.albedo = brokenAlbedo(s.p);
+#endif
+    s.n = uCut.xyz; s.rough = 0.95; s.metal = 0.0; s.ao = 1.0; params = vec3(0.0);
   }
 #endif
 

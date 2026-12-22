@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { glsl, type Uniforms } from './gl';
-import { STRIDE, type FrameInput } from './frame';
+import { STRIDE, type DamageMesh, type FrameInput } from './frame';
 import { blockoutLook } from './blockout';
 import { Kind, type Batch, type SurfaceFactory } from './surfaces';
 import { layers, Weld } from './weld';
@@ -42,13 +42,13 @@ export class Shards {
     if (same) return false;
     this.seen = defs;
     const by = new Map<number, number[]>([...this.welds.keys()].map((m) => [m, []]));
-    defs.forEach((d, i) => { const m = f.world.shardDefs[d]?.material; if (m !== undefined) { const l = by.get(m); if (l) l.push(i); else by.set(m, [i]); } });
+    defs.forEach((d, i) => { const def = f.world.shardDefs[d], m = def && 'index' in def ? def.material : undefined; if (m !== undefined) { const l = by.get(m); if (l) l.push(i); else by.set(m, [i]); } });
     let changed = false;
     for (const [m, list] of by) {
       let w = this.welds.get(m);
       if (!w) { this.welds.set(m, (w = new Weld((g) => this.batch(g, m, f.world.materials[m]?.id ?? '')))); changed = true; }
       const items = list.map((i) => {
-        const def = defs[i]!, s = f.world.shardDefs[def]!;
+        const def = defs[i]!, s = f.world.shardDefs[def] as DamageMesh;
         return { key: i * 65536 + def, patch: () => ({ slot: i, positions: s.positions, normals: s.normals, layer: layers(s.positions.length / 3, s.layer, s.amount), index: s.index }) };
       });
       if (w.sync(items)) changed = true;
