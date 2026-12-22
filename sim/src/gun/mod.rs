@@ -5,13 +5,16 @@ use crate::body::*;
 use crate::damage;
 use crate::events::*;
 use crate::math::*;
+use crate::soft::lanes::Frame;
 use crate::world::*;
 use gunmech::{AnyGun, AnyMagazine, Cartridge, Inputs, Loose, Mechanism, Muzzle, Output};
 use parry3d_f64::shape::SharedShape;
 use serde::Deserialize;
 use std::sync::Arc;
 
+pub mod field;
 pub use gunmech;
+pub mod stand;
 
 /// Time constant of a cartridge cooling in air, s.
 const COOL: f64 = 45.0;
@@ -116,7 +119,7 @@ pub struct LooseRound { pub body: u32, pub kind: u8, pub spent: bool, pub dent: 
 impl LooseRound {
     /// Head centre and the way it points, +Z to the mouth.
     pub fn head(&self, w: &World) -> (V3, Q) {
-        let (o, q) = (w.origin(self.body), w.kin[self.body as usize].q);
+        let (o, q) = w.shown(self.body);
         let c = w.bodies[self.body as usize].colliders[0];
         (o - q * v3(0.0, w.colliders[c as usize].bh.y, 0.0), (q * rot_x(-0.5 * PI) * qexp(v3(0.0, 0.0, self.roll))).normalize())
     }
@@ -209,6 +212,15 @@ impl Gun {
     /// Position and rotation of the gun's own axes.
     pub fn pose(&self, w: &World) -> Pose { Pose::from_parts(w.origin(self.body), w.kin[self.body as usize].q) }
 
+    /// Its solids, for skin that touches it.
+    pub fn metal<'a>(&self, w: &World, field: &'a field::Field) -> field::Metal<'a> {
+        let at = self.pose(w);
+        field::Metal { field, at: field.solids.iter().enumerate().filter_map(|(k, s)| {
+            let (x, q) = match s.part { None => (V3::ZERO, Q::IDENTITY), Some(p) => self.mech.part_pose(p)? };
+            Some((k, Frame::new(at.rotation * q, at.transform_point(x))))
+        }).collect() }
+    }
+
     /// Where the bore points: a point on its axis at the muzzle, and the direction.
     pub fn bore(&self, w: &World) -> (V3, V3) {
         let p = self.pose(w);
@@ -241,7 +253,7 @@ impl Gun {
             let along = p.n.dot(k.rot.z_axis) * sign;
             (p.runs, p.light) = (along * runs, along * along * light);
             if !p.touching { continue; }
-            push += (p.n * p.load() + p.lt) * (sign / h);
+            push += (p.n * p.load() + p.drag()) * (sign / h);
         }
         let push = back * push;
         let t = self.touch;
@@ -340,6 +352,7 @@ impl Gun {
             k.w = q * l.ang;
             for &c in &self.base { w.colliders[c as usize].alive = false; }
             w.keep_apart(self.body, b);
+            w.sleep_now_dirty();
         }
     }
 

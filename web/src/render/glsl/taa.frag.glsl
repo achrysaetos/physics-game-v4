@@ -4,7 +4,7 @@
 in vec2 vUv;
 layout(location = 0) out vec4 oHistory;
 layout(location = 1) out vec4 oPicture;
-layout(location = 2) out vec4 oWho;        // which thing was seen here, and how it moved
+layout(location = 2) out vec4 oWho;        // which thing was seen here, and how it moved through the room
 uniform sampler2D uColor, uHistory, uWho, gMotion, gDepth;
 uniform vec2 uOutSize;
 uniform float uStill;       // 1 while neither the world nor the camera moves
@@ -66,12 +66,12 @@ void main() {
   m1 /= 9.0; m2 /= 9.0;
   vec3 dev = sqrt(max(m2 - m1 * m1, vec3(0.0)));
   vec2 v = texelFetch(gMotion, nearest, 0).xy;
-  if (zn >= 1.0) {
-    vec4 far = uPrevViewProjNJ * vec4(worldAt(vUv, 0.9999), 1.0);
-    v = vUv - (far.xy / far.w * 0.5 + 0.5);
-  }
+  // What the camera's own movement does there. A thing at rest has none left, however the camera starts and stops.
+  vec2 there = zn < 1.0 ? (vec2(nearest) + 0.5) * uRes.zw : vUv; vec4 far = uPrevViewProjNJ * vec4(worldAt(there, min(zn, 0.9999)), 1.0);
+  vec2 cam = there - (zn < 1.0 ? uJitter * 0.5 : vec2(0.0)) - (far.xy / far.w * 0.5 + 0.5);
+  if (zn >= 1.0) v = cam;
   vec2 was = vUv - v;
-  vec2 id = texelFetch(gMotion, nearest, 0).zw, m = v * uOutSize; float code = mod(id.x * 89.0 + id.y * 17.0, 255.0) / 255.0;
+  vec2 id = texelFetch(gMotion, nearest, 0).zw, m = (v - cam) * uOutSize; float code = mod(id.x * 89.0 + id.y * 17.0, 255.0) / 255.0;
   oWho = vec4(code, packMotion(m), 1.0);
   bool lost = uReset > 0.5 || any(lessThan(was, vec2(0.0))) || any(greaterThan(was, vec2(1.0))) || (uStill < 0.5 && uncovered(was, code, m));
   vec4 h = uStill > 0.5 ? texelFetch(uHistory, ivec2(gl_FragCoord.xy), 0) : catmull(was);
