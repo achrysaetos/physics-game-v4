@@ -61,6 +61,8 @@ def edges_of(flat):
 
 def from_garment(g, kind, keep=2):
     """Sheets of every piece, sharing normals across seams."""
+    if kind != "collar":      # that one is meant to be folded sharply
+        g = calmed(g)
     x, q, ids = D.garment_mesh(g)
     n = D.vertex_normals(x, np.vstack([q[:, [0, 1, 2]], q[:, [0, 2, 3]]]))
     out = {}
@@ -73,17 +75,22 @@ def from_garment(g, kind, keep=2):
     return out
 
 
-def calmed(g, near=.095, rounds=40):
-    """The trousers with the pinches at the foot of the fly ironed out: there cloth folds double, which no low mesh can follow."""
+def calmed(g, passes=40):
+    """The garment with every fold rounded until the thinned mesh can follow it. Sharper folds would show as jagged black slits.
+
+    A fold is too sharp where the normals of a neighbourhood as wide as the thinned mesh cancel out."""
     x, q, ids = D.garment_mesh(g)
-    fork = x[abs(x[:, 0]) < .012]
-    front = fork[fork[:, 1].argmin()] + [0, .070, .055]
+    t = np.vstack([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])
     ends = np.vstack([q[:, [0, 1]], q[:, [1, 2]], q[:, [2, 3]], q[:, [3, 0]]])
     ends = np.vstack([ends, ends[:, ::-1]])
     many = np.maximum(np.bincount(ends[:, 0], minlength=len(x)), 1)[:, None]
-    much = .5 * np.exp(-(np.linalg.norm(x - front, axis=1) / near) ** 4)[:, None]
-    for _ in range(rounds):
-        x = x + much * (np.stack([np.bincount(ends[:, 0], x[ends[:, 1], i], len(x)) for i in range(3)], 1) / many - x)
+    around = lambda a: np.stack([np.bincount(ends[:, 0], a[ends[:, 1], i], len(x)) for i in range(a.shape[1])], 1) / many
+    for _ in range(passes):
+        n = D.vertex_normals(x, t)
+        much = np.clip((.90 - np.linalg.norm(around(around(n)), axis=1)) / .24, 0, 1)[:, None]
+        if much.max() < .05:
+            break
+        x = x + .6 * np.maximum(much, around(much)) * (around(x) - x)
     return replace(g, pieces=[replace(p, pos=x[ids[p.name]]) for p in g.pieces])
 
 
