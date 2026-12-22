@@ -58,7 +58,7 @@ struct Arm {
 }
 
 #[derive(Clone)]
-pub struct Drives {
+pub struct Instinct {
     chain: [Chain; 2],
     shape: [HandShape; 2],
     arm: [Arm; 2],
@@ -88,11 +88,11 @@ pub struct Drives {
 
 fn side(x: V3, left: bool) -> V3 { if left { x } else { v3(-x.x, x.y, x.z) } }
 
-impl Drives {
+impl Instinct {
     pub fn new(p: &Person, w: &World) -> Self {
         let mut rng = Rng::new(p.id as u64 * 15_485_863 + 11);
         let still = Arm { task: Task::Free, from: 0, share: 0.0, at: V3::ZERO, v: V3::ZERO, was: Plan::still(HANG), bend: LAX };
-        Drives {
+        Instinct {
             chain: [[5, 6, 7, 8], [9, 10, 11, 12]].map(|j| Chain::new(p, w, CHEST, &j)), shape: [p.def.hand(0), p.def.hand(1)], arm: [still.clone(), still],
             jolts: vec![], wounds: 0, heard: 0, used: 0.0, fear: 0.0, threat: None, look: None, gaze: (0.0, 0.0), turn: (0.0, 0.0), looking: 0.0, felt: vec![], falling: 0.0, down: false,
             bold: rng.f(), blink: 0, rng,

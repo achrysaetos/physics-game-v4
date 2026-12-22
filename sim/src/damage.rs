@@ -115,7 +115,7 @@ impl World {
         d.flashes.push(Flash { id: d.shots, born: self.tick, pos: m.pos, dir: m.dir, joules, kelvin: rng.range(2350.0, 3050.0), sharp: rng.range(0.25e-3, 0.5e-3), second: relight * rng.range(0.2, 0.8) });
         self.events.push(Event::new(MUZZLE, self.tick, m.gun, 0, 0, 0, m.pos, m.dir, [m.gun as f64, m.gas_pressure, m.gas_mass, m.vel.length()]));
         if self.bangs.len() > 7 { self.bangs.remove(0); }
-        self.bangs.push(crate::person::drives::Bang { tick: self.tick, at: m.pos });
+        self.bangs.push(crate::person::instinct::Bang { tick: self.tick, at: m.pos });
         self.air.blast(self.tick, m);
         crate::specks::muzzle(self, m);
     }

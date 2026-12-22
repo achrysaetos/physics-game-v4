@@ -58,7 +58,7 @@ pub struct World {
     /// Bodies that pass through each other for now: a hand and what it is closed round, a magazine at its well.
     apart: Vec<(u32, u32)>,
     /// The last few shots, for ears.
-    pub bangs: Vec<crate::person::drives::Bang>,
+    pub bangs: Vec<crate::person::instinct::Bang>,
     pub events: Vec<Event>,
     pub record_events: bool,
     pub rng: Rng,
