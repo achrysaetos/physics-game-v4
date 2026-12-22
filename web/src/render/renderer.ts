@@ -30,6 +30,7 @@ import { Blood } from './blood';
 import { GpuClock } from './clock';
 import { Flash } from './flash';
 import { Glass } from './glass';
+import { Lenses } from './lenses';
 import { ProbeGi } from './gi';
 import { MarkTable } from './marks';
 import { Meter } from './meter';
@@ -130,6 +131,7 @@ class ShopRenderer implements Renderer {
   private readonly flash: Flash;
   private readonly haze: Air;
   private readonly glass: Glass;
+  private readonly lenses = new Lenses();
   private readonly occluders: Occluders;
   private readonly shards: Shards;
   private readonly scars: Scars;
@@ -313,6 +315,7 @@ class ShopRenderer implements Renderer {
       this.skeletons.setPeople(loaded.specs);
       this.leaning = loaded.leaning;
       this.films = loaded.films.map((f) => clearFilm(f.geometry, f.person, { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU }));
+      this.lenses.set(loaded.lenses, { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU });
       this.blood.setPeople(loaded.specs, loaded.blood);
       this.occluders.setWorld(loaded.specs, loaded.capsules);
       this.press.release();
@@ -424,6 +427,7 @@ class ShopRenderer implements Renderer {
     this.haze.update(frame, this.view.camera.position, options.haze ?? 1);
     this.glass.update(frame, this.view.camera.position);
     this.rafts.update(frame, this.view.camera.position);
+    const lenses = this.lenses.update(frame);
     this.lens(options);
 
     clock.mark('sun map');
@@ -450,7 +454,7 @@ class ShopRenderer implements Renderer {
     clock.mark('composite');
     this.pass.composite.run(r, this.hdr);
     clock.mark('glass, dust');
-    if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.shards.glass(), this.rafts.mesh, this.glass.mesh, ...this.haze.grains]);
+    if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.shards.glass(), ...lenses, this.rafts.mesh, this.glass.mesh, ...this.haze.grains]);
 
     clock.mark('anti-aliasing');
     const [now, last] = this.history;

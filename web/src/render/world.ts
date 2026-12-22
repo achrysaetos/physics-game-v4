@@ -25,6 +25,8 @@ export interface Loaded {
   folds: { person: number; drive: FoldDrive; weights: number[] }[];
   /** Corneas and tear lines: geometry and whose they are. */
   films: { geometry: THREE.BufferGeometry; person: number }[];
+  /** Panes of the sights in the frame of the gun with that id. */
+  lenses: Map<string, THREE.BufferGeometry>;
   leaning: Leaning[];
   /** Baked irradiance probes, when there are any. */
   grid: Float32Array | null;
@@ -133,9 +135,12 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     else poses.register(`body:${name}`, [factory.batch(instanced(stand), { mat: id(mat), ...blockoutLook(mat), dust: 0.12 }, { kind: 'instanced', object: Kind.Prop, marks: true })]);
   }
 
+  const lenses: Loaded['lenses'] = new Map();
   await Promise.all([...new Map(world.guns.map((x) => [x.id, x])).values()].map(async (g) => {
     const art = await loadGlb(`${base}guns/${g.id}.glb`), names = ['frame', ...g.parts];
     if (!art) return;
+    const panes = art.getObjectByName('glass');
+    if (panes) lenses.set(g.id, bake(meshes(panes)[0]!, panes));
     names.forEach((part, k) => {
       const node = art.getObjectByName(part), key = `gun:${g.id}:${k}`;
       if (!node) return;
@@ -173,7 +178,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   });
 
   batches.push(...poses.batches());
-  return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, folds, leaning, grid: light?.grid ?? null };
+  return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, lenses, folds, leaning, grid: light?.grid ?? null };
 }
 
 function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], folds: Loaded['folds'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>): Batch[] {
