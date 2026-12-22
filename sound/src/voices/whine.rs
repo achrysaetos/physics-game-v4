@@ -11,8 +11,11 @@ pub struct Whine {
     pub id: i32,
     pub t0: f64,
     pub end: f64,
-    /// Turns per second at first, and seconds for the tumble to fall by a factor e.
+    /// Takes this long to begin and to end, s.
+    pub fade: f32,
+    /// Turns per second at first, the share it settles to, and how fast, s.
     pub turn: f32,
+    pub last: f32,
     pub tau: f32,
     pub p: f32,
     /// Speed along the line of sight at first and later, over that of sound, and seconds between.
@@ -32,7 +35,7 @@ impl Whine {
         let t = ((b.t - self.t0) as f32).max(0.0);
         let went = t / (t + self.swing);
         let away = self.away[0] + (self.away[1] - self.away[0]) * went;
-        let slow = (-t / self.tau).exp();
+        let slow = self.last + (1.0 - self.last) * (-t / self.tau).exp();
         let f = self.turn * slow / (1.0 + away).max(0.3);
         // The push goes with the square of the speed and radiates in step with the pitch.
         let level = self.p * slow * slow / (1.0 + t / self.far);
@@ -54,8 +57,9 @@ impl Whine {
                 }
             }
             let gust = 0.6 + 0.4 * (2.0 * x).sin();
-            *o += level * ((now - self.t0) as f32 * 1500.0).min(1.0) * (y + 0.35 * gust * self.svf.band(self.rng.white() * na));
+            let edge = ((now - self.t0).min(self.end - now) as f32 / self.fade).min(1.0);
+            *o += level * edge * (y + 0.16 * gust * self.svf.band(self.rng.white() * na));
         }
-        b.end() < self.end && slow > 0.06
+        b.end() < self.end
     }
 }
