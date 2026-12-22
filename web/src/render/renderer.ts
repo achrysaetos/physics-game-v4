@@ -30,6 +30,7 @@ import type { CameraState, CutGroup, DebugView, FrameInput, PickResult, RenderOp
 import { STRIDE } from './frame';
 
 import { Air } from './air';
+import { Aside, limbs } from './aside';
 import { Blood } from './blood';
 import { GpuClock, Pace } from './clock';
 import { Flash } from './flash';
@@ -157,6 +158,7 @@ class ShopRenderer implements Renderer {
   private history!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private bloom: THREE.WebGLRenderTarget[] = [];
   private leaning: Leaning[] = [];
+  private readonly aside = new Aside();
   private cartons: Loaded['cartons'] = [];
   private meters = [0, 1].map(() => target(1, 1, [{ type: THREE.FloatType, filter: THREE.NearestFilter }])) as [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private metered = false;
@@ -222,6 +224,7 @@ class ShopRenderer implements Renderer {
     this.scene.matrixWorldAutoUpdate = this.overlay.matrixWorldAutoUpdate = false;
 
     if (this.outside) Object.assign(this.view.uniforms, this.outside.uniforms);
+    Object.assign(this.view.uniforms, this.aside.uniforms);
     this.shared = { ...this.view.uniforms, ...this.marks.uniforms, uSunDir: u(this.sun.dir), uPoses: this.poses.uniform, uBones: this.skeletons.uniform, ...this.drapery.uniforms };
     this.lightU = {
       ...this.shared,
@@ -396,6 +399,8 @@ class ShopRenderer implements Renderer {
 
   private inner: THREE.Box3 | null = null;
   private pillar: THREE.Box3 | null = null;
+  /** How far the partition and the column have made way. */
+  private away = { partition: 0, column: 0 };
   /** What the loaded art was made for. */
   private made = '';
   private setWorld(world: WorldDefs): void {
@@ -441,6 +446,7 @@ class ShopRenderer implements Renderer {
       this.lenses.set(loaded.lenses, { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU });
       this.blood.setPeople(loaded.specs, loaded.blood);
       this.occluders.setWorld(loaded.specs, loaded.capsules);
+      this.aside.setWorld(world);
       this.press.release();
       this.reset = true; this.giDirty = this.mirrorsDirty = true;
       if (this.rehearses) await this.rehearse(world, loaded.specs);
@@ -497,15 +503,22 @@ class ShopRenderer implements Renderer {
     return most;
   }
 
-  private cuts(options: RenderOptions, frame: FrameInput, camera: CameraState): void {
-    const room = this.world!.room, cam = this.view.camera.position, H = room.size[1], inner = this.inner ??= this.stand('partition'), pillar = this.pillar ??= this.stand('column'), keep = options.keep ?? [];
+  /** Opens the walls in the way. True while one of them is still on its way. */
+  private cuts(options: RenderOptions, frame: FrameInput, camera: CameraState): boolean {
+    const room = this.world!.room, cam = this.view.camera.position, H = room.size[1], inner = this.inner ??= this.stand('partition'), pillar = this.pillar ??= this.stand('column'), keep = [...options.keep ?? [], ...limbs(options.watch ?? [], frame)];
     const auto = (nx: number, nz: number, d: number) => {
       const v = new THREE.Vector2(cam.x - nx * d, cam.z - nz * d);
       return THREE.MathUtils.smoothstep((v.x * nx + v.y * nz) / Math.max(v.length(), 0.01), -0.05, 0.12);
     };
+    const soon = options.dt === undefined ? 1 : 1 - Math.exp(-9 * options.dt);
+    let moving = this.aside.update(cam, options.watch ?? [], frame, soon);
+    for (const [g, box] of [['partition', inner], ['column', pillar]] as const) {
+      const d = this.between(keep, box) - this.away[g];
+      if (Math.abs(d) < 1e-3) this.away[g] += d; else { this.away[g] += d * soon; moving = true; }
+    }
     const amount: Record<CutGroup, number> = {
       west: auto(-1, 0, room.size[0] / 2), east: auto(1, 0, room.size[0] / 2), north: auto(0, -1, room.size[2] / 2), south: auto(0, 1, room.size[2] / 2),
-      ceiling: THREE.MathUtils.smoothstep(cam.y, H - 0.5, H + 0.1), partition: this.between(keep, inner), column: this.between(keep, pillar),
+      ceiling: THREE.MathUtils.smoothstep(cam.y, H - 0.5, H + 0.1), ...this.away,
     };
     // With the ceiling off, the walls end where it hung.
     const top = THREE.MathUtils.lerp(H + 1, H - 0.001, options.cut?.ceiling ?? amount.ceiling);
@@ -525,11 +538,12 @@ class ShopRenderer implements Renderer {
       if (g === 'west') this.glass.own.uWestCut!.value = THREE.MathUtils.lerp(top, low, a);
       this.factory.cutPlanes[g].value.set(0, 1, 0, THREE.MathUtils.lerp(top, low, a));
     }
-    if (this.outside) { this.outside.stand(camera, cam, this.w / this.h, options.keep ?? [], this.factory.cutPlanes); this.glass.own.uWestCut!.value = this.factory.cutPlanes.west.value.w; }
+    if (this.outside) { this.outside.stand(camera, cam, this.w / this.h, keep, this.factory.cutPlanes); this.glass.own.uWestCut!.value = this.factory.cutPlanes.west.value.w; }
     const stands = this.factory.cutPlanes, V = this.view.uniforms;
     (V.uStands!.value as THREE.Vector4).set(stands.west.value.w, stands.east.value.w, stands.north.value.w, stands.south.value.w);
     if (!inner.isEmpty()) (V.uStandsIn!.value as THREE.Vector4).set((inner.min.x + inner.max.x) / 2, (inner.max.x - inner.min.x) / 2, inner.min.z, stands.partition.value.w);
     if (!pillar.isEmpty()) (V.uPillar!.value as THREE.Vector4).set((pillar.min.x + pillar.max.x) / 2, (pillar.min.z + pillar.max.z) / 2, (pillar.max.x - pillar.min.x) / 2, stands.column.value.w);
+    return moving;
   }
 
   render(frame: FrameInput, camera: CameraState, options: RenderOptions = {}): void {
@@ -547,12 +561,10 @@ class ShopRenderer implements Renderer {
     if (this.mirrorsDirty && this.fixed.length) { this.photograph(frame); this.outside?.aim(camera, room, 0); }
     this.view.update(camera, room, this.w, this.h, this.frame, this.outside?.box);
     this.view.uniforms.uTime!.value = frame.time;
-    const paused = frame.paused === true, still = this.view.still && paused && !this.reset;
+    const paused = frame.paused === true, opening = this.cuts(options, frame, camera), still = this.view.still && paused && !opening && !this.reset;
     if (paused) this.prev = null;
     this.debug.value = options.debug && options.debug !== 'linear' ? DEBUG[options.debug] : 0;
     this.pass.tone.material.uniforms.uLinear!.value = options.debug === 'linear' ? 1 : 0;
-    this.cuts(options, frame, camera);
-
     this.marks.update(frame.marks, frame.scars); this.outside?.marks.update(frame.marks, frame.scars);
     for (const c of this.cartons) c.update(frame.folds, frame.world.bodyMeshes);
     this.uploadPoses(frame);
@@ -678,6 +690,7 @@ class ShopRenderer implements Renderer {
     this.marks.update(frame.marks, frame.scars); this.outside?.marks.update(frame.marks, frame.scars); this.uploadPoses(frame); this.glass.update(frame, new THREE.Vector3());
     for (const c of Object.values(this.factory.cutPlanes)) c.value.set(0, 1, 0, 100);
     for (const l of this.leaning) l.plane.value.w = 100;
+    this.aside.whole();
     this.glass.own.uWestCut!.value = 100; this.lightU.uFlashOn!.value = 0; this.debug.value = 0;
     const things = this.fixed.filter((b) => b.placement.kind !== 'skinned' && !this.outside?.plans.has(b));
     for (const street of this.outside ? [false, true] : [false]) {

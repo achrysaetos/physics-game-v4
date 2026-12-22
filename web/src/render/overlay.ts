@@ -44,7 +44,8 @@ void main() {
   }
   float line = 1.0 - smoothstep(-0.6, 0.6, d), halo = (1.0 - smoothstep(0.0, 2.0, d)) * 0.45;
   float z = linearDepth(textureLod(gDepth, gl_FragCoord.xy / uOutSize, 0.0).r);
-  float seen = vZ > z + 0.01 ? 0.38 : 1.0, a = max(line, halo) * vShape.w * seen;
+  // Bones and joints lie under skin and cloth and are drawn in full; what is behind a wall is not.
+  float seen = mix(1.0, 0.38, smoothstep(0.2, 0.3, vZ - z)), a = max(line, halo) * vShape.w * seen;
   if (a < 0.004) discard;
   o = vec4(vColor * line / max(max(line, halo), 1e-3), a);
 }`;

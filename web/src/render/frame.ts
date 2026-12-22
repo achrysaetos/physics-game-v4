@@ -219,10 +219,14 @@ export interface RenderOptions {
   haze?: number;
   /** 0 lets the wall stand, 1 cuts it away; left out, the camera decides. */
   cut?: Partial<Record<CutGroup, number>>;
+  /** Real seconds since the last picture. With it, what stands free in the room takes a moment to make way and to come back. */
+  dt?: number;
   /** How far a simplified shape may stray on screen, as a multiple of a quarter of a pixel. 0 always draws every triangle. */
   detail?: number;
   /** Points that the inner wall and the column must not hide. They are cut away while they stand before one of them. */
   keep?: Vec3[];
+  /** People, by their place in `FrameInput.people`, whom nothing in the room may hide. The inner wall, the column and big loose things are cut down while they do. */
+  watch?: readonly number[];
   /** Development timings. Never for the player's view. */
   perf?: boolean;
   debug?: DebugView;
