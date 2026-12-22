@@ -113,7 +113,7 @@ pub fn escape(w: &World, at: V3, threat: V3, floor: f64, nerve: f64, others: &[O
         let far = flat(p - threat).length();
         let hid = [0.55, 1.05].map(|h| !seen(w, eye, p + v3(0.0, floor + h, 0.0)) as u8 as f64);
         // A place that somebody has, or is making for, is taken.
-        let crowd: f64 = others.iter().map(|o| 2.5 * (1.0 - o.goal.map_or(o.near(p), |g| flat(g - p).length()) / 1.1).max(0.0)).sum();
+        let crowd: f64 = others.iter().map(|o| 3.5 * (1.0 - o.goal.map_or(o.near(p), |g| flat(g - p).length()) / 1.7).max(0.0)).sum();
         let score = 2.2 * hid[0] + 1.3 * hid[1] + (0.38 + 0.2 * nerve) * far.min(9.0) - 0.28 * cost[i] - crowd - 0.4 * (ok[i] - 1.0) + rng.f() * 0.5;
         if score > best.0 { best = (score, i); }
     }

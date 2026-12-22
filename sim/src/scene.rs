@@ -49,6 +49,9 @@ pub struct Prop {
     pub pos: [f64; 3],
     #[serde(default = "unit")]
     pub quat: [f64; 4],
+    /// An open cardboard box whose walls buckle and whose flaps bend. See `carton`.
+    #[serde(default)]
+    pub carton: bool,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -129,6 +132,7 @@ pub fn load(w: &mut World, room: &Room) -> Placed {
             col.rod = cs.len() == 1 && s.cyl.map_or(false, |c| c[1] > 4.0 * c[0]);
             if let (Some(c), Some(tip)) = (s.cyl, s.tip) { col.round = Some(Round { r0: tip, r1: 2.0 * c[0] - tip, h: c[1] }); }
         }
+        if p.carton { let c = crate::carton::Carton::new(w, b, &p.shapes); w.cartons.push(c); }
         out.props.push(b);
     }
     out

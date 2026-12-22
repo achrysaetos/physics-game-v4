@@ -16,15 +16,17 @@ vec4 laid(vec2 uv, float z) {
   }
   return sum / w;
 }
+/** Smoke is held back by what falls on it, and flame, which outshines smoke in the sun, by no more than that, so that it burns out a little. */
+vec4 lying(vec4 v) { return vec4(eased(v.rgb, v.a, 2.5), v.a); }
 void main() {
   if (dot(textureLod(uVeil, vUv, 0.0), vec4(1.0)) < 1e-4) discard;
   float z = depth(vUv);
-  o = laid(vUv, z);
+  o = lying(laid(vUv, z));
   // The picture underneath has soft edges, but depth knows only one surface for each pixel: along an edge both sides count.
   vec2 at[4]; vec4 near;
   for (int k = 0; k < 4; k++) { at[k] = vUv + vec2(k < 2 ? k * 2 - 1 : 0, k < 2 ? 0 : k * 2 - 5) / uOutSize; near[k] = depth(at[k]); }
   vec4 apart = abs(near - z);
   if (max(max(apart.x, apart.y), max(apart.z, apart.w)) < 0.02 * z) return;
   o *= 0.4;
-  for (int k = 0; k < 4; k++) o += 0.15 * laid(at[k], near[k]);
+  for (int k = 0; k < 4; k++) o += 0.15 * lying(laid(at[k], near[k]));
 }
