@@ -4,12 +4,13 @@ import numpy as np
 from site_plan import *
 
 
-META = dict(replaces=['ps_gate', 'ps_head'], needs=['street'])
+META = dict(replaces=['ps_gate'], drops=['gate'], needs=['street'])      # `drops`: cut groups of an open area that are no longer drawn
 
 
 def build():
     R = Room(); z1 = PASS[1]
-    R.box('yd_floor', 'concrete', (BX, .80, YN), (YX, YARD, z1), look='yard_concrete')
+    # beside the head of the passage, which stays
+    R.box('yd_floor', 'concrete', (BX + .6, .80, YN), (YX, YARD, z1), look='yard_concrete'); R.box('yd_floor_back', 'concrete', (BX, .80, YN), (BX + .6, YARD, PASS[0]), look='yard_concrete')
     W = dict(look='stock_brick')
     R.box('yd_north', 'brick', (BX, YARD, YN - .22), (YX + .22, 3.45, YN), cut='yard_n', **W); R.box('yd_north_cope', 'concrete', (BX, 3.45, YN - .26), (YX + .26, 3.52, YN + .04), cut='yard_n', look='stone')
     for i, (a, b) in enumerate(((YN, 1.6), (4.9, 9.0))): R.box(f'yd_east{i}', 'brick', (YX, YARD, a), (YX + .22, 3.65, b), cut='yard_e', **W); R.box(f'yd_east_cope{i}', 'concrete', (YX - .04, 3.65, a), (YX + .26, 3.72, b), cut='yard_e', look='stone')

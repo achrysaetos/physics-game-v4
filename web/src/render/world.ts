@@ -152,7 +152,8 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
       register([key], node, id('steel'), Kind.Gun, () => Cls.Std);
     });
   }));
-  await Promise.all([['round9', '9mm'], ['round556', '556'], ['round12', '12ga']].map(async ([file, name], k) => {
+  await Promise.all([['round9', '9mm', 'pistol'], ['round556', '556', 'carbine'], ['round12', '12ga', 'shotgun']].map(async ([file, name, gun], k) => {
+    if (k && !world.guns.some((g) => g.id === gun)) return;
     const art = await loadGlb(`${base}guns/${file}.glb`);
     ['live', 'empty'].forEach((n, spent) => { const node = art?.getObjectByName(`round_${name}_${n}`); if (node) register(ROUND_STEPS.map((_, far) => `round:${2 * k + spent}@${far}`), node, id('brass'), Kind.Round, () => Cls.Std); });
   }));

@@ -170,7 +170,7 @@ impl Grasps {
         let mut ob = LAX;
         for f in 1..5 { ob[f] = l.wrap(f, &over, &all); }
         // The thumb under the front of the frame, well clear of the trigger.
-        ob[THUMB] = l.lay(THUMB, &over, v3(-0.004, -0.0257 - l.flesh[THUMB][2].1, 0.068), &all);
+        ob[THUMB] = l.lay(THUMB, &over, v3(-0.004, -0.0257 - l.flesh[THUMB][2].1, 0.068), &STRAIGHT, &all);
         // Heel of the palm under the base plate.
         let base = UP * -0.1245 + FORE * 0.0125;
         let q = l.facing((V3::X * cos(0.139) + FORE * sin(0.139) + UP * 0.6).normalize(), UP);
@@ -178,8 +178,8 @@ impl Grasps {
         let gun = grip_pair(hands, shape);
         let (r, trigger) = (&hands[1], arr(shape.grips.trigger_pad));
         // Beside the trigger's middle, flesh against its face.
-        let to = trigger + v3(-0.002, 0.0, r.pad(INDEX) - r.flesh[INDEX][2].0.length());
-        let press = std::array::from_fn(|n| r.lay(INDEX, &gun[1].0, to - V3::Z * CLICK * n as f64, &all));
+        let to = trigger + v3(-0.003, 0.0, r.pad(INDEX) - r.flesh[INDEX][2].0.length());
+        let press = std::array::from_fn(|n| r.lay(INDEX, &gun[1].0, to - V3::Z * CLICK * n as f64, &[0.05, 0.8, 0.3, 0.0], &all));
         Grasps { gun, over: (over, ob), mag: (mag, mb), slide: (slide, sb), palm: (palm, FLAT), press, trigger, solid: all }
     }
 }
@@ -592,10 +592,14 @@ impl Shooter {
                         let soon = (self.aim.work.x + self.aim.work.v * 0.12).clamp(0.0, 1.0);
                         let (there, roll) = (self.stance(p, chest, self.aim.yaw.x, self.aim.pitch.x, self.aim.up.x, soon), cant(soon));
                         let aside = v3(0.06, -0.04, 0.0) * (roll / cant(1.0));
+                        // Once the gun is upright it is met where it is, not where one hand was meant to bring it.
+                        let real = gun.pose(w);
+                        let at = real * self.grasps.gun[0].0;
+                        let (d, a) = off(&at, &hand);
+                        let near = (1.0 - (roll / 0.3).min(1.0)) * ((0.16 - d) / 0.04).clamp(0.0, 1.0);
+                        let there = Pose::from_parts(there.translation.lerp(real.translation, near), mix(there.rotation, real.rotation, near));
                         self.hands[0].goal = there * Pose::from_parts(V3::ZERO, qexp(V3::Z * -roll)) * Pose::from_parts(aside, Q::IDENTITY) * self.grasps.gun[0].0;
                         self.hands[0].to = half(&self.grasps.gun[0].1);
-                        let at = gun.pose(w) * self.grasps.gun[0].0;
-                        let (d, a) = off(&at, &hand);
                         if d < 0.05 { let h = self.hands[0].goal; self.hands[0].steer(&h, &hand, 0.09, 5.0, dt); }
                         if d < 0.03 && a < 0.35 { self.grasp(p, w, 0, On::Gun); self.hands[0].settle(); }
                     }
