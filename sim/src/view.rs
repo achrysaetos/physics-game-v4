@@ -6,7 +6,7 @@ use crate::math::*;
 use crate::person::SEGS;
 use crate::world::*;
 
-pub const COUNT: usize = 16;
+pub const COUNT: usize = 17;
 /// Index of each array in `Views::of`.
 pub mod id {
     pub const BODIES: usize = 0;
@@ -30,6 +30,8 @@ pub mod id {
     pub const AIR: usize = 14;
     /// Who lies where for picking: one body id for each row of BODIES.
     pub const IDS: usize = 15;
+    /// For every person how many nodes follow, then four words each. See `soft::Soft::show`.
+    pub const SOFT: usize = 16;
 }
 
 /// While the crack front runs the pane is drawn as one sheet; after that every shard is drawn on its own.
@@ -75,6 +77,7 @@ impl Views {
             for s in 0..SEGS { pose(&mut of[id::BONES], w.origin(p.seg[s]), w.kin[p.seg[s] as usize].q); }
             for finger in p.fingers().iter().flatten() { put(&mut of[id::FINGERS], finger); }
             put(&mut of[id::FACE], &p.face(w.tick, h));
+            match &p.soft { Some(s) => s.show(p, w, &mut of[id::SOFT]), None => of[id::SOFT].push(0.0) }
             for o in &p.harm.openings {
                 of[id::WOUNDS].push(p.id as f32);
                 of[id::WOUNDS].push(o.seg as f32);

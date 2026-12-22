@@ -139,6 +139,8 @@ pub struct Person {
     pub shooter: Option<Box<shooter::Shooter>>,
     pub harm: harm::Harm,
     pub instinct: Option<Box<instinct::Instinct>>,
+    /// Clothes and flesh, when their cage was handed in.
+    pub soft: Option<Box<crate::soft::Soft>>,
 }
 
 pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
@@ -200,7 +202,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
         harm: harm::Harm::new(&def, id), sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
         cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
         tone: 1.0, vigor: 1.0, brace: [1.0; 4], brace_lag: [1.0; 4], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
-        action: vec![], policy: None, life: None, walls: vec![], wall_turn: 0, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None, instinct: None,
+        action: vec![], policy: None, life: None, walls: vec![], wall_turn: 0, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None, instinct: None, soft: None,
     };
     p.instinct = Some(Box::new(instinct::Instinct::new(&p, w)));
     p.build = Some(Arc::new(p.build(w)));

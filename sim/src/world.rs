@@ -436,6 +436,7 @@ impl World {
         if self.tick % self.rates.collide == 0 || self.sleep_dirty || self.grid_dirty { self.collide(); }
         self.solve(h);
         self.tick += 1;
+        crate::soft::step(self);
         if self.tick % ((0.02 / h) as u64).max(1) == 0 { self.rest(0.02); }
         if self.record_events && self.tick % ((h.recip() / 240.0) as u64).max(1) == 0 { self.slides(); }
         if !self.tracking && self.busy() { self.collide(); }
@@ -736,6 +737,7 @@ impl World {
         for k in &self.kin {
             for x in [k.x.x, k.x.y, k.x.z, k.q.x, k.q.y, k.q.z, k.q.w, k.v.x, k.v.y, k.v.z, k.w.x, k.w.y, k.w.z] { eat(x); }
         }
+        for s in self.people.iter().filter_map(|p| p.soft.as_ref()) { s.eat(&mut eat); }
         h
     }
 }

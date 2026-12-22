@@ -50,6 +50,8 @@ export interface Surface {
   detail?: { map: THREE.Texture; repeat: readonly [number, number]; strength: number };
   morph?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
   /** Blend targets of clothes: eight weights for the left half, eight for the right; normals follow positions in the texture. */
+  /** Its place in the textures of `Drapery`. */
+  soft?: { row: number; on: THREE.IUniform<number> };
   folds?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
   /** Where this mesh's own 0..1 UV square sits in its person's blood sheet: x, y, size. */
   bloodTile?: readonly [number, number, number];
@@ -121,7 +123,7 @@ export class SurfaceFactory {
     if (placement.kind === 'static') { defines.STATIC = ''; defines.MARKS_WORLD = ''; }
     if (placement.kind === 'instanced') { defines.INSTANCED = ''; if (placement.marks) defines.MARKS_BODY = ''; }
     if (placement.kind === 'slotted') { defines.INSTANCED = ''; defines.SLOTTED = ''; }
-    if (placement.kind === 'skinned') { defines.SKINNED = ''; if (s.morph) defines.MORPH = ''; if (s.folds) defines.FOLDS = ''; }
+    if (placement.kind === 'skinned') { defines.SKINNED = ''; if (s.morph) defines.MORPH = ''; if (s.folds) defines.FOLDS = ''; if (s.soft) defines.SOFT = ''; }
     const vertexOnly = { ...defines };
     if (s.normalMap && has('uv')) defines.NORMALMAP = '';
     if (s.orm) { defines.ORM = ''; if (s.ormAo) defines.ORM_AO = ''; }
@@ -145,6 +147,7 @@ export class SurfaceFactory {
       uBase: base, uPerson: u(person), uKind: u(placement.kind === 'instanced' || placement.kind === 'slotted' ? placement.object : 0),
       uIndex: u(placement.kind === 'static' ? placement.id ?? 0 : 0), uBlood: this.blood(person), uBloodTile: u(new THREE.Vector3(...(s.bloodTile ?? [0, 0, 1]))),
       ...(s.folds ? { uFolds: u(s.folds.texture), uFoldRows: u(s.folds.rows), uFoldWeight: s.folds.weights } : {}),
+      ...(s.soft ? { uSoftRow: u(s.soft.row), uSoftOn: s.soft.on } : {}),
       uMorph: u(s.morph?.texture ?? null), uMorphRows: u(s.morph?.rows ?? 0), uMorphWeight: s.morph?.weights ?? u([0, 0, 0, 0, 0, 0, 0, 0]),
       ...(s.cutPlane ? { uCut: s.cutPlane, uCutWith: s.cutPlane } : s.cut ? { uCut: this.cutPlanes[s.cut], uCutWith: this.cutPlanes[s.cutWith ?? s.cut] } : {}),
     };

@@ -7,7 +7,7 @@ export type Deed = readonly [kind: number, ...args: number[]];
 export interface Cue { after: number; deed: Deed; on?: { person: number; segment: number } }
 
 /** The arrays of `Views` in sim/src/view.rs, in its order. */
-export const VIEW = ['bodies', 'bones', 'fingers', 'face', 'wounds', 'guns', 'rounds', 'bullets', 'shards', 'marks', 'grains', 'light', 'events', 'panes', 'air', 'ids'] as const;
+export const VIEW = ['bodies', 'bones', 'fingers', 'face', 'wounds', 'guns', 'rounds', 'bullets', 'shards', 'marks', 'grains', 'light', 'events', 'panes', 'air', 'ids', 'soft'] as const;
 export type ViewName = (typeof VIEW)[number];
 
 export interface Cast { id: string; def: string; x: number; y: number; z: number; yaw: number; limp?: boolean | undefined; armed?: number | undefined; untaught?: boolean | undefined }
@@ -19,6 +19,8 @@ export interface Setup {
   people: readonly Cast[];
   /** Weights of the balance controller, when there are any. */
   brain: string | null;
+  /** Folder of the clothes' cages, `<id>.cage`; without one the clothes stay as skinned. */
+  soft: string | null;
   /** Seconds the room gets to come to rest before it is shown. */
   settle: number;
 }

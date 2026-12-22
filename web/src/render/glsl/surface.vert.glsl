@@ -55,6 +55,11 @@ uniform sampler2D uFolds;    // like uMorph: offsets of eight targets, then thei
 uniform float uFoldWeight[16];
 uniform int uFoldRows;
 #endif
+#ifdef SOFT
+uniform sampler2D uSoft, uSoftTurn, uSoftWas;    // where the simulated cloth or flesh has carried every vertex, in rest space
+uniform int uSoftRow;
+uniform float uSoftOn;
+#endif
 #endif
 uniform int uKind;           // object kind for picking
 uniform int uIndex;
@@ -126,13 +131,23 @@ void main() {
     n += w * texelFetch(uFolds, at + ivec2(0, 8 * uFoldRows), 0).xyz;
   }
   #endif
+  vec3 before = p;
+  #ifdef SOFT
+  if (uSoftOn > 0.0) {
+    ivec2 at = ivec2(gl_VertexID & 2047, (gl_VertexID >> 11) + uSoftRow);
+    vec3 turn = texelFetch(uSoftTurn, at, 0).xyz;
+    p += texelFetch(uSoft, at, 0).xyz;
+    before += texelFetch(uSoftWas, at, 0).xyz;
+    n = qrot(vec4(turn, sqrt(max(1.0 - dot(turn, turn), 0.0))), n);
+  }
+  #endif
   world = vec3(0.0); wn = vec3(0.0); prev = vec3(0.0);
   float best = -1.0; int seg = 0;
   for (int k = 0; k < 4; k++) {
     float w = skinWeight[k]; if (w <= 0.0) continue;
     int b = int(skinIndex[k] + 0.5);
     world += w * bonePoint(b, p, false);
-    prev += w * bonePoint(b, p, true);
+    prev += w * bonePoint(b, before, true);
     wn += w * qrot(texelFetch(uBones, ivec2(b * 2, uPerson), 0), n);
     if (w > best) { best = w; seg = b; }
   }

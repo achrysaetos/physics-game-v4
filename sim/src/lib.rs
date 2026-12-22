@@ -21,6 +21,7 @@ pub mod train;
 pub mod film;
 pub mod play;
 pub mod scene;
+pub mod soft;
 pub mod specks;
 pub mod wisps;
 pub mod ffi;
