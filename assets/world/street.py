@@ -119,13 +119,14 @@ def terrace(R):
     upper(U, w, 0, floors(3), 'stock_brick', seed=3)
     downpipe(F, w - .115, (.05, 3.3)); downpipe(U, w - .115, (3.56, 8.72), 'uppipe')
     N = Face(R, 'north', (FX, SN - 6.6), (-1, 0), 'north')
-    frontage(N, 6.6, 0, 'paint_green'); N.wall('gf', 'brick', (0, 6.6), (FOOT, 3.45), ([(.42, 6.18)], (0, 2.92)), .33, 'red_brick')
+    frontage(N, 6.6, 0, 'paint_green'); N.wall('gf', 'brick', (0, 6.6), (FOOT, 3.45), ([(.42, 6.18)], (FOOT, 2.92)), .33, 'red_brick')
     shutter(N, 'sh0', (.455, 4.745), (0, 2.62)); shutter(N, 'sh1', (4.955, 6.145), (0, 2.62)); N.box('post', 'steel', (4.78, 4.92), (0, 2.92), (-.12, -.02), look='galvanised', thick=.004)
+    N.box('sill', 'concrete', (.42, 6.18), (FOOT, 0), (-.30, .012), look='stone', thick=.02)
     N.box('dark', 'plaster', (.42, 6.18), (0, 2.92), (-.34, -.30), look='dim'); upper(N, 6.6, 0, floors(2, (1.25, 1.15)), 'painted_brick', head='hood', trim='trim_white', seed=8); downpipe(N, .115, (.05, 8.72))
     N2 = Face(R, 'north2', (FX, SN - 13.4), (-1, 0), 'north2')
-    frontage(N2, 6.8, 0, 'paint_blue'); N2.wall('gf', 'brick', (0, 6.8), (FOOT, 3.45), ([(.42, 6.38)], (0, 2.92)), .33, 'red_brick'); shopfront(N2, 'sf', (.42, 6.38), 2.92, 2.9, 'paint_blue'); upper(N2, 6.8, 0, floors(3), 'red_brick', seed=5)
+    frontage(N2, 6.8, 0, 'paint_blue'); N2.wall('gf', 'brick', (0, 6.8), (FOOT, 3.45), ([(.42, 6.38)], (FOOT, 2.92)), .33, 'red_brick'); shopfront(N2, 'sf', (.42, 6.38), 2.92, 2.9, 'paint_blue'); upper(N2, 6.8, 0, floors(3), 'red_brick', seed=5)
     S = Face(R, 'south', (FX, PASS[1]), (-1, 0), 'south')
-    frontage(S, 7.0, 0, 'paint_cream'); S.wall('gf', 'brick', (0, 7.0), (FOOT, 3.45), ([(.42, 6.58)], (0, 2.92)), .33, 'stock_brick'); shopfront(S, 'sf', (.42, 6.58), 2.92, 1.7, 'paint_cream', stall='stall_green'); upper(S, 7.0, 0, floors(3), 'stock_brick', seed=11); downpipe(S, 6.885, (.05, 8.72))
+    frontage(S, 7.0, 0, 'paint_cream'); S.wall('gf', 'brick', (0, 7.0), (FOOT, 3.45), ([(.42, 6.58)], (FOOT, 2.92)), .33, 'stock_brick'); shopfront(S, 'sf', (.42, 6.58), 2.92, 1.7, 'paint_cream', stall='stall_green'); upper(S, 7.0, 0, floors(3), 'stock_brick', seed=11); downpipe(S, 6.885, (.05, 8.72))
     # party and flank walls, and roofs
     for nm, z0, z1, cut, look in (('own', SN, SS, 'own_upper', 'stock_brick'), ('north', SN - 6.6, SN, 'north', 'painted_brick'), ('north2', SN - 13.4, SN - 6.6, 'north2', 'red_brick'), ('south', PASS[1], PASS[1] + 7.0, 'south', 'stock_brick')):
         yb = 3.45 if nm == 'own' else FOOT; back = FX + 8.4
@@ -142,7 +143,7 @@ def opposite(R):
         b = meets(FAR, w * HALF); cut = f'opposite_{nm[-1]}'; L = END + 3 - abs(b[1])
         F = Face(R, nm, (FAR, b[1] if sgn < 0 else b[1] + L), (1, 0), cut)
         n = round(L / 2.6); hs = [(3.45, 6.75), (6.75, 9.5)]
-        F.wall('gf', 'brick', (0, L), (FOOT, 3.45), ([(.42, L - .42)], (0, 2.92)), .33, wall); frontage(F, L, 0, paint); shopfront(F, 'sf', (.42, L - .42), 2.92, L * .45, paint, stall='stall_oxblood' if sgn > 0 else 'stall_tiles')
+        F.wall('gf', 'brick', (0, L), (FOOT, 3.45), ([(.42, L - .42)], (FOOT, 2.92)), .33, wall); frontage(F, L, 0, paint); shopfront(F, 'sf', (.42, L - .42), 2.92, L * .45, paint, stall='stall_oxblood' if sgn > 0 else 'stall_tiles')
         upper(F, L, 0, [(y0, y1, n, 1.1, .75, 1.9 - .3 * k) for k, (y0, y1) in enumerate(hs)], wall, trim=trim, head='hood' if sgn < 0 else 'flat', seed=20 + w, mat='brick')
         # the flank along the side street
         T = SIDE_END; G = Face(R, nm + 'f', along(T, w * HALF) if w < 0 else b, -OVER * w, cut); m = T - (b - SIDE) @ AXIS

@@ -26,7 +26,7 @@ def static_scene():
         SC.mesh(f'shop_{cut}__{look}', g, own[look])
     gm = {k: SC.glass_material(k, k, c) for k, c in (('glass_w', (.90, .93, .92)), ('glass_p', (.93, .965, .955)))}
     for p in SP.SHOP.build().panes: d, pl = SC.pane_mesh(p); SC.mesh(p['id'], d, gm[pl])
-    R = AREA.build(); R.solids, R.props = [], []; concept.put(R, {}); SC.world(); SC.sun(); return groups, uv1, density, img, ob, mats
+    R = AREA.build(); R.solids, R.props = [], []; concept.put(R, {}); import far; far.stand(False); SC.world(); SC.sun(); return groups, uv1, density, img, ob, mats
 
 
 def fixed():

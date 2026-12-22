@@ -22,6 +22,7 @@ def scene(shop=True):
         o = SC.mesh(f'st_{cut}__{look}', d, mats[look]); o['cut'] = cut
         a = o.data.attributes.get('Top'); a.data.foreach_set('value', np.zeros(len(a.data), np.float32))
     import street; R = street.build(); R.solids, R.props = [], []; concept.put(R, {})
+    if os.path.exists('/tmp/world/far.npz'): import far; far.stand()
 
 
 if __name__ == '__main__':

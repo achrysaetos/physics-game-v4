@@ -57,9 +57,9 @@ def parts(g): return [p for p in (shapely.get_parts(g) if g is not None else [])
 
 
 class Mesh:
-    def __init__(self, R, looks, dirt=None, turn=None, fine=1.2, weigh=None, stained=lambda look: (.03, .09)):
+    def __init__(self, R, looks, dirt=None, turn=None, fine=1.2, weigh=None, stained=lambda look: (.03, .09), upright=(), fixed=()):
         """`dirt(P, N, look)` tints every point, `turn(solid, n)` may give another (t, b) for the picture on a face, `weigh(P, N)` its share of the light map."""
-        self.R, self.L, self.dirt, self.turn, self.fine, self.weigh, self.stained = R, looks, dirt or (lambda P, N, l: np.ones((len(P), 3))), turn or (lambda s, n: None), fine, weigh or (lambda P, N: 1.0), stained
+        self.R, self.L, self.dirt, self.turn, self.fine, self.weigh, self.stained = R, looks, dirt or (lambda P, N, l: np.ones((len(P), 3))), turn or (lambda s, n: None), fine, weigh or (lambda P, N: 1.0), stained; self.upright, self.fixed = upright, fixed
         self.bag = Bag(); self.C = [Convex(s) for s in R.solids]; self.by = {c.id: c for c in self.C}; self.claimed = set(); self.lo = np.array([c.lo for c in self.C]); self.hi = np.array([c.hi for c in self.C])
         self.planes = {}; V, T, n = [], [], 0
         for c in self.C:
@@ -81,16 +81,17 @@ class Mesh:
             if p.is_empty: break
         return parts(p), o, t, b
 
-    def seen(self, q, n, rays=20, least=.012):
-        """Whether open air is in sight of a face: rays that leave without meeting anything."""
-        rs = np.random.default_rng(int(abs(q.sum()) * 1000) % 2**32); c = q.mean(0); hit = 0; n_ = 0
-        for k in range(9):
-            w = rs.dirichlet(np.ones(len(q)) * .7); p = Vector(w @ q + n * .003)
+    def seen(self, ps, o, t, b, n, rays=20, least=.012):
+        """Whether open air is in sight of a piece of surface: rays that leave it without meeting anything."""
+        rs = np.random.default_rng(len(self.claimed)); hit = k = 0; g = shapely.union_all(ps); x0, y0, x1, y1 = g.bounds; q = rs.uniform((x0, y0), (x1, y1), (400, 2)); q = q[shapely.contains_xy(g, *q.T)][:9]
+        if len(q) < 3: q = np.array([p.representative_point().coords[0] for p in ps])
+        for x, y in q:
+            p = Vector(o + t * x + b * y + n * .003)
             for d in norm(rs.normal(size=(rays, 3))):
                 if d @ n < 0: d = -d
-                n_ += 1; hit += self.tree.ray_cast(p, Vector(d + n * .02), 200)[0] is None
-            if hit > least * n_ * 2 and hit >= 2: return True
-        return hit >= least * n_
+                k += 1; hit += self.tree.ray_cast(p, Vector(d + n * .02), 200)[0] is None
+            if hit > least * k * 2 and hit >= 2: return True
+        return hit >= least * k
 
     # ---- drawing
     def add(self, cut, look, P, N, UV, T, LUV, chart=0, tint=1.0, weight=None):
@@ -106,7 +107,7 @@ class Mesh:
         if poly.geom_type != 'Polygon': [self.flat(cut, look, p, o, n, t, b, uvt, tint, off, fine) for p in parts(poly)]; return
         rings = [np.array(r.coords)[:-1] for r in (poly.exterior, *poly.interiors)]; at = lambda q: o + q[:, :1] * t + q[:, 1:] * b; val = lambda q: self.dirt(at(q), np.broadcast_to(n, (len(q), 3)), look) @ [.3, .5, .2]
         x0, y0, x1, y1 = poly.bounds; big = max(x1 - x0, y1 - y0); inner = np.zeros((0, 2)); line = rings
-        if big > .5 and self.stained(look):
+        if big > .5 and self.stained(look) and step < 5:
             tol, least = self.stained(look)      # cells split in four while a straight blend between their corners would be wrong by more than two in a hundred
             nx, ny = max(1, math.ceil((x1 - x0) / step)), max(1, math.ceil((y1 - y0) / step)); gx, gy = np.meshgrid(x0 + (np.arange(nx) + .5) * (x1 - x0) / nx, y0 + (np.arange(ny) + .5) * (y1 - y0) / ny); cells = np.stack([gx.ravel(), gy.ravel()], 1); hw = np.array([(x1 - x0) / nx, (y1 - y0) / ny]) / 2; pts = []
             for lvl in range(6):
@@ -141,21 +142,25 @@ class Mesh:
         """A box with its edges broken, for joinery one can stand next to. Sides that are hidden are left out."""
         c = self.by[s['id']]; hide = set()
         for k, (n, q) in enumerate(c.faces):
-            left, *_ = self.bare(c, n, q); whole = np.linalg.norm(np.cross(q[1] - q[0], q[2] - q[1]))
-            if sum(p.area for p in left) < .04 * whole or not self.seen(q, n): hide.add((k // 2, 1 if k % 2 else -1))
+            left = self.bare(c, n, q); whole = np.linalg.norm(np.cross(q[1] - q[0], q[2] - q[1]))
+            if sum(p.area for p in left[0]) < .04 * whole or not self.seen(*left, n): hide.add((k // 2, 1 if k % 2 else -1))
         M = SP.qmat(s['quat']); g = int(np.argmax(s['size'])); rs = np.random.default_rng(seed); rep = self.L[look]['rep']; h = np.array(s['size']) / 2
         for ax, sg, P, N, T, _ in rbox(s['size'], bevel, 1, (1, 1, 1), hide):
-            o = [i for i in range(3) if i != ax]; gg = g if ax != g else o[0]; w = [i for i in o if i != gg][0]; off = rs.uniform(0, 3, 2); self.add(s['cut'], look, P @ M.T + s['pos'], N @ M.T, np.stack([(P[:, gg] + off[0]) / rep[0], (P[:, w] + off[1]) / rep[1]], 1), T, P[:, o], 0, tint)
+            o = [i for i in range(3) if i != ax]; gg = g if ax != g else o[0]; w = [i for i in o if i != gg][0]; off = rs.uniform(0, 3, 2); gg, w = (w, gg) if look in self.upright else (gg, w); self.add(s['cut'], look, P @ M.T + s['pos'], N @ M.T, np.stack([(P[:, gg] + off[0]) / rep[0], (P[:, w] + off[1]) / rep[1]], 1), T, P[:, o], 0, tint)
 
     def queue(self, s, tint=1.0, keep=lambda n: True, look=None, sure=False):
         """The visible sides of a solid, put aside until `flush` joins those that lie in one plane."""
-        c = self.by[s['id']]; self.claimed.add(c.id); look = look or s['look']; whole = s['mat'] in WHOLE or self.L[look].get('whole')
+        c = self.by[s['id']]; self.claimed.add(c.id); look = look or s['look']; whole = s['mat'] in WHOLE or look in self.fixed
         for n, q in c.faces:
-            if not keep(n) or not (sure or self.seen(q, n)): continue
-            ps, o, t, b = self.bare(c, n, q); uvt = self.turn(s, n)
+            if not keep(n): continue
+            ps, o, t, b = self.bare(c, n, q)
+            if not ps or not (sure or self.seen(ps, o, t, b, n)): continue
+            uvt = self.turn(s, n)
             if not whole and uvt is None and s['shape'] == 'box': g = SP.qmat(s['quat'])[:, int(np.argmax(s['size']))]; uvt = (g, np.cross(g, n)) if abs(g @ n) < .5 else None
             key = (s['cut'], look, *np.round(n, 3), round(float(q[0] @ n), 3), *(np.round(uvt[0], 3) if uvt else ()), *(() if whole else (c.id,)))
-            for p in ps: self.planes.setdefault(key, []).append((shapely.transform(p, lambda z, d=np.array([o @ t, o @ b]): z + d), n * (q[0] @ n), n, t, b, uvt, tint))
+            if look in self.upright and uvt: uvt = (uvt[1], uvt[0])
+            off = (0, 0) if whole else np.random.default_rng(len(self.claimed)).uniform(0, 3, 2)
+            for p in ps: self.planes.setdefault(key, []).append((shapely.transform(p, lambda z, d=np.array([o @ t, o @ b]): z + d), n * (q[0] @ n), n, t, b, uvt, tint, off))
 
     def rest(self, tint=lambda s: 1.0, soft=lambda s: 0, plain=lambda s: False):
         """Everything nobody has claimed. `soft(s)` gives a bevel, `plain(s)` says a solid is never seen."""
@@ -168,6 +173,6 @@ class Mesh:
 
     def flush(self):
         for (cut, look, *_), ps in self.planes.items():
-            _, o, n, t, b, uvt, tn = ps[0]; one = shapely.union_all([shapely.buffer(p[0], 2e-4, join_style='mitre') for p in ps], grid_size=1e-5); one = shapely.buffer(one, -2e-4, join_style='mitre')
-            for p in parts(one): self.flat(cut, look, p, o, n, t, b, uvt, tn)
+            _, o, n, t, b, uvt, tn, off = ps[0]; one = shapely.union_all([shapely.buffer(p[0], 2e-4, join_style='mitre') for p in ps], grid_size=1e-5); one = shapely.buffer(one, -2e-4, join_style='mitre')
+            for p in parts(one): self.flat(cut, look, p, o, n, t, b, uvt, tn, off)
         self.planes = {}; return self.bag

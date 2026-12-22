@@ -10,8 +10,9 @@ import street
 from site_plan import FOOT, ROAD, CROWN, KX, FKX, FAR, FX, KERB, YARD, AXIS, OVER, SIDE, SHALF
 from meshlib import norm, tube
 from mesh import Mesh, basis, delaunay_2d_cdt, Vector
-try: from street_looks import LOOKS
-except ImportError: from street_plain import LOOKS
+try: from street_looks import LOOKS, SIGNS, GRAIN_V, FIXED
+except ImportError: from street_plain import LOOKS; SIGNS, GRAIN_V, FIXED = {}, (), ()
+LOOKS.setdefault('felt', {**LOOKS.get('asphalt_patch', LOOKS['asphalt'])})
 
 OUT = os.path.join(SP.SHOP.REPO, 'web', 'areas', 'street')
 WALLS = {'stock_brick', 'red_brick', 'dark_red_brick', 'painted_brick', 'ext_brick', 'stucco'}
@@ -172,6 +173,17 @@ def kerbs(m):
         m.add(s['cut'], 'kerb', P, N, (uv + [off, 0]) / np.array(m.L['kerb']['rep']), T, uv, 0)
 
 
+def beyond(m):
+    """The ground past the built part, out to the houses at the far ends. Nothing stands on it, so it is only drawn."""
+    import shapely
+    e, s = np.array([1.0, 0, 0]), np.array([0, 0, 1.0]); mid = (KX + FKX) / 2; t, o = np.array([AXIS[0], 0, AXIS[1]]), np.array([OVER[0], 0, OVER[1]]); c = np.array([SIDE[0], 0, SIDE[1]])
+    def lay(look, x0, x1, z0, z1, y0, y1=None): y1 = y0 if y1 is None else y1; n = norm(np.array([y0 - y1, x1 - x0, 0])); a = norm(np.array([x1 - x0, y1 - y0, 0])); L = math.hypot(x1 - x0, y1 - y0); m.flat(None, look, shapely.box(0, z0, L, z1), np.array([x0, y0, 0]), n, a, s, (e, s), fine=9)
+    for z0, z1 in ((-67, -SP.FAREND), (SP.FAREND, 65)):
+        lay('flags', KX + KERB, FX, z0, z1, FOOT); lay('flags', FAR, FKX - KERB, z0, z1, FOOT); lay('kerb', KX, KX + KERB, z0, z1, FOOT); lay('kerb', FKX - KERB, FKX, z0, z1, FOOT); lay('asphalt', mid, KX, z0, z1, CROWN, ROAD); lay('asphalt', FKX, mid, z0, z1, ROAD, CROWN)
+    T = SP.SIDE_END; k = SHALF + KERB
+    for look, a, b, y in (('asphalt', -SHALF, SHALF, ROAD), ('kerb', SHALF, k, FOOT), ('kerb', -k, -SHALF, FOOT), ('flags', k, SP.HALF, FOOT), ('flags', -SP.HALF, -k, FOOT)): m.flat(None, look, shapely.box(T, a, 78, b), c + [0, y, 0], np.array([0, 1.0, 0]), t, o, (t, o), fine=9)
+
+
 def soft(s):
     if s['look'].startswith('t_'): return 0
     top = s['pos'][1]; h = min(s['size']) if s['shape'] == 'box' else 0
@@ -181,23 +193,43 @@ def soft(s):
     return 0
 
 
+NAMES = dict(own='hardware', north='shoes', north2='launderette', south='cafe', oppn='cleaning')
+BILLS = [('north_sh0_curtain', 'sale', 1.2, 1.25, 3), ('north_sh0_curtain', 'music', 1.66, 1.22, -2), ('north_sh0_curtain', 'music', 2.10, 1.27, 1), ('north_sh1_curtain', 'lost', .62, 1.45, -1)]
+
+
+def signs(m):
+    """Painted boards let into the fascias, and bills pasted on the shutters."""
+    import shapely
+    if not SIGNS: return
+    def lay(F, cut, k, u, y, d, w, h, turn=0):
+        a, b, c, e, *_ = SIGNS[k]; q = np.array([(-w / 2, h / 2), (w / 2, h / 2), (w / 2, -h / 2), (-w / 2, -h / 2)]); t = math.radians(turn); q = q @ np.array([[math.cos(t), math.sin(t)], [-math.sin(t), math.cos(t)]]); P = np.array([F.at(u + x, y + v, d) for x, v in q]); m.add(cut, 'signs', P, np.tile(F.n, (4, 1)), np.array([(a, b), (c, b), (c, e), (a, e)]), np.array([[0, 2, 1], [0, 3, 2]]), q, 0)
+    for nm, k in NAMES.items():
+        id = f'{nm}_fascia'; s = m.by[id].s; F, u, y, d = m.at(id); w, h = SIGNS[k][4:]; f = min(1, (y[1] - y[0] - .03) / h, (u[1] - u[0] - .1) / w); w, h = w * f, h * f; c, e = sum(u) / 2, sum(y) / 2; lay(F, s['cut'], k, c, e, d[1], w, h)
+        m.queue(s, keep=lambda n: n @ F.n < .9); dn = np.array([0, -1.0, 0]); m.flat(s['cut'], s['look'], shapely.difference(shapely.box(u[0], -y[1], u[1], -y[0]), shapely.box(c - w / 2, -e - h / 2, c + w / 2, -e + h / 2)), F.at(0, 0, d[1]), F.n, F.r, dn, (F.r, dn))
+    for id, k, u, y, t in BILLS: s = m.by[id].s; F, *_, d = m.at(id); w, h = SIGNS[k][4:]; lay(F, s['cut'], k, u, y, d[1] + .0015, w, h, t)
+
+
 def weigh(P, N):
     """Light changes fast near the ground and in doorways, slowly on upper walls and open road."""
-    y = P[:, 1].mean(); big = np.ptp(P, 0).max(); return .30 if y > 9 else .5 if y > 3.6 else .55 if big > 5 and abs(N[0, 1]) > .9 else .8
+    x, y, z = P.mean(0); big = np.ptp(P, 0).max()
+    if (y > 3.4 and FX + .5 < x) or x > FX + 8.3 and y > 3.4 or (x < FAR - .5 and y > 9.3) or abs(z) > 16.6 or x < -32.5: return .12 if big < 30 else .05      # roofs and backs, seen only from far above
+    return .30 if y > 9 else .5 if y > 3.6 else .55 if big > 5 and abs(N[0, 1]) > .9 else .8
 
 
 def build(R=None):
-    R = R or street.build(); m = Art(R, LOOKS, Dirt(R), turned, weigh=weigh, stained=lambda l: (.04, .10) if l in WALLS else (.055, .16) if l in GROUND else None); mouldings(m); kerbs(m); details(m); rs = np.random.default_rng(5)
+    R = R or street.build(); m = Art(R, LOOKS, Dirt(R), turned, weigh=weigh, stained=lambda l: (.04, .10) if l in WALLS else (.055, .16) if l in GROUND else None, upright=GRAIN_V, fixed=FIXED); mouldings(m); signs(m); kerbs(m); details(m); beyond(m); rs = np.random.default_rng(5)
     m.rest(tint=lambda s: 1 + rs.normal(0, .05) if s['look'] == 'gate_boards' else 1.0, soft=soft, plain=lambda s: s['look'].startswith('t_') or s['id'] == 'st_under'); return m.flush()
 
 
 # ------------------------------------------------------------------ writing
-def nodes(groups, cell=11.0):
-    """Looks that share a picture become one drawing, told apart by their tint, and what is long is split into cells."""
+def nodes(groups):
+    """Looks that share a picture become one drawing, told apart by their tint, and the ground is split into cells of about ten metres."""
     out, names = {}, {}
     for (cut, look), g in groups.items():
-        l = LOOKS[look]; key = (l['tex'], l['mat'], l['core'], l['rep'], l['detail'], l['n'], l['rough'], bool(l.get('double')), bool(l.get('alpha'))); name = names.setdefault(key, look); c = np.array(l['color']); C = g['C'].copy(); C[:, :3] *= c; P = g['P'][g['T']].mean(1); far = np.ptp(g['P'], 0); k = np.zeros(len(P), int)
-        for a in (0, 2): n = max(1, round(far[a] / cell)) if cut == 'none' else 1; lo = g['P'][:, a].min(); k = k * 100 + np.minimum(((P[:, a] - lo) / max(far[a], 1e-6) * n).astype(int), n - 1)
+        l = LOOKS[look]; key = (l['tex'], l['mat'], l['core'], l['rep'], l['detail'], l['n'], l['rough'], bool(l.get('double')), bool(l.get('alpha'))); name = names.setdefault(key, look); c = np.array(l['color']); C = g['C'].copy(); C[:, :3] *= c; P = g['P'][g['T']].mean(1); k = np.zeros(len(P), int)
+        if cut == 'none':
+            for a, lo, hi, n in ((0, -33, FX, 3), (2, -17, 17, 3)): k = k * 10 + np.clip(((P[:, a] - lo) / (hi - lo) * n).astype(int), 0, n - 1)
+            k[(abs(P[:, 2]) > 17) | (P[:, 0] < -33)] = 99
         for q in np.unique(k): used, inv = np.unique(g['T'][k == q], return_inverse=True); out.setdefault((cut, name, int(q)), []).append((g, used, inv.reshape(-1, 3), C))
     return out, names
 
