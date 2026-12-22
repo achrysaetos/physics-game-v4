@@ -243,7 +243,7 @@ class ShopRenderer implements Renderer {
       up: new Pass('bloom-up', glsl(bloomUpFs), { ...all, uSource: t(), uWeight: u(0.5) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
       around: new Pass('around', glsl(airborneChunk, aroundFs), { ...all, ...this.tex, ...this.veil.drawn, uSource: t() }),
       meter: new Pass('meter', glsl(holdChunk, meterFs), { uAround: t(), uWas: t(), uEase: u(1) }),
-      tone: new Pass('tone', glsl(postChunk, holdChunk, airborneChunk, toneFs), { ...all, uMeter: t(), ...this.tex, ...this.veil.drawn, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
+      tone: new Pass('tone', glsl(postChunk, holdChunk, airborneChunk, toneFs), { ...all, uMeter: t(), uSeen: t(), uNear: t(), uTiles: t(), uBlurs: u(new THREE.Vector2()), ...this.tex, ...this.veil.drawn, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
     this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
@@ -653,16 +653,19 @@ class ShopRenderer implements Renderer {
     const r = this.three, d = this.pass.down.material.uniforms, up = this.pass.up.material.uniforms, t = this.pass.tone.material.uniforms;
     const [a, b] = this.picture;
     let now = seen, last = a;
+    const blurs = (t.uBlurs!.value as THREE.Vector2).set(0, 0);
+    t.uSeen!.value = seen; t.uNear!.value = this.near.texture; t.uTiles!.value = this.tiles[1].texture;
     const into = (p: Pass) => { last = last === a ? b : a; p.material.uniforms.uSource!.value = now; p.run(r, last); now = last.texture; };
     if (this.debug.value === 0) {
       const lens = this.haze.lens.uLens!.value as number, focus = this.view.focus;
       const most = Math.min(40, lens * Math.max(Math.abs(1 - focus / this.view.near), Math.abs(1 - focus / this.view.far)));
       if (most > 0.8) {
         const n = this.pass.near.material.uniforms;
-        n.uSource!.value = now; this.pass.near.run(r, this.near);
+        blurs.x = 1; n.uSource!.value = now; this.pass.near.run(r, this.near);
         this.pass.dof.material.uniforms.uNear!.value = this.near.texture; into(this.pass.dof);
       }
       if (shutter > 0) {
+        blurs.y = 1;
         const q = this.pass.tiles.material.uniforms, m = this.pass.motion.material.uniforms;
         q.uShutter!.value = m.uShutter!.value = shutter;
         q.uSource!.value = this.tex.gMotion.value; q.uStage!.value = 0; this.pass.tiles.run(r, this.tiles[0]);

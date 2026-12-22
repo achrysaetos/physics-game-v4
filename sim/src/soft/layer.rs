@@ -16,15 +16,20 @@ const PRESS: f32 = 0.6;
 /// Air close to the body goes along with it.
 const CARRIED: f32 = 0.35;
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct Layer {
     /// Awake: every held node, and a spare one that unused places in a knot pull on. Asleep: nothing.
     pub node: Vec<Node>,
-    /// Awake: the rest shape of every held node, then the body behind the `dressed` ones, with these weights of the folds, kept until they change.
+    /// The rest shape of every held node, then the body behind the `dressed` ones, with these weights of the folds. Only spares working it
+    /// out again: it follows from the present pose, and a copy goes without.
     folded: Vec<F3>,
     folds: [[[f32; TARGETS]; 2]; 2],
     /// Asleep: offsets of the free nodes in rest space.
     pub still: Vec<F3>,
+}
+
+impl Clone for Layer {
+    fn clone(&self) -> Layer { Layer { node: self.node.clone(), still: self.still.clone(), ..Layer::default() } }
 }
 
 /// Offset from the skinned place and speed against it, that place, and its own speed. Between two steps the node goes along with the
@@ -153,8 +158,8 @@ impl Flesh<'_> {
 }
 /// How far cloth may slide over its patch or hang off it before the rest of the body matters, m.
 const STRAY: f32 = 0.012;
-/// Change of a fold's weight that makes no difference worth working out.
-const CREEP: f32 = 0.003;
+/// Steps in which the weight of a fold changes, small enough not to be seen.
+const CREEP: f32 = 0.004;
 
 /// What every node of a person's sheets shares during one step.
 pub struct Moment<'a> {
@@ -207,12 +212,12 @@ impl Layer {
     /// One step.
     pub fn step(&mut self, s: &Sheet, m: &Moment, desk: &mut Desk) -> Pulse {
         let held = s.held;
-        let folds = [m.folds, m.under];
-        if self.folded.is_empty() || self.folds.iter().flatten().flatten().zip(folds.iter().flatten().flatten()).any(|(a, b)| (a - b).abs() > CREEP) {
+        let folds = [m.folds, m.under].map(|f| f.map(|f| f.map(|w| (w / CREEP).round() * CREEP)));
+        if self.folded.is_empty() || self.folds != folds {
             self.folds = folds;
             self.folded.clear();
-            self.folded.extend((0..held).map(|i| draped(s, i, &m.folds)));
-            self.folded.extend(s.dressed.iter().map(|&i| underlaid(s, i as usize, &m.under)));
+            self.folded.extend((0..held).map(|i| draped(s, i, &folds[0])));
+            self.folded.extend(s.dressed.iter().map(|&i| underlaid(s, i as usize, &folds[1])));
         }
         let (lo, hi) = carry(&self.folded, &mut self.node, s, m, desk);
         // Boxes that no part of this sheet comes near.
