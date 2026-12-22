@@ -96,6 +96,7 @@ impl Haze {
         let n = b.n;
         // Slowed far enough, the trains would outgrow their rings.
         let was = std::mem::replace(&mut self.shrink, ((RING - 4 * MAX_BLOCK) as f64 * b.dt / LAST).min(1.0));
+        let steady = was == self.shrink && map.span(b, LAST * was).whole;
         for (sort, bus) in buses.iter_mut().enumerate() {
             bus.mix.iter_mut().zip(&mut bus.x).for_each(|(m, x)| m.flush(n, x));
             let loud = bus.x.iter().flatten().any(|x| x[..n].iter().any(|x| x.abs() > 1e-8));
@@ -115,11 +116,27 @@ impl Haze {
                 if open {
                     continue;
                 }
+                // A train squeezed together in slow motion would rattle, so it steps back.
+                let (ring, g) = (&self.rings[s], (share * self.shrink.sqrt() as f32).sqrt());
+                if steady {
+                    // Whole frames, four at a time: this is most of what the trains cost.
+                    for four in self.taps[s].chunks_exact(4) {
+                        let part = |k: usize| {
+                            let i = (map.w as usize).wrapping_sub((four[k].0 * was / b.dt).round() as usize) & (RING - 1);
+                            &ring[i..i + n]
+                        };
+                        let (p, q, u, v) = (part(0), part(1), part(2), part(3));
+                        let [gp, gq, gu, gv] = [0, 1, 2, 3].map(|k| four[k].1 * g);
+                        for (i, o) in o.iter_mut().enumerate() {
+                            *o += p[i] * gp + q[i] * gq + u[i] * gu + v[i] * gv;
+                        }
+                    }
+                    continue;
+                }
                 let mut y = [0.0f32; MAX_BLOCK];
-                for (t, g) in &self.taps[s] {
-                    read(&self.rings[s], RING, b, map, (t * was, t * self.shrink), &mut y[..n]);
-                    let g = g * share.sqrt();
-                    o.iter_mut().zip(&y).for_each(|(o, y)| *o += y * g);
+                for (t, g1) in &self.taps[s] {
+                    read(ring, RING, b, map, (t * was, t * self.shrink), &mut y[..n]);
+                    o.iter_mut().zip(&y).for_each(|(o, y)| *o += y * g1 * g);
                 }
             }
         }
