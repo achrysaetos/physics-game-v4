@@ -6,7 +6,7 @@ float over(float light) { return min(log2(1.0 + exp2(3.0 * (light - KNEE))) / 3.
 /** Log2 of the light, held back, that a picture of the whole room has in its middle. */
 const float REST = 0.15;
 /** Log2 of the light on a surface with this much air before it. The air's own light counts as if the surface threw it back, or haze would wash out what is dark. */
-float lightThrough(float e, vec4 air, float own) { return log2(max(e * air.a + luma(air.rgb) / max(own, 0.03), 1e-4)); }
+float lightThrough(float e, vec4 air, float own) { return log2(max(e * air.a + luma(air.rgb) / own, 1e-4)); }
 /** For what is drawn over the finished surfaces, held back by its own light. `a` is how much it hides, `most` stops at most. */
 vec3 eased(vec3 c, float a, float most) { return c * exp2(-(1.0 - SLOPE) * uHold * min(over(log2(max(luma(c), 1e-6) / max(a, 1e-4))), most)); }
 /** About how many times brighter something this bright was before. */
