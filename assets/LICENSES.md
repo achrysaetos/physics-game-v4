@@ -88,6 +88,12 @@ Every picture on the people is painted by `assets/people/build/` from these. Hai
 | brown_leather | https://polyhaven.com/a/brown_leather | CC0 1.0 | people: boots |
 | fabric_leather_01 | https://polyhaven.com/a/fabric_leather_01 | CC0 1.0 | people: boots, belts |
 
+## Guns
+
+| Name | Source | License | Used for |
+|---|---|---|---|
+| Roboto Condensed Bold | https://www.npmjs.com/package/roboto-fontface (0.10.0, unpacked to TTF) | Apache 2.0, Copyright 2011 Google Inc. | guns: engraved lettering, `assets/guns/common/roboto-condensed-bold.ttf` |
+
 ## Code that ships in the page
 
 | Name | Source | License | Used for |

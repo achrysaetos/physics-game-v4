@@ -134,6 +134,18 @@ impl Wish {
     }
 }
 
+/// Whoever feels the strength go sinks into a crouch while there is some left.
+pub fn sink(tone: f64) -> f64 { ((0.92 - tone) / 0.42).clamp(0.0, 1.0) }
+
+/// How far someone has let go of the muscles, from the last beat's value. `lain` is how long they have been on the
+/// floor with nothing to do there, `pace` how fast the body still moves.
+pub fn let_go(slack: f64, lain: f64, pace: f64) -> f64 {
+    (slack + if lain > 0.35 && (pace < 0.9 || lain > 1.2) { BEAT / 0.6 } else { -BEAT / 0.3 }).clamp(0.0, 1.0)
+}
+
+/// A muscle that has let go follows the joint, with a faint pull towards lying straight.
+pub fn slacken(want: f32, slack: f64, c: f32, rest: f32) -> f32 { want + (c + 0.12 * (rest - c) - want) * slack as f32 }
+
 fn twin(s: usize) -> usize { match s { 6..=9 | 14..=17 => s + 4, 10..=13 | 18..=21 => s - 4, _ => s } }
 
 /// For each active axis, which one is its mirror image and with what sign.
@@ -168,33 +180,28 @@ pub fn mirrors(act: &[(usize, usize)]) -> (Vec<(usize, f32)>, Vec<(usize, f32)>)
 
 /// What turns senses and wishes into muscle targets.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Skills {
+pub enum Net {
     /// The will nudges in a space of skills; the habits say which skill usually follows from the senses alone; the body turns senses and skill into targets.
     Three { will: Policy, habits: Policy, body: Policy },
     /// One network that learned from those three.
     One(Policy),
 }
 
-impl Skills {
-    /// Either `PGS1`, then three times a byte count and a network as `Policy` reads it, or just one such network. Little endian.
-    pub fn read(b: &[u8]) -> Option<Self> {
-        let Some(mut b) = b.strip_prefix(b"PGS1") else { return Policy::read(b).filter(|p| p.inputs() == SELF + ASK).map(Skills::One) };
-        let mut next = || {
-            let n = u32::from_le_bytes(b.get(..4)?.try_into().unwrap()) as usize;
-            let p = Policy::read(b.get(4..4 + n)?);
-            b = &b[4 + n..];
-            p
-        };
+impl Net {
+    fn read(b: &[u8]) -> Option<Self> {
+        let whole = |p: &Policy| p.inputs() == SELF + ASK;
+        let Some(mut b) = b.strip_prefix(b"PGS1") else { return Policy::read(b).filter(whole).map(Net::One) };
+        let mut next = || Policy::read(part(&mut b)?);
         let (will, habits, body) = (next()?, next()?, next()?);
-        (will.inputs() == SELF + ASK && habits.inputs() == SELF).then_some(Skills::Three { will, habits, body })
+        (whole(&will) && habits.inputs() == SELF).then_some(Net::Three { will, habits, body })
     }
 
     /// Muscle orders from `SELF + ASK` inputs.
-    pub fn decide(&self, o: &[f32]) -> Vec<f32> {
+    fn decide(&self, o: &[f32]) -> Vec<f32> {
         let mut out = vec![];
         match self {
-            Skills::One(p) => p.eval(o, &mut out),
-            Skills::Three { will, habits, body } => {
+            Net::One(p) => p.eval(o, &mut out),
+            Net::Three { will, habits, body } => {
                 let (mut nudge, mut z) = (vec![], vec![]);
                 will.eval(o, &mut nudge);
                 habits.eval(&o[..SELF], &mut z);
@@ -205,6 +212,41 @@ impl Skills {
         }
         out
     }
+}
+
+/// A byte count, then that many bytes.
+fn part<'a>(b: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let n = u32::from_le_bytes(b.get(..4)?.try_into().unwrap()) as usize;
+    let p = b.get(4..4 + n)?;
+    *b = &b[4 + n..];
+    Some(p)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Skills {
+    /// Everything on the feet, and falling.
+    pub feet: Net,
+    /// Getting up from the floor and crawling on it.
+    pub floor: Option<Net>,
+}
+
+impl Skills {
+    /// Either `PGF1` and two parts, for the feet and for the floor, or the first of them alone. A part is a byte count and
+    /// one network as `Policy` reads it, or `PGS1` and three parts of one network each. Little endian.
+    pub fn read(b: &[u8]) -> Option<Self> {
+        let Some(mut b) = b.strip_prefix(b"PGF1") else { return Net::read(b).map(|feet| Skills { feet, floor: None }) };
+        Some(Skills { feet: Net::read(part(&mut b)?)?, floor: Some(Net::read(part(&mut b)?)?) })
+    }
+
+    /// The file `read` reads, from the bytes of its two parts.
+    pub fn join(feet: &[u8], floor: &[u8]) -> Vec<u8> {
+        let mut o = b"PGF1".to_vec();
+        for p in [feet, floor] { o.extend((p.len() as u32).to_le_bytes()); o.extend(p); }
+        o
+    }
+
+    /// Muscle orders from `SELF + ASK` inputs for somebody on their feet.
+    pub fn decide(&self, o: &[f32]) -> Vec<f32> { self.feet.decide(o) }
 }
 
 /// A body run by its skills.
@@ -220,10 +262,43 @@ pub struct Life {
     pub asleep: bool,
     /// For how long it has been down.
     lain: f64,
+    /// For how long it has had nothing to do there, and how far the muscles have let go.
+    idle: f64,
+    slack: f64,
+    /// How far the skills of the floor have taken over.
+    low: f64,
+    /// What the body has made of the wishes so far: velocity, facing, crouch.
+    eased: Option<([f64; 2], f64, f64)>,
+}
+
+/// What the present weights can follow without falling (`examples/player.rs`): m/s², rad/s, how far ahead of the hips a
+/// new facing may run, speed ahead, speed sideways or backwards, crouch and how fast it comes. Widen them as training does.
+const GAIN: f64 = 3.0;
+const TURN: f64 = 3.0;
+const LEAD: f64 = 0.6;
+const AHEAD: f64 = 1.3;
+const ASIDE: f64 = 0.7;
+const LOW: f64 = 0.5;
+const SINK: f64 = 1.5;
+
+/// Nobody can be asked for a step change: speed builds and fades, the hips turn at a rate, and going sideways or
+/// backwards is slower than going ahead. Everything starts on the very next beat.
+fn ease(was: ([f64; 2], f64, f64), vel: [f64; 2], heading: f64, crouch: f64, yaw: f64) -> ([f64; 2], f64, f64) {
+    let near = |a: f64| sin(a).atan2(cos(a));
+    let turn = near(heading - was.1).clamp(-TURN * BEAT, TURN * BEAT);
+    let face = yaw + near(was.1 + turn - yaw).clamp(-LEAD, LEAD);
+    let v = vel[0].hypot(vel[1]);
+    let off = if v > 0.0 { near(vel[0].atan2(vel[1]) - face).abs() } else { 0.0 };
+    let most = (AHEAD + (ASIDE - AHEAD) * ((off - 0.5) / 0.6).clamp(0.0, 1.0)) * (1.0 - 0.4 * was.2);
+    let to = vel.map(|x| if v > most { x * most / v } else { x });
+    let d = [to[0] - was.0[0], to[1] - was.0[1]];
+    let k = (GAIN * BEAT / d[0].hypot(d[1]).max(1e-9)).min(1.0);
+    let low = crouch.min(LOW);
+    ([was.0[0] + d[0] * k, was.0[1] + d[1] * k], face, was.2 + (low - was.2).clamp(-SINK * BEAT, SINK * BEAT))
 }
 
 impl Life {
-    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, unarmed: false, asleep: false, lain: 0.0 } }
+    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, unarmed: false, asleep: false, lain: 0.0, idle: 0.0, slack: 0.0, low: 0.0, eased: None } }
 
     /// Wakes or sleeps with what the hands hold. True while asleep.
     pub fn rests(&mut self, p: &mut Person) -> bool {
@@ -263,24 +338,45 @@ impl Life {
         let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { p.cmd.vel } else { [0.0; 2] };
         let high = (s.o[0].y - s.floor) / p.leg;
         self.down = floored(self.down, high);
-        let mut wish = Wish { vel, heading: p.cmd.heading, crouch: p.cmd.crouch, anchor: p.cmd.anchor, busy, wall: p.drives.wall, down: self.down, held };
+        let (vel, heading, crouch) = ease(self.eased.unwrap_or(([0.0; 2], *yaw, 0.0)), vel, p.cmd.heading, p.cmd.crouch, *yaw);
+        self.eased = Some(if self.down { ([0.0; 2], *yaw, 0.0) } else { (vel, heading, crouch) });
+        // Coming to a stop, the place to stand is wherever that ends.
+        if vel != [0.0; 2] { p.cmd.anchor = [root.x + vel[0] * 0.2, root.z + vel[1] * 0.2]; }
+        let mut wish = Wish { vel, heading, crouch, anchor: p.cmd.anchor, busy, wall: p.drives.wall, down: self.down, held };
+        wish.crouch = wish.crouch.max(sink(p.tone));
         self.lain = if self.down { self.lain + BEAT } else { 0.0 };
         if self.down {
             let leg = |r: std::ops::Range<usize>| strength[r].iter().fold(1.0, |a: f32, b| a.min(*b)) as f64;
-            let able = 0.5 * (leg(13..16) + leg(17..20)) * p.tone > 0.65 && p.cmd.crouch < 0.5;
+            let able = 0.5 * (leg(13..16) + leg(17..20)) * p.tone > 0.65 && p.cmd.crouch < 0.5 && self.net.floor.is_some();
             // The shock has to pass first, sooner for some than for others.
             wish.on_floor(able && self.lain > 0.7 + 1.3 * (p.def.mass * 0.37).fract(), *root, *yaw);
             // Where it ends up is where it will want to stand.
             p.cmd.anchor = wish.anchor;
         }
-        asked(&wish, *root, *yaw, &mut o[SELF..]);
-        for x in &mut o { *x = x.clamp(-10.0, 10.0); }
-        let a = self.net.decide(&o);
+        self.idle = if self.down && wish.crouch == 1.0 && wish.vel == [0.0; 2] { self.idle + BEAT } else { 0.0 };
+        self.slack = let_go(self.slack, self.idle, s.com_v.length());
+        let busy_there = self.down && (wish.crouch == 0.0 || wish.vel != [0.0; 2]);
+        self.low = if self.net.floor.is_some() { (self.low + if busy_there { BEAT / 0.2 } else { -BEAT / 0.4 }).clamp(0.0, 1.0) } else { 0.0 };
+        let mut decide = |net: &Net, wish: &Wish| {
+            asked(wish, *root, *yaw, &mut o[SELF..]);
+            net.decide(&o.map(|x| x.clamp(-10.0, 10.0)))
+        };
+        let mut a = if self.low < 1.0 { decide(&self.net.feet, &wish) } else { vec![0.0; OUT] };
+        if let (Some(floor), true) = (&self.net.floor, self.low > 0.0) {
+            // Until it has handed over, the floor's part goes on getting up.
+            if !busy_there { wish.on_floor(true, *root, *yaw); wish.down = true; }
+            let b = decide(floor, &wish);
+            for (a, b) in a.iter_mut().zip(b) { *a += (b.clamp(-4.0, 4.0) - *a) * self.low as f32; }
+        }
+        // Legs that lose their strength give: the knees fold long before nothing is left.
+        let give = [13, 17].map(|j| ((0.8 - (strength[j] + strength[j + 1]) as f64 * 0.5 * p.tone) / 0.45).clamp(0.0, 1.0));
         for (i, &(j, k)) in p.act.iter().enumerate() {
             let r = &w.joints[p.joint[j] as usize];
-            p.muscles[j].want[k] = (p.rest_c[i] + p.scale[i] * a[i] as f64).clamp(r.lo[k] - 0.4, r.hi[k] + 0.4);
+            let fold = if j < 13 || k > 0 { 0.0 } else { give[(j - 13) / 4] * [0.5, 1.2, 0.45, 0.0][(j - 13) % 4] };
+            let want = (p.rest_c[i] + p.scale[i] * a[i] as f64 + fold).clamp(r.lo[k] - 0.4, r.hi[k] + 0.4);
+            p.muscles[j].want[k] = slacken(want as f32, self.slack, s.c[i], p.rest_c[i] as f32) as f64;
         }
-        for (g, i) in [0, 1, 2, 0].into_iter().enumerate() { p.brace[g] = brace(a[ACTS + i]) as f64; }
+        for (g, i) in [0, 1, 2, 0].into_iter().enumerate() { p.brace[g] = brace(a[ACTS + i]) as f64 * (1.0 - self.slack) + 0.5 * self.slack; }
         p.action = a;
     }
 

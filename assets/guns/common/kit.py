@@ -114,7 +114,7 @@ AXES = {"x": ((0, 0, 1), (0, 1, 0), (-1, 0, 0)), "y": ((1, 0, 0), (0, 0, 1), (0,
 
 
 class Solid:
-    """Mesh with a material slot per face. `field` is the distance field its outside came from, with how far it has been moved."""
+    """Mesh with a material slot per face. `field` is what its outside came from (`sdf.Shaded`), with how far it has been moved."""
 
     def __init__(self, verts, faces, mats=None, field=None):
         self.v = np.asarray(verts, float).reshape(-1, 3)
@@ -362,7 +362,7 @@ def coil(length, turns, mean, wire, ends=1.25, n=26):
 
 
 def _font():
-    return bpy.data.fonts.load(str(Path(__file__).with_name("barlow-semibold.ttf")), check_existing=True)
+    return bpy.data.fonts.load(str(Path(__file__).with_name("roboto-condensed-bold.ttf")), check_existing=True)
 
 
 def text(s, size, depth):
@@ -395,7 +395,29 @@ def text(s, size, depth):
 
 # ---------- finishing ----------
 
-FIELDS = {}  # distance fields of the bodies made so far, a list for every node
+HAIR = 0.005  # mm; a triangle flatter than this only shows as a row of odd pixels
+
+
+def height(f):
+    """Of a triangle, over its longest side."""
+    return 2 * f.calc_area() / max(e.calc_length() for e in f.edges)
+
+
+def comb(bm):
+    """Triangles for the faces of more than four corners, and none of them thin as a hair: a corner that lies on the
+    long side of such a triangle becomes a corner of the face beyond. The few that resist are left out, since a gap that
+    narrow never shows and the triangle does."""
+    for turn in range(4):
+        bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if len(e.link_faces) == 1], sides=0)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=HAIR if turn else 1e-3)
+        bmesh.ops.dissolve_degenerate(bm, edges=bm.edges, dist=HAIR if turn else 5e-4)
+        flat = [f for f in bm.faces if len(f.verts) == 4 and any(l.calc_angle() > 3.1 for l in f.loops)]
+        bmesh.ops.triangulate(bm, faces=flat + [f for f in bm.faces if len(f.verts) > 4], quad_method="BEAUTY", ngon_method="BEAUTY")
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if len(f.verts) == 3 and height(f) < HAIR], context="FACES")
+    bmesh.ops.delete(bm, geom=[e for e in bm.edges if not e.link_faces], context="EDGES")
+
+
+FIELDS = {}  # what the bodies made so far came from, a list for every node
 
 
 def finish(s, name, bevel=0.25, angle=40, segments=2, sharp=32):
@@ -408,7 +430,7 @@ def finish(s, name, bevel=0.25, angle=40, segments=2, sharp=32):
     bmesh.ops.dissolve_limit(bm, angle_limit=math.radians(0.4), verts=bm.verts, edges=bm.edges, delimit={"MATERIAL"})
     bm.to_mesh(ob.data)
     bm.free()
-    if bevel > 0 and not s.field:
+    if bevel > 0 and not (s.field and s.field[0].broken):
         m = ob.modifiers.new("bevel", "BEVEL")
         m.width = bevel
         m.segments = segments
@@ -420,9 +442,7 @@ def finish(s, name, bevel=0.25, angle=40, segments=2, sharp=32):
     settle(ob)
     bm = bmesh.new()
     bm.from_mesh(ob.data)
-    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-3)
-    bmesh.ops.dissolve_degenerate(bm, edges=bm.edges, dist=5e-4)
-    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4], quad_method="BEAUTY", ngon_method="BEAUTY")
+    comb(bm)
     bm.to_mesh(ob.data)
     bm.free()
     me = ob.data

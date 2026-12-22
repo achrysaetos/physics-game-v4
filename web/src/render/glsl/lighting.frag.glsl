@@ -116,17 +116,21 @@ void main() {
   if (uFlashOn > 0.0) {
     e += giIrradiance(uFlashGi, s.p, s.n);
     vec3 d = uFlashPos - s.p; float r2 = dot(d, d), r = sqrt(r2); vec3 l = d / r;
-    // A plume a few centimetres long gives a soft edge: jitter the point toward its size.
-    vec3 q = (s.p + s.n * (0.004 + 0.004 * r)) - uFlashPos;
-    mat3 b = basisFrom(l); float lit = 0.0;
-    for (int i = 0; i < 6; i++) {
-      vec2 o = vogel(i, 6, jitter * 6.283) * uFlashSize;
+    // The gas is centimetres across, so its shadows have soft edges. The light is gone before other frames could smooth
+    // out noise: where the first taps do not agree, many more settle it.
+    vec3 q = s.p + s.n * (0.0025 + 0.004 * r) - uFlashPos;
+    mat3 b = basisFrom(l); float lit = 0.0, taps = 0.0, slack = 0.004 + 0.004 * r;
+    int more = 2 * uEffort.z;
+    for (int i = 0; i < 8 + more; i++) {
+      if (i == 8 && (lit < 0.5 || lit > 7.5)) break;
+      vec2 o = (i < 8 ? vogel(i, 8, jitter * 6.283) : vogel(i - 8, more, jitter * 6.283)) * uFlashSize;
       vec3 to = q + b[0] * o.x + b[1] * o.y;
-      lit += step(length(to), textureLod(uFlashDistance, to, 0.0).r + 0.006 + 0.004 * r);
+      lit += smoothstep(-slack, 0.5 * slack, textureLod(uFlashDistance, to, 0.0).r - length(to)); taps++;
     }
+    lit /= taps;
     // Light leaves the gas in all directions, a little less straight back over the gun.
     float lobe = 0.8 + 0.3 * dot(-l, uFlashDir);
-    c += evalLight(s, l, uFlashI * lobe / max(r2, 0.0009), lit / 6.0, uFlashSize * 0.5);
+    c += evalLight(s, l, uFlashI * lobe / max(r2, 0.0009), lit, uFlashSize * 0.5);
   }
   vec3 diffuse = s.albedo * (1.0 - s.metal);
   if (s.cls == CLASS_CLOTH) diffuse *= 1.0 + 0.4 * s.params.x * pow(1.0 - s.nv, 3.0);

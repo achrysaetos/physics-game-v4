@@ -54,10 +54,7 @@ uniform float uLightMapScale;
 uniform sampler2D uDetail;   // brightness ratio / 2, normal x, normal y
 uniform vec3 uDetailInfo;    // repeats per uv, strength
 #endif
-#ifdef BLOOD
-uniform sampler2D uBlood;
-uniform vec3 uBloodTile;
-#endif
+//BLEED
 #ifdef CUT
 uniform vec4 uCut;           // keep where dot(xyz, p) < w
 #endif
@@ -184,18 +181,8 @@ void main() {
 #endif
 
   vec3 params = vec3(s.coat, 0.0, 0.0);
-  float nap = 1.0;
 #ifdef BLOOD
-  vec4 blood = texture(uBlood, uBloodTile.xy + fract(vUv) * uBloodTile.z);    // wet film, stain, dryness, torn
-  float film = max(blood.r, 0.0), soaked = blood.g, dry = blood.b, wet = saturate(film * 1.4);
-  if (uClass == CLASS_CLOTH) {
-    // Cloth drinks along its yarn: the edge of a stain is sharper and more ragged than the sheet it is kept on.
-    soaked *= smoothstep(0.12, 0.26, soaked + (fbm(vLocal * 70.0) - 0.5) * 0.30 * smoothstep(0.02, 0.15, soaked));
-    s.albedo = under(s.albedo, soaked * 4.5e-4 + film * 1e-4, dry); wet = saturate(film * 0.4);
-    s.rough = mix(s.rough, mix(0.42, 0.7, dry), soaked * 0.6); nap = 1.0 - 0.9 * soaked;
-  } else s.albedo = under(s.albedo, film * 3e-4 + soaked * 4e-5, dry);
-  s.rough = mix(s.rough, mix(uClass == CLASS_CLOTH ? 0.28 : 0.12, 0.6, dry), wet);
-  s.albedo = mix(s.albedo, vec3(0.045, 0.004, 0.003), blood.a * 0.9); s.ao *= 1.0 - 0.6 * blood.a;
+  bleed(s, int(vExtra.y), cls == CLASS_SKIN);
 #endif
   float dust = 0.0;
   if (uDust > 0.0) {
@@ -236,7 +223,7 @@ void main() {
     params.y = fract(atan(dot(t, b[1]), dot(t, b[0])) / PI + 1.0);
     params.z = uAniso;
   }
-  if (cls == CLASS_CLOTH) params.x = uSheen * nap;
+  if (cls == CLASS_CLOTH) params.x = uSheen;
 #ifdef HAS_UV
   if (cls == CLASS_EYE) {
     // Iris and pupil lie dry behind the cornea, which is drawn on its own. Only the white is wet here.

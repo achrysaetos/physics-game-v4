@@ -12,6 +12,7 @@ from atlas import unit
 from tailor import smooth
 
 COLS = 256
+STRAP, HALF = .094, .027        # middle of a shoulder strap from the spine, and half its width, for a neck of standard height
 
 
 class Form:
@@ -45,7 +46,7 @@ class Form:
         self.R = R
         self.L = np.linalg.norm(np.diff(np.concatenate([R, R[:, :1]], 1), axis=1), axis=-1).sum(1)
         # over the shoulders: the outline seen from the side, for a few distances from the neck
-        self.cy, self.xs = self.y1 - .16 * self.k, np.linspace(.050, .125, 7) * self.k
+        self.cy, self.xs = self.y1 - .16 * self.k, np.linspace(.055, .130, 7) * self.k
         self.phi = np.linspace(-.35, np.pi + .35, 121)
         arcs = []
         for x in self.xs:
@@ -78,7 +79,7 @@ class Form:
     def over(self, side):
         """Surface for strap coordinates: metres from the strap's middle, angle over the shoulder in units of .1 rad."""
         def f(xy):
-            x = np.clip(xy[..., 0] + .086 * self.k, self.xs[0], self.xs[-1])
+            x = np.clip(xy[..., 0] + STRAP * self.k, self.xs[0], self.xs[-1])
             a = -xy[..., 1] * 10
             i, j = (x - self.xs[0]) / (self.xs[1] - self.xs[0]), (a - self.phi[0]) / (self.phi[1] - self.phi[0])
             at = lambda i, j: nd.map_coordinates(self.arc, [np.clip(i, 0, 6), np.clip(j, 0, 120)], order=1, mode="nearest")
@@ -110,6 +111,31 @@ def panel(top, scoop, neck, low, k, step=.006):
     return np.stack([x, y], -1)
 
 
+def strap_top(a):
+    """Height of a strap's outer face over the shirt, by angle over the shoulder: its ends lie on the panels."""
+    return .0085 + .0165 * smooth(abs(a - 1.52), .62, .95)
+
+
+def turn_out(collar, form, shirt, fold):
+    """Lays the falling half of a shirt collar over the shoulder straps."""
+    F, k = Form(form, shirt), form.k
+    p = collar.pos
+    x, a = abs(p[..., 0]), np.arctan2(p[..., 1] - F.cy, p[..., 2] - F.cz)
+    r = np.hypot(p[..., 1] - F.cy, p[..., 2] - F.cz)
+    on, _ = F.over(1)(np.stack([x - STRAP * k, -a / 10], -1))
+    rest = np.hypot(on[..., 1] - F.cy, on[..., 2] - F.cz) + strap_top(a) + .0035
+    fall = smooth(-collar.flat[..., 1], fold, fold + .014)
+    inner = (STRAP - HALF) * k
+    lift = np.clip(rest - r, 0, None) * fall * smooth(x, inner - .012, inner) * (p[..., 1] > F.cy)
+    lift = np.maximum(lift, nd.gaussian_filter(nd.maximum_filter(lift, 9), 5))
+    out = np.stack([0 * a, np.sin(a), np.cos(a)], -1)
+    face = lambda q: unit(np.cross(np.gradient(q, axis=1), np.gradient(q, axis=0)))
+    q = p + out * lift[..., None]
+    turn = nd.gaussian_filter(face(q) - face(p), (1.5, 1.5, 0))
+    sign = np.sign((face(p) * collar.nrm).sum(-1, keepdims=True))
+    collar.pos, collar.nrm = q.astype(p.dtype), unit(collar.nrm + turn * sign).astype(p.dtype)
+
+
 def sheets(form, shirt):
     F, k = Form(form, shirt), form.k
     out = []
@@ -129,11 +155,10 @@ def sheets(form, shirt):
         out.append(S.patch(f"panel_{name}", "panel", at, xy, .0125 + .0085 * smooth(edge, 0, .022), "vest", (4, 4), rim=.003))
     for s, sg in (("l", 1), ("r", -1)):
         a = np.linspace(.30, 2.78, 56)
-        half = .031 * k * (1 + .12 * smooth(abs(a - 1.5), .8, 1.3))
+        half = HALF * k * (1 + .12 * smooth(abs(a - 1.5), .8, 1.3))
         xy = np.stack([half[:, None] * np.linspace(-1, 1, 13) * sg, np.repeat(-a[:, None] / 10, 13, 1)], -1)
-        ends = smooth(abs(a - 1.52), .62, .95)[:, None]
-        st = S.patch(f"strap_{s}", "strap", F.over(sg), xy, .0085 + .0165 * ends, "vest", (4, 3), rim=.002)
-        r = np.linalg.norm(st.pos[:, 7] - [sg * .086 * k, F.cy, F.cz], axis=1).mean()
+        st = S.patch(f"strap_{s}", "strap", F.over(sg), xy, strap_top(a)[:, None], "vest", (4, 3), rim=.002)
+        r = np.linalg.norm(st.pos[:, 7] - [sg * STRAP * k, F.cy, F.cz], axis=1).mean()
         st.flat = st.flat * [1, 10 * r]
         st.edge = S.edges_of(st.flat) - .0012
         out.append(st)

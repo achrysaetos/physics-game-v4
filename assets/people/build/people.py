@@ -112,7 +112,7 @@ def skin_stage(P):
     ao = A.grow(R, m, 12)[..., 0] * pt["ao"]
     im = P.images("skin", dict(color=pt["color"], normal=nm, orm=np.stack([ao, pt["rough"], 0 * ao], -1)), (92, 87, 85))
     W = Fl.from_body(sk, P.Wb)[low["src"]]
-    P.put("skin", [dict(name="skin", material="skin", v=low["P"], n=low["N"], uv=low["UV"], t=low["T"], W=W, morph={k: d[low["src"]] for k, d in sk["morph"].items()}, images=im, extras=dict(detail=["skin", 30, 30, .20]))])
+    P.put("skin_cut", [dict(name="skin", material="skin", v=low["P"], n=low["N"], uv=low["UV"], t=low["T"], W=W, morph={k: d[low["src"]] for k, d in sk["morph"].items()}, images=im, extras=dict(detail=["skin", 30, 30, .20]))])
     pickle.dump(sk, open(f"{P.dir}/flesh.pkl", "wb"))
 
 
@@ -139,6 +139,9 @@ def clothes_stage(P):
     worn = dict(legs={"legs": legs}, top=top)
     js, jg, ji = sew["legs"](worn["legs"])
     ss, sg, si = sew["top"](top)
+    if "vest" in lk:
+        import vest
+        vest.turn_out(next(s for s in ss if s.piece == "collar"), f, top["shirt"], si["fold"])
     around = scene_meshes(P, js + ss)
     Fo.ahead(f, P.id, {P.kind(k): P.cloth(k)[:2] for k in ("legs", "top")})
     for name, sheets, groups, info, look, rules in (
@@ -164,10 +167,9 @@ def clothes_stage(P):
             part = layers.ride(part, piece == "collar", part, np.char.startswith(piece, "front") | np.char.startswith(piece, "back"))
         parts = [part]
         if name == "top" and "vest" in lk:
-            import vest
             worn_over, free, keep = vest.build(P, top["shirt"], part, around, **lk["vest"])
             part["fold"] = {k: (dp * free[:, None].astype(np.float32), dn * free[:, None].astype(np.float32)) for k, (dp, dn) in fold.items()}
-            part = layers.only(part, keep)
+            part = layers.pinned(layers.only(part, keep), worn_over)
             parts = [part, worn_over]
         P.put(name, parts)
         if name == "legs":
@@ -176,9 +178,10 @@ def clothes_stage(P):
 
 
 def layer_stage(P):
-    """What lies beneath gives way: a T-shirt under the shirt, trousers under a shirt worn loose."""
+    """What lies beneath gives way: skin at the neck, a T-shirt under the shirt, trousers under a shirt worn loose."""
     shirt = P.get("top")[0]
     tee = [layers.ride(p, np.ones(len(p["v"]), bool), shirt, np.ones(len(shirt["v"]), bool), .012, .050) for p in P.get("under_cut")]
+    P.put("skin", [layers.shrunk(p, shirt, P.form.J["thorax"][1]) for p in P.get("skin_cut")])
     P.put("under", [layers.under_hem(p, shirt, .010, .012, .012, way=A.unit(p["v"] * [4, 0, 0] + [0, .3, 1])) for p in tee])
     if P.look["top"]["drape"].get("tucked", True):
         return

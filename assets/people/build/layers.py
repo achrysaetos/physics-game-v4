@@ -73,3 +73,19 @@ def ride(part, who, shirt, on, near=.008, far=.030):
     mine = part.get("fold") or {k: (still, still) for k in shirt["fold"]}
     fold = {k: tuple(carry(a, b) for a, b in zip(mine[k], shirt["fold"][k])) for k in mine}
     return part | dict(W=carry(part["W"], shirt["W"]), fold=fold, drive=shirt["drive"])
+
+
+def pinned(inner, outer):
+    """Cloth held under a strap or panel moves with it, and comes free a few centimetres past its edge."""
+    still = np.zeros(outer["v"].shape, np.float32)
+    stiff = outer | dict(fold={k: (still, still) for k in inner["fold"]}, drive=inner["drive"])
+    every = lambda part: np.ones(len(part["v"]), bool)
+    return ride(inner, every(inner), stiff, every(outer), .014, .045)
+
+
+def shrunk(skin, shirt, above, give=.012):
+    """Skin round the neck sinks away beneath the shirt and moves with it, so that no bend brings it through."""
+    under = covered(skin, shirt) & (skin["v"][:, 1] > above) & (abs(skin["v"][:, 0]) < .22)
+    s = (smooth(apart(skin["v"], ~under), .006, .034) * under)[:, None].astype(np.float32)
+    held = ride(skin, under, shirt, np.ones(len(shirt["v"]), bool), .030, .060)["W"]
+    return skin | dict(v=skin["v"] - skin["n"] * give * s, W=skin["W"] * (1 - s) + held * s)
