@@ -8,8 +8,8 @@ use crate::magazine::{hull, pair, Tube};
 use crate::core::{Inputs, Output};
 use crate::pistol::{Pistol, D};
 use crate::shot;
-use crate::spec::{Cartridge, Extractor, Spec};
-use crate::walls::{throat, Ball, Presses, Ride, Walls};
+use crate::spec::{Cartridge, Chamber, Extractor, Spec};
+use crate::walls::{throat, Ball, Clear, Line, Presses, Ride, Walls};
 use glam::{DVec2, DVec3};
 
 /// Travel left in a magazine spring when it holds all the rounds it is made for.
@@ -18,6 +18,7 @@ pub(crate) const SOLID: f64 = 0.0028;
 /// Velocities and mobilities of what a round can touch, and the loads it returns.
 pub(crate) struct Works<'a> {
     pub s: &'a Spec,
+    pub walls: &'a Bore,
     pub slide: f64,
     pub slide_v: f64,
     pub slide_inv: f64,
@@ -30,6 +31,28 @@ pub(crate) struct Works<'a> {
     pub swing: f64,
     pub load_slide: f64,
     pub load_barrel: f64,
+}
+
+/// Feed ramp and chamber in the barrel's own axes.
+#[derive(Clone, Debug)]
+pub(crate) struct Bore {
+    floor: Line<3>,
+    roof: Line<1>,
+    /// Upper corner at the breech.
+    mouth: DVec2,
+}
+
+impl Bore {
+    pub fn new(ch: &Chamber) -> Bore {
+        // The walls run on past the ledge so a mouth pressed into it still meets them.
+        let end = ch.depth_z + 0.0015;
+        let mouth = p2(-0.0005, ch.r_mouth);
+        Bore {
+            floor: Line::new(&[p2(ch.ramp_z0, ch.ramp_y0 - 0.012), p2(ch.ramp_z0, ch.ramp_y0), p2(ch.ramp_z1, ch.ramp_y1), p2(end, -ch.r_front)]),
+            roof: Line::new(&[p2(end, ch.r_front), mouth]),
+            mouth,
+        }
+    }
 }
 
 impl Works<'_> {
@@ -90,41 +113,48 @@ impl Works<'_> {
     }
 
     /// Feed ramp, chamber and headspace ledge, in the barrel's own axes.
-    fn chamber(&mut self, hits: &mut Hits, c: &mut Cart) {
+    fn chamber(&mut self, hits: &mut Hits, c: &mut Cart, clear: &mut Clear) {
         let ch = &self.s.chamber;
         let ck = &self.s.cartridge;
         let reach = c.at(c.len(ck), 0.0);
         if (reach - self.barrel).dot(self.bore) < ch.ramp_z0 - 0.003 {
             return;
         }
-        // The walls run on past the ledge so a mouth pressed into it still meets them.
-        let past = 0.0015;
-        let floor = [p2(ch.ramp_z0, ch.ramp_y0 - 0.012), p2(ch.ramp_z0, ch.ramp_y0), p2(ch.ramp_z1, ch.ramp_y1), p2(ch.depth_z + past, -ch.r_front)];
-        let roof = [p2(ch.depth_z + past, ch.r_front), p2(-0.0005, ch.r_mouth)];
+        let bore = self.walls;
         let walls = Walls {
             origin: self.barrel,
             axis: self.bore,
-            lines: &[&floor, &roof],
+            lines: &[bore.floor.all(), bore.roof.all()],
             ride: Ride { v: self.barrel_v, inv: self.barrel_inv, along: p2(1.0, self.rise), turn: self.swing, about: self.barrel + self.bore * self.s.barrel.cam_z },
             mu: 0.12,
         };
+        if clear.holds(c, &walls) {
+            return;
+        }
         let bullet: &[Ball] = if c.round.spent { &[] } else { &[(ck.nose_z, 0.0, ck.nose_r), (0.0232, 0.0, 0.00405), (0.0200, 0.0, 0.0045)] };
         let rim = [(ck.case_length, ck.mouth_r, 0.0), (ck.case_length, -ck.mouth_r, 0.0)];
         let mut all = Presses::new();
         walls.balls(c, bullet.iter().chain(&rim).copied(), &mut all);
         // The rim under the roof, which carries the case down with the barrel at unlocking.
         let p = walls.local(c.at(0.5 * ck.rim_t, ck.rim_r));
-        let e = (roof[1] - roof[0]).normalize();
-        if (0.0..=(roof[1] - roof[0]).length()).contains(&(p - roof[0]).dot(e)) {
-            all.add(60, p, e.perp(), -(p - roof[0]).dot(e.perp()));
+        if let Some((n, pen)) = bore.roof.wall(0).over(p) {
+            all.add(60, p, n, pen);
         }
-        let side = |t: f64| hull(ck, c.round.spent, t);
-        walls.edge(61, c, floor[2], -1.0, ck.case_length, side, &mut all);
-        walls.edge(62, c, roof[1], 1.0, ck.case_length, side, &mut all);
+        let spent = c.round.spent;
+        let side = |t: f64| hull(ck, spent, t);
+        walls.edge(61, c, bore.floor.corner(2), -1.0, ck.case_length, side, &mut all);
+        walls.edge(62, c, bore.mouth, 1.0, ck.case_length, side, &mut all);
         // Case mouth on the ledge.
         let mouth = walls.local(c.at(ck.case_length, 0.0));
         if mouth.y.abs() < 0.0015 {
             all.add(63, mouth, -DVec2::X, mouth.x - ch.depth_z);
+        }
+        if all.none() {
+            // The rim's own place is as wide as the mouth's, and the ledge lies across the bore.
+            let rim_top = (0.5 * ck.rim_t, ck.rim_r, 0.0);
+            let room = walls.room(c, ck, bullet.iter().chain(&rim).chain(&[rim_top]).copied(), &[bore.floor.corner(2), bore.mouth], ck.case_length, side).min(ch.depth_z - mouth.x);
+            *clear = Clear::new(c, &walls, room);
+            return;
         }
         self.load_barrel += walls.press(hits, spot::BARREL, c, &all, |p| if p.x > ch.ramp_z1 { Hit::ChamberSeat } else { Hit::FeedRamp });
     }
@@ -208,69 +238,70 @@ impl Claw<'_> {
 
 impl Pistol {
     pub(crate) fn magazine_forces(&mut self) {
-        let Some(mag) = &mut self.mag else { return };
+        let Pistol { spec, fix, k, mag: Some(mag), .. } = self else { return };
         let (f, m) = (D::Follower as usize, D::Mag as usize);
-        let s = &*self.spec;
+        let (s, col) = (&**spec, &fix.col);
         let g = &s.magazine;
         let tube = Tube {
-            at: self.k.q[m],
-            v: self.k.v[m],
-            inv: 1.0 / self.k.d[m],
-            follower: self.k.q[f],
-            follower_v: self.k.v[f],
-            follower_inv: 1.0 / self.k.d[f],
+            at: k.q[m],
+            v: k.v[m],
+            inv: 1.0 / k.d[m],
+            follower: k.q[f],
+            follower_v: k.v[f],
+            follower_inv: 1.0 / k.d[f],
         };
-        let load = mag.stack(s, &self.col, &mut self.k.hits, &tube);
-        let squeeze = self.k.q[f] - self.k.q[m] + g.follower_empty_rise;
-        let spring = g.spring0 + g.rate * squeeze + 0.25 * (self.k.v[f] - self.k.v[m]);
-        let rub = slip(self.k.v[f] - self.k.v[m], 0.5, self.k.d[f]);
-        self.k.tau[f] += load.follower - spring - rub;
-        self.k.tau[m] += load.mag + spring + rub;
+        let load = mag.stack(s, col, &mut k.hits, &tube);
+        let squeeze = k.q[f] - k.q[m] + g.follower_empty_rise;
+        let spring = g.spring0 + g.rate * squeeze + 0.25 * (k.v[f] - k.v[m]);
+        let rub = slip(k.v[f] - k.v[m], 0.5, k.d[f]);
+        k.tau[f] += load.follower - spring - rub;
+        k.tau[m] += load.mag + spring + rub;
 
         // Follower against the lips, and its shelf under the slide stop.
-        let meff = 1.0 / (1.0 / self.k.d[f] + 1.0 / self.k.d[m]);
-        let top = at_x(0.0, self.col.lip + self.col.down * self.k.q[f]);
-        let n = self.k.hits.press(Hit::Follower, -squeeze, self.k.v[m] - self.k.v[f], meff, top);
-        self.k.tau[f] += n;
-        self.k.tau[m] -= n;
+        let meff = 1.0 / (1.0 / k.d[f] + 1.0 / k.d[m]);
+        let top = at_x(0.0, col.lip + col.down * k.q[f]);
+        let n = k.hits.press(Hit::Follower, -squeeze, k.v[m] - k.v[f], meff, top);
+        k.tau[f] += n;
+        k.tau[m] -= n;
         // The coils lie solid.
-        let n = self.k.hits.press(Hit::Follower, squeeze - g.spring_travel - SOLID, self.k.v[f] - self.k.v[m], meff, top);
-        self.k.tau[f] -= n;
-        self.k.tau[m] += n;
+        let n = k.hits.press(Hit::Follower, squeeze - g.spring_travel - SOLID, k.v[f] - k.v[m], meff, top);
+        k.tau[f] -= n;
+        k.tau[m] += n;
         let st = &s.slide_stop;
-        let shelf0 = self.col.lip - self.col.n * s.cartridge.rim_r;
-        let slope = self.col.a.y / self.col.a.x;
-        let y = shelf0.y + (st.tab_z - shelf0.x) * slope + g.stop_shelf + (self.col.down.y - self.col.down.x * slope) * self.k.q[f];
-        let gear = self.col.down.y - self.col.down.x * slope;
+        let shelf0 = col.lip - col.n * s.cartridge.rim_r;
+        let slope = col.a.y / col.a.x;
+        let y = shelf0.y + (st.tab_z - shelf0.x) * slope + g.stop_shelf + (col.down.y - col.down.x * slope) * k.q[f];
+        let gear = col.down.y - col.down.x * slope;
         let arm = st.pivot.z - st.tab_z;
         let stop = D::Stop as usize;
-        let tab = st.tab_y + arm * self.k.q[stop];
-        if self.k.q[m] < 0.004 {
-            let rate = gear * self.k.v[f] - arm * self.k.v[stop];
-            let meff = 1.0 / (gear * gear / self.k.d[f] + arm * arm / self.k.d[stop]);
-            let n = self.k.hits.press(Hit::FollowerStop, y - tab, rate, meff, DVec3::new(st.tab_x, tab, st.tab_z));
-            self.k.tau[stop] += n * arm;
-            self.k.tau[f] -= n * gear;
+        let tab = st.tab_y + arm * k.q[stop];
+        if k.q[m] < 0.004 {
+            let rate = gear * k.v[f] - arm * k.v[stop];
+            let meff = 1.0 / (gear * gear / k.d[f] + arm * arm / k.d[stop]);
+            let n = k.hits.press(Hit::FollowerStop, y - tab, rate, meff, DVec3::new(st.tab_x, tab, st.tab_z));
+            k.tau[stop] += n * arm;
+            k.tau[f] -= n * gear;
         }
     }
 
     pub(crate) fn feeding(&mut self) {
-        let spec = self.spec.clone();
-        let s = &*spec;
-        let col = self.col.clone();
-        let (barrel, bore) = self.barrel_pose();
+        let Pistol { spec, fix, k, now, mag, loose, clear, .. } = self;
+        let (s, col) = (&**spec, &fix.col);
+        let (top_clear, clear) = clear.split_first_mut().unwrap();
+        let (barrel, bore) = now.barrel;
         let i = |d: D| d as usize;
         let mut w = Works {
             s,
-            slide: self.k.q[i(D::Slide)],
-            slide_v: self.k.v[i(D::Slide)],
-            slide_inv: self.k.inv(D::Slide),
+            walls: &fix.bore,
+            slide: k.q[i(D::Slide)],
+            slide_v: k.v[i(D::Slide)],
+            slide_inv: k.inv(D::Slide),
             barrel,
             bore,
-            barrel_v: self.k.v[i(D::Barrel)],
-            barrel_inv: self.k.inv(D::Barrel),
-            rise: self.rise,
-            swing: self.swing,
+            barrel_v: k.v[i(D::Barrel)],
+            barrel_inv: k.inv(D::Barrel),
+            rise: now.rise,
+            swing: now.swing,
             load_slide: 0.0,
             load_barrel: 0.0,
         };
@@ -280,22 +311,22 @@ impl Pistol {
             face: w.slide,
             face_v: w.slide_v,
             face_inv: w.slide_inv,
-            open: self.k.q[i(D::Extractor)],
-            open_v: self.k.v[i(D::Extractor)],
+            open: k.q[i(D::Extractor)],
+            open_v: k.v[i(D::Extractor)],
             load_face: 0.0,
             load_claw: 0.0,
         };
-        let hits = &mut self.k.hits;
-        if let Some(m) = &mut self.mag {
-            let at = self.k.q[i(D::Mag)];
+        let hits = &mut k.hits;
+        if let Some(m) = mag {
+            let at = k.q[i(D::Mag)];
             if m.n > 0 && at < 0.02 {
                 let top = &mut m.rounds[m.n - 1];
+                throat(hits, top, &s.cartridge, col, at, &mut top_clear[1]);
                 w.breech(hits, top);
-                w.chamber(hits, top);
-                if m.top_free(s, &col, at) {
-                    if let Some(slot) = self.loose.iter_mut().find(|c| c.is_none()) {
-                        let mut c = m.rounds[m.n - 1];
-                        m.n -= 1;
+                w.chamber(hits, top, &mut top_clear[0]);
+                if m.top_free(s, col, at) {
+                    if let Some(slot) = loose.iter_mut().find(|c| c.is_none()) {
+                        let mut c = m.pop(hits);
                         c.x = 0.0;
                         let v = c.v.length();
                         hits.emit(Hit::RoundStripped, 0.5 * c.m * v * v, v, at_x(0.0, c.c));
@@ -304,13 +335,14 @@ impl Pistol {
                 }
             }
         }
-        let sunk = if self.mag.is_some() { self.k.q[i(D::Mag)] } else { 0.0 };
-        for c in self.loose.iter_mut().flatten().filter(|c| c.fly.is_none()) {
+        let sunk = if mag.is_some() { k.q[i(D::Mag)] } else { 0.0 };
+        for (c, clear) in loose.iter_mut().zip(clear) {
+            let Some(c) = c.as_mut().filter(|c| c.fly.is_none()) else { continue };
             w.breech(hits, c);
-            w.chamber(hits, c);
+            w.chamber(hits, c, &mut clear[0]);
             claw.press(hits, c);
-            throat(hits, c, &s.cartridge, &col, sunk);
-            let Some(m) = &mut self.mag else { continue };
+            throat(hits, c, &s.cartridge, col, sunk, &mut clear[1]);
+            let Some(m) = mag else { continue };
             if c.head().x > -0.004 {
                 continue;
             }
@@ -318,33 +350,33 @@ impl Pistol {
                 pair(&s.cartridge, hits, &mut m.rounds[m.n - 1], c, col.down, (0.0, 0.0));
             } else {
                 // Riding over the bare follower.
-                let line = col.lip + col.down * self.k.q[i(D::Follower)] - col.n * s.cartridge.rim_r;
-                let vf = col.down * self.k.v[i(D::Follower)];
-                let inv = 1.0 / self.k.d[i(D::Follower)];
+                let line = col.lip + col.down * k.q[i(D::Follower)] - col.n * s.cartridge.rim_r;
+                let vf = col.down * k.v[i(D::Follower)];
+                let inv = 1.0 / k.d[i(D::Follower)];
                 for (j, t) in [(0, 0.0008), (1, 0.0172)] {
                     let p = c.at(t, -hull(&s.cartridge, c.round.spent, t));
                     let along = (p - line).dot(col.a);
                     if along > -0.002 && along < 0.028 {
                         let f = c.contact(hits, spot::FOLLOWER + j, Hit::RoundRattle, p, col.n, (line - p).dot(col.n), vf, inv, 0.14);
-                        self.k.tau[i(D::Follower)] -= f.dot(col.down);
+                        k.tau[i(D::Follower)] -= f.dot(col.down);
                     }
                 }
             }
         }
         let (ls, lb) = (w.load_slide, w.load_barrel);
-        let (lf, lc) = claw.done(&mut self.k.hits);
-        self.k.tau[i(D::Slide)] += ls + lf;
-        self.k.tau[i(D::Barrel)] += lb;
-        self.k.tau[i(D::Extractor)] += lc;
+        let (lf, lc) = claw.done(&mut k.hits);
+        k.tau[i(D::Slide)] += ls + lf;
+        k.tau[i(D::Barrel)] += lb;
+        k.tau[i(D::Extractor)] += lc;
 
         // The fixed ejector ends the plane part of a round's life.
         let tip = s.ejector.tip;
-        let bolt = self.k.q[i(D::Slide)];
-        for c in self.loose.iter_mut().flatten().filter(|c| c.fly.is_none()) {
+        let bolt = k.q[i(D::Slide)];
+        for c in loose.iter_mut().flatten().filter(|c| c.fly.is_none()) {
             let h = c.head();
             let face = h.x + (tip.y - h.y) * -c.a.y;
             let leaving = c.hook == Hook::Under && face < tip.z && (h.x - bolt).abs() < 0.003;
-            let adrift = c.hook == Hook::Free && (self.mag.is_none() && h.y < -0.012 || c.strays(col.lip.y - 0.012));
+            let adrift = c.hook == Hook::Free && (mag.is_none() && h.y < -0.012 || c.strays(col.lip.y - 0.012));
             if leaving || adrift {
                 c.take_off();
             }
@@ -354,7 +386,7 @@ impl Pistol {
     /// Rounds that tumble in the port after the ejector has hit them.
     pub(crate) fn flying(&mut self) {
         for i in 0..self.loose.len() {
-            if self.loose[i].is_some_and(|c| c.fly.is_some()) {
+            if self.loose[i].as_ref().is_some_and(|c| c.fly.is_some()) {
                 self.fly(i);
             }
         }
@@ -365,7 +397,7 @@ impl Pistol {
         let s = &*spec;
         let ck = &s.cartridge;
         let (sz, sv) = self.k.get(D::Slide);
-        let (bo, _) = self.barrel_pose();
+        let (bo, _) = self.now.barrel;
         const SLIDE: usize = 1;
         const BARREL: usize = 2;
         let on = [
@@ -379,7 +411,7 @@ impl Pistol {
         let hood_y = bo.y + s.breech.recess_r;
         let floor_y = match &self.mag {
             Some(m) if m.n > 0 => m.rounds[m.n - 1].at(0.010, ck.body_r).y,
-            Some(_) => (self.col.lip - self.col.n * ck.rim_r + self.col.down * self.k.q[D::Follower as usize]).y,
+            Some(_) => (self.fix.col.lip - self.fix.col.n * ck.rim_r + self.fix.col.down * self.k.q[D::Follower as usize]).y,
             None => -0.2,
         };
         // Breech block, sill, left wall, front of the port, chamber and hood, and what lies under the port.
@@ -400,13 +432,13 @@ impl Pistol {
         let claw = t.claw(ck, &s.extractor, self.k.q[D::Extractor as usize], SLIDE, 0.0);
         t.blocks(ck, rings, &blocks, |p| p.x.abs() <= 0.0135 && p.y <= 0.0125 && (p.z >= sz - 0.004 || p.y <= s.slide.rail_y));
         // Past the lips it falls into the magazine, or through the empty well.
-        let (g, col) = (&s.magazine, &self.col);
+        let (g, col) = (&s.magazine, &self.fix.col);
         let filled = match &self.mag {
             Some(m) if m.n > 0 => {
                 let r = &m.rounds[m.n - 1];
                 (r.at(0.010, ck.body_r)).dot(col.down)
             }
-            Some(_) => (self.col.lip - self.col.n * ck.rim_r).dot(col.down) + self.k.q[D::Follower as usize],
+            Some(_) => (self.fix.col.lip - self.fix.col.n * ck.rim_r).dot(col.down) + self.k.q[D::Follower as usize],
             None => 0.3,
         };
         let sunk = self.mag.as_ref().map_or(0.0, |_| self.k.q[D::Mag as usize]);
@@ -430,7 +462,7 @@ impl Pistol {
     pub(crate) fn shoot(&mut self, inp: &Inputs, out: &mut Output) {
         let Some(mut shot) = self.shot else { return };
         let s = self.spec.clone();
-        let (origin, axis) = self.barrel_pose();
+        let (origin, axis) = self.now.barrel;
         let (z, v) = self.k.get(D::Barrel);
         let tube = shot::Tube { b: &s.ballistics, ck: &s.cartridge, length: s.barrel.length, twist: s.barrel.twist, origin, axis, z, v };
         let (push, muzzle) = tube.fire(&mut shot, &mut self.k, inp);

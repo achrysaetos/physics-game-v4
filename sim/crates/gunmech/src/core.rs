@@ -85,7 +85,7 @@ pub struct Output {
     pub torque: DVec3,
     pub muzzle: Option<Muzzle>,
     pub rounds: Vec<Loose<Round>>,
-    pub magazine: Option<Loose<AnyMagazine>>,
+    pub magazine: Option<Box<Loose<AnyMagazine>>>,
 }
 
 /// Which side of a hook the other part is on.
@@ -219,8 +219,11 @@ impl<const N: usize> Core<N> {
     }
 
     /// Contact between two coordinates. The factors say how the gap opens with each.
-    #[inline]
+    #[inline(always)]
     pub fn between(&mut self, hit: Hit, pen: f64, a: (impl Coord, f64), b: (impl Coord, f64), pos: DVec3) -> f64 {
+        if pen <= 0.0 {
+            return self.hits.apart(hit, pen);
+        }
         let open = self.v[a.0.at()] * a.1 + self.v[b.0.at()] * b.1;
         let meff = 1.0 / (a.1 * a.1 * self.inv(a.0) + b.1 * b.1 * self.inv(b.0));
         let n = self.hits.press_as(key(hit, 1, a), hit, pen, -open, meff, pos);
@@ -230,8 +233,11 @@ impl<const N: usize> Core<N> {
     }
 
     /// Contact that several coordinates open or close at once.
-    #[inline]
+    #[inline(always)]
     pub fn among<const M: usize>(&mut self, hit: Hit, pen: f64, with: [(usize, f64); M], pos: DVec3) -> f64 {
+        if pen <= 0.0 {
+            return self.hits.apart(hit, pen);
+        }
         let open: f64 = with.iter().map(|&(i, g)| self.v[i] * g).sum();
         let inv: f64 = with.iter().map(|&(i, g)| g * g / self.d[i]).sum();
         let n = self.hits.press_as(key(hit, 2, with[0]), hit, pen, -open, 1.0 / inv, pos);
@@ -242,13 +248,28 @@ impl<const N: usize> Core<N> {
     }
 
     /// Contact between a coordinate and the frame.
-    #[inline]
+    #[inline(always)]
     pub fn stop(&mut self, hit: Hit, pen: f64, a: (impl Coord, f64), pos: DVec3) -> f64 {
+        if pen <= 0.0 {
+            return self.hits.apart(hit, pen);
+        }
         let open = self.v[a.0.at()] * a.1;
         let meff = self.d[a.0.at()] / (a.1 * a.1);
         let n = self.hits.press_as(key(hit, 3, a), hit, pen, -open, meff, pos);
         self.add(a.0, n * a.1);
         n
+    }
+
+    /// A part that nothing pushes and that lies on its stop at zero is left out until something does. To be asked
+    /// before any other force on it.
+    pub fn idle(&mut self, d: impl Coord) -> bool {
+        let i = d.at();
+        let idle = self.tau[i] == 0.0 && self.q[i] <= 0.0 && self.v[i].abs() < 1.0e-4;
+        self.on[i] = !idle;
+        if idle {
+            self.v[i] = 0.0;
+        }
+        idle
     }
 
     /// Push at a point by something outside: joins the wrench.
@@ -326,10 +347,9 @@ pub(crate) trait Works<const N: usize>: Sized {
     fn core_mut(&mut self) -> &mut Core<N>;
     /// The core and every cartridge that moves on its own.
     fn split(&mut self) -> (&mut Core<N>, impl Iterator<Item = &mut Cart>);
-    /// Fill `u`, `d`, `at`, `on` and `bend` for the present positions.
+    /// Fill `u`, `d`, `at`, `on` and `bend` for the present positions. Called before the first inner step and
+    /// whenever the parts have moved.
     fn rows(&mut self);
-    /// Momentum row of a coordinate whose direction changes as it moves.
-    fn row(&self, i: usize, q: f64) -> Option<Row>;
     /// Hands and fingers.
     fn touch(&mut self, inp: &Inputs);
     /// All other forces of one inner step.
@@ -339,6 +359,8 @@ pub(crate) trait Works<const N: usize>: Sized {
     fn release(&mut self, inp: &Inputs, out: &mut Output);
     /// No shot under way and every loose cartridge at rest.
     fn still(&self) -> bool;
+    /// Called when everything has come to rest.
+    fn rest(&mut self) {}
 
     /// Advance one base step of 1/6000 s.
     fn advance(&mut self, inp: &Inputs) -> Output {
@@ -395,7 +417,6 @@ pub(crate) trait Works<const N: usize>: Sized {
         let k = self.core_mut();
         k.tau = [0.0; N];
         k.ext = (DVec3::ZERO, DVec3::ZERO);
-        self.rows();
         self.touch(inp);
         self.forces(inp, out);
 
@@ -406,46 +427,49 @@ pub(crate) trait Works<const N: usize>: Sized {
         let out_z = p2(w.x * w.x + w.y * w.y, -w.y * w.z);
         let out_y = p2(-w.y * w.z, w.x * w.x + w.z * w.z);
         let mut rhs = k.hand + Row::new(k.ext.0.z, k.ext.0.y - k.bend, -k.ext.1.x);
-        for i in (0..N).filter(|&i| k.on[i]) {
-            k.tau[i] += k.u[i].x * out_z.dot(k.at[i]) + k.u[i].y * out_y.dot(k.at[i]) - k.spin[i] * k.felt.1.z;
-            rhs -= k.u[i] * (k.tau[i] / k.d[i]);
+        let (mut free, mut had) = ([0.0; N], [Row::ZERO; N]);
+        for i in 0..N {
+            if k.on[i] {
+                let pull = k.u[i].x * out_z.dot(k.at[i]) + k.u[i].y * out_y.dot(k.at[i]) - k.spin[i] * k.felt.1.z;
+                free[i] = (k.tau[i] + pull) / k.d[i];
+                rhs -= k.u[i] * free[i];
+            }
         }
-        for c in carts.filter(|c| c.fly.is_none()) {
-            rhs -= Row::new(c.f.x, c.f.y, c.c.perp_dot(c.f) + c.t);
-        }
+        carts.for_each(|c| {
+            if c.fly.is_none() {
+                rhs -= Row::new(c.f.x, c.f.y, c.c.perp_dot(c.f) + c.t);
+            }
+        });
         let acc = *inv * rhs;
 
         // Then the parts, and the reaction their motion leaves on the whole gun.
-        let mut back = Row::ZERO;
-        let mut momentum = DVec3::ZERO;
-        let mut moment = DVec3::ZERO;
         let k = self.core_mut();
-        let was = k.v;
         let mut turn = 0.0;
         for i in 0..N {
             if k.on[i] {
-                k.v[i] += (k.tau[i] - k.u[i].dot(acc)) / k.d[i] * H;
+                had[i] = k.u[i] * k.v[i];
+                let a = free[i] - k.u[i].dot(acc) / k.d[i];
+                k.v[i] += a * H;
                 k.q[i] += k.v[i] * H;
-                turn += k.spin[i] * (k.v[i] - was[i]) / H;
+                turn += k.spin[i] * a;
             }
         }
-        for i in 0..N {
-            if !self.core().on[i] {
-                continue;
-            }
-            let k = self.core();
-            // Parts that turn or ride a curve change direction, so take the change of
-            // momentum itself. It balances to the last digit whatever the step.
-            let u = self.row(i, k.q[i]).unwrap_or(k.u[i]);
-            back -= (u * k.v[i] - k.u[i] * was[i]) / H;
-            let p = at_x(0.0, p2(u.x, u.y)) * k.v[i];
-            momentum += p;
-            moment += at_x(0.0, k.at[i]).cross(w.cross(p));
-        }
+        self.rows();
         let (k, carts) = self.split();
+        let mut back = Row::ZERO;
+        let mut flow = Flow::default();
+        for i in 0..N {
+            if k.on[i] {
+                // Parts that turn or ride a curve change direction, so take the change of
+                // momentum itself. It balances to the last digit whatever the step.
+                let p = k.u[i] * k.v[i];
+                back -= (p - had[i]) / H;
+                flow.add(k.at[i], p2(p.x, p.y));
+            }
+        }
         let down = k.felt.0;
         let mut loose = (DVec3::ZERO, DVec3::ZERO);
-        for c in carts {
+        carts.for_each(|c| {
             if let Some(f) = &mut c.fly {
                 let base = DVec3::new(down.x, acc.y, acc.x);
                 let turn = DVec3::new(-acc.z, k.felt.1.y, k.felt.1.z);
@@ -459,7 +483,7 @@ pub(crate) trait Works<const N: usize>: Sized {
                 f.time += H;
                 c.f = DVec2::ZERO;
                 c.t = 0.0;
-                continue;
+                return;
             }
             let at = c.c;
             let a = c.f / c.m - p2(acc.x - acc.z * at.y, acc.y + acc.z * at.x) + p2(out_z.dot(at), out_y.dot(at));
@@ -468,13 +492,11 @@ pub(crate) trait Works<const N: usize>: Sized {
             c.w += wa * H;
             let f = a * c.m;
             back -= Row::new(f.x, f.y, at.perp_dot(f) + wa * c.it);
-            let p = at_x(0.0, c.v) * c.m;
-            momentum += p;
-            moment += at_x(0.0, at).cross(w.cross(p));
+            flow.add(at, c.v * c.m);
             c.integrate();
-        }
-        let force = k.ext.0 + loose.0 + DVec3::new(0.0, back.y, back.x) - 2.0 * w.cross(momentum);
-        let torque = k.ext.1 + loose.1 - DVec3::X * back.z - DVec3::Z * turn - 2.0 * moment;
+        });
+        let force = k.ext.0 + loose.0 + DVec3::new(0.0, back.y, back.x) - 2.0 * w.cross(at_x(0.0, flow.sum));
+        let torque = k.ext.1 + loose.1 - DVec3::X * back.z - DVec3::Z * turn - 2.0 * flow.moment(w);
         (force, torque)
     }
 
@@ -488,7 +510,7 @@ pub(crate) trait Works<const N: usize>: Sized {
         let slow = self.still() && (0..N).all(|i| self.core().v[i].abs() < Self::CRAWL[i]);
         let k = self.core_mut();
         k.calm = if slow { k.calm + 1 } else { 0 };
-        if k.calm > 30 {
+        if k.calm > 12 {
             k.v = [0.0; N];
             k.asleep = Some(Asleep { touches, felt: k.felt.0, jolt: 0.0 });
             let (_, carts) = self.split();
@@ -496,7 +518,32 @@ pub(crate) trait Works<const N: usize>: Sized {
                 c.v = DVec2::ZERO;
                 c.w = 0.0;
             }
+            self.rest();
         }
+    }
+}
+
+/// Momentum in the plane, summed over places.
+#[derive(Default)]
+struct Flow {
+    sum: DVec2,
+    /// The same weighted by how far forward and how high each place is.
+    ahead: DVec2,
+    above: DVec2,
+}
+
+impl Flow {
+    #[inline(always)]
+    fn add(&mut self, at: DVec2, p: DVec2) {
+        self.sum += p;
+        self.ahead += p * at.x;
+        self.above += p * at.y;
+    }
+
+    /// Sum of `at x (w x p)`.
+    fn moment(&self, w: DVec3) -> DVec3 {
+        let across = |p: DVec2| w.y * p.x - w.z * p.y;
+        DVec3::new(w.x * (self.above.y + self.ahead.x), across(self.ahead), -across(self.above))
     }
 }
 
