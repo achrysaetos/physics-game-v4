@@ -16,7 +16,7 @@ import bloomDownFs from './glsl/bloomdown.frag.glsl?raw';
 import aroundFs from './glsl/around.frag.glsl?raw';
 import bloomUpFs from './glsl/bloomup.frag.glsl?raw';
 import toneFs from './glsl/tone.frag.glsl?raw';
-import resolveFs from './glsl/resolve.frag.glsl?raw';
+import copyFs from './glsl/copy.frag.glsl?raw';
 import nearTilesFs from './glsl/neartiles.frag.glsl?raw';
 import dofFs from './glsl/dof.frag.glsl?raw';
 import tileFs from './glsl/tilemax.frag.glsl?raw';
@@ -33,7 +33,6 @@ import { Glass } from './glass';
 import { ProbeGi } from './gi';
 import { MarkTable } from './marks';
 import { Meter } from './meter';
-import { Governor } from './quality';
 import { Reflections } from './reflections';
 import { rehearsal } from './rehearse';
 import { Overlay } from './overlay';
@@ -46,13 +45,15 @@ import { PoseTable } from './poses';
 import { TexturePress } from './press';
 import { SunShadow, draw } from './sun';
 import { clearFilm, Kind, SurfaceFactory, type Batch } from './surfaces';
+import { FINEST, Governor, sharpness, type Tier } from './quality';
 import { View } from './view';
 import { levelsOf, pickLevel } from './lod';
 import { loadWorld, ROUND_STEPS, type Leaning } from './world';
 
 export interface Renderer {
   render(frame: FrameInput, camera: CameraState, options?: RenderOptions): void;
-  resize(width: number, height: number, scale?: number): void;
+  /** Size of the canvas on the page. `scale` is the share of its pixels along an edge that get shaded; `screen` is how many the screen has for one of the page's. */
+  resize(width: number, height: number, scale?: number, screen?: number): void;
   resetHistory(): void;
   /** The surface under a canvas pixel in the last picture. Waits for the GPU, so call it before drawing the next frame. */
   pick(x: number, y: number): PickResult | null;
@@ -67,6 +68,8 @@ export interface Renderer {
 }
 
 const TILE = 24;
+/** Anything wider than this many metres from its middle is a wall, a floor or the street. */
+const BROAD = 2.2;
 /** The camera is set for midday daylight, so the low sun stays warm and the sky a little blue. */
 const WHITE = 5400;
 const SPHERE = new THREE.Sphere();
@@ -75,13 +78,21 @@ const DEBUG: Record<Exclude<DebugView, 'linear'>, number> = { albedo: 1, normal:
 export interface RendererSetup {
   /** false keeps pictures as they came, for machines where packing them takes longer than drawing them. */
   compress?: boolean;
-  /** GPU milliseconds a frame may cost. The renderer then lowers its own render scale to stay inside. Left out, the scale stays as set. */
+  /** GPU milliseconds a frame may cost. The renderer then picks the finest quality that stays inside. Left out, it is always the finest. */
   budget?: number;
   /** false skips the hidden first run that builds every shader, for tools that only want a still. */
   rehearse?: boolean;
 }
 export function createRenderer(canvas: HTMLCanvasElement, assetsBase: string, setup: RendererSetup = {}): Renderer {
   return new ShopRenderer(canvas, assetsBase, setup.compress ?? true, setup.budget, setup.rehearse ?? true);
+}
+
+/** Noise as grain has it: each speck a little over a pixel wide. The mean of four throws, so it falls off like a bell. */
+function filmGrain(): THREE.DataTexture {
+  const N = 256, d = new Uint8Array(N * N), raw = Float32Array.from({ length: N * N * 2 }, () => Math.random()), at = (x: number, y: number) => raw[((y & 255) * N + (x & 255)) * 2]!;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) d[y * N + x] = ((at(x, y) + raw[(y * N + x) * 2 + 1]! + 0.5 * (at(x + 1, y) + at(x, y + 1))) / 3) * 255;
+  const t = new THREE.DataTexture(d, N, N, THREE.RedFormat); t.needsUpdate = true;
+  return t;
 }
 
 function blank(): THREE.Texture { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true; return t; }
@@ -113,7 +124,7 @@ class ShopRenderer implements Renderer {
   private settled!: () => void;
   readonly readyPromise = new Promise<void>((done) => { this.settled = done; });
 
-  private outW = 0; private outH = 0; private w = 0; private h = 0;
+  private pageW = 1; private pageH = 1; private outW = 0; private outH = 0; private w = 0; private h = 0;
   private g!: THREE.WebGLRenderTarget; private depth!: THREE.DepthTexture;
   private aoRaw!: THREE.WebGLRenderTarget; private ao!: THREE.WebGLRenderTarget; private sunMask!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private lit!: THREE.WebGLRenderTarget; private ssr!: THREE.WebGLRenderTarget; private hdr!: THREE.WebGLRenderTarget;
@@ -125,7 +136,7 @@ class ShopRenderer implements Renderer {
   private tiles!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private occlusion!: THREE.WebGLRenderTarget; private air!: THREE.WebGLRenderTarget;
 
-  private readonly pass: Record<'ao' | 'aoFilter' | 'sunMask' | 'sunFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'resolve' | 'dof' | 'near' | 'tiles' | 'motion' | 'down' | 'up' | 'around' | 'tone', Pass>;
+  private readonly pass: Record<'ao' | 'aoFilter' | 'sunMask' | 'sunFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'copy' | 'dof' | 'near' | 'tiles' | 'motion' | 'down' | 'up' | 'around' | 'tone', Pass>;
   private readonly tex: Record<'gAlbedo' | 'gNormal' | 'gMotion' | 'gIndirect' | 'gParams' | 'gDepth' | 'uAo' | 'uSun' | 'uRaw' | 'uLit' | 'uSsr' | 'uOcclusion' | 'uAir', THREE.IUniform<THREE.Texture | null>>;
   private readonly flash: Flash;
   private readonly haze: Air;
@@ -159,7 +170,7 @@ class ShopRenderer implements Renderer {
   private readonly governor: Governor | null;
   private most = 1;
   private lastFrame = 0;
-  private capturing = false;
+  private mode: 'play' | 'capture' | 'trial' = 'play';
   /** Everything is on the GPU. Until then the canvas stays black. */
   private open = false;
 
@@ -202,8 +213,8 @@ class ShopRenderer implements Renderer {
       light: new Pass('lighting', glsl(lightChunk, faceChunk, lightingFs), { ...all, uBackdrop: u(new THREE.Color(0.010, 0.0086, 0.0074)) }),
       ssr: new Pass('ssr', glsl(ssrFs), all),
       composite: new Pass('composite', glsl(lightChunk, probesChunk, compositeFs), all),
-      taa: new Pass('taa', glsl(postChunk, taaFs), { ...all, uColor: t(), uHistory: t(), uStill: u(0), uReset: u(1), uHistoryScale: u(1) }),
-      resolve: new Pass('resolve', glsl(postChunk, resolveFs), { ...all, ...this.haze.lens, uHistory: t() }),
+      taa: new Pass('taa', glsl(postChunk, taaFs), { ...all, ...this.haze.lens, uColor: t(), uHistory: t(), uStill: u(0), uReset: u(1), uHistoryScale: u(1) }),
+      copy: new Pass('copy', glsl(copyFs), { uSource: t() }),
       dof: new Pass('dof', glsl(dofFs), { ...all, uSource: t(), uNear: t() }),
       near: new Pass('near-blur', glsl(nearTilesFs), { ...all, uSource: t(), uTile: u(16) }),
       tiles: new Pass('tile-max', glsl(tileFs), { ...all, uSource: t(), uStage: u(0), uShutter: u(0.5), uTile: u(TILE) }),
@@ -211,7 +222,7 @@ class ShopRenderer implements Renderer {
       down: new Pass('bloom-down', glsl(bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
       up: new Pass('bloom-up', glsl(bloomUpFs), { ...all, uSource: t(), uWeight: u(0.5) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
       around: new Pass('around', glsl(aroundFs), { ...all, ...this.tex, uSource: t() }),
-      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, ...this.tex, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uSquashed: u(0), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
+      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, ...this.tex, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
     this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
@@ -223,13 +234,14 @@ class ShopRenderer implements Renderer {
     this.resize(canvas.width || 1280, canvas.height || 800);
   }
 
-  resize(width: number, height: number, scale = 1): void {
-    this.most = scale;
+  resize(pageW: number, pageH: number, scale = 1, screen = 1): void {
+    const k = screen === 1 ? 1 : sharpness(pageW, pageH, screen), width = Math.round(pageW * k), height = Math.round(pageH * k);
+    this.most = scale; this.pageW = pageW; this.pageH = pageH;
     if (width !== this.outW || height !== this.outH) {
       this.outW = width; this.outH = height;
       this.three.setSize(width, height, false);
       for (const rt of [...(this.history ?? []), ...(this.picture ?? []), ...this.bloom]) rt.dispose();
-      this.history = [target(width, height, [{}]), target(width, height, [{}])];
+      this.history = [target(width, height, [{}, {}]), target(width, height, [{}, {}])];
       this.picture = [target(width, height, [{}]), target(width, height, [{}])];
       this.bloom = []; this.around?.dispose();
       for (let i = 0, bw = width, bh = height; i < 6; i++) { bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); this.bloom.push(target(bw, bh, [{}])); }
@@ -238,7 +250,7 @@ class ShopRenderer implements Renderer {
       this.out.value.set(width, height);
       this.reset = true;
     }
-    this.rescale(scale * (this.governor?.scale ?? 1));
+    this.retier();
   }
 
   /** Sets how many pixels are shaded. The history is kept at full size, so this does not show. */
@@ -274,7 +286,13 @@ class ShopRenderer implements Renderer {
     const now = performance.now();
     if (this.lastFrame) this.governor!.frame(now - this.lastFrame, this.clock.total);
     this.lastFrame = now;
-    this.rescale(this.most * this.governor!.scale);
+    this.retier();
+  }
+
+  private retier(): void {
+    const tier: Tier = this.governor && this.mode !== 'capture' ? this.governor.tier : FINEST;
+    this.rescale(this.most * tier.scale);
+    (this.view.uniforms.uEffort!.value as THREE.Vector4).set(...tier.effort);
   }
 
   resetHistory(): void { this.reset = true; this.frame = 0; this.view.reset(); this.prev = null; this.skeletons.forget(); }
@@ -392,7 +410,7 @@ class ShopRenderer implements Renderer {
     if (!this.open) return;
     const r = this.three, room = frame.world.room, clock = this.clock;
     r.info.reset();
-    if (this.governor && !this.capturing) this.keepUp();
+    if (this.governor && this.mode === 'play') this.keepUp();
     clock.split = options.perf === true;
     clock.begin();
     this.frame++;
@@ -461,7 +479,7 @@ class ShopRenderer implements Renderer {
     this.history = [last, now];
 
     clock.mark('lens and film');
-    this.post(now.texture, paused ? 0 : shutter);
+    this.post(now.textures[1]!, paused ? 0 : shutter);
     clock.end();
     if (options.overlay) this.physics.draw(r, options.overlay);
     if (options.perf) this.meter.show(r, this.w, this.h, clock.spent); else this.meter.hide();
@@ -473,16 +491,23 @@ class ShopRenderer implements Renderer {
   /** Plays one of everything where nobody sees it, so that nothing has to be built or uploaded during play. */
   private async rehearse(world: WorldDefs, specs: Parameters<typeof rehearsal>[1]): Promise<void> {
     const r = this.three, play = rehearsal(world, specs, this.fixed, (i) => this.poses.batchesOf(`body:${world.bodyMeshes[i]}`)), cam = this.view.camera;
-    const builds: Promise<unknown>[] = [this.sun, ...Object.values(this.pass)].map((p) => p.compile(r));
+    const builds: Promise<unknown>[] = Object.values(this.pass).map((p) => p.compile(r));
     for (const pick of [(b: Batch) => b.gbuffer, (b: Batch) => b.sun, (b: Batch) => b.cube]) {
       this.scene.children = this.batches.flatMap((b) => { const m = pick(b); if (!m) return []; b.mesh.material = m; return [b.mesh]; });
       builds.push(r.compileAsync(this.scene, cam));
     }
     await Promise.all(builds);
     if (this.world !== world) return;
-    this.world = play.world; this.open = this.capturing = true;
+    this.world = play.world; this.open = true; this.mode = 'trial';
     play.frames.forEach((f, i) => { if (i) this.mirrorsDirty = true; this.render(f, play.camera, { overlay: play.overlay }); });
-    this.world = world; this.open = this.capturing = false;
+    this.governor?.try(() => {
+      this.retier();
+      // The first frame of a new size also pays for its textures.
+      const times = [0, 1, 2, 3].map(() => { this.clock.drain(); const from = performance.now(); this.render(play.frames.at(-1)!, play.camera); this.clock.drain(); return performance.now() - from; });
+      return Math.min(...times.slice(1));
+    });
+    this.retier();
+    this.world = world; this.open = false; this.mode = 'play';
     this.resetHistory(); this.lastTime = NaN;
     r.setRenderTarget(null); r.clear();
   }
@@ -541,37 +566,34 @@ class ShopRenderer implements Renderer {
     this.three.render(this.overlay, this.view.camera);
   }
 
-  private post(history: THREE.Texture, shutter: number): void {
+  private post(seen: THREE.Texture, shutter: number): void {
     const r = this.three, d = this.pass.down.material.uniforms, up = this.pass.up.material.uniforms, t = this.pass.tone.material.uniforms;
     const [a, b] = this.picture;
-    let now = a, spare = b;
-    const swap = () => { [now, spare] = [spare, now]; };
-    this.pass.resolve.material.uniforms.uHistory!.value = history;
-    this.pass.resolve.run(r, now);
+    let now = seen, last = a;
+    const into = (p: Pass) => { last = last === a ? b : a; p.material.uniforms.uSource!.value = now; p.run(r, last); now = last.texture; };
     if (this.debug.value === 0) {
       const lens = this.haze.lens.uLens!.value as number, focus = this.view.focus;
       const most = Math.min(40, lens * Math.max(Math.abs(1 - focus / this.view.near), Math.abs(1 - focus / this.view.far)));
       if (most > 0.8) {
-        const q = this.pass.dof.material.uniforms, n = this.pass.near.material.uniforms;
-        n.uSource!.value = now.texture; this.pass.near.run(r, this.near);
-        q.uSource!.value = now.texture; q.uNear!.value = this.near.texture;
-        this.pass.dof.run(r, spare); swap();
+        const n = this.pass.near.material.uniforms;
+        n.uSource!.value = now; this.pass.near.run(r, this.near);
+        this.pass.dof.material.uniforms.uNear!.value = this.near.texture; into(this.pass.dof);
       }
       if (shutter > 0) {
         const q = this.pass.tiles.material.uniforms, m = this.pass.motion.material.uniforms;
         q.uShutter!.value = m.uShutter!.value = shutter;
         q.uSource!.value = this.tex.gMotion.value; q.uStage!.value = 0; this.pass.tiles.run(r, this.tiles[0]);
         q.uSource!.value = this.tiles[0].texture; q.uStage!.value = 1; this.pass.tiles.run(r, this.tiles[1]);
-        m.uSource!.value = now.texture; m.uTiles!.value = this.tiles[1].texture;
-        this.pass.motion.run(r, spare); swap();
+        m.uTiles!.value = this.tiles[1].texture; into(this.pass.motion);
       }
-      this.over(now, [this.haze.motes, this.flash.plume, this.flash.embers]);
+      if (now === seen) into(this.pass.copy);
+      this.over(last, [this.haze.motes, this.flash.plume, this.flash.embers]);
     }
-    let from = now.texture;
+    let from = now;
     this.bloom.forEach((k, i) => { d.uSource!.value = from; d.uFirst!.value = i === 0 ? 1 : 0; this.pass.down.run(r, k); from = k.texture; });
     this.pass.around.material.uniforms.uSource!.value = this.bloom[3]!.texture; this.pass.around.run(r, this.around);
     for (let i = this.bloom.length - 1; i > 0; i--) { up.uSource!.value = this.bloom[i]!.texture; this.pass.up.run(r, this.bloom[i - 1]!); }
-    t.uSource!.value = now.texture; t.uBloom!.value = this.bloom[0]!.texture; t.uAround!.value = this.around.texture;
+    t.uSource!.value = now; t.uBloom!.value = this.bloom[0]!.texture; t.uAround!.value = this.around.texture;
     this.pass.tone.run(r, null);
   }
 
@@ -579,16 +601,18 @@ class ShopRenderer implements Renderer {
   private simplify(detail: number): void {
     const eye = this.view.camera.position, pixel = 2 * Math.tan(this.view.fovY / 2) / this.h;
     for (const b of this.batches) {
-      if (!b.level) continue;
       const g = b.mesh.geometry;
-      let near = b.near;
+      let near = b.near, wide = 0;
       if (near === null) {
         let s = b.bounds;
         if (b.placement.kind === 'static') { if (!g.boundingSphere) g.computeBoundingSphere(); s = SPHERE.copy(g.boundingSphere!).applyMatrix4(b.mesh.matrixWorld); }
-        near = s ? s.center.distanceTo(eye) - s.radius : 0;
+        near = s ? s.center.distanceTo(eye) - s.radius : 0; wide = s?.radius ?? 0;
       }
-      b.level = pickLevel(levelsOf(g)!, 0.25 * detail * pixel * Math.max(near, 0));
+      if (b.level) b.level = pickLevel(levelsOf(g)!, 0.25 * detail * pixel * Math.max(near, 0));
+      // Near things hide what is behind them; the shell of the room hides nothing.
+      b.turn = wide > BROAD ? 1e3 : near;
     }
+    this.batches.sort((a, b) => a.turn - b.turn);
   }
 
   private uploadPoses(f: FrameInput): void {
@@ -633,13 +657,13 @@ class ShopRenderer implements Renderer {
     const { samples = 64, ...rest } = options;
     this.resetHistory();
     const frozen = { ...frame, paused: true };
-    this.capturing = true;
+    this.mode = 'capture'; this.retier();
     for (let i = 0; i < samples; i++) this.render(frozen, camera, rest);
-    this.capturing = false;
+    this.mode = 'play'; this.retier();
   }
 
   private aim(x: number, y: number): void {
-    (this.pickPass.material.uniforms.uAt!.value as THREE.Vector2).set(THREE.MathUtils.clamp(x / this.outW, 0, 0.99999), THREE.MathUtils.clamp(1 - y / this.outH, 0, 0.99999));
+    (this.pickPass.material.uniforms.uAt!.value as THREE.Vector2).set(THREE.MathUtils.clamp(x / this.pageW, 0, 0.99999), THREE.MathUtils.clamp(1 - y / this.pageH, 0, 0.99999));
     this.pickPass.run(this.three, this.pickRt);
   }
   private picked(d: Float32Array): PickResult | null {

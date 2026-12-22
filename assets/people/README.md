@@ -46,7 +46,10 @@ Shirts and trousers carry blend targets named `fold_<key>`. Each one is the garm
 | Garment | Keys |
 |---|---|
 | Shirt, sweater | `down`, `fwd`, `up` (upper arm), `elbow`, `stoop` (trunk) |
+| Shirt or sweater worn outside the trousers | the same, and `hip` |
 | Trousers | `hip`, `knee` |
+
+A hem that hangs free takes part of its weights from the thighs, so it rides up with them. Trousers under it are drawn in by 2 cm and lose their own folds there, because nothing of them shows. `layers.py` does this after both are built.
 
 A vest is stiff. It follows the trunk without targets, and the cloth under it keeps still.
 
