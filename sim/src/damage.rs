@@ -95,14 +95,14 @@ impl World {
     pub fn fire(&mut self, m: &Muzzle) {
         let d = &mut self.damage;
         let rng = d.rng.get_or_insert_with(|| failure::Rng::new(0x51ab));
-        let load = if m.kind == Kind::Buck { Bullet::buckshot(m.pos, m.dir, m.vel.length(), rng) } else { vec![Bullet::fired(m.kind, m.pos, m.vel, rng)] };
+        let load = if m.kind == Kind::Buck { Bullet::buckshot(m.pos, m.vel.normalize(), m.vel.length(), rng) } else { vec![Bullet::fired(m.kind, m.pos, m.vel, rng)] };
         d.shots += 1;
         for b in load { d.flying.push(Flying { b, wait: m.dt, id: d.shots }); }
         // Muzzle flash differs from shot to shot: how much of the leftover powder gas relights is close to chance.
         let relight = rng.f();
         let joules = 3200.0 * m.gas_mass * (0.3 + 8.0 * relight.powi(5)) * exp(0.35 * rng.gauss());
-        let light = crate::gas::Light { joules, kelvin: rng.range(2150.0, 2650.0), relight };
-        self.gas.shot(d.shots, m, light);
+        let light = crate::gas::Light { joules, kelvin: rng.range(1950.0, 2300.0), relight };
+        self.gas.shot(self.tick, d.shots, m, light);
         self.events.push(Event::new(MUZZLE, self.tick, m.gun, 0, 0, 0, m.pos, m.dir, [m.gun as f64, m.gas_pressure, m.gas_mass, m.vel.length()]));
         if self.bangs.len() > 7 { self.bangs.remove(0); }
         self.bangs.push(crate::person::instinct::Bang { tick: self.tick, at: m.pos });
@@ -155,7 +155,7 @@ impl Damage {
             let d = seg.to - seg.from;
             let len = d.length();
             if len < 1e-9 { return; }
-            let Some(m) = self.meet(w, seg.from, d / len, len) else {
+            let Some(m) = self.meet(w, seg.from, d / len, len, if f.b.kind == Kind::Wad { 0.5 * f.b.calibre } else { 0.0 }) else {
                 self.path(f.id, seg.from, seg.to);
                 f.b = next;
                 break;
@@ -181,14 +181,15 @@ impl Damage {
     }
 
     /// First thing on a straight path that is really there: holes and gaps in glass let it through.
-    fn meet(&self, w: &World, o: V3, d: V3, len: f64) -> Option<Meeting> {
+    /// `wide` is the radius of something too fat for the holes that pellets make.
+    fn meet(&self, w: &World, o: V3, d: V3, len: f64, wide: f64) -> Option<Meeting> {
         let hit = w.cast(o, d, len, |c, t| {
             let Some(list) = self.holes.get(&c) else { return true };
             let col = &w.colliders[c as usize];
             let (x, q) = if col.body == 0 { (V3::ZERO, Q::IDENTITY) } else { (w.origin(col.body), w.kin[col.body as usize].q) };
             // Only what stays inside the hole all the way passes; the rest meets its edge.
             let through = w.ray_out(c, o + d * (t + 1e-6), d).map_or(0.0, |e| e.0);
-            !list.iter().any(|&i| {
+            let clear = |o: V3| list.iter().any(|&i| {
                 let s = &self.scars[i as usize];
                 let g = s.scar.frame.dir_to_local(s.scar.dir);
                 let skew = g.truncate() / (-g.z).max(0.15);
@@ -196,7 +197,9 @@ impl Damage {
                     let l = s.scar.frame.to_local(q.inverse() * (o + d * (t + through * k as f64 / 4.0) - x));
                     failure::geom::poly_contains(&s.geometry.open, l.truncate() - skew * -l.z)
                 })
-            })
+            });
+            let (a, b) = tangents(d);
+            !(clear(o) && (wide == 0.0 || (0..8).all(|i| { let t = 0.25 * PI * i as f64; clear(o + (a * cos(t) + b * sin(t)) * wide) })))
         });
         let mut best = hit.map(|r| Meeting { t: r.t, normal: r.normal, what: match self.panes.iter().position(|p| p.collider == r.collider) { Some(i) => Met::Glass(i), None => Met::Solid(r.collider) } });
         for (i, s) in self.panes.iter().enumerate() {
@@ -266,7 +269,12 @@ impl Damage {
         match r.outcome {
             Outcome::Through { path } => Some(Flying { wait: path / (0.5 * (speed + out.vel.length())).max(1.0), b: out, id: f.id }),
             Outcome::Ricochet { .. } => Some(Flying { b: out, wait: 0.0, id: f.id }),
-            Outcome::Dropped { .. } => { self.slug(w, &out); None }
+            Outcome::Dropped { .. } => {
+                // A wad is long enough to end up in the wall if its middle fell from the face.
+                let off = if out.kind == Kind::Wad { normal * (0.5 * out.length) } else { V3::ZERO };
+                self.slug(w, &Bullet { pos: out.pos + off, ..out });
+                None
+            }
             Outcome::Embedded { .. } | Outcome::Splashed => None,
         }
     }
@@ -319,8 +327,29 @@ impl Damage {
         w.debris.add(w.tick, def, &p.shape.verts, p.mass, p.material as u16, (p.pos, p.rot), (p.vel, p.ang), None);
     }
 
+    /// The wad of a shotgun shell on its way down: a plastic plug in front, four petals open behind it.
+    fn wad(&mut self, w: &mut World, b: &Bullet) {
+        let ring = |r: f64, n: usize| (0..n).map(move |i| { let a = 2.0 * PI * i as f64 / n as f64; glam2(r * cos(a), r * sin(a)) }).collect::<Vec<_>>();
+        let plug = failure::Convex::prism(&ring(0.0092, 12), 0.007);
+        let petal = failure::Convex::cuboid(v3(0.0058, 0.0004, 0.0135));
+        let mut mesh = failure::Mesh::default();
+        let mut pts: Vec<V3> = ring(0.0092, 5).iter().map(|p| p.extend(0.0195)).collect();
+        mesh.add_convex(&plug, v3(0.0, 0.0, 0.0125), Q::IDENTITY, failure::Layer::Broken);
+        for i in 0..4 {
+            let q = Q::from_rotation_z(0.5 * PI * i as f64);
+            let (at, lean) = (q * v3(0.0, 0.0143, -0.0065), q * rot_x(0.45));
+            mesh.add_convex(&petal, at, lean, failure::Layer::Broken);
+            pts.extend([-1.0, 1.0].map(|s| at + lean * v3(0.0058 * s, 0.0, -0.0135)));
+        }
+        let mat = Stuff::Shell as u16;
+        self.define(w.tick, mat, Look::Mesh(mesh.finish()));
+        let def = self.defs.len() as u32 - 1;
+        w.debris.add(w.tick, def, &pts, b.mass, mat, (b.pos, Q::from_rotation_arc(V3::Z, b.axis())), (b.vel, b.yaw_dir.cross(b.axis()) * b.yaw_rate.clamp(-300.0, 300.0)), None);
+    }
+
     /// A bullet that has lost its speed becomes a lump of metal that falls and rolls.
     fn slug(&mut self, w: &mut World, b: &Bullet) {
+        if b.kind == Kind::Wad { return self.wad(w, b); }
         if b.mass < 2.5e-4 { return; }
         let (r, l) = (0.5 * b.calibre, 0.5 * b.length.max(0.25 * b.calibre));
         let ring = |z: f64, k: f64| (0..10).map(move |i| { let a = 2.0 * PI * i as f64 / 10.0; v3(r * k * cos(a), r * k * sin(a), z) });

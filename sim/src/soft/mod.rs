@@ -9,17 +9,19 @@ use crate::math::*;
 use crate::person::{Person, CHEST, PELVIS, SEGS};
 use crate::world::World;
 use bones::{fold_weights, Skeleton};
-use cage::{Cage, Sheet};
+use cage::{draped, facing, Cage, Sheet};
 use lanes::*;
 use layer::*;
 use parry3d_f64::bounding_volume::Aabb;
 use std::sync::Arc;
 
-/// Base steps between two steps of the cloth, at ordinary times and while a jolt runs through it.
-const EASY: u64 = 20;
-const BRISK: u64 = 5;
-/// How long a jolt keeps it brisk, s.
-const JOLT: f64 = 0.06;
+/// Base steps between two looks at whether the cloth has to move on, and the most it ever waits.
+const BRISK: u64 = 10;
+const EASY: u64 = 60;
+/// It moves on before the body under it, or the cloth itself, has strayed this far from the straight line it was last seen on, m.
+const ASTRAY: f32 = 0.004;
+/// Segments that no cloth hangs on: neck, head, hands, feet and toes.
+const BARE: u32 = 1 << 4 | 1 << 5 | 1 << 9 | 1 << 13 | 1 << 16 | 1 << 17 | 1 << 20 | 1 << 21;
 /// Speed against its own running mean that rouses a sleeper, m/s, and the change of lean that does, m/s2.
 const STIR: f32 = 0.10;
 const TILT: f32 = 0.6;
@@ -34,23 +36,26 @@ pub struct Soft {
     /// One for each sheet of the cage. Shared by saved worlds until it moves.
     pub layers: Arc<Vec<Layer>>,
     lumps: Arc<Vec<Lump>>,
+    /// What `show` says while it is asleep.
+    seen: Arc<Vec<f32>>,
     pub asleep: bool,
     last: u64,
     fresh: bool,
     calm: f64,
     /// How long the body has lain still, s.
     idle: f64,
-    brisk: u64,
-    /// Running mean of every segment's speed, and the lean the cloth went to sleep under.
+    /// How long the cloth can go straight on by its own doing, s.
+    due: f32,
+    /// Running mean of every segment's speed; speed and turn at the last step; the lean the cloth went to sleep under.
     mean: [F3; SEGS],
-    before: [F3; SEGS],
+    before: [[F3; 2]; SEGS],
     lean: F3,
 }
 
 impl Soft {
     pub fn new(cage: Arc<Cage>, lumps: Vec<Lump>) -> Soft {
         let layers = Arc::new(cage.sheets.iter().map(Layer::still).collect());
-        Soft { cage, layers, lumps: Arc::new(lumps), asleep: true, last: 0, fresh: false, calm: 0.0, idle: 0.0, brisk: 0, mean: [F3::ZERO; SEGS], before: [F3::ZERO; SEGS], lean: F3::ZERO }
+        Soft { cage, layers, lumps: Arc::new(lumps), seen: Arc::new(vec![0.0]), asleep: true, last: 0, fresh: false, calm: 0.0, idle: 0.0, due: 0.0, mean: [F3::ZERO; SEGS], before: [[F3::ZERO; 2]; SEGS], lean: F3::ZERO }
     }
 }
 
@@ -60,6 +65,8 @@ fn lean(p: &Person, w: &World) -> F3 {
     let trunk = (up(PELVIS) + up(CHEST)).normalize_or(V3::Y);
     F3::from(w.gravity - trunk * w.gravity.dot(trunk).min(0.0))
 }
+
+thread_local! { static DESK: std::cell::RefCell<Desk> = Default::default(); }
 
 /// Boxes a person's clothes may touch, and those that hang on the belt over them.
 fn solids(p: &Person, w: &World) -> (Vec<Solid>, Vec<Solid>) {
@@ -104,51 +111,56 @@ impl Soft {
     fn advance(&mut self, p: &Person, w: &World) {
         let h = w.rates.h;
         let span = BRISK as f64 * h;
-        let mut stir = 0.0f32;
+        let (mut stir, mut astray) = (0.0f32, 0.0f32);
+        let now: [[F3; 2]; SEGS] = std::array::from_fn(|s| { let k = &w.kin[p.seg[s] as usize]; [k.v.into(), k.w.into()] });
         for s in 0..SEGS {
-            let v = F3::from(w.kin[p.seg[s] as usize].v);
-            if (v - self.before[s]).square() > (250.0 * span as f32).powi(2) { self.brisk = w.tick + (JOLT / h) as u64; }
-            self.before[s] = v;
+            let v = now[s][0];
+            if BARE >> s & 1 == 0 { astray = astray.max((v - self.before[s][0]).square() + 0.01 * (now[s][1] - self.before[s][1]).square()); }
             self.mean[s] += (v - self.mean[s]) * (span / 0.05) as f32;
             stir = stir.max((v - self.mean[s]).square());
         }
         let lean = lean(p, w);
         if self.asleep {
             if stir < STIR * STIR && (lean - self.lean).square() < TILT * TILT { return; }
-            let bones = Skeleton::of(p, w);
+            let bones = Skeleton::of(p, w, self.cage.fingers);
             let cage = self.cage.clone();
             for (l, s) in Arc::make_mut(&mut self.layers).iter_mut().zip(&cage.sheets) {
                 l.wake(s, &bones.frames, &s.drive.as_ref().map_or(Default::default(), |d| fold_weights(d, &bones.turns)));
             }
-            (self.asleep, self.fresh, self.last, self.calm) = (false, true, w.tick, 0.0);
+            (self.asleep, self.fresh, self.last, self.calm, self.due, self.before) = (false, true, w.tick, 0.0, 0.0, now);
             return;
         }
         let passed = w.tick - self.last;
-        if passed < if w.tick < self.brisk { BRISK } else { EASY } { return; }
         let dt = passed as f64 * h;
+        if passed < EASY && dt < self.due as f64 && astray.sqrt() * (dt as f32) < ASTRAY { return; }
+        self.before = now;
         self.idle = if stir < 0.25 * STIR * STIR { self.idle + dt } else { 0.0 };
-        let bones = Skeleton::of(p, w);
+        let bones = Skeleton::of(p, w, self.cage.fingers);
         let (solids, worn) = solids(p, w);
         let cage = self.cage.clone();
         let layers = Arc::make_mut(&mut self.layers);
         let flesh: Vec<Flesh> = self.lumps.iter().enumerate().map(|(s, lump)| {
             let k = &w.kin[p.seg[s] as usize];
-            let frame = Frame::new(k.q, k.x);
-            Flesh { lump, centre: frame.point(lump.centre), frame, vel: k.v.into(), spin: k.w.into(), over: if matches!(s, PELVIS | 14 | 18) { 0.014 } else { 0.004 } }
+            Flesh::new(lump, Frame::new(k.q, k.x), k.v.into(), k.w.into(), if matches!(s, PELVIS | 14 | 18) { 0.014 } else { 0.004 })
         }).collect();
         let ease = (self.idle / EASE) as f32;
-        let (mut fastest, mut desk) = (0.0f32, Desk::default());
+        let (mut fastest, mut change) = (0.0f32, 0.0f32);
         let folds: Vec<_> = cage.sheets.iter().map(|s| s.drive.as_ref().map_or(Default::default(), |d| fold_weights(d, &bones.turns))).collect();
         let under = cage.sheets.iter().position(|s| s.name == "legs").map_or(Default::default(), |k| folds[k]);
         for (k, (l, s)) in layers.iter_mut().zip(&cage.sheets).enumerate() {
-            let m = Moment { bones: &bones.frames, folds: folds[k], under, lean, dt: dt as f32, haste: HASTE * (-ease).exp() + 4.0 * stir.sqrt(), torn: TORN + ease * ease, solids: &solids, worn: &worn, flesh: &flesh, flip: (w.tick / BRISK) & 1 == 0, fresh: self.fresh };
-            fastest = fastest.max(l.step(s, &m, &mut desk));
+            let m = Moment { bones: &bones.frames, folds: folds[k], under, lean, dt: dt as f32, haste: HASTE * (-ease).exp() + 4.0 * stir.sqrt(), most: (4.0 + 2.0 * stir.sqrt()).min(15.0), torn: TORN + ease * ease, solids: &solids, worn: &worn, flesh: &flesh, flip: (w.tick / BRISK) & 1 == 0, fresh: self.fresh };
+            let pulse = DESK.with_borrow_mut(|desk| l.step(s, &m, desk));
+            (fastest, change) = (fastest.max(pulse.fastest), change.max(pulse.change));
         }
+        // Some nodes change their speed far more than most.
+        self.due = (ASTRAY * dt as f32 / (2.0 * change.sqrt()).max(1e-6)).sqrt().min(1.5 * self.due.max(dt as f32));
         self.fresh = false;
         self.last = w.tick;
         self.calm = if fastest < (0.03 + 0.02 * ease).powi(2) && stir < 0.5 * STIR * STIR { self.calm + dt } else { 0.0 };
         if self.calm > QUIET {
-            for ((l, s), f) in layers.iter_mut().zip(&cage.sheets).zip(&folds) { l.crease = creases(s, &l.at); l.sleep(s, &bones.frames, f); }
+            let mut seen = vec![cage.nodes() as f32];
+            for ((l, s), f) in layers.iter_mut().zip(&cage.sheets).zip(&folds) { let c = l.sleep(s, &bones.frames, f); spell(s, &l.still, &c, &mut seen); }
+            self.seen = Arc::new(seen);
             self.asleep = true;
             self.lean = lean;
         }
@@ -158,53 +170,41 @@ impl Soft {
     /// (how much it is pushed together, times cosine and sine of twice the way it is, counted from `along`), as pairs of 16-bit
     /// fractions of `REACH` and 1.
     pub fn show(&self, p: &Person, w: &World, o: &mut Vec<f32>) {
-        let still = self.asleep && self.layers.iter().all(|l| l.at.iter().all(|d| d.square() < 1e-10));
-        o.push(if still { 0.0 } else { self.cage.nodes() as f32 });
-        if still { return; }
+        if self.asleep { o.extend_from_slice(&self.seen); return; }
+        o.push(self.cage.nodes() as f32);
         let late = ((w.tick - self.last) as f64 * w.rates.h) as f32;
-        let bones = (!self.asleep).then(|| Skeleton::of(p, w));
+        let bones = Skeleton::of(p, w, self.cage.fingers);
         for (l, s) in self.layers.iter().zip(&self.cage.sheets) {
-            let n = s.rest.len();
-            let folds = bones.as_ref().and_then(|b| s.drive.as_ref().map(|d| fold_weights(d, &b.turns))).unwrap_or_default();
-            let rest: Vec<F3> = (0..n).map(|i| draped(s, i, &folds)).collect();
-            let mut off = vec![F3::ZERO; n];
+            let folds = s.drive.as_ref().map(|d| fold_weights(d, &bones.turns)).unwrap_or_default();
             let mut place = vec![F3::ZERO; s.held];
-            for i in 0..s.held {
-                let Some(b) = &bones else { off[i] = l.at[i]; continue };
-                place[i] = l.at[i] + l.vel[i] * late;
-                if i < s.free { let f = Frame::blend(&b.frames, &s.bone[i], &s.weight[i]); off[i] = f.undo(place[i] - f.point(rest[i])); }
-            }
-            let crease = if self.asleep { l.crease.clone() } else { creases(s, &place) };
-            let (mut was, mut now) = (vec![F3::ZERO; n], vec![F3::ZERO; n]);
-            for t in &s.tri {
-                let [a, b, c] = t.map(|i| i as usize);
-                if a.min(b).min(c) >= s.free { continue; }
-                let (u, v) = (rest[b] - rest[a], rest[c] - rest[a]);
-                let (x, y) = (u.cross(v), (u + off[b] - off[a]).cross(v + off[c] - off[a]));
-                for i in [a, b, c] { was[i] += x; now[i] += y; }
-            }
-            for i in 0..n {
-                let fold = crease.get(i).copied().unwrap_or_default();
-                let (a, b) = (was[i].unit(), now[i].unit());
-                let c = (2.0 * (1.0 + a.dot(b)).max(0.02)).sqrt();
-                let turn = if was[i].square() == 0.0 { F3::ZERO } else { a.cross(b) * (1.0 / c) };
-                let (d, turn) = ((off[i] * (1.0 / REACH)).array(), turn.array());
-                o.extend([[d[0], d[1]], [d[2], fold[0]], [turn[0], turn[1]], [turn[2], fold[1]]].map(pack));
-            }
+            let off: Vec<F3> = (0..s.held).map(|i| {
+                let (f, rest, n) = (s.threads[i].frame(&bones.frames), draped(s, i, &folds), &l.node[i]);
+                let d = n.off + n.u * late;
+                place[i] = f.point(rest) + d;
+                if i >= s.free { return F3::ZERO; }
+                if s.apart[i] { let f = Frame::blend(&bones.frames, &s.bone[i], &s.weight[i]); f.undo(place[i] - f.point(rest)) } else { f.undo(d) }
+            }).collect();
+            spell(s, &off, &creases(s, &place), o);
         }
     }
+
+    pub fn cage(&self) -> &Cage { &self.cage }
+    /// Whether it rests, and base steps since the last of its own.
+    pub fn pace(&self, tick: u64) -> (bool, u64) { (self.asleep, tick - self.last) }
 
     /// How it is doing, for the test pictures.
     pub fn tell(&self) -> String {
         if self.asleep { return "asleep".into(); }
         let (mut over, mut fast, mut far) = ((0.0f32, F3::ZERO), vec![], (0.0f32, F3::ZERO));
         for (l, s) in self.layers.iter().zip(&self.cage.sheets) {
+            let at = |i: usize| l.node[i].aim + l.node[i].off;
             for (e, [i, j]) in s.pair.iter().enumerate() {
-                let x = (l.at[*i as usize] - l.at[*j as usize]).len() / s.length[e].max((l.aim[*i as usize] - l.aim[*j as usize]).len()) - 1.0;
-                if x > over.0 { over = (x, s.rest[*i as usize]); }
+                let (i, j) = (*i as usize, *j as usize);
+                let x = (at(i) - at(j)).len() / s.length[e].max((l.node[i].aim - l.node[j].aim).len()) - 1.0;
+                if x > over.0 { over = (x, s.rest[i]); }
             }
-            for i in 0..l.at.len() { let x = (l.at[i] - l.aim[i]).len(); if x > far.0 { far = (x, s.rest[i]); } }
-            fast.extend(l.vel.iter().zip(&s.rest).map(|(v, r)| (v.len(), *r)));
+            for (n, r) in l.node[..s.free].iter().zip(&s.rest) { let x = n.off.len(); if x > far.0 { far = (x, *r); } }
+            fast.extend(l.node[..s.free].iter().zip(&s.rest).map(|(n, r)| ((n.u + n.with).len(), *r)));
         }
         fast.sort_by(|a, b| b.0.total_cmp(&a.0));
         let quick = fast.iter().filter(|f| f.0 > 0.1).count();
@@ -212,51 +212,39 @@ impl Soft {
     }
 
     pub fn eat(&self, mut f: impl FnMut(f64)) {
-        for l in self.layers.iter() { for v in l.at.iter().chain(&l.vel) { for k in 0..3 { f(v.array()[k] as f64); } } }
+        for l in self.layers.iter() { for v in l.node.iter().flat_map(|n| [&n.off, &n.u]).chain(&l.still) { for k in 0..3 { f(v.array()[k] as f64); } } }
     }
 }
-
-/// How much the cloth at every node is pushed together, and which way, from where the nodes are.
-fn creases(s: &Sheet, at: &[F3]) -> Vec<[f32; 2]> {
-    let mut e = vec![[0.0f32; 3]; s.held];
-    for ((p, h), g) in s.pair.iter().zip(&s.chord).zip(&s.tell) {
-        let p = p.map(|i| i as usize);
-        let x = (at[p[1]] - at[p[0]]).len() / h - 1.0;
-        for k in 0..2 { for c in 0..3 { e[p[k]][c] += g[k][c] * x; } }
-    }
-    e.iter().map(|[x, y, z]| {
-        let (mean, half) = (0.5 * (x + y), 0.5 * (x - y));
-        let r = (half * half + z * z).sqrt();
-        // Pushed together evenly from all sides it has no way to choose.
-        let much = (r - mean - EVEN).clamp(0.0, 1.0) / (r + 0.02);
-        [-half * much, -z * much]
-    }).collect()
-}
-/// Cloth this much shorter than at rest still lies smooth.
-const EVEN: f32 = 0.02;
 
 /// Farthest offset a view can say, m.
 pub const REACH: f32 = 0.5;
 
-fn pack(v: [f32; 2]) -> f32 {
-    let q = v.map(|x| (x.clamp(-1.0, 1.0) * 32767.0).round() as i16 as u16 as u32);
-    f32::from_bits(q[0] | q[1] << 16)
+/// The four words of every node of a sheet, from the offsets in rest space of those that are not simply skin, and the creases of the same.
+fn spell(s: &Sheet, off: &[F3], crease: &[[f32; 2]], o: &mut Vec<f32>) {
+    let now = facing(s, |i| off.get(i).map_or(s.rest[i], |d| s.rest[i] + *d));
+    for (i, (a, b)) in s.facing.iter().zip(&now).enumerate() {
+        // Nodes out of reach of any that moves have no triangles here.
+        if a.square() == 0.0 { o.extend([0.0; 4]); continue; }
+        let turn = a.cross(*b) * (1.0 / (2.0 * (1.0 + a.dot(*b)).max(0.02)).sqrt());
+        let (d, c) = (off.get(i).copied().unwrap_or_default(), crease.get(i).copied().unwrap_or_default());
+        o.extend((d * (1.0 / REACH)).packed(c[0], turn, c[1]));
+    }
 }
 
 fn lump(w: &World, body: u32) -> Lump {
     let b = &w.bodies[body as usize];
     let Some((c, planes)) = b.colliders.iter().map(|&c| &w.colliders[c as usize]).find_map(|c| Some((c, c.planes.as_ref()?))) else { return Lump::default() };
     let place = |p: V3| c.local.rotation * p + c.local.translation;
-    Lump {
-        centre: place(c.bc).into(), reach: c.bh.length() as f32 + 0.02,
-        planes: planes.iter().map(|&(n, d)| { let n = c.local.rotation * n; (n.into(), (d + n.dot(c.local.translation)) as f32) }).collect(),
-    }
+    let half = [V3::X, V3::Y, V3::Z].map(|e| (0..3).map(|k| (c.local.rotation * [V3::X, V3::Y, V3::Z][k]).dot(e).abs() * c.bh[k]).sum::<f64>() as f32);
+    Lump::new(place(c.bc).into(), half, planes.iter().map(|&(n, d)| { let n = c.local.rotation * n; (n.into(), (d + n.dot(c.local.translation)) as f32) }).collect())
 }
 
 pub fn dress(w: &mut World, person: usize, file: &[u8]) -> bool {
-    let Some(cage) = Cage::read(file) else { return false };
+    let Some(mut cage) = Cage::read(file) else { return false };
+    let p = &w.people[person];
+    let lumps: Vec<Lump> = (0..SEGS).map(|s| lump(w, p.seg[s])).collect();
     let twin = w.people.iter().filter_map(|p| p.soft.as_ref()).find(|s| s.cage.person == cage.person).map(|s| s.cage.clone());
-    let lumps = (0..SEGS).map(|s| lump(w, w.people[person].seg[s])).collect();
-    w.people[person].soft = Some(Box::new(Soft::new(twin.unwrap_or_else(|| Arc::new(cage)), lumps)));
+    let cage = twin.unwrap_or_else(|| { cage.trim(|s, at| lumps[s].apart(at - p.def.joint(s).into())); Arc::new(cage) });
+    w.people[person].soft = Some(Box::new(Soft::new(cage, lumps)));
     true
 }

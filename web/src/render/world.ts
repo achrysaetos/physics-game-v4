@@ -168,6 +168,10 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     poses.register(`bullet:${spent ? 'spent' : 'whole'}:${cal}`, [factory.batch(g, { mat: id('copper'), color: [0.72, 0.42, 0.28], rough: 0.28, metal: 1, twoSided: true }, { kind: 'instanced', object: Kind.Round })]);
   }
 
+  // The wad of a shotgun shell, plug first and petals open behind.
+  const wad = instanced(mergeVertices(new THREE.LatheGeometry([[0, 0.0195], [0.0092, 0.0195], [0.0092, 0.0055], [0.0202, -0.0187]].map(([x, y]) => new THREE.Vector2(x, y)), 20).rotateX(Math.PI / 2)));
+  poses.register('bullet:whole:185', [factory.batch(wad, { mat: id('shell'), color: [0.62, 0.60, 0.56], rough: 0.6, twoSided: true }, { kind: 'instanced', object: Kind.Round })]);
+
   const specs = await Promise.all(world.people.map(personSpec));
   const art = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadGlb(`${base}people/${p}.glb`)] as const)));
   const hangs = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadHang(`${base}people/soft/${p}.hang`)] as const)));
@@ -238,16 +242,25 @@ function morphs(m: THREE.SkinnedMesh, weights: THREE.IUniform<number[]>): Surfac
   const targets = m.geometry.morphAttributes.position, names = m.morphTargetDictionary;
   if (!targets || !names) return undefined;
   const n = m.geometry.getAttribute('position').count, rows = Math.ceil(n / 2048);
-  let tex = m.geometry.userData.morph as THREE.DataTexture | undefined;
+  const g = m.geometry, reach = (m.userData.reach_m as number | undefined) ?? 1, normals = g.morphAttributes.normal, half = THREE.DataUtils.toHalfFloat;
+  let tex = g.userData.morph as THREE.DataTexture | undefined;
   if (!tex) {
-    const d = new Float32Array(2048 * rows * 8 * 4);
+    // Offsets and how far the skin creases there, then normal offsets.
+    const d = new Uint16Array(2048 * rows * 16 * 4);
     FACE.forEach((re, k) => {
-      const at = Object.entries(names).find(([name]) => re.test(name))?.[1], t = at === undefined ? undefined : targets[at];
-      if (t) for (let v = 0; v < n; v++) { const o = (k * rows * 2048 + v) * 4; d[o] = t.getX(v); d[o + 1] = t.getY(v); d[o + 2] = t.getZ(v); }
+      const at = Object.entries(names).find(([name]) => re.test(name))?.[1];
+      if (at === undefined) return;
+      const t = targets[at]!, q = normals?.[at], crease = g.getAttribute(`_crease${at >> 2}`);
+      for (let v = 0; v < n; v++) {
+        const o = (k * rows * 2048 + v) * 4, l = o + 8 * rows * 2048 * 4;
+        d[o] = half(t.getX(v) * reach); d[o + 1] = half(t.getY(v) * reach); d[o + 2] = half(t.getZ(v) * reach); if (crease) d[o + 3] = half(crease.getComponent(v, at & 3));
+        if (q) { d[l] = half(q.getX(v) * 2); d[l + 1] = half(q.getY(v) * 2); d[l + 2] = half(q.getZ(v) * 2); }
+      }
     });
-    tex = new THREE.DataTexture(d, 2048, rows * 8, THREE.RGBAFormat, THREE.FloatType);
+    for (const name of Object.keys(g.attributes)) if (name.startsWith('_crease')) g.deleteAttribute(name);
+    tex = new THREE.DataTexture(d, 2048, rows * 16, THREE.RGBAFormat, THREE.HalfFloatType);
     tex.needsUpdate = true;
-    m.geometry.userData.morph = tex;
+    g.userData.morph = tex;
   }
   return { texture: tex, rows, weights };
 }

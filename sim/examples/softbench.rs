@@ -10,7 +10,7 @@ fn main() {
     let d: PersonDef = serde_json::from_slice(&std::fs::read(format!("{root}spec/people/shooter.json")).unwrap()).unwrap();
     person::spawn(&mut w, Arc::new(d), V3::ZERO, 0.0);
     let cage = Cage::read(&std::fs::read(format!("{root}web/public/assets/people/soft/shooter.cage")).unwrap()).unwrap();
-    let bones = Skeleton::of(&w.people[0], &w);
+    let bones = Skeleton::of(&w.people[0], &w, true);
     let folds: Vec<_> = cage.sheets.iter().map(|s| fold_weights(s.drive.as_ref().unwrap(), &bones.turns)).collect();
     let mut layers: Vec<Layer> = cage.sheets.iter().map(Layer::still).collect();
     for ((l, s), f) in layers.iter_mut().zip(&cage.sheets).zip(&folds) { l.wake(s, &bones.frames, f); }
@@ -23,8 +23,8 @@ fn main() {
         let dy = 0.01 * (k as f32 * 0.3).sin();
         for f in &mut frames { f.o += F3::new(0.0, dy, 0.0); }
         for (i, (l, s)) in layers.iter_mut().zip(&cage.sheets).enumerate() {
-            let m = Moment { bones: &frames, folds: folds[i], under: folds[1], lean: F3::new(0.0, 0.0, 1.0), dt: 1.0 / 300.0, haste: 1.0, torn: 3.0, solids: &[], worn: &[], flesh: &[], flip: k & 1 == 0, fresh: k == 0 };
-            fast = fast.max(l.step(s, &m, &mut desk));
+            let m = Moment { bones: &frames, folds: folds[i], under: folds[1], lean: F3::new(0.0, 0.0, 1.0), dt: 1.0 / 300.0, haste: 1.0, most: 15.0, torn: 3.0, solids: &[], worn: &[], flesh: &[], flip: k & 1 == 0, fresh: k == 0 };
+            fast = fast.max(l.step(s, &m, &mut desk).fastest);
         }
     }
     let s = t.elapsed().as_secs_f64() / n as f64;

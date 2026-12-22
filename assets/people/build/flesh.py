@@ -7,22 +7,13 @@ from scipy.interpolate import PchipInterpolator
 import body as B
 import fit
 import atlas as A
+import faces
 from tailor import smooth
 
 RES = 2048
 Q = np.array(fit.FACES)
 QUV = np.array(fit.FACES_UV)
 VT = B.base()[1] * [1, -1] + [0, 1]            # v down, like the images
-
-BLINK = {"faceunits/eyeBlinkLeft": 1.0, "faceunits/eyeBlinkRight": 1.0}
-MORPHS = {
-    "lids_shut": BLINK,
-    "jaw_open": {"faceunits/jawOpen": 0.85, "faceunits/mouthLowerDownLeft": 0.15, "faceunits/mouthLowerDownRight": 0.15},
-    "grimace": {"faceunits/eyeSquintLeft": 0.9, "faceunits/eyeSquintRight": 0.9, "faceunits/browDownLeft": 0.8, "faceunits/browDownRight": 0.8,
-                "faceunits/noseSneerLeft": 0.7, "faceunits/noseSneerRight": 0.7, "faceunits/mouthStretchLeft": 0.7, "faceunits/mouthStretchRight": 0.7,
-                "faceunits/mouthUpperUpLeft": 0.45, "faceunits/mouthUpperUpRight": 0.45, "faceunits/mouthLowerDownLeft": 0.55,
-                "faceunits/mouthLowerDownRight": 0.55, "faceunits/cheekSquintLeft": 0.8, "faceunits/cheekSquintRight": 0.8},
-}
 
 # island in MakeHuman UV (found by a texel inside it) -> atlas placement: scale and top-left corner
 PLACE = [
@@ -186,11 +177,11 @@ def locate(p, v, t):
     return idx, w / w.sum(1, keepdims=True)
 
 
-def build(form, neck_drop=0.075, budget=26000):
+def build(form, neck_drop=0.075, budget=30000):
     """Everything about the skin except its paint."""
-    faces = select(form, neck_drop)
-    q0, uv0 = Q[faces], pack(faces)
-    mhuv = VT[QUV[faces]]
+    shown = select(form, neck_drop)
+    q0, uv0 = Q[shown], pack(shown)
+    mhuv = VT[QUV[shown]]
     used, q = np.unique(q0, return_inverse=True)
     q = q.reshape(q0.shape)
     v = form.v[used].copy()
@@ -215,7 +206,8 @@ def build(form, neck_drop=0.075, budget=26000):
     face = np.exp(-((mid - (ball.mean(0) + [0, -.045, 0.01])) ** 2).sum(1) / .055**2)
     hands = S1 @ (W["hand_l"] + W["hand_r"])[used]
     ears = np.exp(-((abs(mid) - [.076 * form.k, ball[0, 1] - .012, J["head"][2] + .012]) ** 2).sum(1) / .026**2)
-    keep = np.clip(0.15 + 0.80 * face + 0.45 * hands + 0.5 * ears, 0, 1)
+    head = np.exp(-(np.linalg.norm(mid - (ball.mean(0) + [0, -.060, -.055]), axis=1) / .085) ** 6) * (mid[:, 2] > J["head"][2] + .010)
+    keep = np.clip(0.15 + 0.80 * face + 0.45 * hands + 0.85 * ears + 0.30 * head, 0, 1)
     lv, lt, luv = thin(mid, q1, uv1, budget, keep)
     t1 = tri(q1)
     first = np.zeros((len(lv), 2))
@@ -225,14 +217,13 @@ def build(form, neck_drop=0.075, budget=26000):
     t2 = tri(q2)
     nh = normals(hi, t2)
     nm = normals(mid, t1)
-    import eyes as E
     morph = {}
-    for name, units in MORPHS.items():
-        to = mid + S1 @ (B.offsets(units, len(form.F["v"]))[:B.N_BODY][used] * form.k)
-        morph[name] = pull(E.clear_lids(to, mid, form.F["balls"]) - mid)
+    for name in faces.UNITS:
+        to = faces.shaped(name, mid, S1, used, form)
+        morph[name] = pull(to - mid), A.unit(pull(normals(to, t1))) - A.unit(pull(nm))
     body_idx = dict(used=used, S1=S1, idx=idx, w=w, t1=t1)
     return dict(hi=hi, hi_n=nh, hi_t=t2, hi_uv=tri_corners(uv2), hi_mh=tri_corners(mh2), v=lv, t=lt, uv=luv, n=A.unit(pull(nm)),
-                morph=morph, map=body_idx, faces=faces)
+                morph=morph, map=body_idx, faces=shown)
 
 
 def from_body(skin, a):

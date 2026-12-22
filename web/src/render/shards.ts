@@ -34,6 +34,9 @@ export class Shards {
     this.glassMaterial.uniforms.uBase!.value = base;
   }
 
+  /** Before pieces of another world come, whose numbers stand for other shapes. */
+  forget(): void { this.seen = new Float32Array(0); for (const w of this.welds.values()) w.sync([]); }
+
   /** Returns true when the set of draws changed. */
   update(f: FrameInput): boolean {
     const S = STRIDE.shards, n = f.shards.length / S, defs = new Float32Array(n);

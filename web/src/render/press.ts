@@ -9,7 +9,7 @@ export class TexturePress {
   private readonly pass = new Pass('press', glsl(pressFs), { uImage: u<THREE.Texture | null>(null), uSize: u(new THREE.Vector2()), uLevel: u(0), uSrgb: u(0) });
   private readonly done = new Map<string, THREE.Texture>();
   private readonly gl: WebGL2RenderingContext;
-  private readonly able: boolean;
+  readonly able: boolean;
   private readonly spent = new Set<Partial<ImageBitmap>>();
   bytes = 0;
 
