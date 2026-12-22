@@ -1,7 +1,7 @@
 /**
  * How long the browser's simulation takes for one picture at 60 a second, without the renderer:
- * node tools/speed.mjs [scene ...]     scenes: quiet, panic, floor (ten bodies and 500 cases), spill (the box of screws swept off the bench)
- * BARE=1 leaves the clothes stiff, to see what they cost.
+ * node tools/speed.mjs [scene ...]     scenes: quiet, panic, stroll (a magazine while walking to and fro, the last of it through the glass partition), floor (ten bodies and 500 cases), spill (the box of screws swept off the bench)
+ * BARE=1 leaves clothes and flesh stiff, to see what they cost. NEAR=1 lays the skin of the hands point by point, as for a camera close to them.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -14,15 +14,16 @@ const DT = 1 / 60;
 
 function open(cast, armed = true) {
   const w = lend(read('spec/materials.json'), (m, mn) => lend(read('spec/room.json'), (r, rn) => x.sim_new(m, mn, r, rn, 0)));
+  if (!process.env.BARE) lend(read('web/public/assets/guns/pistol.field'), (b, n) => x.sim_gun_field(w, 0, b, n));
   for (const c of cast) {
     const i = lend(read(`spec/people/${c.id}.json`), (d, n) => x.sim_add_person(w, d, n, 0, ...c.at, c.yaw));
     lend(brain, (b, n) => x.sim_person_brain(w, i, b, n));
-    if (!process.env.BARE) lend(read(`web/public/assets/people/soft/${c.id}.cage`), (b, n) => x.sim_person_soft(w, i, b, n));
+    if (!process.env.BARE) for (const k of ['cage', 'flesh']) lend(read(`web/public/assets/people/soft/${c.id}.${k}`), (b, n) => x.sim_person_soft(w, i, b, n));
     if (c.limp) x.sim_person_tone(w, i, 0);
   }
   if (armed) x.sim_arm(w, 0, 15, 0);
   const n = Math.round(DT / x.sim_dt(w)), p = x.play_new(w, 1.2);
-  return { p, step() { const t = performance.now(); x.play_run(p, n); x.play_view(p); return performance.now() - t; } };
+  return { p, step() { const t = performance.now(); x.play_run(p, n); x.play_view(p, +!!process.env.NEAR); return performance.now() - t; } };
 }
 const all = [{ id: 'shooter', at: shooter.pos, yaw: shooter.yaw }, ...people.slice(0, 4).map((s, i) => ({ id: `p0${i + 1}`, at: s.pos, yaw: s.yaw }))];
 const time = (g, s, act = () => {}) => Array.from({ length: Math.round(s / DT) }, (_, k) => { act(k * DT, k); return g.step(); });
@@ -34,6 +35,17 @@ const scenes = {
     const g = open(all), at = new Set([30, 50, 90, 110, 130, 150]);
     const ms = time(g, 8, (t, k) => { x.play_input(g.p, 2, 0, 5.6, 1.5, t < 2 ? -1.3 : -0.2, 1, 0, 0); if (at.has(k)) x.play_input(g.p, 3, 0, 1, 0, 0, 0, 0, 0); if (at.has(k - 6)) x.play_input(g.p, 3, 0, 0, 0, 0, 0, 0, 0); });
     for (let s = 0; s < 8; s += 2) say(`under fire, ${s} to ${s + 2} s`, ms.slice(s * 60, s * 60 + 120));
+  },
+  stroll() {
+    const g = open(all), a = Math.PI - 0.3, shot = (k) => k >= 30 && k < 30 + 26 * 16 && (k - 30) % 26;
+    const ms = time(g, 9, (t, k) => {
+      const v = (Math.floor(t / 1.7) % 2 ? -1.5 : 1.5), aim = t < 4 ? [4.8, 1.3, 0.1] : [-3, 1.3, 2.7];
+      x.play_input(g.p, 2, 0, ...aim, 1, 0, 0);
+      x.play_input(g.p, 1, 0, Math.sin(a) * v, Math.cos(a) * v, Math.PI / 2, 0, 0, 0);
+      if (shot(k) === 0) x.play_input(g.p, 3, 0, 1, 0, 0, 0, 0, 0);
+      if (shot(k) === 6) x.play_input(g.p, 3, 0, 0, 0, 0, 0, 0, 0);
+    });
+    for (let s = 0; s < 9; s++) say(`walking and firing, ${s} to ${s + 1} s`, ms.slice(s * 60, s * 60 + 60));
   },
   spill() {
     const g = open(all.slice(0, 2)), k = room.props.findIndex((p) => p.id === 'screw_box'), [bx, by, bz] = room.props[k].pos, body = 1 + k;

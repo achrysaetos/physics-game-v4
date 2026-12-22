@@ -62,6 +62,8 @@ export class View {
       const d = new THREE.Vector3(x * room.size[0], y * room.size[1], z * room.size[2]).sub(cam.position).dot(fwd);
       near = Math.min(near, d); far = Math.max(far, d);
     }
+    // The footway outside the windows, up to its kerb.
+    for (const z of [-0.6, 0.6]) far = Math.max(far, new THREE.Vector3(-0.78 * room.size[0], -0.2, z * room.size[2]).sub(cam.position).dot(fwd));
     if (beyond) {
       for (let k = 0; k < 8; k++) far = Math.max(far, new THREE.Vector3(k & 1 ? beyond.min.x : beyond.max.x, k & 2 ? beyond.min.y : beyond.max.y, k & 4 ? beyond.min.z : beyond.max.z).sub(cam.position).dot(fwd));
       // Nothing nearer than this is ever in the picture, and depth keeps its grain fine enough for the far end of the street.

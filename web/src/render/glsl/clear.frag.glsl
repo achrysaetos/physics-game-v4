@@ -23,5 +23,5 @@ void main() {
     vec3 d = uFlashPos - vPos; float r = length(d);
     L += uFlashI / max(r * r, 0.01) * shine(n, v, d / r, 0.0003) * step(r, textureLod(uFlashDistance, -d, 0.0).r + 0.02);
   }
-  o = vec4(L, F);
+  o = vec4(eased(L, 1.0, 3.6), F);
 }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Area } from '../world/area';
 import { STRIDE, type FrameInput } from './frame';
 import { glsl, type Uniforms } from './gl';
+import holdChunk from './glsl/hold.glsl?raw';
 import lightChunk from './glsl/light.glsl?raw';
 import probesChunk from './glsl/probes.glsl?raw';
 import paneFs from './glsl/streetpane.frag.glsl?raw';
@@ -19,7 +20,7 @@ export class StreetPanes {
     this.mesh = new THREE.Mesh(this.geometry, new THREE.RawShaderMaterial({
       name: 'street-pane', glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, uniforms, side: THREE.DoubleSide,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      vertexShader: glsl(paneVs), fragmentShader: glsl(lightChunk, probesChunk, paneFs),
+      vertexShader: glsl(paneVs), fragmentShader: glsl(lightChunk, probesChunk, holdChunk, paneFs),
     }));
     this.mesh.frustumCulled = false; this.geometry.instanceCount = 0;
   }

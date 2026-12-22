@@ -95,7 +95,8 @@ pub struct Wish {
     pub heading: f64,
     pub crouch: f64,
     pub anchor: [f64; 2],
-    pub busy: bool,
+    /// The share of the arms that somebody else moves.
+    pub busy: f64,
     /// Towards the wall, and how far it is from the pelvis.
     pub wall: [f64; 3],
     pub down: bool,
@@ -112,7 +113,7 @@ pub fn asked(k: &Wish, root: V3, yaw: f64, o: &mut [f32]) {
     let d = d * (REACH / d.length().max(REACH));
     let near = (NEAR - k.wall[2]).clamp(0.0, NEAR);
     let w = back * v3(k.wall[0], 0.0, k.wall[1]) * near;
-    for (o, x) in o.iter_mut().zip([v.x, v.z, sin(e), cos(e), k.crouch, d.x * 2.0, d.z * 2.0, k.busy as u8 as f64, w.x, w.z, near, k.down as u8 as f64, k.held[0] * 0.25, k.held[1] * 0.25]) { *o = x as f32; }
+    for (o, x) in o.iter_mut().zip([v.x, v.z, sin(e), cos(e), k.crouch, d.x * 2.0, d.z * 2.0, k.busy, w.x, w.z, near, k.down as u8 as f64, k.held[0] * 0.25, k.held[1] * 0.25]) { *o = x as f32; }
 }
 
 /// Pelvis height over leg length from which a body that was down is on its feet again.
@@ -272,8 +273,6 @@ pub struct Life {
     /// How far the skills of the floor have taken over.
     low: f64,
     tumble: super::tumble::Tumble,
-    /// Stepping round on the spot.
-    turns: bool,
     /// How long the present try at getting up has led nowhere, and whether it is being tried the other way round.
     vain: f64,
     other: bool,
@@ -294,9 +293,6 @@ const THROWN: f64 = 1.3;
 
 /// Velocity, facing and crouch.
 pub type Way = ([f64; 2], f64, f64);
-
-/// Speed of the steps that turn someone on the spot.
-const STEPS: f64 = 0.3;
 
 /// Nobody can be asked for a step change: speed builds and fades, the hips turn at a rate, and going sideways or
 /// backwards is slower than going ahead. Everything starts on the very next beat.
@@ -348,7 +344,7 @@ fn heed(p: &Person, w: &World, vel: [f64; 2]) -> [f64; 2] {
 }
 
 impl Life {
-    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, lain: 0.0, idle: 0.0, slack: 0.0, low: 0.0, tumble: Default::default(), turns: false, vain: 0.0, other: false, eased: None } }
+    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, lain: 0.0, idle: 0.0, slack: 0.0, low: 0.0, tumble: Default::default(), vain: 0.0, other: false, eased: None } }
 
     /// On the way up from the floor, or crawling.
     pub fn rises(&self) -> bool { self.low > 0.3 }
@@ -359,7 +355,7 @@ impl Life {
         let arms = [5, 9].map(|a| (a..a + 4).any(|j| p.muscles[j].over_w.max_element() > 0.5));
         // What a busy hand holds is not a touch.
         for (i, h) in [HAND_L, HAND_R].into_iter().enumerate() { if arms[i] { p.load[h] = 0.0; } }
-        let busy = arms[0] || arms[1];
+        let busy = 0.5 * (arms[0] as u8 + arms[1] as u8) as f64;
         let held = p.shooter.as_ref().map_or(p.drives.carried, |s| s.carried(w));
         let s = self.snap(p, w);
         let mut o = [0f32; SELF + ASK];
@@ -381,13 +377,7 @@ impl Life {
         let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { heed(p, w, p.cmd.vel) } else { [0.0; 2] };
         let high = (s.o[0].y - s.floor) / p.leg;
         self.down = floored(self.down, high);
-        // The present weights turn the hips over planted feet and stay like that: a few short steps bring the feet round.
-        let off = p.cmd.heading - *yaw;
-        let off = sin(off).atan2(cos(off)).abs();
-        let feet = [FOOT_L, FOOT_R].map(|f| { let a = p.cmd.heading - yaw_of(w.kin[p.seg[f] as usize].q); sin(a).atan2(cos(a)).abs() }).into_iter().fold(0.0, f64::max);
-        self.turns = !self.down && !p.cmd.thrown && vel == [0.0; 2] && (off > 0.7 || feet > 0.8 || self.turns && (off > 0.3 || feet > 0.5));
-        let vel = if self.turns { [sin(*yaw), cos(*yaw)].map(|x| x * STEPS) } else { vel };
-        let reach = if busy { GAME } else { FREE };
+        let reach = if busy > 0.0 { GAME } else { FREE };
         let reach = if p.cmd.thrown { Reach { aside: THROWN, ..reach } } else { reach };
         let (vel, heading, crouch) = ease(&reach, self.eased.unwrap_or(([0.0; 2], *yaw, 0.0)), (vel, p.cmd.heading, p.cmd.crouch), *yaw);
         self.eased = Some(if self.down { ([0.0; 2], *yaw, 0.0) } else { (vel, heading, crouch) });

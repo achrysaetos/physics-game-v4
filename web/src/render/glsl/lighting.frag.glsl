@@ -1,4 +1,5 @@
 layout(location = 0) out vec4 oColor;      // diffuse light plus highlights of real lights; how open the place is
+layout(location = 1) out float oLight;     // how bright white paper would be here
 uniform sampler2D gAlbedo, gNormal, gIndirect, gParams;
 uniform sampler2D uAo;                     // half resolution: ambient visibility, linear depth, normal
 uniform sampler2D uOcclusion;              // half resolution: soft shadows of bodies and props
@@ -40,7 +41,7 @@ vec3 evalLight(Pixel s, vec3 l, vec3 e, float shadow, float edge) {
     float tl = dot(t, l), tv = dot(t, s.v), th = dot(t, h);
     float sinTH1 = sqrt(saturate(1.0 - sq(th + 0.06))), sinTH2 = sqrt(saturate(1.0 - sq(th - 0.10)));
     float wrap = saturate((nl + 0.08) / 1.51);
-    vec3 r = vec3(0.046) * pow(sinTH1, 36.0) * 0.25 + s.albedo * pow(sinTH2, 12.0) * 0.45;
+    vec3 r = vec3(0.046) * pow(sinTH1, 36.0) * 0.12 + s.albedo * pow(sinTH2, 12.0) * 0.15;
     return e * shadow * (diffuse * wrap / PI + r * wrap * (0.5 + 0.5 * saturate(1.0 - tv * tv)));
   }
   if (nl <= 0.0) return vec3(0.0);
@@ -60,7 +61,7 @@ vec3 evalLight(Pixel s, vec3 l, vec3 e, float shadow, float edge) {
   if (s.cls == CLASS_CLOTH) {
     float inv = 1.0 / 0.45, sin2 = 1.0 - nh * nh;
     float ch = (2.0 + inv) * pow(max(sin2, 1e-4), inv * 0.5) / (2.0 * PI);
-    c += s.params.x * mix(vec3(0.6), s.albedo, 0.5) * ch / (4.0 * (nls + s.nv - nls * s.nv) + 1e-3);
+    c += s.params.x * mix(vec3(0.1), s.albedo, 0.5) * ch / (4.0 * (nls + s.nv - nls * s.nv) + 1e-3);
   } else if (s.params.x > 0.0) {
     float fc = s.params.x * (0.04 + 0.96 * pow(1.0 - vh, 5.0));
     c = c * (1.0 - fc) + fc * D_GGX(0.0004, nh) * V_Smith(0.0004, s.nv, nls);
@@ -81,14 +82,16 @@ vec2 openness(float z, vec3 n, float nv) {
   }
   return sum.xy / sum.z;
 }
+/** The screen and the capsules measure the same bodies, each missing something: the darker one counts, never both. */
+float darker(float a, float b) { float h = max(0.15 - abs(a - b), 0.0) / 0.15; return max(min(a, b) - 0.0375 * h * h, 0.0); }
 
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   float depth = texelFetch(gDepth, px, 0).r;
 #ifdef OUTSIDE
-  if (depth >= 1.0 && uOut > 0.5) { oColor = vec4(openSky(normalize(worldAt(vUv, 0.5) - uCam)), 1.0); return; }
+  if (depth >= 1.0 && uOut > 0.5) { oColor = vec4(openSky(normalize(worldAt(vUv, 0.5) - uCam)), 1.0); oLight = 2.0 * luma(oColor.rgb); return; }
 #endif
-  if (depth >= 1.0) { oColor = vec4(uBackdrop * (0.55 + 0.9 * vUv.y), 1.0); return; }
+  if (depth >= 1.0) { oColor = vec4(uBackdrop * (0.55 + 0.9 * vUv.y), 1.0); oLight = 2.0 * luma(oColor.rgb); return; }
   vec4 g0 = texelFetch(gAlbedo, px, 0), g1 = texelFetch(gNormal, px, 0), g3 = texelFetch(gIndirect, px, 0), g4 = texelFetch(gParams, px, 0);
   Pixel s;
   s.p = worldAt(vUv, depth);
@@ -98,29 +101,33 @@ void main() {
     // The slice is a drawing, not a surface in the room: even light, dim enough to frame the picture. A stud's end that met the cut wall takes the light beside it.
     bool met = s.n.y < 0.7 && all(lessThan(abs(s.p.xz), 0.5 * uRoom.xz + mix(vec2(-0.001), vec2(0.006), step(0.7, abs(s.n.xz)))));
     vec3 e = met ? 0.6 * giIrradiance(uGi, s.p, s.n) : luma(uSkyE) * vec3(1.12, 0.98, 0.78) * PI * (0.03 + 0.04 * s.n.y);
-    oColor = vec4(mix(vec3(luma(s.albedo)), s.albedo, met ? 1.0 : 0.7) * e / PI, 1.0); return;
+    oColor = vec4(mix(vec3(luma(s.albedo)), s.albedo, met ? 1.0 : 0.7) * e / PI, 1.0); oLight = luma(e) / PI; return;
   }
   s.v = normalize(uCam - s.p); s.nv = clamp(dot(s.n, s.v), 1e-3, 1.0);
   s.f0 = mix(vec3(0.04), s.albedo, s.metal); s.params = g4;
 
   float jitter = ign(gl_FragCoord.xy, uFrame);
   vec2 sun = texelFetch(uSun, px, 0).rg; float shadow = sun.r;
+  if (s.cls == CLASS_STD) shadow *= 1.0 - g4.y;
   vec3 c = evalLight(s, uSunDir, uSunE, shadow, sun.g * 32.0 * uProjInfo.y * dot(s.p - uCam, uCamFwd) * uRes.w);
 
-  vec2 open = openness(linearDepth(depth), s.n, s.nv); float ao = open.x * g4.w, occ = open.y, whole = ao * occ;
+  vec2 open = openness(linearDepth(depth), s.n, s.nv); float ao = open.x * g4.w, whole = darker(ao, open.y);
   vec3 e;
   if (g3.a > 0.5) {
     // The map holds light on the flat wall; the grid says how it changes with the bump. It knows the fixed
     // room's own corners already, so the screen's occlusion only has to add what moves.
-    vec3 flat3 = faceNormal(s.p, depth, s.n);
-    e = g3.rgb * clamp(giIrradiance(uGi, s.p, s.n) / max(giIrradiance(uGi, s.p, flat3), vec3(1e-5)), 0.5, 2.0);
-    ao = pow(ao, 0.9);
+    float code = g3.a - 2.0;
+    vec3 flat3 = code < -0.5 ? faceNormal(s.p, depth, s.n) : octDecode(vec2(mod(code, 15.0), floor(code / 15.0)) / 7.0 - 1.0);
+    vec3 turn = clamp(giIrradiance(uGi, s.p, s.n) / max(giIrradiance(uGi, s.p, flat3), vec3(1e-5)), 0.5, 2.0);
+    // Down in a hole light has bounced off grey walls before it gets there, and no longer has the colour of one side of the room.
+    if (code > -0.5) turn = mix(vec3(luma(turn)), turn, 0.35);
+    e = g3.rgb * turn;
 #ifdef OUTSIDE
   } else e = giIrradiance(uGi, s.p, s.n);
 #else
   } else e = s.p.x < OUTDOORS ? uSkyE * 0.55 * PI * (0.6 + 0.4 * s.n.y) : giIrradiance(uGi, s.p, s.n);
 #endif
-  vec3 flash = vec3(0.0);
+  vec3 direct = uSunE * (shadow * max(dot(s.n, uSunDir), 0.0));
   if (uFlashOn > 0.0) {
     e += giIrradiance(uFlashGi, s.p, s.n);
 #ifdef OUTSIDE
@@ -146,16 +153,17 @@ void main() {
     // Light leaves the gas in all directions, a little less straight back over the gun.
     float lobe = 0.8 + 0.3 * dot(-l, uFlashDir);
     c += evalLight(s, l, uFlashI * lobe / max(r2, 0.0009), lit, uFlashSize * 0.5);
+    direct += uFlashI * (lobe / max(r2, 0.0009) * lit * max(dot(s.n, l), 0.0));
   }
   vec3 diffuse = s.albedo * (1.0 - s.metal);
   if (s.cls == CLASS_CLOTH) diffuse *= 1.0 + 0.4 * s.params.x * pow(1.0 - s.nv, 3.0);
-  c += diffuse / PI * e * aoMultiBounce(ao, diffuse) * occ;
+  c += diffuse / PI * e * aoMultiBounce(whole, diffuse);
 
   if (uDebug == 1) c = s.albedo * 0.5;
   else if (uDebug == 2) c = s.n * 0.25 + 0.25;
   else if (uDebug == 3) c = vec3(s.rough, s.metal, 0.0) * 0.5;
   else if (uDebug == 4) c = e / PI * 0.5;
-  else if (uDebug == 5) c = vec3(ao * occ) * 0.5;
+  else if (uDebug == 5) c = vec3(whole) * 0.5;
   else if (uDebug == 6) c = vec3(shadow) * 0.5;
-  oColor = vec4(c, whole);
+  oColor = vec4(c, whole); oLight = luma(direct + e * whole) / PI;
 }

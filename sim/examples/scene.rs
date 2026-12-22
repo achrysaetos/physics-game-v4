@@ -1,4 +1,5 @@
 //! scene OUT.jpg SECONDS [key=value ...]: people in the real room, seen from above with the walls cut away; a sheet of 24 pictures.
+//! audit=1 tells in numbers what the first one shot does (parts/audit.rs)
 //! take=FILE: people and deeds of a web take, `node -e` its default export as JSON, played step for step as the browser plays it
 //! people=x,z,yaw,id[,limp[,height of the floor there]];...  drag=t0,t1,person,seg,x,y,z (pulls a segment to a point);...  armed (the first aims a pistol at the second)  shots=t,x,y,z,tx,ty,tz;...  shoves=t,person,seg,jx,jy,jz;...  brain=FILE  walk=t,person,vx,vz,heading,crouch;...  at=x,z  tall=METRES  yaw=  tilt=  from=
 use sim::film::{art::Art, faces, Film};
@@ -9,6 +10,8 @@ use sim::scene;
 use sim::world::*;
 use std::io::Write;
 use std::sync::Arc;
+#[path = "parts/audit.rs"]
+mod audit;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -105,6 +108,8 @@ fn main() {
     // When each thing on a table was first knocked, and each person's hips came down: enough to compare many plays without looking.
     let mut knocked: Vec<Option<f64>> = vec![None; stood.len()];
     let mut sat: Vec<Option<f64>> = vec![None; p.world.people.len()];
+    let mut audit: Option<(f64, usize, usize, audit::Audit)> = None;
+    let audits = get("audit").is_some();
     let mut run = |p: &mut Play, to: f64| {
         let to = (to * hz) as u64;
         while p.world.tick - begun < to {
@@ -121,11 +126,13 @@ fn main() {
                     (sim::events::BULLET_HIT, Some(tag)) => format!("on {tag:?}"),
                     _ => String::new(),
                 };
+                if audits && audit.is_none() && e.kind == sim::events::WOUND { audit = Some(((e.tick - begun) as f64 / hz, e.a as usize, (e.p[0] as usize >= 10) as usize, audit::Audit::default())); }
                 println!("{:.3} s  {} at ({:.2} {:.2} {:.2}) {on}", (e.tick - begun) as f64 / hz, ["shot", "", "strikes", "", "", "", "wound"][e.kind as usize - 4], e.pos.x, e.pos.y, e.pos.z);
             }
             w.events.clear();
             if (w.tick - begun) % 60 > 0 { continue; }
             let t = (w.tick - begun) as f64 / hz;
+            if let Some((_, who, _, a)) = &mut audit { a.look(t, &w.people[*who], w); }
             for (b, was) in stood.iter().enumerate().filter(|(b, _)| matches!(w.bodies[*b].tag, sim::body::Tag::Prop(_))) { if knocked[b].is_none() && (w.kin[b].x - *was).length() > 0.03 { knocked[b] = Some(t); } }
             for (i, q) in w.people.iter().enumerate() { if sat[i].is_none() && w.kin[q.seg[0] as usize].x.y < 0.45 { sat[i] = Some(t); } }
         }
@@ -167,7 +174,7 @@ fn main() {
             }
             if get("arms").is_some() && i > 0 {
                 let at = |i: u32| match w.bodies[i as usize].tag { sim::body::Tag::Segment { person, seg } => format!("{person}/{}", NAMES[seg as usize]), t => format!("{t:?}") };
-                for j in 9..13 { let (m, c) = (&q.muscles[j], w.joints[q.joint[j] as usize].c * 57.3); print!("  {}: is ({:.0} {:.0} {:.0}) told ({:.0} {:.0} {:.0}) push ({:.0} {:.0} {:.0}) |", NAMES[j + 1], c.x, c.y, c.z, m.over.x * 57.3, m.over.y * 57.3, m.over.z * 57.3, m.push.x, m.push.y, m.push.z); }
+                for j in if get("arms").as_deref() == Some("l") { 5..9 } else { 9..13 } { let (m, c) = (&q.muscles[j], w.joints[q.joint[j] as usize].c * 57.3); print!("  {}: is ({:.0} {:.0} {:.0}) told ({:.0} {:.0} {:.0}) push ({:.0} {:.0} {:.0}) |", NAMES[j + 1], c.x, c.y, c.z, m.over.x * 57.3, m.over.y * 57.3, m.over.z * 57.3, m.push.x, m.push.y, m.push.z); }
                 let arms = (10..14).map(|s| q.seg[s]).collect::<Vec<_>>();
                 for &c in &w.active { let c = &w.pairs[c as usize]; if arms.contains(&c.a) || arms.contains(&c.b) { print!("{} on {} {:.0} N, ", at(c.a), at(c.b), c.load() / w.rates.h); } }
                 println!();
@@ -181,6 +188,7 @@ fn main() {
         if far > 0.15 { println!("moved {} {far:.2} m from {:.2} s", room.props[i as usize].id, knocked[b].unwrap_or(0.0)); }
     }
     for (i, t) in sat.iter().enumerate() { println!("person {i} {}", t.map_or("stays up".into(), |t| format!("is down at {t:.2} s"))); }
+    if let Some((hit, _, side, a)) = &audit { a.tell(*hit, *side); }
     let mut o = std::process::Command::new("ffmpeg").args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{}x{}", cw * cols, ch * n / cols), "-i", "-", "-q:v", "3", &a[1]]).stdin(std::process::Stdio::piped()).spawn().unwrap();
     o.stdin.take().unwrap().write_all(&sheet).unwrap();
     o.wait().unwrap();

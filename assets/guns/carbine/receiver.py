@@ -112,7 +112,7 @@ def lower():
     cuts.append(rod("x", (k[2], k[1]), 4.95, -20, 20, n=56))
     # Bolt catch: its arm through the wall and the room its paddle swings in.
     cuts.append(box(1.8, 30, by - 3.0, 0, bz - 0.5, bz + 5.0))
-    cuts.append(box(WELL + 0.2, 30, by - 14, 0, bz - 6.2, bz + 6.8))
+    cuts.append(box(WELL + 0.8, 30, by - 14, 0, bz - 6.2, bz + 6.8))
     cuts.append(box(12.3, 30, by - 11.5, by - 1.5, bz - 5.0, bz + 5.2))
     # Magazine catch: button well on the right, arm on the left.
     c = d.catch

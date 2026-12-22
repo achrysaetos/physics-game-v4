@@ -57,6 +57,7 @@ impl F4 {
     #[inline(always)] pub fn max(self, b: f32) -> F4 { F4(on::max(self.0, on::all(b))) }
     #[inline(always)] pub fn abs(self) -> F4 { F4(on::max(self.0, on::sub(on::all(0.0), self.0))) }
     #[inline(always)] pub fn over(self, b: F4) -> F4 { F4(on::div(self.0, b.0)) }
+    #[inline(always)] pub fn list(self) -> [f32; 4] { on::list(self.0) }
     /// The lesser of each two.
     #[inline(always)] pub fn both(self, b: F4) -> F4 { F4(on::min(self.0, b.0)) }
     /// Whether any of them is above nothing.

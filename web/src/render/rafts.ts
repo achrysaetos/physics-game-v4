@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DataTex, glsl, u, type Uniforms } from './gl';
 import { STRIDE, type FrameInput, type Raft } from './frame';
+import holdChunk from './glsl/hold.glsl?raw';
 import lightChunk from './glsl/light.glsl?raw';
 import probesChunk from './glsl/probes.glsl?raw';
 import culletChunk from './glsl/cullet.glsl?raw';
@@ -31,7 +32,7 @@ export class Rafts {
     const common = { glslVersion: THREE.GLSL3, side: THREE.FrontSide, depthTest: false, depthWrite: false, blending: THREE.CustomBlending } as const;
     this.mesh = new THREE.Mesh(this.geometry, new THREE.RawShaderMaterial({
       name: 'raft', ...common, uniforms: { ...light, ...tex, ...probes, uRafts: this.tex }, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      vertexShader: glsl(raftVs), fragmentShader: glsl(lightChunk, probesChunk, '#define CULLET', culletChunk, diceChunk, raftFs),
+      vertexShader: glsl(raftVs), fragmentShader: glsl(lightChunk, probesChunk, holdChunk, '#define CULLET', culletChunk, diceChunk, raftFs),
     }));
     this.shade = new THREE.Mesh(this.geometry, new THREE.RawShaderMaterial({
       name: 'raft-sun', ...common, defines: { SUN_MAP: '' }, uniforms: { ...light, ...sunCaster, uSunGlass: u(null), uRafts: this.tex }, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor,

@@ -1,9 +1,9 @@
 use crate::bullet::{Bullet, Kind};
-use crate::damage::{self, Grain, Piece, Scar};
+use crate::damage::{self, Edge, Grain, Piece, Scar};
 use crate::geom::{perp, tilt, Frame};
 use crate::m;
-use crate::material::{Family, Material, Resist};
-use crate::penetrate::{march, Edges};
+use crate::material::{Family, Material, Medium, Resist};
+use crate::penetrate::{march, Edges, March};
 use crate::rng::Rng;
 use glam::{DVec2, DVec3};
 
@@ -24,6 +24,14 @@ pub struct Cell {
     pub size: DVec2,
 }
 
+/// What a coat is stuck to. A bullet meets the coat and the wall as one solid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bond {
+    /// Where it starts, m below the face.
+    pub depth: f64,
+    pub material: Material,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit {
     pub point: DVec3,
@@ -36,11 +44,26 @@ pub struct Hit {
     pub cell: Option<Cell>,
     /// Strength left, 1 for sound material. Use about 0.3 for a crazed pane.
     pub sound: f64,
+    /// For a thin coat: what lies under it, nearest first. `probe` then answers for the whole stack.
+    pub bonds: [Option<Bond>; 3],
+    /// Where the face ends in open air close by.
+    pub edges: [Option<Edge>; 2],
+    /// `material` is loose in a bag of this.
+    pub wrap: Option<Wrap>,
+}
+
+/// The skin of a bag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wrap {
+    /// Plies of kraft paper, round cement.
+    Paper,
+    /// Polythene, round rubble.
+    Film,
 }
 
 impl Hit {
     pub fn new(point: DVec3, normal: DVec3, material: Material) -> Hit {
-        Hit { point, normal, material, grain: DVec3::ZERO, cell: None, sound: 1.0 }
+        Hit { point, normal, material, grain: DVec3::ZERO, cell: None, sound: 1.0, bonds: [None; 3], edges: [None; 2], wrap: None }
     }
 }
 
@@ -115,6 +138,8 @@ pub(crate) struct Context<'a> {
     /// Thickness along the normal and along the path.
     pub thick: f64,
     pub path: f64,
+    /// Thickness of the struck coat, or all of `thick`.
+    pub coat: f64,
     pub depth: f64,
     pub lost: f64,
     pub skipped: bool,
@@ -235,12 +260,11 @@ pub fn hit(bullet: &Bullet, h: &Hit, probe: Probe, rng: &mut Rng) -> Response {
             }
             Resist::Bulk(mut med) => {
                 med.strength *= h.sound;
-                let edges = props.hard.then_some(Edges { floor: 0.45, reach: 1.6 * bullet.calibre });
                 // Oblique entry levers the bullet round before it is fully inside.
                 let lost = (med.strength + med.inertia * med.density * speed * speed) * b.area() * path.min(0.05) / before;
                 turn_over(&mut b, dir, n, lost.min(1.0) * med.yaw.max(0.15), rng);
                 b.vel = dir * speed;
-                let r = march(&mut b, &med, path, edges, |_| {});
+                let (r, hard) = bore(&mut b, med, &h, path, sin);
                 if r.through {
                     b.pos = out_at;
                 }
@@ -249,11 +273,11 @@ pub fn hit(bullet: &Bullet, h: &Hit, probe: Probe, rng: &mut Rng) -> Response {
                     let loss = 1.0 - b.vel.length() / speed;
                     let d = b.vel.normalize();
                     b.vel = lean(d, -n, 0.08 * loss * (m::PI * 0.5 - beta), rng, 0.012 + 0.05 * loss) * b.vel.length();
-                    if props.hard && b.deform > 0.5 {
+                    if hard && b.deform > 0.5 {
                         break_through(&mut b, &mut fragments, rng);
                     }
                     Outcome::Through { path }
-                } else if props.hard && r.depth < 2.2 * b.kind.load().length {
+                } else if hard && r.depth < 1.6 * b.kind.load().length {
                     b.pos = h.point;
                     let o = splash(&mut b, &mut fragments, dir, n, beta, speed, rng);
                     match o {
@@ -278,6 +302,38 @@ pub fn hit(bullet: &Bullet, h: &Hit, probe: Probe, rng: &mut Rng) -> Response {
     };
 
     finish(bullet, &h, &line, probe, outcome, b, fragments, rng)
+}
+
+/// Pushes the bullet through every coat in turn. Says whether the last one it met was unyielding.
+fn bore(b: &mut Bullet, first: Medium, h: &Hit, path: f64, sin: f64) -> (March, bool) {
+    let reach = 1.6 * b.calibre;
+    let mut sum = March::default();
+    let (mut med, mut mat) = (first, h.material);
+    let mut next = h.bonds.iter().flatten();
+    loop {
+        let bond = next.next();
+        let end = bond.map_or(path, |k| (k.depth / sin).min(path));
+        let hard = mat.props().hard;
+        let edges = hard.then_some(Edges { floor: 0.45, reach, before: sum.depth, after: path - end });
+        let r = march(b, &med, end - sum.depth, edges, |_| {});
+        if r.shed > 0.0 {
+            sum.shed_at = (sum.shed_at * sum.shed + (sum.depth + r.shed_at) * r.shed) / (sum.shed + r.shed);
+            sum.shed += r.shed;
+        }
+        sum.depth += r.depth;
+        sum.through = r.through;
+        match bond {
+            Some(k) if r.through => {
+                if let Resist::Bulk(m) = k.material.props().resist {
+                    (med, mat) = (m, k.material);
+                    med.strength *= h.sound;
+                    continue;
+                }
+                return (sum, hard);
+            }
+            _ => return (sum, hard),
+        }
+    }
 }
 
 /// Breaks the surface and closes the books: whatever leaves takes its momentum, the target gets the rest.
@@ -320,6 +376,7 @@ pub(crate) fn finish(bullet: &Bullet, h: &Hit, line: &Line, probe: Probe, outcom
         sin,
         thick,
         path,
+        coat: h.bonds[0].map_or(thick, |b| b.depth),
         depth,
         lost,
         skipped: matches!(outcome, Outcome::Ricochet { .. }),

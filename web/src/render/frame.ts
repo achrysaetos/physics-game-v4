@@ -15,11 +15,11 @@ export type Segment = (typeof SEGMENTS)[number];
 
 export const STRIDE = {
   bodies: 8, bones: 7, pose: 7, rounds: 9, bullets: 8, shards: 8,
-  marks: 14, grains: 8, light: 9, events: 16, panes: 8, wounds: 12, clouds: 11, glow: 11,
+  marks: 14, grains: 8, light: 9, events: 16, panes: 8, wounds: 12, clouds: 11, glow: 11, folds: 8,
 } as const;
 
 /** Broken material is geometry (`scars`); only what lies on a surface is a mark. */
-export const MARK = { blood: 6, smear: 7 } as const;
+export const MARK = { blood: 6, smear: 7, rub: 8, spill: 10 } as const;
 
 /**
  * `marks[].body`: -1 is the fixed room in world space, 0..n is an index into `bodies` with the
@@ -37,7 +37,7 @@ export const GRAIN = { dust: 0, crumb: 1, splinter: 2, spark: 3, fibre: 4, mist:
 /** What a vertex of broken material shows: the failure crate's `Layer`. */
 export const LAYER = {
   face: 0, broken: 1, crushed: 2, paperTorn: 3, bareMetal: 4, copperSmear: 5, leadSmear: 6,
-  splitWood: 7, glassEdge: 8, thread: 9, behind: 10, crack: 11,
+  splitWood: 7, glassEdge: 8, thread: 9, behind: 10, crack: 11, dent: 12, stretched: 13,
 } as const;
 
 export const EVENT = {
@@ -88,6 +88,8 @@ export interface FrameInput {
   shards: Float32Array;
   /** `size` is a radius and `depth` how deep it goes, both in metres. For blood `depth` is the thickness of the film. Only ever grows, except on a rewind. */
   marks: Float32Array;
+  /** Cardboard boxes that have given: index into `world.bodyMeshes`, what is left of width, height and depth, how far each of four flaps is bent. */
+  folds?: Float32Array;
   /**
    * Real holes, craters and dents, oldest first. Each entry is compared by identity, so keep the same
    * object for the same scar; dropping entries off the end (a rewind) is cheap.
@@ -110,12 +112,37 @@ export interface FrameInput {
 /** The failure crate's `Mesh`. */
 export interface DamageMesh {
   positions: Float32Array;
-  normals?: Float32Array;
+  normals: Float32Array;
   /** Per vertex, a `LAYER`. Left out, every vertex shows the material's own face. */
   layer?: ArrayLike<number>;
   /** Per vertex, how much of a smear or crack is there, 0..1. */
   amount?: ArrayLike<number>;
+  /** Per vertex, three bytes, 127 is zero: which way light still gets in, as long as the share of it that does. Left out, all of it does. */
+  sky?: Uint8Array;
   index: ArrayLike<number>;
+}
+
+/** What a scar takes out of one flat face. */
+export interface Cut {
+  /** Origin, u, v, n. */
+  frame: Float32Array;
+  /** How far the break goes in, for faces that lie hidden behind this one. */
+  deep: number;
+  /** u, v pairs. */
+  outline: Float32Array;
+}
+
+/** How the inside of a break looks, beyond its shape: the failure crate's `Core`. */
+export interface Core {
+  seed: number;
+  /** Mean radius of the broken part, and of what the nose crushed. */
+  radius: number; pit: number;
+  /** 0..1: bullet metal left in the middle, and powder thrown on the face round it. */
+  lead: number; powder: number;
+  /** Unevenness of the edge, finer than the mesh, m. */
+  ragged: number;
+  /** From the face down, pairs: a material (24 base coat, 25 tile adhesive) and the depth it ends at. */
+  strata: ArrayLike<number>;
 }
 
 /** The failure crate's `Scar::geometry()`. Vertices are in the entry frame: x along u, y along v, z out of the face. */
@@ -126,10 +153,11 @@ export interface ScarView extends DamageMesh {
   body: number;
   /** Entry frame: origin, u, v, n. */
   frame: Float32Array;
-  /** Outline to take out of the entry face, u, v pairs. */
-  cut: Float32Array;
-  /** The far face, when it was hurt. */
-  back?: { frame: Float32Array; cut: Float32Array };
+  core: Core;
+  /** The entry face first, then any face round a corner that broke off with it. */
+  cuts: readonly Cut[];
+  /** The last cut is the far face. */
+  through: boolean;
 }
 
 /**
@@ -147,7 +175,10 @@ export interface Raft {
   strikeU: number; strikeV: number;
   seed: number;
 }
-export type ShardDef = { material: number } & (DamageMesh | { raft: Raft });
+/** Where a piece broke off: the prop or -1 for the room, the frame of the hit in its space, and the piece's own axes in that frame. */
+export interface Origin { body: number; face: Float32Array; lay: Float32Array }
+/** A mesh with `from` still wears the face of what it broke off, on its `LAYER.face`. */
+export type ShardDef = { material: number } & ((DamageMesh & { from?: Origin }) | { raft: Raft });
 
 /** Things that rarely change. Append-only while a world lives; a new object means a new world. */
 export interface WorldDefs {
@@ -178,7 +209,7 @@ export interface RoomSpec {
     points?: readonly Vec3[]; thick?: number; cut?: CutGroup | null; grain?: Vec3; look?: string;
   }[];
   panes: readonly { id: string; mat: string; pos: Vec3; quat: Quat; size: Vec3; cut?: CutGroup | null }[];
-  props: readonly { id: string; mesh: string; mat: string; mass: number; pos: Vec3; quat: Quat; shapes?: readonly PropShape[] }[];
+  props: readonly { id: string; mesh: string; mat: string; mass: number; pos: Vec3; quat: Quat; shapes?: readonly PropShape[]; carton?: boolean }[];
 }
 
 export interface CameraState {
@@ -217,10 +248,14 @@ export interface RenderOptions {
   haze?: number;
   /** 0 lets the wall stand, 1 cuts it away; left out, the camera decides. */
   cut?: Partial<Record<CutGroup, number>>;
+  /** Real seconds since the last picture. With it, what stands free in the room takes a moment to make way and to come back. */
+  dt?: number;
   /** How far a simplified shape may stray on screen, as a multiple of a quarter of a pixel. 0 always draws every triangle. */
   detail?: number;
   /** Points that the inner wall and the column must not hide. They are cut away while they stand before one of them. */
   keep?: Vec3[];
+  /** People, by their place in `FrameInput.people`, whom nothing in the room may hide. The inner wall, the column and big loose things are cut down while they do. */
+  watch?: readonly number[];
   /** Development timings. Never for the player's view. */
   perf?: boolean;
   debug?: DebugView;

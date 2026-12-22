@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { build, Pass, daylightRGB, depthTexture, glsl, target, u, whiteBalance, type Uniforms } from './gl';
 import lightChunk from './glsl/light.glsl?raw';
 import probesChunk from './glsl/probes.glsl?raw';
-import airborneChunk from './glsl/airborne.glsl?raw';
 import postChunk from './glsl/post.glsl?raw';
 import holdChunk from './glsl/hold.glsl?raw';
 import meterFs from './glsl/meter.frag.glsl?raw';
@@ -30,6 +29,7 @@ import type { CameraState, CutGroup, DebugView, FrameInput, PickResult, RenderOp
 import { STRIDE } from './frame';
 
 import { Air } from './air';
+import { Aside, limbs } from './aside';
 import { Blood } from './blood';
 import { GpuClock, Pace } from './clock';
 import { Flash } from './flash';
@@ -57,7 +57,7 @@ import { FINEST, Governor, PICTURE, sharpness, TIERS, type Tier } from './qualit
 import { Veil } from './veil';
 import { View } from './view';
 import { levelsOf, pickLevel } from './lod';
-import { loadWorld, ROUND_STEPS, type Leaning } from './world';
+import { loadWorld, ROUND_STEPS, type Leaning, type Loaded } from './world';
 
 export interface Renderer {
   render(frame: FrameInput, camera: CameraState, options?: RenderOptions): void;
@@ -89,6 +89,8 @@ export interface Timing extends PictureState { whole: number[]; flow: number; pa
 export interface PictureState { /** Index into `TIERS`. */ level: number; width: number; height: number; draws: number; triangles: number; packed: boolean }
 
 const TILE = 24;
+/** As in hold.glsl. */
+const LIGHT_LEVELS = 6;
 /** Where in `PersonView.face` the weight of each blend shape of `FACE` stands. */
 const PULLS = [0, 1, 2, 6, 7, 8, 9, 10] as const;
 /** Anything wider than this many metres from its middle is a wall, a floor or the street. */
@@ -157,6 +159,8 @@ class ShopRenderer implements Renderer {
   private history!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private bloom: THREE.WebGLRenderTarget[] = [];
   private leaning: Leaning[] = [];
+  private readonly aside = new Aside();
+  private cartons: Loaded['cartons'] = [];
   private meters = [0, 1].map(() => target(1, 1, [{ type: THREE.FloatType, filter: THREE.NearestFilter }])) as [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private metered = false;
   private around!: THREE.WebGLRenderTarget; private near!: THREE.WebGLRenderTarget;
@@ -165,7 +169,7 @@ class ShopRenderer implements Renderer {
   private occlusion!: THREE.WebGLRenderTarget; private air!: THREE.WebGLRenderTarget;
 
   private readonly pass: Record<'ao' | 'aoFilter' | 'sunMask' | 'sunFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'copy' | 'dof' | 'near' | 'tiles' | 'motion' | 'down' | 'up' | 'around' | 'meter' | 'tone', Pass>;
-  private readonly tex: Record<'gAlbedo' | 'gNormal' | 'gMotion' | 'gIndirect' | 'gParams' | 'gDepth' | 'uAo' | 'uSun' | 'uRaw' | 'uLit' | 'uSsr' | 'uOcclusion' | 'uAir', THREE.IUniform<THREE.Texture | null>>;
+  private readonly tex: Record<'gAlbedo' | 'gNormal' | 'gMotion' | 'gIndirect' | 'gParams' | 'gDepth' | 'uAo' | 'uSun' | 'uRaw' | 'uLit' | 'uSsr' | 'uOcclusion' | 'uAir' | 'uLight' | 'uAround', THREE.IUniform<THREE.Texture | null>>;
   private readonly flash: Flash;
   private readonly haze: Air;
   private readonly veil: Veil;
@@ -221,14 +225,15 @@ class ShopRenderer implements Renderer {
     this.scene.matrixWorldAutoUpdate = this.overlay.matrixWorldAutoUpdate = false;
 
     if (this.outside) Object.assign(this.view.uniforms, this.outside.uniforms);
+    Object.assign(this.view.uniforms, this.aside.uniforms);
     this.shared = { ...this.view.uniforms, ...this.marks.uniforms, uSunDir: u(this.sun.dir), uPoses: this.poses.uniform, uBones: this.skeletons.uniform, ...this.drapery.uniforms };
     this.lightU = {
       ...this.shared,
       uSunDepth: u(this.sun.map), uSunGlass: u<THREE.Texture | null>(null), uSunMatrix: u(this.sun.matrix), uSunScale: u(this.sun.scale), uSunRight: u(this.sun.right), uSunUp: u(this.sun.up), uSunE: u(new THREE.Vector3()), uSkyE: u(new THREE.Vector3()),
-      uFlashOn: u(0), uGi: u<THREE.Texture | null>(null), uFlashGi: u<THREE.Texture | null>(null), ...this.outside?.light,
+      uFlashOn: u(0), uHold: u(1), uGi: u<THREE.Texture | null>(null), uFlashGi: u<THREE.Texture | null>(null), ...this.outside?.light,
     };
     const t = () => u<THREE.Texture | null>(null);
-    this.tex = { gAlbedo: t(), gNormal: t(), gMotion: t(), gIndirect: t(), gParams: t(), gDepth: t(), uAo: t(), uSun: t(), uRaw: t(), uLit: t(), uSsr: t(), uOcclusion: t(), uAir: t() };
+    this.tex = { gAlbedo: t(), gNormal: t(), gMotion: t(), gIndirect: t(), gParams: t(), gDepth: t(), uAo: t(), uSun: t(), uRaw: t(), uLit: t(), uSsr: t(), uOcclusion: t(), uAir: t(), uLight: t(), uAround: t() };
     this.flash = new Flash();
     this.gi = new ProbeGi(this.lightU, this.flash.uniforms);
     this.lightU.uFlashGi!.value = this.gi.flash.texture;
@@ -249,21 +254,21 @@ class ShopRenderer implements Renderer {
       sunFilter: new Pass('sun-filter', glsl(sunFilterFs), { ...all, uRaw2: t(), uStride: u(new THREE.Vector2()) }),
       light: new Pass('lighting', glsl(lightChunk, faceChunk, ...(this.outside ? [skyChunk] : []), lightingFs), { ...all, uBackdrop: u(new THREE.Color(0.010, 0.0086, 0.0074)) }),
       ssr: new Pass('ssr', glsl(ssrFs), all),
-      composite: new Pass('composite', glsl(lightChunk, probesChunk, compositeFs), all),
+      composite: new Pass('composite', glsl(lightChunk, probesChunk, holdChunk, compositeFs), all),
       taa: new Pass('taa', glsl(postChunk, taaFs), { ...all, ...this.haze.lens, uColor: t(), uHistory: t(), uWho: t(), uStill: u(0), uReset: u(1), uHistoryScale: u(1) }),
       copy: new Pass('copy', glsl(copyFs), { uSource: t() }),
       dof: new Pass('dof', glsl(dofFs), { ...all, uSource: t(), uNear: t() }),
       near: new Pass('near-blur', glsl(nearTilesFs), { ...all, uSource: t(), uTile: u(16) }),
       tiles: new Pass('tile-max', glsl(tileFs), { ...all, uSource: t(), uStage: u(0), uShutter: u(0.5), uTile: u(TILE) }),
       motion: new Pass('motion-blur', glsl(motionFs), { ...all, uSource: t(), uTiles: t(), uShutter: u(0.5) }),
-      down: new Pass('bloom-down', glsl(bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
+      down: new Pass('bloom-down', glsl(holdChunk, bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
       up: new Pass('bloom-up', glsl(bloomUpFs), { ...all, uSource: t(), uWeight: u(0.5) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
-      around: new Pass('around', glsl(airborneChunk, aroundFs), { ...all, ...this.tex, ...this.veil.drawn, uSource: t() }),
-      meter: new Pass('meter', glsl(holdChunk, meterFs), { uAround: t(), uWas: t(), uEase: u(1), ...this.outside?.uniforms }),
-      tone: new Pass('tone', glsl(postChunk, holdChunk, airborneChunk, toneFs), { ...all, uMeter: t(), uSeen: t(), uNear: t(), uTiles: t(), uBlurs: u(new THREE.Vector2()), ...this.tex, ...this.veil.drawn, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
+      around: new Pass('around', glsl(holdChunk, aroundFs), { ...all, uCells: u(new THREE.Vector2()) }),
+      meter: new Pass('meter', glsl(holdChunk, meterFs), { ...all, uWas: t(), uEase: u(1), ...this.outside?.uniforms }),
+      tone: new Pass('tone', glsl(postChunk, holdChunk, toneFs), { ...all, uMeter: t(), uSource: t(), uBloom: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
-    this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
+    this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU, this.flash.uniforms, { ...this.glass.own, ...this.glass.film });
     this.scars = new Scars(this.factory);
     this.rafts = new Rafts(this.lightU, this.tex, this.probesU, this.sun.casterUniforms);
     this.glass.shade(this.rafts.shade);
@@ -284,7 +289,8 @@ class ShopRenderer implements Renderer {
       this.bloom = []; this.around?.dispose();
       for (let i = 0, bw = width, bh = height; i < 6; i++) { bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); this.bloom.push(target(bw, bh, [{}])); }
       this.near?.dispose(); this.near = target(Math.ceil(width / 16), Math.ceil(height / 16), [{ format: THREE.RedFormat }]);
-      this.around = target(this.bloom[3]!.width, this.bloom[3]!.height, [{ format: THREE.RGFormat, filter: THREE.NearestFilter }]);
+      const cells = this.pass.around.material.uniforms.uCells!.value.set(this.bloom[3]!.width, this.bloom[3]!.height) as THREE.Vector2;
+      this.around = target(cells.x * LIGHT_LEVELS, cells.y, [{}]); this.tex.uAround.value = this.around.texture;
       this.out.value.set(width, height);
       this.veil.resize(width, height);
       this.reset = true;
@@ -307,7 +313,7 @@ class ShopRenderer implements Renderer {
     this.aoRaw = target(w2, h2, [{ type: half, filter: near }]);
     this.ao = target(w2, h2, [{ type: half, filter: near }]);
     this.sunMask = [0, 1].map(() => target(w, h, [{ type: THREE.UnsignedByteType, filter: near }])) as [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
-    this.lit = target(w, h, [{}]);
+    this.lit = target(w, h, [{}, { format: THREE.RedFormat, filter: near }]);
     this.ssr = target(w2, h2, [{}]);
     this.hdr = target(w, h, [{}]);
     const tw = Math.ceil(w / TILE), th = Math.ceil(h / TILE);
@@ -317,7 +323,7 @@ class ShopRenderer implements Renderer {
     const [a, n, m, e, p] = this.g.textures;
     this.tex.gAlbedo.value = a!; this.tex.gNormal.value = n!; this.tex.gMotion.value = m!; this.tex.gIndirect.value = e!; this.tex.gParams.value = p!;
     this.tex.gDepth.value = this.depth; this.tex.uRaw.value = this.aoRaw.texture; this.tex.uAo.value = this.ao.texture;
-    this.tex.uLit.value = this.lit.texture; this.tex.uSsr.value = this.ssr.texture; this.tex.uOcclusion.value = this.occlusion.texture; this.tex.uAir.value = this.air.texture;
+    this.tex.uLit.value = this.lit.texture; this.tex.uLight.value = this.lit.textures[1]!; this.tex.uSsr.value = this.ssr.texture; this.tex.uOcclusion.value = this.occlusion.texture; this.tex.uAir.value = this.air.texture;
   }
 
   /** Once a frame while playing: the render scale follows what the last frames cost. */
@@ -395,6 +401,8 @@ class ShopRenderer implements Renderer {
 
   private inner: THREE.Box3 | null = null;
   private pillar: THREE.Box3 | null = null;
+  /** How far the partition and the column have made way. */
+  private away = { partition: 0, column: 0 };
   /** What the loaded art was made for. */
   private made = '';
   private setWorld(world: WorldDefs): void {
@@ -435,11 +443,12 @@ class ShopRenderer implements Renderer {
       this.gi.setBaked(loaded.grid); this.gi.setBeside(this.outside?.grid ?? null); if (this.outside) this.mirrors.setStreet(this.outside.probes);
       this.fixed = [...loaded.batches, ...(this.outside?.batches ?? [])]; this.scars.clear(); this.batches = [...this.fixed, ...this.shards.batches()]; this.faces = loaded.faces; this.folds = loaded.folds;
       this.skeletons.setPeople(loaded.specs);
-      this.leaning = loaded.leaning;
+      this.leaning = loaded.leaning; this.cartons = loaded.cartons;
       this.films = loaded.films.map((f) => clearFilm(f.geometry, f.person, { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU }));
       this.lenses.set(loaded.lenses, { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU });
       this.blood.setPeople(loaded.specs, loaded.blood);
       this.occluders.setWorld(loaded.specs, loaded.capsules);
+      this.aside.setWorld(world);
       this.press.release();
       this.reset = true; this.giDirty = this.mirrorsDirty = true;
       if (this.rehearses) await this.rehearse(world, loaded.specs);
@@ -496,15 +505,22 @@ class ShopRenderer implements Renderer {
     return most;
   }
 
-  private cuts(options: RenderOptions, frame: FrameInput, camera: CameraState): void {
-    const room = this.world!.room, cam = this.view.camera.position, H = room.size[1], inner = this.inner ??= this.stand('partition'), pillar = this.pillar ??= this.stand('column'), keep = options.keep ?? [];
+  /** Opens the walls in the way. True while one of them is still on its way. */
+  private cuts(options: RenderOptions, frame: FrameInput, camera: CameraState): boolean {
+    const room = this.world!.room, cam = this.view.camera.position, H = room.size[1], inner = this.inner ??= this.stand('partition'), pillar = this.pillar ??= this.stand('column'), keep = [...options.keep ?? [], ...limbs(options.watch ?? [], frame)];
     const auto = (nx: number, nz: number, d: number) => {
       const v = new THREE.Vector2(cam.x - nx * d, cam.z - nz * d);
       return THREE.MathUtils.smoothstep((v.x * nx + v.y * nz) / Math.max(v.length(), 0.01), -0.05, 0.12);
     };
+    const soon = options.dt === undefined ? 1 : 1 - Math.exp(-9 * options.dt);
+    let moving = this.aside.update(cam, options.watch ?? [], frame, soon);
+    for (const [g, box] of [['partition', inner], ['column', pillar]] as const) {
+      const d = this.between(keep, box) - this.away[g];
+      if (Math.abs(d) < 1e-3) this.away[g] += d; else { this.away[g] += d * soon; moving = true; }
+    }
     const amount: Record<CutGroup, number> = {
       west: auto(-1, 0, room.size[0] / 2), east: auto(1, 0, room.size[0] / 2), north: auto(0, -1, room.size[2] / 2), south: auto(0, 1, room.size[2] / 2),
-      ceiling: THREE.MathUtils.smoothstep(cam.y, H - 0.5, H + 0.1), partition: this.between(keep, inner), column: this.between(keep, pillar),
+      ceiling: THREE.MathUtils.smoothstep(cam.y, H - 0.5, H + 0.1), ...this.away,
     };
     // With the ceiling off, the walls end where it hung.
     const top = THREE.MathUtils.lerp(H + 1, H - 0.001, options.cut?.ceiling ?? amount.ceiling);
@@ -516,7 +532,7 @@ class ShopRenderer implements Renderer {
         at.fromArray(frame.bodies, o + 1);
         for (const h of l.home) stands = Math.max(stands, 1 - THREE.MathUtils.smoothstep(at.distanceTo(h), 0.03, 0.2));
       }
-      l.plane.value.w = THREE.MathUtils.lerp(H + 1, 0.16, (options.cut?.[l.wall] ?? amount[l.wall]) * stands);
+      l.plane.value.w = THREE.MathUtils.lerp(H + 1, -0.1, (options.cut?.[l.wall] ?? amount[l.wall]) * stands);
     }
     for (const g of Object.keys(amount) as CutGroup[]) {
       const a = options.cut?.[g] ?? amount[g];
@@ -524,11 +540,12 @@ class ShopRenderer implements Renderer {
       if (g === 'west') this.glass.own.uWestCut!.value = THREE.MathUtils.lerp(top, low, a);
       this.factory.cutPlanes[g].value.set(0, 1, 0, THREE.MathUtils.lerp(top, low, a));
     }
-    if (this.outside) { this.outside.stand(camera, cam, this.w / this.h, options.keep ?? [], this.factory.cutPlanes); this.glass.own.uWestCut!.value = this.factory.cutPlanes.west.value.w; }
+    if (this.outside) { this.outside.stand(camera, cam, this.w / this.h, keep, this.factory.cutPlanes); this.glass.own.uWestCut!.value = this.factory.cutPlanes.west.value.w; }
     const stands = this.factory.cutPlanes, V = this.view.uniforms;
     (V.uStands!.value as THREE.Vector4).set(stands.west.value.w, stands.east.value.w, stands.north.value.w, stands.south.value.w);
     if (!inner.isEmpty()) (V.uStandsIn!.value as THREE.Vector4).set((inner.min.x + inner.max.x) / 2, (inner.max.x - inner.min.x) / 2, inner.min.z, stands.partition.value.w);
     if (!pillar.isEmpty()) (V.uPillar!.value as THREE.Vector4).set((pillar.min.x + pillar.max.x) / 2, (pillar.min.z + pillar.max.z) / 2, (pillar.max.x - pillar.min.x) / 2, stands.column.value.w);
+    return moving;
   }
 
   render(frame: FrameInput, camera: CameraState, options: RenderOptions = {}): void {
@@ -546,13 +563,11 @@ class ShopRenderer implements Renderer {
     if (this.mirrorsDirty && this.fixed.length) { this.photograph(frame); this.outside?.aim(camera, room, 0); }
     this.view.update(camera, room, this.w, this.h, this.frame, this.outside?.box);
     this.view.uniforms.uTime!.value = frame.time;
-    const paused = frame.paused === true, still = this.view.still && paused && !this.reset;
+    const paused = frame.paused === true, opening = this.cuts(options, frame, camera), still = this.view.still && paused && !opening && !this.reset;
     if (paused) this.prev = null;
     this.debug.value = options.debug && options.debug !== 'linear' ? DEBUG[options.debug] : 0;
-    this.pass.tone.material.uniforms.uLinear!.value = options.debug === 'linear' ? 1 : 0;
-    this.cuts(options, frame, camera);
-
-    this.marks.update(frame.marks, frame.scars); this.outside?.marks.update(frame.marks, frame.scars);
+    this.pass.tone.material.uniforms.uLinear!.value = options.debug === 'linear' ? 1 : 0; this.lightU.uHold!.value = options.debug ? 0 : 1;
+    for (const c of this.cartons) c.update(frame.folds, frame.world.bodyMeshes);
     this.uploadPoses(frame);
     this.skeletons.update(frame.people, paused);
     this.drapery.update(r, frame.people, paused);
@@ -597,9 +612,11 @@ class ShopRenderer implements Renderer {
     clock.mark('air');
     this.haze.pass.run(r, this.air);
     clock.mark('composite');
+    this.pass.around.run(r, this.around);
+    this.read(r);
     this.pass.composite.run(r, this.hdr);
     clock.mark('glass, dust');
-    if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.shards.glass(), ...lenses, this.rafts.mesh, ...this.street, this.glass.mesh, this.haze.grains]);
+    if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.street, this.glass.mesh, ...this.shards.glass(), ...lenses, this.rafts.mesh, this.haze.grains]);
 
     clock.mark('anti-aliasing');
     const [now, last] = this.history;
@@ -624,7 +641,7 @@ class ShopRenderer implements Renderer {
   private async rehearse(world: WorldDefs, specs: Parameters<typeof rehearsal>[1]): Promise<void> {
     const r = this.three, play = rehearsal(world, specs, this.fixed, (i) => this.poses.batchesOf(`body:${world.bodyMeshes[i]}`)), cam = this.view.camera;
     const builds: Promise<unknown>[] = Object.values(this.pass).map((p) => p.compile(r));
-    builds.push(this.veil.compile(r, cam), this.drapery.compile(r, world.people.length));
+    builds.push(this.veil.compile(r, cam), this.drapery.compile(r));
     for (const pick of [(b: Batch) => b.gbuffer, (b: Batch) => b.sun, (b: Batch) => b.cube]) {
       this.scene.children = this.batches.flatMap((b) => { const m = pick(b); if (!m) return []; b.mesh.material = m; return [b.mesh]; });
       builds.push(r.compileAsync(this.scene, cam));
@@ -673,10 +690,11 @@ class ShopRenderer implements Renderer {
     Object.assign(this.tex.gAlbedo, { value: a }); Object.assign(this.tex.gNormal, { value: n }); Object.assign(this.tex.gMotion, { value: m });
     Object.assign(this.tex.gIndirect, { value: e }); Object.assign(this.tex.gParams, { value: p });
     this.tex.gDepth.value = this.mirrors.depth; this.tex.uAo.value = this.tex.uOcclusion.value = white;
-    this.marks.update(frame.marks, frame.scars); this.outside?.marks.update(frame.marks, frame.scars); this.uploadPoses(frame); this.glass.update(frame, new THREE.Vector3());
+    this.uploadPoses(frame); this.glass.update(frame, new THREE.Vector3());
     for (const c of Object.values(this.factory.cutPlanes)) c.value.set(0, 1, 0, 100);
     for (const l of this.leaning) l.plane.value.w = 100;
-    this.glass.own.uWestCut!.value = 100; this.lightU.uFlashOn!.value = 0; this.debug.value = 0;
+    this.aside.whole();
+    this.glass.own.uWestCut!.value = 100; this.lightU.uFlashOn!.value = this.lightU.uHold!.value = 0; this.debug.value = 0;
     const things = this.fixed.filter((b) => b.placement.kind !== 'skinned' && !this.outside?.plans.has(b));
     for (const street of this.outside ? [false, true] : [false]) {
       this.outside?.whole(street);
@@ -718,19 +736,16 @@ class ShopRenderer implements Renderer {
     const r = this.three, d = this.pass.down.material.uniforms, up = this.pass.up.material.uniforms, t = this.pass.tone.material.uniforms;
     const [a, b] = this.picture;
     let now = seen, last = a;
-    const blurs = (t.uBlurs!.value as THREE.Vector2).set(0, 0);
-    t.uSeen!.value = seen; t.uNear!.value = this.near.texture; t.uTiles!.value = this.tiles[1].texture;
     const into = (p: Pass) => { last = last === a ? b : a; p.material.uniforms.uSource!.value = now; p.run(r, last); now = last.texture; };
     if (this.debug.value === 0) {
       const lens = this.haze.lens.uLens!.value as number, focus = this.view.focus;
       const most = Math.min(40, lens * Math.max(Math.abs(1 - focus / this.view.near), Math.abs(1 - focus / this.view.far)));
       if (most > 0.8) {
         const n = this.pass.near.material.uniforms;
-        blurs.x = 1; n.uSource!.value = now; this.pass.near.run(r, this.near);
+        n.uSource!.value = now; this.pass.near.run(r, this.near);
         this.pass.dof.material.uniforms.uNear!.value = this.near.texture; into(this.pass.dof);
       }
       if (shutter > 0) {
-        blurs.y = 1;
         const q = this.pass.tiles.material.uniforms, m = this.pass.motion.material.uniforms;
         q.uShutter!.value = m.uShutter!.value = shutter;
         q.uSource!.value = this.tex.gMotion.value; q.uStage!.value = 0; this.pass.tiles.run(r, this.tiles[0]);
@@ -744,18 +759,16 @@ class ShopRenderer implements Renderer {
     this.clock.mark('glow');
     let from = now;
     this.bloom.forEach((k, i) => { d.uSource!.value = from; d.uFirst!.value = i === 0 ? 1 : 0; this.pass.down.run(r, k); from = k.texture; });
-    this.pass.around.material.uniforms.uSource!.value = this.bloom[3]!.texture; this.pass.around.run(r, this.around);
-    this.read(r);
     for (let i = this.bloom.length - 1; i > 0; i--) { up.uSource!.value = this.bloom[i]!.texture; this.pass.up.run(r, this.bloom[i - 1]!); }
     this.clock.mark('film');
-    t.uSource!.value = now; t.uBloom!.value = this.bloom[0]!.texture; t.uAround!.value = this.around.texture;
+    t.uSource!.value = now; t.uBloom!.value = this.bloom[0]!.texture;
     this.pass.tone.run(r, null);
   }
 
   /** Reads the light in the picture, as a camera does, and opens or closes the lens a little for it. */
   private read(r: THREE.WebGLRenderer): void {
     const m = this.pass.meter.material.uniforms, [now, was] = this.meters;
-    m.uAround!.value = this.around.texture; m.uWas!.value = was.texture; m.uEase!.value = this.metered ? 0.06 : 1;
+    m.uWas!.value = was.texture; m.uEase!.value = this.metered ? 0.06 : 1;
     this.pass.meter.run(r, now);
     this.pass.tone.material.uniforms.uMeter!.value = now.texture;
     this.meters = [was, now]; this.metered = this.mode === 'play';
@@ -785,8 +798,10 @@ class ShopRenderer implements Renderer {
 
   private uploadPoses(f: FrameInput): void {
     const w = f.world, p = this.poses, prev = this.prev, bodyKey = (i: number) => `body:${w.bodyMeshes[f.bodies[i * STRIDE.bodies]!]}`;
-    const broke = this.shards.update(f), hurt = this.scars.update(f, this.fixed.filter((b) => b.gbuffer && b.placement.kind === 'static'), (b) => p.batchesOf(bodyKey(b)));
+    const room = this.fixed.filter((b) => b.gbuffer && b.placement.kind === 'static'), hosts = (b: number) => (b < 0 ? room : p.batchesOf(bodyKey(b)));
+    const broke = this.shards.update(f, hosts), hurt = this.scars.update(f, hosts);
     if (broke || hurt) this.batches = [...this.fixed, ...this.shards.batches(), ...this.scars.batches()];
+    for (const m of [this.marks, this.outside?.marks]) m?.update(f.marks, f.scars ?? [], (s, i) => this.scars.drawn(s, i));
     p.begin(this.view.camera.position);
     p.add(f.bodies.length / STRIDE.bodies, bodyKey, f.bodies, prev?.bodies ?? null, STRIDE.bodies, 1, (i) => this.marks.run(i));
     const eye = this.view.camera.position, round = (i: number) => {
@@ -796,7 +811,7 @@ class ShopRenderer implements Renderer {
     p.add(f.rounds.length / STRIDE.rounds, round, f.rounds, prev?.rounds ?? null, STRIDE.rounds, 1, (i) => f.rounds[i * STRIDE.rounds + 8]!);
     this.shards.setBase(p.add(f.shards.length / STRIDE.shards, () => Shards.KEY, f.shards, prev?.shards ?? null, STRIDE.shards, 1, () => 0));
     const scars = this.scars.poses, before = prev?.scars.length === scars.length ? prev.scars : null;
-    this.scars.setBase(p.add(scars.length / 7, () => Scars.KEY, scars, before, 7, 0, () => 0, (i) => Math.max(f.scars![i]!.body, 0)));
+    this.scars.setBase(p.add(scars.length / 7, () => Scars.KEY, scars, before, 7, 0, (i) => this.marks.core(i), (i) => Math.max(f.scars![i]!.body, 0)));
     this.bullets(f);
     // All guns together, because copies of a part are one draw.
     const guns = join(f.guns), row = f.guns.flatMap((g, i) => Array.from({ length: g.length / 7 }, (_, k) => [i, k] as const));
