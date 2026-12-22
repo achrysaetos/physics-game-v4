@@ -32,9 +32,9 @@ impl Order { pub fn at(target: V3, raise: f64) -> Self { Order { target, raise, 
 #[derive(Clone, Copy, Debug)]
 struct Felt { q: Q, o: V3, v: V3, w: V3, hips: f64 }
 
-/// The trigger finger. `want` is how far it means to have the pad, metres.
+/// The trigger finger. `want` is how far it means to have the pad, metres. `tap`: the button is up again, so it lets go as soon as this pull is through.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Finger { pub on: bool, pub want: f64, pub force: f64, pub fired: u32 }
+pub struct Finger { pub on: bool, pub want: f64, pub force: f64, pub fired: u32, pub tap: bool }
 
 #[derive(Clone)]
 pub struct Shooter {
