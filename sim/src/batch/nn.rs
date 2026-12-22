@@ -143,7 +143,7 @@ pub struct Memo { nb: usize, x: Vec<Vec<F>>, dy: Vec<Vec<F>>, dx: Vec<F>, tiles:
 #[derive(Default)]
 pub struct Grad { w: Vec<Vec<f32>>, b: Vec<Vec<f32>> }
 
-const EDGE: f32 = 6.0;
+const EDGE: f32 = 5.0;
 
 impl Net {
     pub fn new(dims: &[usize], gain: f32, cap: f64, r: &mut crate::math::Rng) -> Self {
@@ -312,6 +312,20 @@ impl Net {
         for x in self.norm.mean.iter().chain(&self.norm.var) { p(*x as f32); }
         for l in &self.l { for a in [&l.w, &l.m, &l.v] { for r in 0..l.no { for c in 0..l.ni { p(a[r * l.pi + c]); } } } for a in [&l.b, &l.mb, &l.vb] { for r in 0..l.no { p(a[r]); } } }
         f.write_all(&o).unwrap();
+    }
+
+    /// As the game's `Policy` reads it.
+    pub fn export(&self) -> Vec<u8> {
+        let d = self.dims();
+        let mut o = b"PGP1".to_vec();
+        for x in [d[0], self.l.len()] { o.extend((x as u32).to_le_bytes()); }
+        for x in self.norm.m.iter().chain(&self.norm.k) { o.extend(x.to_le_bytes()); }
+        for l in &self.l {
+            for x in [l.no, l.ni] { o.extend((x as u32).to_le_bytes()); }
+            for r in 0..l.no { for c in 0..l.ni { o.extend(l.w[r * l.pi + c].to_le_bytes()); } }
+            for r in 0..l.no { o.extend(l.b[r].to_le_bytes()); }
+        }
+        o
     }
 
     pub fn load(f: &mut impl Read, cap: f64) -> Self {

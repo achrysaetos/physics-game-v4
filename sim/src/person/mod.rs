@@ -81,6 +81,14 @@ impl Muscle {
     }
 }
 
+/// Either of the two learned controllers, by the mark at the start of its weights file.
+#[derive(Clone, PartialEq)]
+pub enum Brain { Policy(Arc<Policy>), Skills(Arc<track::Skills>) }
+
+impl Brain {
+    pub fn read(b: &[u8]) -> Option<Self> { track::Skills::read(b).map(|s| Brain::Skills(Arc::new(s))).or_else(|| Policy::read(b).map(|p| Brain::Policy(Arc::new(p)))) }
+}
+
 #[derive(Clone)]
 pub struct Person {
     pub def: Arc<PersonDef>,
@@ -112,6 +120,7 @@ pub struct Person {
     load_n: u32,
     pub action: Vec<f32>,
     pub policy: Option<Arc<Policy>>,
+    pub life: Option<Box<track::Life>>,
     pub balance: balance::Balance,
     pub mind: mind::Mind,
     pub drives: mind::Drives,
@@ -183,7 +192,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
         harm: harm::Harm::new(&def, id), sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
         cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
         tone: 1.0, vigor: 1.0, brace: [1.0; 4], brace_lag: [1.0; 4], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
-        action: vec![], policy: None, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None, instinct: None,
+        action: vec![], policy: None, life: None, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None, instinct: None,
     };
     p.instinct = Some(Box::new(instinct::Instinct::new(&p, w)));
     p.build = Some(Arc::new(p.build(w)));
@@ -291,6 +300,13 @@ impl Person {
 
     pub fn joint_pos(&self, w: &World, s: usize) -> V3 { w.origin(self.seg[s]) }
 
+    pub fn brain(&self) -> Option<Brain> { self.life.as_ref().map(|l| Brain::Skills(l.net.clone())).or_else(|| self.policy.clone().map(Brain::Policy)) }
+
+    pub fn set_brain(&mut self, b: Option<Brain>) {
+        (self.life, self.policy) = (None, None);
+        match b { Some(Brain::Skills(s)) => self.life = Some(Box::new(track::Life::new(s))), Some(Brain::Policy(p)) => self.policy = Some(p), None => {} }
+    }
+
     pub fn com(&self, w: &World) -> (V3, V3) {
         let (mut c, mut v, mut m) = (V3::ZERO, V3::ZERO, 0.0);
         for &b in &self.seg {
@@ -307,7 +323,16 @@ impl Person {
         let ms = w.rates.muscles;
         if w.tick % w.rates.collide == 0 { self.feel(w); }
         let brain = ((0.02 / h).round() as u64).max(1);
-        if self.policy.as_ref().is_some_and(|p| p.inputs() == mind::OBS) { self.live(w); } else if !self.external && (w.tick + (self.id as u64 * 7 % 10) * (brain / 10)) % brain == 0 {
+        if let Some(mut l) = self.life.take() {
+            if (w.tick + self.id as u64 * 7 % 10 * (brain / 10)) % brain == 0 {
+                let n = self.load_n.max(1) as f64;
+                for s in 0..SEGS { self.load[s] = self.load_acc[s] / n / self.weight; self.load_acc[s] = 0.0; }
+                self.load_n = 0;
+                self.balance.floor = self.balance.feel_floor(self, w);
+                l.beat(self, w);
+            }
+            self.life = Some(l);
+        } else if self.policy.as_ref().is_some_and(|p| p.inputs() == mind::OBS) { self.live(w); } else if !self.external && (w.tick + (self.id as u64 * 7 % 10) * (brain / 10)) % brain == 0 {
             self.sense(w);
             self.think(w);
             if let Some(p) = self.policy.clone() {
