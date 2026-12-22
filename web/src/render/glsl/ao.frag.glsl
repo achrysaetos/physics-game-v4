@@ -1,4 +1,5 @@
-// Ground-truth ambient occlusion (Jimenez 2016) at half resolution, two slices a frame.
+// Ground-truth ambient occlusion (Jimenez 2016) at half resolution, two slices a frame. Most light in a room comes
+// from one side, so the share that does is shaded by what stands on that side: that is what sets small things on the floor.
 in vec2 vUv;
 layout(location = 0) out vec4 oAo;   // visibility, linear depth
 uniform sampler2D gDepth, gNormal;
@@ -19,7 +20,9 @@ void main() {
   if (rpx < 1.5) { oAo = vec4(1.0, -p.z, 0.0, 0.0); return; }
   rpx = min(rpx, 160.0);
   float n1 = ign(gl_FragCoord.xy, uFrame), n2 = ign(gl_FragCoord.yx + 31.7, uFrame);
-  float vis = 0.0;
+  float vis = 0.0, seen = 0.0, weight = 1e-3;
+  vec4 key = giDirection(uGi, worldAt(uv, d) + octDecode(textureLod(gNormal, uv, 0.0).xy) * 0.15);
+  vec3 from = mat3(uView) * key.xyz;
   const int SLICES = 2, STEPS = 6;
   for (int s = 0; s < SLICES; s++) {
     float phi = (float(s) + n1) * PI / float(SLICES);
@@ -47,8 +50,11 @@ void main() {
     }
     float h1 = acosFast(clamp(h[0], -1.0, 1.0)), h2 = -acosFast(clamp(h[1], -1.0, 1.0));
     h1 = gamma + min(h1 - gamma, 0.5 * PI); h2 = gamma + max(h2 - gamma, -0.5 * PI);
+    vec3 flat_ = from - axis * dot(from, axis); float share = dot(flat_, flat_), SOFT = 0.35;
+    float a = clamp(atan(dot(flat_, normalize(ortho)), dot(flat_, v)), gamma - 0.5 * PI + SOFT, gamma + 0.5 * PI - SOFT);
+    seen += share * smoothstep(-SOFT, SOFT, h1 - a) * smoothstep(-SOFT, SOFT, a - h2); weight += share;
     float sg = sin(gamma);
     vis += pl * 0.25 * ((cosN + 2.0 * h1 * sg - cos(2.0 * h1 - gamma)) + (cosN + 2.0 * h2 * sg - cos(2.0 * h2 - gamma)));
   }
-  oAo = vec4(saturate(vis / float(SLICES)), -p.z, 0.0, 0.0);
+  oAo = vec4(saturate(mix(vis / float(SLICES), seen / weight, min(1.7 * key.w, 0.9))), -p.z, 0.0, 0.0);
 }

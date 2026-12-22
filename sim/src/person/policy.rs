@@ -10,6 +10,17 @@ pub struct Policy {
 #[derive(Clone, Debug, PartialEq)]
 struct Layer { rows: usize, cols: usize, w: Vec<f32>, b: Vec<f32> }
 
+/// `x` above zero, `exp(x) - 1` below, to about one part in a million, without branches so that several go at once.
+#[inline(always)]
+fn elu(x: f32) -> f32 {
+    let t = x.clamp(-17.0, 0.0) * std::f32::consts::LOG2_E;
+    let k = (t - 0.5) as i32;
+    let f = (t - k as f32) * std::f32::consts::LN_2;
+    let e = 1.0 + f * (1.0 + f * (0.5 + f * (1.0 / 6.0 + f * (1.0 / 24.0 + f * (1.0 / 120.0 + f / 720.0)))));
+    let e = e * f32::from_bits(((k + 127) << 23) as u32);
+    if x > 0.0 { x } else { e - 1.0 }
+}
+
 impl Policy {
     /// `PGP1`, obs count, layer count, then mean, 1/std, and per layer rows, cols, weights (row major), biases. Little endian.
     pub fn read(bytes: &[u8]) -> Option<Self> {
@@ -52,9 +63,17 @@ impl Policy {
                 for (p, q) in a.zip(b) { for k in 0..8 { acc[k] += p[k] * q[k]; } }
                 y[r] += acc.iter().sum::<f32>() + tail;
             }
-            if i + 1 < n { for v in y.iter_mut() { *v = if *v > 0.0 { *v } else { libm::expm1f(*v) }; } }
+            if i + 1 < n { for v in y.iter_mut() { *v = elu(*v); } }
             x = y;
         }
         *out = x;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn elu_is_close() {
+        for i in -3000..200 { let x = i as f32 * 0.01; assert!((super::elu(x) - if x > 0.0 { x } else { libm::expm1f(x) }).abs() < 2e-6, "{x}"); }
     }
 }

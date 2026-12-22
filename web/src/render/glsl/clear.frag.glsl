@@ -18,7 +18,7 @@ void main() {
   // Lids and lashes keep most of the room out of an eye.
   float open = mix(0.35, 1.0, textureLod(uAo, gl_FragCoord.xy * uRes.zw, 0.0).r);
   vec3 L = probeRadiance(vPos, reflect(-v, n), 0.06) * F * open;
-  L += uSunE * shine(n, v, uSunDir, 0.00002) * sunSoft(vPos, n, gl_FragCoord.xy, 6).x;
+  L += uSunE * shine(n, v, uSunDir, 0.00002) * sunSoft(vPos, n, gl_FragCoord.xy, 6, 0.0).x;
   if (uFlashOn > 0.0) {
     vec3 d = uFlashPos - vPos; float r = length(d);
     L += uFlashI / max(r * r, 0.01) * shine(n, v, d / r, 0.0003) * step(r, textureLod(uFlashDistance, -d, 0.0).r + 0.02);

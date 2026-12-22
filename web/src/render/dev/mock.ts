@@ -112,14 +112,11 @@ export function mockFrame(time: number, dt: number): FrameInput {
   }
   if (scene.has('marks')) {
     const mark = (kind: number, p: number[], n: number[], t: number[], size: number, depth: number, i: number) => marks.push(kind, -1, ...p, ...n, ...t, size, depth, hash(i));
-    for (let i = 0; i < 9; i++) {
-      const y = 1.0 + (i % 3) * 0.28 + hash(i) * 0.1, z = 1.95 + Math.floor(i / 3) * 0.14;
-      mark(0, [1.54, y, z], [-1, 0, 0], [0, 1, 0], 0.0055, 0.0125, i); mark(1, [1.5525, y, z], [1, 0, 0], [0, 1, 0], 0.007, 0.0125, i + 20);
-      mark(0, [1.6475, y, z], [-1, 0, 0], [0, 1, 0], 0.0055, 0.0125, i + 40); mark(1, [1.66, y, z], [1, 0, 0], [0, 1, 0], 0.012, 0.0125, i + 60);
-    }
-    for (let i = 0; i < 6; i++) mark(2, [-0.6 + i * 0.5, 0, 0.6 + 0.3 * hash(i)], [0, 1, 0], [1, 0, 0], 0.03 + 0.03 * hash(i + 3), 0.012, i + 80);
-    for (let i = 0; i < 5; i++) mark(6, [-1.4 + i * 0.35, 0, 1.0 + 0.3 * hash(i + 5)], [0, 1, 0], [1, 0, 0], 0.05 + 0.12 * hash(i + 8), 0.0002 + 0.001 * hash(i + 2), i + 90);
-    mark(7, [0.8, 0, 1.0], [0, 1, 0], [0.9, 0, 0.436], 0.12, 0.0002, 99);
+    const drop = (p: number[], ml: number, film: number, i: number, n = [0, 1, 0]) => mark(6, p, n, n[1] ? [1, 0, 0] : [0, 1, 0], Math.sqrt(ml * 1e-6 / (Math.PI * film)), film, i);
+    for (let i = 0; i < 26; i++) { const a = hash(i + 30) * 6.283, r = 0.16 * Math.sqrt(hash(i + 60)); drop([-0.7 + Math.cos(a) * r, 0, 1.15 + Math.sin(a) * r], 3 + 12 * hash(i + 90), 0.0005 + 0.0014 * hash(i + 120), i); }
+    for (let i = 0; i < 90; i++) { const a = hash(i + 230) * 6.283, r = 0.1 + 0.9 * hash(i + 260) ** 2; drop([-0.5 + Math.cos(a) * r * 1.4, 0, 1.1 + Math.sin(a) * r], 0.005 + 0.08 * hash(i + 290) ** 4, 0.00045, i + 200); }
+    for (let i = 0; i < 60; i++) { const a = hash(i + 430) * 6.283, r = 0.35 * hash(i + 460); drop([1.54, 1.2 + Math.sin(a) * r, 2.2 + Math.cos(a) * r], 0.003 + 0.1 * hash(i + 490) ** 5, 0.00045, i + 400, [-1, 0, 0]); }
+    for (let i = 0; i < 14; i++) mark(7, [0.0 + i * 0.035, 0, 1.0 + 0.012 * i + 0.02 * hash(i)], [0, 1, 0], [0.9, 0, 0.436], 0.03 + 0.012 * hash(i + 5), 3e-5 + 1e-4 * hash(i + 9) * (1 - i / 14), i + 600);
   }
   const shards: number[] = [], bullets: number[] = [];
   if (scene.has('shards')) for (let i = 0; i < 260; i++) {

@@ -19,13 +19,21 @@ page.on('pageerror', (e) => { failed = 1; console.log(e.message, e.stack?.slice(
 const t0 = Date.now(), { mouse, keyboard } = page, wait = (s) => page.waitForTimeout(s * 1000);
 const step = async (name, act) => { await act(); await page.screenshot({ path: `${out}/${name}.png` }); console.log(`${((Date.now() - t0) / 1000).toFixed(0)} s  ${name}`); };
 const held = async (key, s) => { await keyboard.down(key); await wait(s); await keyboard.up(key); };
-await step('0-card', () => page.goto(`http://127.0.0.1:${port}/?scale=${scale}`));
-await step('1-open', async () => { await page.click('#card button', { timeout: 90000 }); await wait(2.5); });
-await step('2-aim', async () => { await mouse.move(560, 300); await wait(4); });
-await step('3-walk', () => held('KeyW', 3));
-await step('4-fire', async () => { await keyboard.press('Digit4'); await mouse.down(); await wait(3); await mouse.up(); });
-await step('5-forces', async () => { await keyboard.press('KeyO'); await wait(1.5); });
-await step('6-back', async () => { await keyboard.press('KeyO'); await held('ArrowLeft', 3); });
-await step('7-close', async () => { await mouse.wheel(0, -900); await wait(3); });
+await step('00-card', () => page.goto(`http://127.0.0.1:${port}/?scale=${scale}&longest=0.25`));
+await step('01-open', async () => { await page.click('#card button', { timeout: 400000 }); await wait(2.5); });
+const steps = [
+  ['aim', async () => { await mouse.move(560, 300); await wait(4); }],
+  ['walk', () => held('KeyW', 4)],
+  ['turn-back', () => held('KeyS', 4)],
+  ['crouch', () => held('KeyC', 3)],
+  ['fire', async () => { await mouse.down(); await wait(0.6); await mouse.up(); await wait(1); }],
+  ['fire-slow', async () => { for (let i = 0; i < 3; i++) await keyboard.press('Period'); await mouse.down(); await wait(3); await mouse.up(); }],
+  ['forces', async () => { await keyboard.press('KeyO'); await wait(1.5); }],
+  ['back', async () => { await keyboard.press('KeyO'); await held('ArrowLeft', 3); }],
+  ['reload', async () => { for (let i = 0; i < 3; i++) await keyboard.press('Comma'); await keyboard.press('KeyR'); await wait(6); }],
+  ['drop', async () => { await keyboard.press('KeyG'); await wait(4); }],
+  ['close', async () => { await mouse.wheel(0, -900); await wait(3); }],
+];
+for (const [i, [name, act]] of steps.entries()) await step(`${String(i + 2).padStart(2, '0')}-${name}`, act);
 await browser.close(); await server.close();
 process.exit(failed);

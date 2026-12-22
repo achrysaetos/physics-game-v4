@@ -12,6 +12,8 @@ const query = new URLSearchParams(location.search);
 /** Index of the shooter among the people, and of his chest and head among the segments. */
 const ME = 0, CHEST = 3, HEAD = 5;
 const WALK = 1.45, HURRY = 2.6;
+/** Longest stretch of time one picture may cover, s. The tools ask for more where drawing is slow. */
+const LONGEST = Number(query.get('longest') ?? 1 / 30);
 /** Pull of the hand tool, N, and the hardest shove, N s. */
 const PULL = 900, SHOVE = 90;
 
@@ -47,7 +49,7 @@ async function play(): Promise<void> {
     let picking = false, now: Moment = await game.ask({ run: 0 }), view = crane.state();
     for (;;) {
       await new Promise(requestAnimationFrame);
-      const t = performance.now(), dt = Math.min(0.1, (t - clock) / 1000);
+      const t = performance.now(), dt = Math.min(3 * LONGEST, (t - clock) / 1000);
       clock = t;
       const s = ears();
       if (s && !met) { introduce(s, game); met = true; }
@@ -100,7 +102,7 @@ async function play(): Promise<void> {
         back = 0;
         owed += paused || held ? 0 : (dt * rate) / game.step;
         // A machine that cannot keep up gets slower time, never a longer and longer wait.
-        const n = single ? 1 : Math.min(Math.floor(owed), Math.ceil(1 / 30 / game.step));
+        const n = single ? 1 : Math.min(Math.floor(owed), Math.ceil(LONGEST / game.step));
         owed = single ? 0 : Math.min(owed - n, 60);
         move = { run: Math.max(0, n) };
       }
@@ -121,7 +123,8 @@ async function play(): Promise<void> {
         }
       }
 
-      now = await game.ask(move, wind || !present ? deeds.filter(() => act) : deeds, overlay);
+      // The next moment is worked out while this one is drawn.
+      const next = game.ask(move, wind || !present ? deeds.filter(() => act) : deeds, overlay);
       const chest = bone(now, ME, CHEST), to = under?.point;
       // The room stays in view when wide; close up the lens goes where the eye does.
       const lead = to ? 0.34 : 0, mid = chest.map((c, k) => c + ((to?.[k] ?? c) - c) * lead) as [number, number, number];
@@ -134,6 +137,7 @@ async function play(): Promise<void> {
         picking = true;
         void renderer.pickLater(hands.x * canvas.clientWidth, hands.y * canvas.clientHeight).then((p) => { picking = false; if (p) eye.on = p; }, () => (picking = false));
       }
+      now = await next;
     }
   }
 }

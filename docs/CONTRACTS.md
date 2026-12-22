@@ -84,7 +84,7 @@ Each segment's joint connects it to its parent at the segment's proximal joint c
 | `rounds` | 9 | `kind, px..qw, heat` for every cartridge and case, in the gun, magazine or on the floor. kind 0 live 9 mm, 1 empty 9 mm, 2 live 5.56, 3 empty 5.56, 4 live 12 ga, 5 empty 12 ga |
 | `bullets` | 8 | `px,py,pz, vx,vy,vz, caliber, deform` in flight |
 | `shards` | 8 | `def, pose` pieces broken off things; `shardDefs[def]` has material and mesh |
-| `marks` | 14 | `kind, body(-1 static), px,py,pz, nx,ny,nz, tx,ty,tz, size, depth, seed` permanent damage: holes, dents, chips, scuffs, blood |
+| `marks` | 14 | `kind, body(-1 static), px,py,pz, nx,ny,nz, tx,ty,tz, size, depth, seed` what lies on a surface for good: 6 a blood drop or pool, 7 a blood smear. `size` is a radius, `depth` the thickness of the film. Broken material is geometry, in `scars` |
 | `grains` | 8 | `px,py,pz, size, opacity, kind, heat, seed` dust, smoke, spall, splinters small enough to be particles |
 | `light` | 8 per flash | `px,py,pz, dx,dy,dz, energy_J, temperature_K` light emitted since the last frame |
 | `air` | grid | coarse 3D density of dust and smoke over the room, `nx,ny,nz` cells, one byte each |
