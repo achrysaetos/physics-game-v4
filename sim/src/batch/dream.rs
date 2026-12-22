@@ -595,6 +595,19 @@ pub fn compare(past: &Past, cl: &Clips, r: &mut Rng) -> [f32; 4] {
     far
 }
 
+/// How fast the hips of real bodies turn when they are asked to stand still and nothing pushes them, with free arms and with a pistol, rad/s.
+pub fn unrest(past: &Past) -> [f32; 2] {
+    let mut o = [(0.0, 1e-9); 2];
+    for t in past.oldest().max(1)..past.i { for e in (0..past.n).step_by(4) {
+        let x = past.at(t, e);
+        if plight(x) == 0 && x[WISH] == 0.0 && x[WISH + 1] == 0.0 && x[PUSH].iter().all(|p| *p == 0.0) && (x[VEL.start].powi(2) + x[VEL.start + 2].powi(2)) < 0.02 && x[BUSY] != 1.0 {
+            let k = (x[BUSY] > 1.5) as usize;
+            o[k].0 += x[W.start + 1].powi(2); o[k].1 += 1.0;
+        }
+    } }
+    o.map(|(s, n): (f32, f32)| (s / n).sqrt())
+}
+
 /// Whether a real body is doing something the clips also show.
 fn plain(x: &[f32]) -> bool { plight(x) == 0 && x[WISH + 3] == 0.0 && x[BUSY] < 0.5 && x[PUSH].iter().all(|p| *p == 0.0) }
 
@@ -711,20 +724,20 @@ fn twitches(t: &mut Tape, cl: &Clips, r: &mut Rng, span: usize, rate: f64) -> Ve
 }
 
 /// Parts of falling short of what was asked, and their weights.
-pub const ASKED: [(&str, f32); 21] = [("speed", 1.0), ("spin", 0.4), ("face", 0.2), ("high", 1.0), ("lean", 0.8), ("tip", 0.6), ("feet", 0.5), ("look", 0.4), ("base", 0.4), ("slip", 1.5), ("hit", 0.1), ("effort", 0.06), ("power", 0.06), ("brace", 0.08), ("rate", 0.3), ("back", 0.2),
+pub const ASKED: [(&str, f32); 22] = [("speed", 1.0), ("spin", 0.4), ("face", 0.2), ("high", 1.0), ("lean", 0.8), ("tip", 0.6), ("feet", 1.0), ("look", 0.4), ("base", 0.4), ("calm", 0.25), ("slip", 1.5), ("hit", 0.1), ("effort", 0.06), ("power", 0.06), ("brace", 0.08), ("rate", 0.3), ("back", 0.2),
     ("head", 1.5), ("trunk", 0.5), ("knock", 0.5), ("hands", 0.4), ("rest", 0.6)];
 /// How many of those are about standing.
-const UPRIGHT: usize = 9;
+const UPRIGHT: usize = 10;
 
 /// What sixteen bodies are asked to do, changing at most once in a dream.
-struct Task { plain: Vec<X>, wall: X, near: X, gap: X, down: X, held: X, low: Vec<bool>, vel: Vec<X>, face: Vec<X>, crouch: Vec<X>, spot: Vec<X>, still: Vec<X>, moving: Vec<X>, tall: Vec<X>, slack: Vec<X>, bow: Vec<X>, busy: X, free: X }
+struct Task { plain: Vec<X>, wall: X, near: X, gap: X, down: X, held: X, low: Vec<bool>, vel: Vec<X>, face: Vec<X>, crouch: Vec<X>, spot: Vec<X>, still: Vec<X>, moving: Vec<X>, tall: Vec<X>, slack: Vec<X>, bow: Vec<X>, busy: X, free: X, spin: [usize; 3] }
 
 impl Task {
-    fn of(t: &mut Tape, r: &mut Rng, rows: &[&[f32]; L], span: usize) -> Self {
+    fn of(t: &mut Tape, cl: &Clips, r: &mut Rng, rows: &[&[f32]; L], span: usize) -> Self {
         let mut a: [[f32; 6]; L] = std::array::from_fn(|l| rows[l][WISH..WISH + 6].try_into().unwrap());
         let when: [usize; L] = std::array::from_fn(|_| if r.f() < 0.3 { (r.next() % span as u64) as usize } else { span });
         let f = |k: usize| { let mut o = F::ZERO; for l in 0..L { o.set(l, rows[l][k]); } o };
-        let mut k = Task { plain: vec![], wall: t.put(&[f(WALL), F::ZERO, f(WALL + 1)]), near: t.all(NEAR as f32, 1), gap: t.put(&[f(WALL + 2)]), down: t.put(&[f(DOWN)]), held: t.put(&[f(STILL.start + 26), f(STILL.start + 27)]), low: (0..L).map(|l| rows[l][DOWN] > 0.5).collect(), vel: vec![], face: vec![], crouch: vec![], spot: vec![], still: vec![], moving: vec![], tall: vec![], slack: vec![], bow: vec![], busy: t.put(&[f(BUSY).min(F::ONE)]), free: t.put(&[{ let mut b = F::ZERO; for l in 0..L { b.set(l, (rows[l][BUSY] < 1.5) as u32 as f32); } b }]) };
+        let mut k = Task { spin: [0, 1, 2].map(|j| cl.place[j][2].unwrap()), plain: vec![], wall: t.put(&[f(WALL), F::ZERO, f(WALL + 1)]), near: t.all(NEAR as f32, 1), gap: t.put(&[f(WALL + 2)]), down: t.put(&[f(DOWN)]), held: t.put(&[f(STILL.start + 26), f(STILL.start + 27)]), low: (0..L).map(|l| rows[l][DOWN] > 0.5).collect(), vel: vec![], face: vec![], crouch: vec![], spot: vec![], still: vec![], moving: vec![], tall: vec![], slack: vec![], bow: vec![], busy: t.put(&[f(BUSY).min(F::ONE)]), free: t.put(&[{ let mut b = F::ZERO; for l in 0..L { b.set(l, (rows[l][BUSY] < 1.5) as u32 as f32); } b }]) };
         for h in 0..span {
             if h == 0 || when.contains(&h) {
                 for l in 0..L { if when[l] == h {
@@ -818,7 +831,14 @@ impl Task {
         let b = t.clip(b, &[-1.0], &[1.0]);
         let b = t.div(b, self.slack[h]);
         let y = t.sub(y, b);
-        p.push(t.soft(y, 1.0 / 0.04));
+        // Coarse, and fine for the last centimetre, where knees are straight or not.
+        let fine = t.mul(y, self.slack[h]);
+        let fine = t.soft(fine, 1.0);
+        let k = t.line(fine, 0.25, 1.0);
+        let fine = t.div(fine, k);
+        let y = t.soft(y, 1.0 / 0.04);
+        let fine = t.scale(fine, 0.3);
+        p.push(t.add(y, fine));
         let c = m.geo;
         let l = t.row(&[c.at(0, 1), zero, c.at(2, 1)]);
         let l = t.len3(l);
@@ -861,6 +881,12 @@ impl Task {
         let d = t.row(&[long, zero, wide]);
         let d = far(t, d, 0.1);
         p.push(t.mul(d, self.still[h]));
+        // Hips and spine come to rest.
+        let z = t.row(&self.spin.map(|i| m.cd.at(i, 1)));
+        let (w, z) = (t.len3(m.w), t.len3(z));
+        let w = t.add(w, z);
+        let w = t.soft(w, 1.0 / 0.2);
+        p.push(t.mul(w, self.still[h]));
         p.push(t.clip(cost.at(0, 1), &[0.0], &[9.0]));
         let y = t.line(cost.at(1, 1), 1.0, -2.0);
         p.push(t.clip(y, &[0.0], &[5.0]));
@@ -921,7 +947,7 @@ impl Task {
         let a = t.clip(a, &[0.0], &[6.0]);
         p.push(t.mul(a, lost));
         for i in 0..UPRIGHT { p[i] = t.mul(p[i], hope); }
-        p[15] = t.mul(p[15], hope);
+        p[16] = t.mul(p[16], hope);
         let mut all = t.all(0.0, 1);
         for (i, x) in p.iter().enumerate() { let y = t.clip(*x, &[-1.0], &[20.0]); let y = t.scale(y, ASKED[i].1); all = t.add(all, y); }
         parts.extend(p);
@@ -1262,7 +1288,7 @@ impl Worker {
             }
             hist.push(Body::of(t, x, &set));
             let f = if will { vec![] } else { (0..span + ROOM).map(|h| frame(t, cl, &rows, &set, h)).collect() };
-            let task = if will { Some(Task::of(t, r, &rows, span)) } else { None };
+            let task = if will { Some(Task::of(t, cl, r, &rows, span)) } else { None };
             let twitch = twitches(t, cl, r, span, jolts);
             let kick = kicks(t, r, &rows, span, push);
             let all = t.all(0.0, 1);

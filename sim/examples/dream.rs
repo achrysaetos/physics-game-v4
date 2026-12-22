@@ -183,13 +183,14 @@ mod run {
                     if will { ASKED.iter() } else { PARTS.iter() }.map(|p| p.0).chain(["tell", "style"]).enumerate().map(|(i, p)| format!("{p} {:.3}", sum[1 + i] / q)).collect::<Vec<_>>().join(" "));
                 let line = if copies > 0 { format!("{line} | apart {:.3}", apart / copies as f64) } else { line };
                 (apart, copies) = (0.0, 0);
+                let line = if will { let u = unrest(&past); format!("{line} | unrest {:.2} {:.2}", u[0], u[1]) } else { line };
                 println!("{line}");
                 writeln!(log, "{line}").unwrap();
                 falls = 0; aim_falls = 0; seen = 0; ends.clear(); mark = [0.0; 2]; spent = [0.0; 3]; err = 0.0; sum.fill(0.0); size = 0.0; n = 0; m = 0; tick = Instant::now();
                 if pm < 2.5 && it - first > 600 { lvl = (lvl + 0.04).min(1.0); } else if pm > 6.0 { lvl = (lvl - 0.01).max(0.0); }
                 task(&mut g, lvl);
             }
-            if it % 1000 == 0 {
+            if it % 500 == 0 {
                 let mut o = vec![];
                 o.extend(lvl.to_le_bytes()); o.extend((it as u64).to_le_bytes());
                 world.save(&mut o); mind.save(&mut o);
