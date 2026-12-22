@@ -85,6 +85,9 @@ vec2 openness(float z, vec3 n, float nv) {
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   float depth = texelFetch(gDepth, px, 0).r;
+#ifdef OUTSIDE
+  if (depth >= 1.0 && uOut > 0.5) { oColor = vec4(openSky(normalize(worldAt(vUv, 0.5) - uCam)), 1.0); return; }
+#endif
   if (depth >= 1.0) { oColor = vec4(uBackdrop * (0.55 + 0.9 * vUv.y), 1.0); return; }
   vec4 g0 = texelFetch(gAlbedo, px, 0), g1 = texelFetch(gNormal, px, 0), g3 = texelFetch(gIndirect, px, 0), g4 = texelFetch(gParams, px, 0);
   Pixel s;
@@ -112,10 +115,21 @@ void main() {
     vec3 flat3 = faceNormal(s.p, depth, s.n);
     e = g3.rgb * clamp(giIrradiance(uGi, s.p, s.n) / max(giIrradiance(uGi, s.p, flat3), vec3(1e-5)), 0.5, 2.0);
     ao = pow(ao, 0.9);
+#ifdef OUTSIDE
+  } else e = giIrradiance(uGi, s.p, s.n);
+#else
   } else e = s.p.x < OUTDOORS ? uSkyE * 0.55 * PI * (0.6 + 0.4 * s.n.y) : giIrradiance(uGi, s.p, s.n);
+#endif
   vec3 flash = vec3(0.0);
   if (uFlashOn > 0.0) {
     e += giIrradiance(uFlashGi, s.p, s.n);
+#ifdef OUTSIDE
+    // Outdoors only the ground under the flash throws anything back.
+    if (outdoors(s.p) && s.p.y > 0.0) {
+      vec3 g = vec3(uFlashPos.x, 0.0, uFlashPos.z) - s.p; float far2 = dot(g, g) + sq(uFlashPos.y), far = sqrt(far2);
+      e += uFlashI * 0.3 * max(dot(s.n, g) / far, 0.1) * (s.p.y / far) / far2;
+    }
+#endif
     vec3 d = uFlashPos - s.p; float r2 = dot(d, d), r = sqrt(r2); vec3 l = d / r;
     // The gas is centimetres across, so its shadows have soft edges. The light is gone before other frames could smooth
     // out noise: where the first taps do not agree, many more settle it.

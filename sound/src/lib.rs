@@ -1,6 +1,7 @@
 //! Everything heard, synthesised from simulation events. Same code offline and in the browser.
 
 pub mod beam;
+pub mod contact;
 pub mod dsp;
 pub mod ear;
 pub mod engine;
@@ -13,4 +14,5 @@ pub mod plates;
 pub mod room;
 pub mod score;
 pub mod space;
+pub mod things;
 pub mod voices;
