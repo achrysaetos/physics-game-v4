@@ -729,7 +729,7 @@ fn twitches(t: &mut Tape, cl: &Clips, r: &mut Rng, span: usize, rate: f64) -> Ve
 }
 
 /// Parts of falling short of what was asked, and their weights.
-pub const ASKED: [(&str, f32); 25] = [("speed", 1.0), ("spin", 0.4), ("face", 0.2), ("high", 1.0), ("lean", 0.8), ("tip", 0.8), ("feet", 0.5), ("look", 0.4), ("base", 0.4), ("calm", 0.25), ("sole", 1.0), ("pose", 0.8), ("hold", 0.15), ("slip", 2.5), ("hit", 0.1), ("effort", 0.06), ("power", 0.06), ("brace", 0.08), ("rate", 0.3), ("back", 0.2),
+pub const ASKED: [(&str, f32); 25] = [("speed", 1.0), ("spin", 0.4), ("face", 0.5), ("high", 1.0), ("lean", 0.8), ("tip", 0.8), ("feet", 0.5), ("look", 0.4), ("base", 0.4), ("calm", 0.25), ("sole", 1.0), ("pose", 0.8), ("hold", 0.15), ("slip", 2.5), ("hit", 0.1), ("effort", 0.06), ("power", 0.06), ("brace", 0.08), ("rate", 0.3), ("back", 0.2),
     ("head", 1.5), ("trunk", 0.5), ("knock", 0.5), ("hands", 0.4), ("rest", 0.6)];
 /// How many of those are about standing.
 const UPRIGHT: usize = 13;
@@ -881,7 +881,7 @@ impl Task {
         let ahead = hold.tip.into_iter().fold(c.at(2, 1), |x, i| t.sub(x, hold.base[h].at(i, 1)));
         let l = t.row(&[c.at(0, 1), zero, ahead]);
         let l = t.len3(l);
-        let l = band(t, l, 0.08);
+        let l = band(t, l, 0.05);
         let l = t.sub(l, self.bow[h]);
         let l = t.clip(l, &[0.0], &[2.0]);
         p.push(t.soft(l, 1.0 / 0.12));

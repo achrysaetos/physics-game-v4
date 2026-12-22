@@ -227,6 +227,8 @@ fn main() {
             scene("sideways", who, 8.0, 0.5, vec![(1.0, Walk(0.0, 0.5)), (5.5, Walk(0.0, 0.0))]),
             scene("curve", who, 8.0, 0.5, vec![(1.0, Walk(1.0, 0.0)), (1.0, Turn(0.6)), (5.5, Turn(0.0)), (5.5, Walk(0.0, 0.0))]),
             scene("turn on spot", who, 8.0, 0.5, vec![(1.0, Turn(0.8)), (4.0, Turn(0.0))]),
+            scene("about turn", who, 8.0, 0.5, vec![(1.0, Turn(40.0)), (1.0 + 2.6 / 40.0, Turn(0.0))]),
+            scene("run and stop", who, 8.0, 0.5, vec![(1.0, Walk(3.0, 0.0)), (5.0, Walk(0.0, 0.0))]),
             scene("crouch and rise", who, 8.0, 0.5, vec![(1.0, Crouch(1.0)), (4.5, Crouch(0.0))]),
             scene("crouch walk", who, 8.0, 0.5, vec![(0.5, Crouch(0.7)), (1.0, Walk(0.6, 0.0)), (5.5, Walk(0.0, 0.0))]),
             scene("shoved walking", who, 8.0, 0.5, vec![(1.0, Walk(1.2, 0.0)), (3.5, Shove(PI / 2.0, 60.0, 0.15, CHEST)), (6.0, Walk(0.0, 0.0))]),
