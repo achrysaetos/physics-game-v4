@@ -8,6 +8,7 @@
 use crate::contact::{blow, Face, Pulse};
 use crate::dsp::*;
 use crate::engine::Engine;
+use crate::materials::Mat;
 use crate::objects::*;
 use crate::room::*;
 use crate::things::{all, named, Point, Thing};
@@ -19,12 +20,21 @@ use std::rc::Rc;
 pub struct Contact {
     pub name: &'static str,
     /// Radius of the spot that touches, mm. An edge that wear has rounded presses like a ball of the geometric
-    /// mean of its two radii. Flat faces are `FLAT`: they take up load over their whole width once their tilt has closed.
+    /// mean of its two radii, flat faces like one of 15 mm: their high spots.
     pub round: f32,
+    /// How far one side of a flat pair still stands open when the other touches, um: the load comes on as it closes.
+    pub gap: f32,
     /// How much of the speed goes square into the surface. Parts that slide off each other meet at a slant.
     pub square: f32,
     /// What comes in from outside the mechanism, if any.
     pub guest: Guest,
+}
+
+impl Contact {
+    /// Its two sides share the roundness between them.
+    fn face(&self, m: &Mat, name: &str) -> Face<'static> {
+        Face { rough: self.gap * 1e-6, ..Face::of(m, name, 2e-3 * self.round) }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -34,14 +44,25 @@ pub enum Guest {
     Case,
 }
 
+/// Edges and noses as machined.
+const EDGE: f32 = 3.0;
+
 const fn hit(name: &'static str, round: f32) -> Contact {
-    Contact { name, round, square: 1.0, guest: Guest::No }
+    Contact { name, round, gap: EDGE, square: 1.0, guest: Guest::No }
+}
+/// Milled faces: a sixth of a degree over a centimeter.
+const fn flat(name: &'static str) -> Contact {
+    Contact { gap: 25.0, ..hit(name, 15.0) }
+}
+/// The folded foot of a sheet magazine.
+const fn sheet(name: &'static str) -> Contact {
+    Contact { gap: 100.0, ..hit(name, 15.0) }
 }
 const fn slip(name: &'static str, round: f32, square: f32) -> Contact {
-    Contact { name, round, square, guest: Guest::No }
+    Contact { square, ..hit(name, round) }
 }
 const fn with(name: &'static str, round: f32, guest: Guest) -> Contact {
-    Contact { name, round, square: 1.0, guest }
+    Contact { guest, ..hit(name, round) }
 }
 
 /// Radii from the drawings the meshes were made from: hooks and noses 0.2 to 0.3 mm across and 3 to 6 mm along,
@@ -49,23 +70,23 @@ const fn with(name: &'static str, round: f32, guest: Guest) -> Contact {
 pub const CONTACTS: &[Contact] = &[
     // The energy told is that of the springs let go; the nose itself only drops off its hook.
     slip("sear_break", 1.5, 0.02),
-    hit("hammer_firing_pin", FLAT),
-    hit("hammer_slide", FLAT),
+    flat("hammer_firing_pin"),
+    flat("hammer_slide"),
     hit("hammer_cock", 1.5),
     hit("hammer_half_cock", 1.5),
-    hit("hammer_rear_stop", FLAT),
+    flat("hammer_rear_stop"),
     with("firing_pin_primer", 1.0, Guest::Round),
     hit("firing_pin_return", 1.5),
     // The lugs are already moving apart: they rub off each other.
     slip("slide_unlock", 5.0, 0.03),
-    hit("barrel_stop", FLAT),
-    hit("slide_rear_stop", FLAT),
-    hit("slide_battery", FLAT),
-    hit("locking_lugs", FLAT),
+    flat("barrel_stop"),
+    flat("slide_rear_stop"),
+    flat("slide_battery"),
+    flat("locking_lugs"),
     slip("barrel_under_slide", 5.0, 0.3),
     with("breech_round", 2.0, Guest::Round),
-    Contact { name: "round_stripped", round: 1.5, square: 0.4, guest: Guest::Round },
-    Contact { name: "round_feed_ramp", round: 3.0, square: 0.6, guest: Guest::Round },
+    Contact { square: 0.4, ..with("round_stripped", 1.5, Guest::Round) },
+    Contact { square: 0.6, ..with("round_feed_ramp", 3.0, Guest::Round) },
     with("round_chamber", 2.0, Guest::Round),
     with("extractor_snap", 1.0, Guest::Round),
     hit("extractor_rest", 1.5),
@@ -73,10 +94,11 @@ pub const CONTACTS: &[Contact] = &[
     with("case_port", 1.5, Guest::Case),
     hit("slide_slide_stop", 2.5),
     hit("slide_stop_up", 2.0),
-    hit("slide_stop_down", 2.0),
+    // The thumb that pushed the lever down is still on it.
+    slip("slide_stop_down", 2.0, 0.4),
     hit("follower_stop", 2.0),
     hit("follower_slide_stop", 2.0),
-    hit("magazine_seat", 4.0),
+    sheet("magazine_seat"),
     hit("magazine_latch", 1.5),
     hit("magazine_release", 1.5),
     hit("trigger_reset", 1.0),
@@ -87,21 +109,21 @@ pub const CONTACTS: &[Contact] = &[
     with("rounds_rattle", 4.0, Guest::Round),
     hit("trigger_bar_sear", 1.0),
     hit("trigger_bar_hammer", 1.0),
-    hit("carrier_battery", FLAT),
+    flat("carrier_battery"),
     slip("bolt_cam", 2.5, 0.5),
-    hit("carrier_bolt", FLAT),
-    hit("bolt_lugs", FLAT),
-    hit("bolt_home", FLAT),
+    flat("carrier_bolt"),
+    flat("bolt_lugs"),
+    flat("bolt_home"),
     slip("bolt_turn", 2.0, 0.5),
     slip("bolt_guide", 3.0, 0.3),
-    hit("piston_carrier", FLAT),
-    hit("piston_rear_stop", FLAT),
-    hit("piston_front_stop", FLAT),
+    flat("piston_carrier"),
+    flat("piston_rear_stop"),
+    flat("piston_front_stop"),
     // Gas, not a blow: the shot has it.
     slip("gas_vent", 1.0, 0.0),
-    hit("buffer_carrier", FLAT),
-    hit("buffer_rear_stop", FLAT),
-    hit("buffer_weights", FLAT),
+    flat("buffer_carrier"),
+    flat("buffer_rear_stop"),
+    flat("buffer_weights"),
     hit("hammer_disconnector", 1.5),
     hit("disconnector_rest", 1.5),
     hit("safety_stop", 1.5),
@@ -109,18 +131,14 @@ pub const CONTACTS: &[Contact] = &[
     hit("bolt_catch_up", 2.0),
     hit("bolt_catch_down", 2.0),
     hit("follower_bolt_catch", 2.0),
-    hit("handle_front_stop", FLAT),
-    hit("handle_rear_stop", FLAT),
+    flat("handle_front_stop"),
+    flat("handle_rear_stop"),
     hit("handle_carrier", 3.0),
     hit("handle_latch", 1.0),
     hit("cover_latch", 1.0),
     hit("cover_open", 2.0),
     hit("ejector_stop", 1.0),
 ];
-
-/// Radius that the high spots of a flat face press with, mm, and how much wider one edge of the gap stands open, m: a sixth of a degree over a centimeter.
-const FLAT: f32 = 15.0;
-const TILT: f32 = 25e-6;
 
 const OTHER: Contact = hit("", 2.0);
 
@@ -179,29 +197,63 @@ const LOOSE: &[(&str, &str, f32)] = &[
 /// Recorded slides closing are 9 to 11 dB down after 2 to 7 ms; with less than this they die away sooner.
 const ASTRAY: f32 = 0.8;
 
-/// One side of a contact: a part, where it is struck, and how much of the blow it gets.
+/// How much of what a part radiates gets out of the gun. The solver had each of them in the open. In fact the
+/// sheet of the magazine moves the half millimeter of air between it and the grip, under a hand, the follower sits in the
+/// magazine, the pin in the slide. A guess: 20 dB for the first two, 10 for the pin, 6 for what looks out somewhere.
+fn gets_out(part: &str) -> f32 {
+    match part.split_once('.').map_or(part, |p| p.1) {
+        "magazine" | "follower" => 0.1,
+        "firing_pin" | "buffer" => 0.3,
+        "sear" | "disconnector" | "trigger_bar" | "ejector" | "guide_rod" | "bolt" | "piston" => 0.5,
+        _ => 1.0,
+    }
+}
+
+/// One side of a contact: a part, the two places where it is pushed, and how much of the blow it gets.
 struct Side {
     thing: &'static Thing,
-    point: &'static Point,
+    at: [&'static Point; 2],
     share: f32,
+    /// Share of its sound that gets away.
+    out: f32,
+}
+
+impl Side {
+    fn weight(&self, w: &What) -> Vec<f32> {
+        let [a, b] = self.at.map(|p| w.weights(p, 0.5, 0.7));
+        a.iter().zip(&b).map(|(a, b)| 0.5 * self.share * (a + b)).collect()
+    }
+}
+
+/// The two points of `seat` closest to the part that sits in it: ends of a pin, both rails.
+fn hold(part: &Thing, seat: &'static Thing) -> [&'static Point; 2] {
+    let far = |p: &Point| (0..3).map(|k| (seat.com[k] + p.at[k] - part.com[k]).powi(2)).sum::<f32>();
+    let mut best = [&seat.points[0], &seat.points[1]];
+    best.sort_by(|a, b| far(a).total_cmp(&far(b)));
+    for p in &seat.points[2..] {
+        if far(p) < far(best[0]) {
+            best = [p, best[0]];
+        } else if far(p) < far(best[1]) {
+            best[1] = p;
+        }
+    }
+    best
 }
 
 /// The parts that take up what those in contact hand on, in two steps.
-fn neighbors(gun: &str, contact: i32, ends: &[Side]) -> Vec<Side> {
+fn neighbors(gun: &str, ends: &[Side]) -> Vec<Side> {
     let mut out: Vec<Side> = Vec::new();
     let mut from: Vec<(&'static Thing, f32)> = ends.iter().map(|s| (s.thing, 1.0)).collect();
     for _ in 0..2 {
         let mut next = Vec::new();
-        for (t, share) in from {
-            let Some(part) = t.name.strip_prefix(gun).and_then(|r| r.strip_prefix('.')) else { continue };
+        for (from, share) in from {
+            let Some(part) = from.name.strip_prefix(gun).and_then(|r| r.strip_prefix('.')) else { continue };
             for seat in seats(part) {
                 let Some(t) = named(&format!("{gun}.{seat}")) else { continue };
                 if ends.iter().chain(&out).any(|s| std::ptr::eq(s.thing, t)) {
                     continue;
                 }
-                // The same contact always shakes the same place.
-                let i = mix(contact as u64 ^ (t.points.len() as u64) << 32) as usize % t.points.len();
-                out.push(Side { thing: t, point: &t.points[i], share: share * HANDED });
+                out.push(Side { thing: t, at: hold(from, t), share: share * HANDED, out: gets_out(&t.name) });
                 next.push((t, share * HANDED));
             }
         }
@@ -211,7 +263,7 @@ fn neighbors(gun: &str, contact: i32, ends: &[Side]) -> Vec<Side> {
 }
 
 fn sides(gun: &str, contact: i32, guest: Guest) -> Vec<Side> {
-    let at = |t: &'static Thing| Some(Side { thing: t, point: t.contact(contact as u16)?, share: 1.0 });
+    let at = |t: &'static Thing| t.contact(contact as u16).map(|p| Side { thing: t, at: [p; 2], share: 1.0, out: gets_out(&t.name) });
     let mut out: Vec<Side> = all().iter().filter(|t| t.name.strip_prefix(gun).is_some_and(|r| r.starts_with('.'))).filter_map(at).collect();
     out.sort_by(|a, b| b.thing.mass.total_cmp(&a.thing.mass));
     // A light part squeezed between two others is pushed from both sides and keeps only what moves its own mass.
@@ -225,8 +277,12 @@ fn sides(gun: &str, contact: i32, guest: Guest) -> Vec<Side> {
         Guest::Round => if small { "round9" } else { "round556" },
         Guest::Case => if small { "case9" } else { "case556" },
     };
-    if let Some(s) = all().iter().find(|t| t.name == name).and_then(at) {
+    if let Some(mut s) = all().iter().find(|t| t.name == name).and_then(at) {
         out.truncate(1);
+        // A round lies in the magazine or the chamber, a case is on its way out.
+        if guest == Guest::Round {
+            s.out = out.first().map_or(1.0, |host| host.out.min(0.5));
+        }
         out.push(s);
     }
     out
@@ -258,22 +314,22 @@ impl Engine {
         let kind = self.guns.get(&gun).copied().unwrap_or("shotgun");
         let v = speed * contact.square;
         let ends = sides(kind, id, contact.guest);
-        let near = neighbors(kind, id, &ends);
+        let near = neighbors(kind, &ends);
         // The mass behind the contact, as the simulation has it.
         let m = 2.0 * energy / (speed * speed);
         if m * v < 1e-7 {
             return;
         }
         if ends.is_empty() {
-            self.unsolved(t, (gun, kind), id, contact.round, m, v, at, rng);
+            self.unsolved(t, (gun, kind), id, contact, m, v, at, rng);
         } else {
-            self.clash(t, (gun, kind), (&ends, &near), contact.round, m, v, at, rng);
+            self.clash(t, (gun, kind), (&ends, &near), contact, m, v, at, rng);
         }
     }
 
     /// A contact of a gun whose parts have not been solved: a lump of the mass that moved against a body such guns have.
     #[allow(clippy::too_many_arguments)]
-    fn unsolved(&mut self, t: f64, (gun, kind): (i32, &str), id: i32, round: f32, m: f32, v: f32, at: V3, rng: &mut Rng) {
+    fn unsolved(&mut self, t: f64, (gun, kind): (i32, &str), id: i32, contact: &Contact, m: f32, v: f32, at: V3, rng: &mut Rng) {
         let long = kind != "pistol";
         let steel = self.mats.id("steel");
         let mat = self.mats.list[steel];
@@ -285,7 +341,7 @@ impl Engine {
             What::new(Ring::Made(Rc::new(made(Kind::Lump { len: 2.6 * cube, thick: 0.6 * cube }, &mat, m.max(1e-3), rng))), 0.0, rng)
         });
         let ends = [whole, mover].map(|i| {
-            let face = Face { rough: if round >= FLAT { TILT } else { 3e-6 }, ..Face::of(&mat, "steel", 2e-3 * round) };
+            let face = contact.face(&mat, "steel");
             End { body: Some(i), what: self.bodies[i].what.clone(), along: place, face, direct: 0.0, gun: None }
         });
         self.meet(t, ends, m, 1.5 * m * v, v, (m, at), rng);
@@ -293,18 +349,18 @@ impl Engine {
 
     /// Parts of one gun meet at `v` with `m` kilograms behind them. The blow is between the two heaviest.
     #[allow(clippy::too_many_arguments)]
-    fn clash(&mut self, t: f64, (gun, kind): (i32, &str), (ends, near): (&[Side], &[Side]), round: f32, m: f32, v: f32, at: V3, rng: &mut Rng) {
+    fn clash(&mut self, t: f64, (gun, kind): (i32, &str), (ends, near): (&[Side], &[Side]), contact: &Contact, m: f32, v: f32, at: V3, rng: &mut Rng) {
         let whole: Vec<&Side> = ends.iter().chain(near).collect();
         let whats: Vec<Rc<What>> = whole.iter().filter_map(|s| { let i = self.gun_part(gun, s.thing, at); self.bodies[i].what.clone() }).collect();
-        let weights: Vec<Vec<f32>> = whats.iter().zip(&whole).map(|(w, s)| w.weights(s.point, 0.5, 0.7).into_iter().map(|x| x * s.share).collect()).collect();
-        let tilt = if round >= FLAT { TILT * rng.spread(0.3) } else { 3e-6 };
+        let weights: Vec<Vec<f32>> = whats.iter().zip(&whole).map(|(w, s)| s.weight(w)).collect();
+        let gap = contact.gap * 1e-6 * rng.spread(0.3);
         let face = |k: usize| match ends.get(k) {
             Some(s) => {
                 let name = stuff(&s.thing.name);
                 let mat = &self.mats.list[self.mats.id(name)];
-                Face { ring: Some((s.thing, weights[k].as_slice())), rough: tilt, ..Face::of(mat, name, 2e-3 * round) }
+                Face { ring: Some((s.thing, weights[k].as_slice())), rough: gap, ..contact.face(mat, name) }
             }
-            None => Face::of(&self.mats.list[self.mats.id("steel")], "steel", 2e-3 * round),
+            None => contact.face(&self.mats.list[self.mats.id("steel")], "steel"),
         };
         let mut pulses = blow(face(0), face(1), 1.0 / m, v * rng.spread(0.06));
         let handed = |p: &Pulse, side: &Side| if side.share < 1.0 { Pulse { step: p.step * LATER, force: p.force.map(|f| f / LATER), ..*p } } else { *p };
@@ -319,7 +375,7 @@ impl Engine {
         let mut loud = 0.0f32;
         for (k, w) in whats.iter().enumerate() {
             for p in pulses.iter().map(|p| handed(p, whole[k])) {
-                let ring: f32 = w.ring.modes.iter().zip(&weights[k]).filter(|x| x.0.hz < 20e3).map(|(q, s)| (q.gain * s * p.reach(q.hz)).powi(2)).sum();
+                let ring: f32 = w.ring.modes.iter().zip(&weights[k]).filter(|x| x.0.hz < 20e3).map(|(q, s)| (q.gain * whole[k].out * s * p.reach(q.hz)).powi(2)).sum();
                 loud += 2.0 * ring;
             }
         }
@@ -335,7 +391,8 @@ impl Engine {
             let i = self.gun_part(gun, s.thing, at);
             for p in pulses.iter().map(|p| handed(p, s)) {
                 let thrown = if k == 0 { thrown } else { Thrown::default() };
-                self.bodies[i].push(Push { t0: t + p.from as f64, pulse: p, weight: weights[k].clone(), direct: 0.0, thrown, spares: 0.9 });
+                let weight = weights[k].iter().map(|x| x * s.out).collect();
+                self.bodies[i].push(Push { t0: t + p.from as f64, pulse: p, weight, direct: 0.0, thrown, spares: 0.9 });
             }
         }
         let j = pulses.iter().map(Pulse::impulse).sum::<f32>() / g;
@@ -372,8 +429,9 @@ impl Engine {
                     let Some(w) = self.bodies[i].what.clone() else { continue };
                     for q in &pulses {
                         let mut pulse = *q;
-                        pulse.scale(g);
-                        self.bodies[i].push(Push { t0: t + (when + q.from) as f64, pulse, weight: w.weights(p, 1.0, 0.0), direct: 0.0, thrown: Thrown::default(), spares: 0.9 });
+                        pulse.scale(g * gets_out(&x.name));
+                        let weight = w.weights(p, 1.0, 0.0);
+                        self.bodies[i].push(Push { t0: t + (when + q.from) as f64, pulse, weight, direct: 0.0, thrown: Thrown::default(), spares: 0.9 });
                     }
                 }
                 v *= rng.range(0.68, 0.93);
