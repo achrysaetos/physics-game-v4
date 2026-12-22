@@ -1,5 +1,5 @@
 //! proof POLICY OUT [part ...]: puts all five people through the balance tests in the game's own world, films
-//! them and prints what was measured. Parts: shoves, quiet, life, falls, floor, hurt, walls. Films show one person; WHO=p02 picks who.
+//! them and prints what was measured. Parts: shoves, series, quiet, life, falls, floor, hurt, walls. Films show one person; WHO=p02 picks who.
 use sim::film::*;
 use sim::math::*;
 use sim::person::{self, *};
@@ -193,6 +193,13 @@ fn main() {
     std::fs::create_dir_all(&a[2]).unwrap();
     let mm = |x: f64| x * 1000.0;
 
+    let table = |name: &str, l: Vec<Scene>, cols: usize, stills: usize| {
+        println!("{:>16} | who | path m | ahead m/s | left m/s | heading off | steps | slip mm | fell s | head m/s | end m/s | up after s", name);
+        let r = all(&pol, &l, |s| s.who == star);
+        for (s, (o, _)) in l.iter().zip(&r) { println!("{:>16} | {} | {:>6.2} | {:>9.2} | {:>8.2} | {:>11.2} | {:>5} | {:>7.0} | {:>6.2} | {:>8.1} | {:>7.2} | {:.1}", s.name, s.who, o.path, o.speed.z, o.speed.x, o.off, o.steps, mm(o.slip), o.fell, o.head, o.lying, o.up); }
+        show(&format!("{}/{name}", a[2]), &r.into_iter().map(|x| x.1).filter(|x| !x.is_empty()).collect::<Vec<_>>(), cols, stills);
+    };
+    let each = |f: &dyn Fn(&str) -> Vec<Scene>| people.iter().flat_map(|who| f(who)).collect::<Vec<_>>();
     if part("shoves") {
         let shoves = [20.0, 40.0, 60.0, 90.0, 130.0, 180.0];
         println!("{:>4} {:>5} {:>4} | sway mm | first ms | trunk deg | steps | moved m | slip mm | fell s | head m/s", "who", "from", "N.s");
@@ -205,6 +212,10 @@ fn main() {
             show(&format!("{}/shoves_{from}", a[2]), &reel, 3, 12);
         }
     }
+    if part("series") {
+        let harder = |from: f64| [15.0, 30.0, 50.0, 75.0, 110.0].iter().enumerate().map(|(i, &j)| (1.2 + 3.6 * i as f64, Shove(from, j, 0.133, CHEST))).collect::<Vec<_>>();
+        table("series", each(&|who| vec![scene("front, harder", who, 20.0, 11.0, harder(0.0)), scene("back, harder", who, 20.0, 11.0, harder(PI)), scene("right, harder", who, 20.0, 11.0, harder(-PI / 2.0))]), 3, 20);
+    }
     if part("quiet") {
         let l: Vec<_> = people.iter().map(|who| scene(who, who, 20.0, 0.0, vec![])).collect();
         println!(" who | sway mm | knees deg | ankle shake deg/s | slip mm | fell s");
@@ -212,13 +223,6 @@ fn main() {
         for (s, (o, _)) in l.iter().zip(&r) { println!("{:>4} | {:>7.0} | {:>9.0} | {:>17.1} | {:>7.0} | {:.2}", s.name, mm(o.sway), o.knee.to_degrees(), o.shake.to_degrees(), mm(o.slip), o.fell); }
         show(&format!("{}/quiet", a[2]), &r.into_iter().map(|x| x.1).collect::<Vec<_>>(), 3, 8);
     }
-    let table = |name: &str, l: Vec<Scene>, cols: usize, stills: usize| {
-        println!("{:>16} | who | path m | ahead m/s | left m/s | heading off | steps | slip mm | fell s | head m/s | end m/s | up after s", name);
-        let r = all(&pol, &l, |s| s.who == star);
-        for (s, (o, _)) in l.iter().zip(&r) { println!("{:>16} | {} | {:>6.2} | {:>9.2} | {:>8.2} | {:>11.2} | {:>5} | {:>7.0} | {:>6.2} | {:>8.1} | {:>7.2} | {:.1}", s.name, s.who, o.path, o.speed.z, o.speed.x, o.off, o.steps, mm(o.slip), o.fell, o.head, o.lying, o.up); }
-        show(&format!("{}/{name}", a[2]), &r.into_iter().map(|x| x.1).filter(|x| !x.is_empty()).collect::<Vec<_>>(), cols, stills);
-    };
-    let each = |f: &dyn Fn(&str) -> Vec<Scene>| people.iter().flat_map(|who| f(who)).collect::<Vec<_>>();
     if part("life") {
         table("life", each(&|who| vec![
             scene("walk and stop", who, 8.0, 0.5, vec![(1.0, Walk(1.2, 0.0)), (5.5, Walk(0.0, 0.0))]),
@@ -227,6 +231,8 @@ fn main() {
             scene("sideways", who, 8.0, 0.5, vec![(1.0, Walk(0.0, 0.5)), (5.5, Walk(0.0, 0.0))]),
             scene("curve", who, 8.0, 0.5, vec![(1.0, Walk(1.0, 0.0)), (1.0, Turn(0.6)), (5.5, Turn(0.0)), (5.5, Walk(0.0, 0.0))]),
             scene("turn on spot", who, 8.0, 0.5, vec![(1.0, Turn(0.8)), (4.0, Turn(0.0))]),
+            scene("about turn", who, 8.0, 0.5, vec![(1.0, Turn(40.0)), (1.0 + 2.6 / 40.0, Turn(0.0))]),
+            scene("run and stop", who, 8.0, 0.5, vec![(1.0, Walk(3.0, 0.0)), (5.0, Walk(0.0, 0.0))]),
             scene("crouch and rise", who, 8.0, 0.5, vec![(1.0, Crouch(1.0)), (4.5, Crouch(0.0))]),
             scene("crouch walk", who, 8.0, 0.5, vec![(0.5, Crouch(0.7)), (1.0, Walk(0.6, 0.0)), (5.5, Walk(0.0, 0.0))]),
             scene("shoved walking", who, 8.0, 0.5, vec![(1.0, Walk(1.2, 0.0)), (3.5, Shove(PI / 2.0, 60.0, 0.15, CHEST)), (6.0, Walk(0.0, 0.0))]),

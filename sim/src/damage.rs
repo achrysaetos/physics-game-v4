@@ -18,8 +18,6 @@ pub const MARK_BLOOD: u32 = 6;
 pub const MARK_SMEAR: u32 = 7;
 /// Loose pieces smaller than this across stay particles.
 const PIECE: f64 = 0.007;
-/// How long the glow of a muzzle flash lasts, s.
-const FLASH: f64 = 0.0045;
 
 /// What leaves a gun, in world coordinates.
 #[derive(Clone, Copy, Debug)]
@@ -73,12 +71,6 @@ pub struct Sheet {
 #[derive(Clone, Copy, Debug)]
 pub struct Mark { pub kind: u32, pub body: i32, pub pos: V3, pub n: V3, pub t: V3, pub size: f64, pub depth: f64, pub seed: f64 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Flash { pub id: u32, pub born: u64, pub pos: V3, pub dir: V3, pub joules: f64, pub kelvin: f64, pub sharp: f64, pub second: f64 }
-/// Light given off during one base step.
-#[derive(Clone, Copy, Debug)]
-pub struct Glow { pub id: u32, pub pos: V3, pub dir: V3, pub joules: f64, pub kelvin: f64 }
-
 #[derive(Clone, Default)]
 pub struct Damage {
     pub flying: Vec<Flying>,
@@ -88,9 +80,6 @@ pub struct Damage {
     pub panes: Vec<Sheet>,
     pub defs: Vec<Arc<Def>>,
     pub marks: Vec<Mark>,
-    flashes: Vec<Flash>,
-    /// Drained by whoever draws.
-    pub glow: Vec<Glow>,
     /// Paths of recent bullets for the physics overlay: bullet id, from, to.
     pub paths: Vec<(u32, V3, V3)>,
     pub rng: Option<failure::Rng>,
@@ -111,13 +100,13 @@ impl World {
         for b in load { d.flying.push(Flying { b, wait: m.dt, id: d.shots }); }
         // Muzzle flash differs from shot to shot: how much of the leftover powder gas relights is close to chance.
         let relight = rng.f();
-        let joules = 3200.0 * m.gas_mass * (0.35 + 1.3 * relight * relight) * exp(0.35 * rng.gauss());
-        d.flashes.push(Flash { id: d.shots, born: self.tick, pos: m.pos, dir: m.dir, joules, kelvin: rng.range(2350.0, 3050.0), sharp: rng.range(0.25e-3, 0.5e-3), second: relight * rng.range(0.2, 0.8) });
+        let joules = 3200.0 * m.gas_mass * (0.3 + 8.0 * relight.powi(5)) * exp(0.35 * rng.gauss());
+        let light = crate::gas::Light { joules, kelvin: rng.range(2150.0, 2650.0), relight };
+        self.gas.shot(d.shots, m, light);
         self.events.push(Event::new(MUZZLE, self.tick, m.gun, 0, 0, 0, m.pos, m.dir, [m.gun as f64, m.gas_pressure, m.gas_mass, m.vel.length()]));
         if self.bangs.len() > 7 { self.bangs.remove(0); }
         self.bangs.push(crate::person::instinct::Bang { tick: self.tick, at: m.pos });
-        self.air.blast(self.tick, m);
-        crate::specks::muzzle(self, m);
+        crate::gas::sweep(self, m);
     }
 
     /// Where a ray that starts inside a collider leaves it.
@@ -131,7 +120,7 @@ pub fn stuff(mat: u16) -> Stuff { Stuff::from_index(mat as u32).expect("material
 pub fn frame_in(f: &Frame, x: V3, q: Q) -> Frame { let r = q.inverse(); Frame { o: r * (f.o - x), u: r * f.u, v: r * f.v, n: r * f.n } }
 
 impl Damage {
-    pub fn idle(&self) -> bool { self.flying.is_empty() && self.flashes.is_empty() && self.panes.iter().all(|p| p.pane.settled()) }
+    pub fn idle(&self) -> bool { self.flying.is_empty() && self.panes.iter().all(|p| p.pane.settled()) }
 
     pub fn add_pane(&mut self, w: &World, id: usize, collider: u32) {
         let c = &w.colliders[collider as usize];
@@ -149,15 +138,6 @@ impl Damage {
         let now = std::mem::take(&mut self.flying);
         for f in now { self.fly(w, f, h); }
         for i in 0..self.panes.len() { if !self.panes[i].pane.settled() { self.relax(w, i, h); } }
-        let (tick, glow) = (w.tick, &mut self.glow);
-        self.flashes.retain(|f| {
-            let (a, b) = ((tick - f.born) as f64 * h, (tick - f.born + 1) as f64 * h);
-            // A sharp first flash as the gas comes out, then a softer one as it burns in the air.
-            let done = |t: f64| (1.0 - f.second) * (1.0 - exp(-t / f.sharp)) + f.second * { let x = (t / 1.1e-3).min(8.0); 1.0 - exp(-x) * (1.0 + x) };
-            glow.push(Glow { id: f.id, pos: f.pos + f.dir * (0.02 + 90.0 * a * exp(-a / 1e-3)), dir: f.dir, joules: f.joules * (done(b) - done(a)), kelvin: f.kelvin });
-            b < FLASH
-        });
-        if self.glow.len() > 4096 { self.glow.drain(..2048); }
     }
 
     fn fly(&mut self, w: &mut World, mut f: Flying, dt: f64) {
@@ -279,7 +259,7 @@ impl Damage {
         self.apply(w, &f, &r, body, mat, normal, speed);
         if let Some(c) = collider { if !inside { self.scar(w, &r.scar, body, c, mat); } }
         for p in &r.pieces { self.piece(w, p, &mut rng); }
-        for g in &r.grains { w.specks.add(w.tick, Speck::from_grain(g, &mut rng)); }
+        crate::gas::settle(w, &r.grains, normal, &mut rng);
         for x in &r.fragments { if x.vel.length() > 25.0 && x.mass > 3e-5 { self.flying.push(Flying { b: x.clone(), wait: 0.0, id: f.id | 0x8000_0000 }); } }
         self.rng = Some(rng);
         let out = r.bullet.clone()?;
@@ -432,7 +412,7 @@ impl Damage {
         for x in shed.freed {
             w.debris.add(w.tick, ids[x.id], &x.shard.hull().verts, x.shard.mass(), x.shard.material as u16, (x.pos, x.rot), (x.vel, x.ang), Some(Arc::new(x.shard)));
         }
-        for g in &shed.grains { w.specks.add(w.tick, Speck::from_grain(g, rng)); }
+        crate::gas::settle(w, &shed.grains, f.n, rng);
     }
 
     /// Hard contacts: glass that lands breaks again, and windows give way to heavy or hard things.
@@ -495,11 +475,12 @@ impl Damage {
             let turn = rng.unit3() * 2.5;
             w.debris.add(w.tick, def, &s.hull().verts, s.mass(), s.material as u16, (pos, q), (vel(pos) + rng.unit3() * 0.25, spin + turn), Some(Arc::new(s)));
         }
-        for mut x in broken.grains {
+        let mut grains = broken.grains;
+        for x in &mut grains {
             x.pos = at + q * x.pos;
             x.vel = vel(x.pos) + q * x.vel;
-            w.specks.add(w.tick, Speck::from_grain(&x, rng));
         }
+        crate::gas::settle(w, &grains, V3::Y, rng);
     }
 
     /// Wet a surface with some blood, mL. Drops that fall on a wet spot widen it.
