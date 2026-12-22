@@ -36,6 +36,46 @@ const HARD_OUT: Tube = [
     (7900.0, 1700.0, -0.13), (10_200.0, 3000.0, 0.08), (12_800.0, 4000.0, -0.035),
 ];
 
+/// The resonances side by side, so that they turn together: `Svf::band` many abreast.
+#[derive(Clone, Copy, Default)]
+struct Airway {
+    a1: [f32; PARTS],
+    a2: [f32; PARTS],
+    a3: [f32; PARTS],
+    k: [f32; PARTS],
+    s1: [f32; PARTS],
+    s2: [f32; PARTS],
+}
+
+impl Airway {
+    fn set(&mut self, i: usize, f: f32, q: f32, dt: f32) {
+        let g = (PI * (f * dt).min(0.46)).tan();
+        self.k[i] = 1.0 / q;
+        self.a1[i] = 1.0 / (1.0 + g * (g + self.k[i]));
+        self.a2[i] = g * self.a1[i];
+        self.a3[i] = g * self.a2[i];
+    }
+    #[inline(always)]
+    fn pass(&mut self, x: f32, amp: &[f32; PARTS]) -> f32 {
+        let mut y = [0.0f32; PARTS];
+        for i in 0..PARTS {
+            let v3 = x * amp[i] - self.s2[i];
+            let v1 = self.a1[i] * self.s1[i] + self.a2[i] * v3;
+            let v2 = self.s2[i] + self.a2[i] * self.s1[i] + self.a3[i] * v3;
+            self.s1[i] = 2.0 * v1 - self.s1[i];
+            self.s2[i] = 2.0 * v2 - self.s2[i];
+            y[i] = v1 * self.k[i];
+        }
+        let mut four = [0.0f32; 4];
+        for y in y.chunks_exact(4) {
+            for (f, y) in four.iter_mut().zip(y) {
+                *f += y;
+            }
+        }
+        four.iter().sum()
+    }
+}
+
 /// Something forced out through the folds.
 #[derive(Clone, Copy)]
 pub struct Cry {
@@ -76,7 +116,7 @@ pub struct Breath {
     /// Deepest flow of late, L/s.
     depth: f32,
     out: bool,
-    air: [Svf; PARTS],
+    air: Airway,
     amp: [f32; PARTS],
     /// What sets this throat apart from others, and this breath from the last.
     own: [f32; PARTS],
@@ -138,7 +178,7 @@ impl Breath {
             gone: false,
             depth: 0.3,
             out: false,
-            air: [Svf::default(); PARTS],
+            air: Airway::default(),
             amp: [0.0; PARTS],
             own,
             lean: [0.0; PARTS],
@@ -291,6 +331,7 @@ impl Breath {
         let sharp = 0.16 * band_noise_amp(hiss_f, 0.7, b.rate());
         let whisper = band_noise_amp(2500.0, 0.35, b.rate());
         let amp: [f32; PARTS] = std::array::from_fn(|i| self.amp[i] * self.stir[i].exp());
+        let mut air = self.air;
         for o in out.iter_mut() {
             self.gurgle += ks * (self.gurgle_goal - self.gurgle);
             let white = self.rng.white();
@@ -319,11 +360,10 @@ impl Breath {
             }
             self.pop -= kp * self.pop;
             let w = white * (turb * (1.0 - 0.8 * self.gurgle) + self.pop + 0.3 * self.asp) * part;
-            for i in 0..PARTS {
-                y += self.air[i].band(w * amp[i]);
-            }
+            y += air.pass(w, &amp);
             *o += y;
         }
+        self.air = air;
         b.t - self.heard < 6.0 || !self.quiet(b.t)
     }
 
@@ -402,7 +442,7 @@ impl Breath {
             let mix = |a: f32, b: f32| a + (b - a) * open;
             let f = (mix(n.0, m.0) * k * (1.0 + 0.045 * own)).min(b.top());
             let q = (f / mix(n.1, m.1)).max(0.5);
-            self.air[i].set(f, q, dt);
+            self.air.set(i, f, q, dt);
             let share = mix(n.2, m.2) * (0.3 * (self.own[PARTS - 1 - i] + 1.1 * self.lean[PARTS - 1 - i])).exp();
             // Faster air hisses higher.
             let g = share * push.powf(0.07 * i as f32) * band_noise_amp(f, q, b.rate());
