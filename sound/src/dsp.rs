@@ -232,7 +232,7 @@ impl<const N: usize> Bank<N> {
 pub struct TimeMap {
     segs: Vec<(u64, f64, f64)>,
     pub w: u64,
-    keep: f64,
+    pub keep: f64,
 }
 
 #[derive(Clone, Copy)]

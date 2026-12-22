@@ -75,7 +75,7 @@ impl Engine {
             let along = dot(to, axis);
             let off = len(sub(to, mul(axis, along))).max(0.25);
             let src = along - off / (m * m - 1.0).sqrt();
-            let far = self.room.flight(at, axis);
+            let far = self.flight(at, axis);
             if src > 0.05 && src < far {
                 let from = add(at, mul(axis, src));
                 let when = t + (src / v) as f64;

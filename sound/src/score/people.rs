@@ -2,6 +2,7 @@
 
 use crate::dsp::*;
 use crate::engine::Engine;
+use crate::ground::PLAIN;
 use crate::materials::{Family, Mat};
 use crate::objects::*;
 use crate::room::*;
@@ -29,9 +30,11 @@ impl Engine {
             &[(62.0, 36.0, 0.55), (98.0, 44.0, 0.75), (152.0, 60.0, 1.0), (235.0, 85.0, 1.0), (380.0, 130.0, 0.9), (640.0, 230.0, 0.6)]
         };
         let low = if foot { 1.0 } else { heavy.powf(-0.16) };
+        let under = if foot { self.underfoot(at, other_id) } else { &PLAIN };
         let list: Vec<Mode> = set
             .iter()
-            .map(|(f, s, a)| Mode { f: f * low * rng.range(0.92, 1.08), sigma: s * rng.range(0.85, 1.2), gain: *a })
+            .zip(under.body)
+            .map(|((f, s, a), on)| Mode { f: f * low * rng.range(0.92, 1.08), sigma: s * rng.range(0.85, 1.2), gain: a * on })
             .collect();
         let dt = self.dt();
         let k = key(PAIR, (rng.next() >> 1) as i32) ^ t.to_bits();
@@ -46,12 +49,12 @@ impl Engine {
             let r = Rng::new(rng.next() as u64);
             self.add_burst(Burst::new(e, t, 0.004, rng.range(0.04, 0.09), rng.range(1900.0, 3000.0), 0.5, slap * 0.09, r));
         } else if foot {
-            let bright = if hard { 1.0 } else { 0.3 };
+            let bright = if hard { under.bright } else { 0.3 };
             self.add_burst(Burst::new(e, t, 0.0004, 0.0035, rng.range(900.0, 1700.0), 0.6, pa * g * 0.50 * bright, *rng));
             if other.family == Family::Stone {
                 let r = Rng::new(rng.next() as u64);
-                let n = (4.0 + 9.0 * j).min(38.0) * rng.range(0.6, 1.4);
-                self.add_shower(Shower { e: [e; 3], t0: t, rain: Rain::Fade { tau: rng.range(0.025, 0.06) }, count: n, f: (2200.0, 9500.0), loss: 0.16, amp: pa * g * 0.10, spread: 0.7, rng: r });
+                let n = (4.0 + 9.0 * j).min(38.0) * rng.range(0.6, 1.4) * under.grit;
+                self.add_shower(Shower { e: [e; 3], t0: t, rain: Rain::Fade { tau: rng.range(0.025, 0.06) }, count: n, f: under.band, loss: 0.16, amp: pa * g * 0.10 * under.rough, spread: 0.7, rng: r });
             }
         }
         if hard {

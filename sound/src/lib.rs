@@ -1,12 +1,15 @@
 //! Everything heard, synthesised from simulation events. Same code offline and in the browser.
 
+pub mod bed;
 pub mod dsp;
 pub mod ear;
 pub mod engine;
 pub mod ffi;
+pub mod ground;
 pub mod json;
 pub mod materials;
 pub mod objects;
+pub mod place;
 pub mod room;
 pub mod score;
 pub mod space;

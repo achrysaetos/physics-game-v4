@@ -19,7 +19,7 @@ impl Engine {
         let r = Rng::new(rng.next() as u64);
         self.add_shower(Shower { e: [e; 3], t0: t, rain: Rain::Front { t: run * 3.0, after: 0.045 }, count: 90.0 * area, f: (3800.0, 17_000.0), loss: 0.09, amp: pa * k * 0.22, spread: 1.0, rng: r });
         let mat = self.mats.id("glass_tempered");
-        let dims = self.room.panes.get(pane.max(0) as usize).map(|s| s.dims()).unwrap_or([area.sqrt(), area.sqrt(), 0.01]);
+        let dims = self.pane(pane.max(0) as usize).map(|s| s.dims()).unwrap_or([area.sqrt(), area.sqrt(), 0.01]);
         let i = self.fixed_body(900 + pane.max(0), mat, dims, at);
         let g = self.bodies[i].mode_sum() * 0.4;
         let k = self.loud(g.max(0.1));
@@ -29,7 +29,7 @@ impl Engine {
     pub(super) fn collapse(&mut self, t: f64, pane: i32, at: V3, area: f32, pieces: f32, rng: &mut Rng) {
         let area = area.clamp(0.02, 12.0);
         self.set_pane(pane.max(0) as usize, true);
-        let slab = self.room.panes.get(pane.max(0) as usize).cloned();
+        let slab = self.pane(pane.max(0) as usize).cloned();
         let (mid, across, half) = match &slab {
             Some(s) => {
                 let wide = (0..3).filter(|k| s.ax[*k][1].abs() < 0.7).max_by(|a, b| s.h[*a].total_cmp(&s.h[*b])).unwrap_or(0);
@@ -38,13 +38,14 @@ impl Engine {
             }
             None => (at, [0.0, 0.0, 0.5 * area.sqrt()], 0.5 * area.sqrt()),
         };
+        let floor = self.floor_under(at);
         let mut e = [0; 3];
         for (i, slot) in e.iter_mut().enumerate() {
             let p = add(mid, mul(across, (i as f32 - 1.0) * 0.62));
-            *slot = self.emitter([p[0], 0.05, p[2]], None);
+            *slot = self.emitter([p[0], 0.05 + floor, p[2]], None);
         }
         let dice = (pieces.max(area * 700.0)).min(9000.0);
-        let (h0, h1) = ((mid[1] - half).max(0.02), mid[1] + half);
+        let (h0, h1) = ((mid[1] - floor - half).max(0.02), mid[1] - floor + half);
         let pa = 0.9 * area.sqrt();
         let k = self.loud(pa) * 0.5;
         let mut kid = || Rng::new(mix(rng.next() as u64));

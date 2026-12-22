@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 pub const EVENT: usize = 16;
 pub type Event = [f32; EVENT];
 /// The first emitters are kept for muzzle blasts, which have a direction and deeper reflections.
-const MUZZLES: usize = 3;
+pub(crate) const MUZZLES: usize = 3;
 const EMITTERS: usize = 13;
 const MAX_BODIES: usize = 48;
 const MAX_SHOCKS: usize = 96;
@@ -23,6 +23,8 @@ const MAX_QUEUE: usize = 6000;
 pub struct Engine {
     pub mats: Materials,
     pub room: Room,
+    /// Places open beside the shop. None leaves everything as it is in the shop alone.
+    pub outside: Option<Box<Outside>>,
     pub me: Listener,
     pub sr: f32,
     pub seed: u64,
@@ -30,7 +32,7 @@ pub struct Engine {
     scale_goal: f32,
     /// Audio time in simulated seconds. Event times are shifted onto it.
     pub now: f64,
-    map: TimeMap,
+    pub(crate) map: TimeMap,
     pub emitters: Vec<Emitter>,
     pub pools: Vec<Pool>,
     tail: Tail,
@@ -50,7 +52,7 @@ pub struct Engine {
     /// Physical output in pascal at the ears: no loudness law, no ear, no room tone.
     pub raw: bool,
     pub tone_on: bool,
-    panes_stamp: u32,
+    pub(crate) panes_stamp: u32,
     turn: usize,
     offset: f64,
     synced: bool,
@@ -89,6 +91,7 @@ impl Engine {
         Engine {
             mats,
             room,
+            outside: None,
             me: Listener::new([-2.0, 1.7, 2.0], [1.0, -0.2, -0.4], [0.0, 1.0, 0.0]),
             sr,
             seed,
@@ -131,6 +134,9 @@ impl Engine {
         let people = self.room.people;
         self.room = Room::from_json(json, &self.mats)?;
         self.room.people = people;
+        if let Some(o) = &mut self.outside {
+            o.refit(&self.room, &self.mats);
+        }
         self.settle_in();
         self.panes_stamp += 1;
         for e in &mut self.emitters {
@@ -140,7 +146,7 @@ impl Engine {
     }
     /// Fits the tail to the room, and hearing to how much the room builds up. The loudness law
     /// sees the source alone; a room that returns more than the shop does is turned down by the same law.
-    fn settle_in(&mut self) {
+    pub(crate) fn settle_in(&mut self) {
         self.tail.size_to(&self.room);
         let built = |t: f32, v: f32| 312.0 * t / v + 0.11;
         let over = if self.room.open { 1.0 } else { built(self.room.rt60(700.0), self.room.volume) / built(1.05, 288.0) };
@@ -156,7 +162,10 @@ impl Engine {
             if *b != broken {
                 *b = broken;
                 self.panes_stamp += 1;
+                self.vent();
             }
+        } else if self.outside.as_mut().is_some_and(|o| o.set_pane(i, broken)) {
+            self.panes_stamp += 1;
         }
     }
     pub fn set_listener(&mut self, pos: V3, fwd: V3, up: V3) {
@@ -224,6 +233,11 @@ impl Engine {
         self.ear.clear();
         self.synced = false;
         self.room.broken.iter_mut().for_each(|b| *b = false);
+        if let Some(o) = &mut self.outside {
+            o.mend();
+            o.tail.clear();
+        }
+        self.vent();
         self.panes_stamp += 1;
         self.mute = 0.0;
     }
@@ -238,7 +252,7 @@ impl Engine {
 
     /// The emitter a sound at `pos` should use, waking or sharing one as needed.
     pub fn emitter(&mut self, pos: V3, axis: Option<V3>) -> usize {
-        let pos = if pos.iter().all(|x| x.is_finite()) { self.room.clamp_inside(pos, 0.01) } else { self.me.pos };
+        let pos = if pos.iter().all(|x| x.is_finite()) { self.hold(pos) } else { self.me.pos };
         let range = if axis.is_some() { 0..MUZZLES } else { MUZZLES..EMITTERS };
         let near = len(sub(pos, self.me.pos)).max(0.3);
         let mut best = (f32::MAX, range.start);
@@ -250,6 +264,9 @@ impl Engine {
                 continue;
             }
             let mut err = len(sub(e.pos, pos)) / near;
+            if !self.together(e.pos, pos) {
+                err += 1.0;
+            }
             if let (Some(a), Some(b)) = (axis, e.axis) {
                 err += 0.5 * (1.0 - dot(a, b));
             }
@@ -370,7 +387,7 @@ impl Engine {
         self.hear(&b, l, r);
         if !self.raw {
             if self.tone_on {
-                self.tone(&b, l, r);
+                self.room_tone(&b, l, r);
             }
             for i in 0..n {
                 let m = mute_was + (self.mute - mute_was) * i as f32 / n as f32;
@@ -420,12 +437,14 @@ impl Engine {
             sr: self.sr,
             panes: self.panes_stamp,
             tail: self.tail.total(),
+            outside: self.outside.as_deref(),
         };
         self.turn = (self.turn + 1) % EMITTERS;
         let mut acc = [[[0.0f32; 4]; MAX_BLOCK]; 2];
         let mut near = [[[0.0f32; 4]; MAX_BLOCK]; 2];
         let mut out = [[0.0f32; MAX_BLOCK]; 2];
         let mut send = [0.0f32; MAX_BLOCK];
+        let mut send_out = [0.0f32; MAX_BLOCK];
         self.stats.taps = 0;
         let mut budget = 2;
         for i in 0..EMITTERS {
@@ -437,7 +456,7 @@ impl Engine {
             e.inp[..b.n].fill(0.0);
             // A voice still to sound, such as chips in mid-air, keeps its place in the room.
             let held = std::mem::take(&mut e.held);
-            if b.t - e.last_loud > REACH {
+            if b.t - e.last_loud > e.reach {
                 e.live = held;
                 continue;
             }
@@ -450,10 +469,16 @@ impl Engine {
             if !self.room.open {
                 e.feed(b, &self.map, self.tail.wait, &mut send);
             }
+            if let Some(o) = &self.outside {
+                e.feed_outside(b, &self.map, o.tail.wait, &mut send_out);
+            }
             self.stats.taps += e.tap_count();
         }
-        if !self.room.open {
-            self.tail.run(b, &self.map, &self.room, self.scale, &k, &send, self.sr, &mut out);
+        if let Some(o) = &mut self.outside {
+            o.render(b, &self.map, &self.room, &mut self.tail, &self.me, self.scale, &k, &send, &send_out, self.sr, self.tone_on && !self.raw, &mut out);
+        } else if !self.room.open {
+            let room = &self.room;
+            self.tail.run(b, &self.map, &|f| room.rt60(f), self.scale, &k, &send, self.sr, &mut out);
         }
         for (e, o) in [l, r].into_iter().enumerate() {
             for i in 0..b.n {
@@ -463,7 +488,7 @@ impl Engine {
         }
     }
 
-    fn tone(&mut self, b: &Block, l: &mut [f32], r: &mut [f32]) {
+    pub(crate) fn tone(&mut self, b: &Block, l: &mut [f32], r: &mut [f32]) {
         let dt = b.dt as f32;
         let t = &mut self.tone;
         let to_glass = unit(sub([self.room.lo[0], 1.5, 0.0], self.me.pos), [1.0, 0.0, 0.0]);

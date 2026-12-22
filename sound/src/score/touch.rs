@@ -15,7 +15,7 @@ impl Engine {
         if j <= 0.0 {
             return;
         }
-        let (ma, mb) = (self.mats.list[mats.0], self.mats.list[mats.1]);
+        let (ma, mb) = (self.felt(mats.0, ids.0, at), self.felt(mats.1, ids.1, at));
         if soft(&ma) || soft(&mb) {
             let (soft_side, other, other_id, other_mat) = if soft(&ma) { (mats.0, mb, ids.1, mats.1) } else { (mats.1, ma, ids.0, mats.0) };
             self.thud(t, soft_side, other, other_id, other_mat, at, j, v, mass, rng);
@@ -88,10 +88,7 @@ impl Engine {
     }
 
     pub(super) fn knock_fixed(&mut self, t: f64, m: &Mat, mat: usize, j: f32, len: f32, at: V3, rng: &mut Rng) {
-        let (id, dims) = match self.room.solid_at(at, mat) {
-            Some((i, s)) => (i as i32, s.dims()),
-            None => (1000 + mat as i32, default_dims(m)),
-        };
+        let (id, dims) = self.solid_at(at, mat).unwrap_or((1000 + mat as i32, default_dims(m)));
         let direct = 1.2 / (2.0 * std::f32::consts::PI * backing(m, dims[2])) * 0.5;
         let push = direct * 2.0 * j / len;
         if m.family == Family::Stone && self.mats.name(mat) != "tile" {
@@ -171,7 +168,7 @@ impl Engine {
 
     pub(super) fn rub(&mut self, t: f64, ids: (i32, i32), mats: (usize, usize), at: V3, p: [f32; 4], rng: &mut Rng) {
         let [force, speed, dur, radius] = p;
-        let (ma, mb) = (self.mats.list[mats.0], self.mats.list[mats.1]);
+        let (ma, mb) = (self.felt(mats.0, ids.0, at), self.felt(mats.1, ids.1, at));
         let (force, speed) = (force.abs().min(3000.0), speed.abs());
         if speed < 0.004 || force <= 0.0 {
             return;
@@ -184,13 +181,14 @@ impl Engine {
                 return;
             }
             let g = self.loud(pa * 3.0);
+            let (pitch, level) = if sole { self.underfoot(at, ids.0.min(ids.1)).scuff } else { (1.0, 1.0) };
             let e = self.emitter(at, None);
             let k = key(PAIR, ids.0.wrapping_mul(7919) ^ ids.1);
             let i = self.scuff(k, e);
             let s = &mut self.scuffs[i];
             s.until = until;
-            s.rms = pa * g;
-            s.f = if sole { 900.0 + 1300.0 * speed.min(2.0) } else { 700.0 + 900.0 * speed.min(2.5) };
+            s.rms = pa * g * level;
+            s.f = if sole { 900.0 + 1300.0 * speed.min(2.0) } else { 700.0 + 900.0 * speed.min(2.5) } * pitch;
             s.q = 0.45;
             s.crackle = if sole { 0.8 } else { 0.6 };
             return;
@@ -208,7 +206,7 @@ impl Engine {
             } else if m.family == Family::Stone {
                 continue;
             } else {
-                let (sid, dims) = self.room.solid_at(at, mat).map(|(i, s)| (i as i32, s.dims())).unwrap_or((1000 + mat as i32, default_dims(&m)));
+                let (sid, dims) = self.solid_at(at, mat).unwrap_or((1000 + mat as i32, default_dims(&m)));
                 self.fixed_body(sid, mat, dims, at)
             };
             let rate = (speed / grain).min(9000.0);
