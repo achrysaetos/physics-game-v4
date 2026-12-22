@@ -13,7 +13,7 @@
     "recess_r": 0.0054, "face_top": 0.006
   },
   "barrel": {
-    "mass": 0.105, "com": [0, -0.001, 0.05], "inertia": 0.000115, "length": 0.114, "r_muzzle": 0.0072, "r_body": 0.0067,
+    "mass": 0.105, "com": [0, -0.001, 0.05], "inertia": 0.000115, "length": 0.114, "twist": 0.25, "r_muzzle": 0.0072, "r_body": 0.0067,
     "hood_z": 0.0, "travel": 0.0064, "lock_travel": 0.0026, "drop_end": 0.006, "drop": 0.0027, "tilt": 0.0262, "cam_z": 0.01,
     "lug_height": 0.0014, "lug_clearance": 6e-05, "hood_clearance": 8e-05, "lug_z": 0.0335, "friction": 3.0
   },
@@ -79,17 +79,18 @@
     "round_tilt": 0.0611, "top_y": -0.0106, "head_z": -0.0385, "front_gap": 0.0002, "rear_gap": 0.0001, "lip_front": 0.0135,
     "front_wall_drop": 0.0052, "half_width": 0.00425, "taper": 0.0215, "wall": 0.0009, "well_length": 0.108, "insert_over": 0.0006,
     "friction": 0.3, "spring0": 9.5, "rate": 185.0, "spring_mass": 0.012, "follower_mass": 0.0085, "follower_height": 0.013,
-    "follower_empty_rise": 0.0045, "stop_shelf": -0.0083, "mouth_tolerance": 0.0035, "angle_tolerance": 0.1
+    "spring_travel": 0.09, "spring_seat": 0.113, "follower_empty_rise": 0.0045, "stop_shelf": -0.0083, "mouth_tolerance": 0.0035, "angle_tolerance": 0.1
   },
   "cartridge": {
     "bullet_mass": 0.008, "case_mass": 0.004, "powder_mass": 0.0004, "length": 0.0297, "case_length": 0.01915, "rim_r": 0.00498,
     "rim_t": 0.00127, "groove_r": 0.0044, "groove_z": 0.0029, "body_r": 0.00496, "mouth_r": 0.00483, "bullet_r": 0.00451,
-    "bullet_base": 0.0145, "primer_r": 0.0022, "com_live": 0.0169, "com_case": 0.008, "it_live": 8.6e-07, "ia_live": 1.25e-07,
+    "bullet_base": 0.0145, "shoulder_z": 0.01915, "shoulder_r": 0.00483, "neck_z": 0.01915,
+    "nose_z": 0.0271, "nose_r": 0.0026, "primer_r": 0.0022, "com_live": 0.0169, "com_case": 0.008, "it_live": 8.6e-07, "ia_live": 1.25e-07,
     "it_case": 1.75e-07, "ia_case": 7e-08
   },
   "ballistics": {
     "area": 6.39e-05, "chamber_volume": 6.2e-07, "force": 1140000.0, "gamma": 1.22, "covolume": 0.00095, "burn_time": 0.0004,
-    "burn_ref": 100000000.0, "burn_exp": 0.75, "start_pressure": 22000000.0, "engrave_force": 900.0, "bore_friction": 260.0,
+    "burn_ref": 100000000.0, "burn_exp": 0.75, "progress": 0, "start_pressure": 22000000.0, "engrave_force": 900.0, "bore_friction": 260.0,
     "heat_loss": 0.03, "variation": 0.005, "ignition_delay": 0.0002, "gas_exit_speed": 1150.0, "gas_temperature": 1700.0,
     "primer_force": 420, "primer_energy": 0.06, "primer_depth": 0.00055
   },
@@ -171,10 +172,14 @@
     "magazine_base": [0.0, -0.12198, -0.076509]
   },
   "hulls": {
-    "note": "Boxes for the world contact solver: centre, half size, pitch about x in radians (nose up positive). The slide box moves with the slide, the magazine box with the magazine.",
+    "note": "Boxes for the world contact solver: centre, half size, pitch about x in radians (nose up positive). The slide box moves with the slide, the magazine box with the magazine. A loose magazine has boxes in its own axes, origin at magazine.origin.",
     "frame": [{"centre": [0, -0.0195, 0.0205], "half": [0.0125, 0.0062, 0.0815], "pitch": 0}, {"centre": [0, -0.073, -0.053], "half": [0.0165, 0.047, 0.0255], "pitch": -0.31416}, {"centre": [0, -0.0617, 0.02], "half": [0.0056, 0.0017, 0.026], "pitch": 0}, {"centre": [0, -0.045, 0.0455], "half": [0.0056, 0.015, 0.0024], "pitch": 0}, {"centre": [0, -0.0275, -0.071], "half": [0.009, 0.0028, 0.011], "pitch": 0}],
     "slide": [{"centre": [0, -0.0009, 0.0258], "half": [0.0131, 0.0121, 0.0858], "pitch": 0}, {"centre": [0, 0.0143, -0.0472], "half": [0.0092, 0.0031, 0.0048], "pitch": 0}, {"centre": [0, 0.0141, 0.1025], "half": [0.0017, 0.0029, 0.005], "pitch": 0}],
     "hammer": [{"centre": [0, -0.004, -0.066], "half": [0.004, 0.009, 0.006], "pitch": 0}],
-    "magazine": [{"centre": [0, -0.118, -0.0755], "half": [0.016, 0.004, 0.029], "pitch": 0}]
+    "magazine": [{"centre": [0, -0.118, -0.0755], "half": [0.016, 0.004, 0.029], "pitch": 0}],
+    "loose_magazine": [
+      {"centre": [0, -0.05974, -0.00627], "half": [0.0112, 0.05825, 0.0165], "pitch": -0.31416},
+      {"centre": [0, -0.11839, -0.02638], "half": [0.0126, 0.00375, 0.028], "pitch": -0.31416}
+    ]
   }
 }

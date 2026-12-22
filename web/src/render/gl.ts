@@ -71,8 +71,8 @@ export function target(w: number, h: number, attachments: Attachment[], depth?: 
   return rt;
 }
 
-export function depthTexture(w: number, h: number): THREE.DepthTexture {
-  const t = new THREE.DepthTexture(w, h, THREE.FloatType);
+export function depthTexture(w: number, h: number, type: THREE.TextureDataType = THREE.FloatType): THREE.DepthTexture {
+  const t = new THREE.DepthTexture(w, h, type);
   t.minFilter = t.magFilter = THREE.NearestFilter;
   return t;
 }

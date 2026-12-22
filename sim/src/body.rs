@@ -38,6 +38,8 @@ pub struct Body {
     pub awake: bool,
     pub can_sleep: bool,
     pub still: f64,
+    /// It took at least half a second to get here from the place before.
+    pub slow: bool,
     /// Pose when it last started to look still.
     pub was: (V3, Q),
     pub group: u32,
@@ -77,6 +79,8 @@ pub struct Collider {
     pub fibre: V3,
     /// Outward face planes of a hull, normal and offset, in the shape's own axes.
     pub planes: Option<std::sync::Arc<Vec<(V3, f64)>>>,
+    /// How much harder than its material alone: bone close under the skin.
+    pub firm: f64,
     /// Something else answers for it when a bullet comes.
     pub ghost: bool,
     pub alive: bool,

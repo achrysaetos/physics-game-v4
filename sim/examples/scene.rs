@@ -35,7 +35,7 @@ fn main() {
         let at = w.origin(w.people[0].seg[CHEST]) + rot_y(f(&rows("people")[0][2])) * V3::Z * 0.5;
         let g = gun::add(&mut w, mech, at, Q::IDENTITY);
         let target = w.origin(w.people[1].seg[CHEST]);
-        person::shooter::arm(&mut w, 0, g, person::shooter::Order { target, raise: 1.0, trigger: false });
+        person::shooter::arm(&mut w, 0, g, &[], person::shooter::Order::at(target, 1.0));
     }
     for _ in 0..(num("settle", 1.0) * hz) as u64 { w.step(); }
     let art = Art::load(&format!("{root}web/public/assets"), &["p01"]);

@@ -9,9 +9,10 @@ from persons import SOLE
 from spec_weights import segment_weights
 
 OUT = os.path.join(os.path.dirname(__file__), "../../../spec/people")
-# cloth, boot leather or hair between skin and the outside, metres
+# cloth, boot leather or hair between skin and the outside, metres; worn.json holds what cover.py measured on finished clothes
 COVER = dict(pelvis=.010, abdomen=.012, thorax=.012, chest=.011, neck=.004, head=.006, clav=.010, uarm=.012,
              farm=.010, hand=.0, thigh=.009, shank=.013)
+WORN = os.path.join(os.path.dirname(__file__), "worn.json")
 TORSO = ["pelvis", "abdomen", "thorax", "chest"]
 
 
@@ -105,6 +106,8 @@ normals_cache = {}
 
 def hulls(F, J):
     v = F["v"][:B.N_BODY]
+    worn = (json.load(open(WORN)) if os.path.exists(WORN) else {}).get(F["id"], {})
+    cover = COVER | worn.get("cover", {})
     k = F["person"]["height"] / 1.80
     n = normals(v, fit.TRIS)
     normals_cache["n"] = n
@@ -115,14 +118,13 @@ def hulls(F, J):
         if stem in ("foot", "toes") or seg in TORSO:
             continue
         m = W[seg] > 0.45
-        P[seg] = v[m] + n[m] * COVER[stem]
+        P[seg] = v[m] + n[m] * cover[stem]
         if stem == "clav":
             # the girdle is the acromion, scapula spine and collar bone; the rest of the MakeHuman zone is chest wall
             sx = 1 if seg.endswith("l") else -1
             q = P[seg]
             P[seg] = q[(q[:, 1] > J["chest"][1] + 0.02 * k)]
     trunk = W["torso"] + W["clav_l"] + W["clav_r"]
-    q = v + n * COVER["chest"]
     cuts = [J["pelvis"][1] - 0.12 * k, J["abdomen"][1], J["thorax"][1], J["chest"][1], J["neck"][1] + 0.01 * k]
     for i, seg in enumerate(TORSO):
         m = (trunk > 0.5) & (v[:, 1] > cuts[i] - 0.012 * k) & (v[:, 1] < cuts[i + 1] + 0.012 * k)
@@ -131,7 +133,7 @@ def hulls(F, J):
         if seg == "pelvis":
             hips = (W["thigh_l"] + W["thigh_r"] + W["torso"] > 0.5) & (v[:, 1] > J["pelvis"][1] - 0.02 * k) & (v[:, 1] < cuts[1])
             m |= hips
-        P[seg] = q[m]
+        P[seg] = np.vstack([v[m] + n[m] * cover[seg], np.reshape(worn.get("solid", {}).get(seg, []), (-1, 3))])
     H = {seg: simplify(p) for seg, p in P.items()}
     for s, sx in (("l", 1), ("r", -1)):
         H[f"foot_{s}"], H[f"toes_{s}"] = foot_hulls(v, J, s, sx, F["person"]["height"])

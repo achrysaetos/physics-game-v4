@@ -18,6 +18,7 @@ import foldmap as Fm
 import folds as Fo
 import garb as G
 import glb
+import layers
 import leather as Le
 import sheets as S
 import skinpaint as K
@@ -57,6 +58,8 @@ class Person:
             out[k] = f"{self.dir}/{name}_{k}.jpg"
             A.save(out[k], d[k], q)
         return out
+
+    ambient = staticmethod(lambda *a, **k: ambient(*a, **k))
 
     def drape(self):
         lk = self.look
@@ -149,10 +152,25 @@ def clothes_stage(P):
         im = P.images(name, d)
         W = sheet_weights(P, sheets, low, rules)
         m = d["mesh"]
-        fold = Fm.targets(f, P.Wb, name, worn[name], P.cloth(name), lambda g, k=name: sew[k](g)[0], low["grid"][m["src"]], m["N"], W[m["src"]])
-        P.put(name, [dict(name=name, material=look["material"], v=m["P"], n=m["N"], uv=m["UV"], t=m["T"], W=W[m["src"]], images=im, extras=look.get("extras", {}) | detail(look, width),
-                          fold=fold, drive=Fm.drive(f, name))])
+        fold = Fm.targets(f, P.Wb, name, worn[name], P.cloth(name), lambda g, k=name: sew[k](g)[0], low["grid"][m["src"]], m["N"], W[m["src"]], m["T"])
+        part = dict(name=name, material=look["material"], v=m["P"], n=m["N"], uv=m["UV"], t=m["T"], W=W[m["src"]], images=im, extras=look.get("extras", {}) | detail(look, width),
+                    fold=fold, drive=Fm.drive(f, name))
+        parts = [part]
+        if name == "top" and "vest" in lk:
+            import vest
+            worn_over, free, keep = vest.build(P, top["shirt"], part, around, **lk["vest"])
+            part["fold"] = {k: (dp * free[:, None].astype(np.float32), dn * free[:, None].astype(np.float32)) for k, (dp, dn) in fold.items()}
+            part = layers.only(part, keep)
+            parts = [part, worn_over]
+        P.put(name, parts)
         print(f"{name}: {len(low['t'])} triangles, atlas {width:.2f} m, {width / c.size * 1e3:.2f} mm a pixel, {time.time() - t0:.0f} s", flush=True)
+
+
+def layer_stage(P):
+    """Trousers give way under a shirt worn loose."""
+    if P.look["top"]["drape"].get("tucked", True):
+        return
+    P.put("legs", [layers.under_hem(p, P.get("top")[0]) for p in P.get("legs")])
 
 
 def detail(look, width):
@@ -274,7 +292,7 @@ def glb_stage(P, path=None):
     print(f"{path}: {tri} triangles, {os.path.getsize(path) / 1e6:.1f} MB", flush=True)
 
 
-STAGES = dict(skin=skin_stage, under=under_stage, clothes=clothes_stage, boots=boots_stage, eyes=eyes_stage, hair=hair_stage, glb=glb_stage)
+STAGES = dict(skin=skin_stage, under=under_stage, clothes=clothes_stage, layers=layer_stage, boots=boots_stage, eyes=eyes_stage, hair=hair_stage, glb=glb_stage)
 
 if __name__ == "__main__":
     P = Person(sys.argv[1])

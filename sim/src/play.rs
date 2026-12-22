@@ -22,7 +22,9 @@ pub mod input {
     pub const AIM: u32 = 2;
     /// person, 0 to 1.
     pub const TRIGGER: u32 = 3;
+    /// person. Reload, or clear the gun if it has rounds and will not shoot.
     pub const RELOAD: u32 = 4;
+    /// person.
     pub const DROP: u32 = 5;
     /// body, point, strength in newtons.
     pub const GRAB: u32 = 6;
@@ -124,6 +126,11 @@ fn apply(w: &mut World, i: Input) {
             let Some(s) = w.people.get_mut(a[0] as usize).and_then(|p| p.shooter.as_mut()) else { return };
             if i.kind == input::AIM { s.order.target = p; s.order.raise = a[4]; } else { s.order.trigger = a[1] > 0.5; }
         }
+        input::RELOAD | input::DROP => {
+            let Some(mut s) = w.people.get_mut(a[0] as usize).and_then(|p| p.shooter.take()) else { return };
+            s.ask(w, if i.kind == input::RELOAD { person::shooter::Act::Ready } else { person::shooter::Act::Drop });
+            w.people[a[0] as usize].shooter = Some(s);
+        }
         input::GRAB => {
             let b = a[0] as u32;
             if b == 0 || b as usize >= w.bodies.len() { return; }
@@ -153,20 +160,20 @@ fn apply(w: &mut World, i: Input) {
     }
 }
 
-/// Put a loaded pistol in someone's hands. For a world not yet shown, before `play_new`.
+/// Put a loaded gun in someone's hands, 0 pistol or 1 carbine, and two full magazines on their belt. For a world not yet shown, before `play_new`.
 #[no_mangle]
-pub unsafe extern "C" fn sim_arm(host: *mut crate::ffi::Host, person: u32, rounds: u32) {
-    use crate::gun::{self, gunmech};
+pub unsafe extern "C" fn sim_arm(host: *mut crate::ffi::Host, person: u32, rounds: u32, kind: u32) {
+    use crate::gun::{self, gunmech::{AnyGun, AnyMagazine, Mechanism}};
     let w = &mut (*host).world;
-    let spec = match w.guns.first() { Some(g) => g.mech.spec.clone(), None => std::sync::Arc::new(gunmech::Spec::pistol()) };
     let seed = w.guns.len() as u64 + 1;
-    let mut mech = gunmech::Pistol::new(spec.clone(), seed).with_magazine(gunmech::Magazine::loaded(&spec, rounds as usize, seed)).with_hammer_cocked();
-    if rounds > 0 { mech = mech.with_chambered(gunmech::Round::live(0.7)); }
+    let mech = AnyGun::loaded(kind as usize, rounds as usize, seed);
     let k = w.people[person as usize].seg[person::CHEST];
     let at = w.origin(k) + w.kin[k as usize].q * V3::Z * 0.5;
     let g = gun::add(w, mech, at, w.kin[k as usize].q);
     let ahead = at + w.kin[k as usize].q * v3(0.0, -0.3, 6.0);
-    person::shooter::arm(w, person as usize, g, person::shooter::Order { target: ahead, raise: 0.0, trigger: false });
+    let full = w.guns[g].mech.well().map_or(0, |m| m.capacity as usize);
+    let spares = [1, 2].map(|n| { gun::add_magazine(w, AnyMagazine::loaded(kind as usize, full, seed * 100 + n), at, Q::IDENTITY); w.mags.len() - 1 });
+    person::shooter::arm(w, person as usize, g, &spares, person::shooter::Order::at(ahead, 0.0));
 }
 
 /// `host` comes from `sim_new` and is used up: spawn people and set brains first.

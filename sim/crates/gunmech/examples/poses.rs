@@ -1,5 +1,5 @@
 //! cargo run --release --example poses -- <gun> <scene> <out.json> <ms per frame> : part and round poses of one scene.
-//! Scenes: cycle (magazine half full), last (last round, locks open), limp (a hold that jams).
+//! Guns: pistol, carbine. Scenes: cycle (magazine half full), last (last round, locks open), limp (a loose hold).
 use gunmech::rig::{Hold, Rig};
 use gunmech::*;
 use glam::{DQuat, DVec3};
@@ -12,18 +12,27 @@ fn pose(p: DVec3, q: DQuat) -> String {
 
 fn main() {
     let arg = |i: usize| std::env::args().nth(i).unwrap();
-    assert_eq!(arg(1), "pistol");
     let step: f64 = arg(4).parse().unwrap();
     let every = (step * 6.0).round().max(1.0) as usize;
-    let spec = Arc::new(Spec::pistol());
-    let (n, hold, ms) = match arg(2).as_str() {
-        "cycle" => (8, Hold::FIRM, 62.0),
-        "last" => (0, Hold::FIRM, 62.0),
-        "limp" => (8, Hold::LIMP, 90.0),
-        s => panic!("no scene {s}"),
+    let live = Round::live(0.3);
+    let scene = arg(2);
+    let last = scene == "last";
+    // The gun, how it is held, the time to show, how far the finger has gone at the start, how fast it moves, where it stops.
+    let (gun, firm, ms, pull): (AnyGun, Hold, f64, (f64, f64, f64)) = match arg(1).as_str() {
+        "pistol" => {
+            let s = Arc::new(Spec::pistol());
+            let g = Pistol::new(s.clone(), 7).with_magazine(Magazine::loaded(&s, if last { 0 } else { 8 }, 3)).with_chambered(live).with_hammer_cocked();
+            (g.into(), Hold::FIRM, 62.0, (0.006, 0.35, 0.0135))
+        }
+        "carbine" => {
+            let s = Arc::new(CarbineSpec::new());
+            let g = Carbine::new(s.clone(), 7).with_magazine(CarbineMagazine::loaded(&s, if last { 0 } else { 15 }, 3)).with_chambered(live).with_hammer_cocked();
+            (g.into(), Hold::SHOULDER, 80.0, (0.0005, 0.12, 0.0046))
+        }
+        g => panic!("no gun {g}"),
     };
-    let gun = Pistol::new(spec.clone(), 7).with_magazine(Magazine::loaded(&spec, n, 3)).with_chambered(Round::live(0.3)).with_hammer_cocked();
-    let mut rig = Rig::new(gun, hold);
+    let cocked = gun.hammer().0 - 0.05;
+    let mut rig = Rig::new(gun, if scene == "limp" { Hold::LIMP } else { firm });
     rig.finger.want = 0.0;
     rig.run(0.05, |_, _, _| {});
     let mut t0 = None;
@@ -31,7 +40,7 @@ fn main() {
     let mut gone: Vec<(DVec3, DQuat, DVec3, DVec3, Round)> = Vec::new();
     let mut k = 0;
     rig.run(0.2, |r, o, t| {
-        r.finger.want = (0.006 + t * 0.35).min(0.0135);
+        r.finger.want = (pull.0 + t * pull.1).min(pull.2);
         for l in &o.rounds {
             gone.push((r.pos + r.rot * l.pos, r.rot * l.rot, r.rot * l.vel, r.rot * l.ang, l.what));
         }
@@ -40,7 +49,7 @@ fn main() {
             g.0 += g.2 * DT;
             g.1 = (DQuat::from_scaled_axis(g.3 * DT) * g.1).normalize();
         }
-        if t0.is_none() && r.gun.hammer().0 < 0.80 {
+        if t0.is_none() && r.gun.hammer().0 < cocked {
             t0 = Some(t);
         }
         let Some(t0) = t0 else { return };
@@ -53,19 +62,19 @@ fn main() {
             }
             write!(frames, "{{\"t\":{:.6},\"gun\":{},\"parts\":{{", t - t0, pose(r.pos, r.rot)).unwrap();
             let mut first = true;
-            for p in Part::ALL {
+            for p in r.gun.parts() {
                 if let Some((x, q)) = r.gun.part_pose(*p) {
                     write!(frames, "{}\"{}\":{}", if first { "" } else { "," }, p.name(), pose(x, q)).unwrap();
                     first = false;
                 }
             }
-            let (a, b) = r.gun.springs();
-            write!(frames, "}},\"springs\":[{a:.5},{b:.5}],\"rounds\":[").unwrap();
+            let springs = r.gun.springs().iter().map(|s| format!("{s:.5}")).collect::<Vec<_>>().join(",");
+            write!(frames, "}},\"springs\":[{springs}],\"rounds\":[").unwrap();
             let back = r.rot.inverse();
-            let held = r.gun.rounds().collect::<Vec<_>>();
+            let held = r.gun.cartridges();
             let out = gone.iter().map(|g| (g.4, back * (g.0 - r.pos), back * g.1));
             for (i, (c, x, q)) in held.into_iter().chain(out).enumerate() {
-                write!(frames, "{}[{},{}]", if i == 0 { "" } else { "," }, c.spent as u8, pose(x, q)).unwrap();
+                write!(frames, "{}[{},{}]", if i == 0 { "" } else { "," }, 2 * r.gun.kind() + c.spent as usize, pose(x, q)).unwrap();
             }
             write!(frames, "],\"bullet\":{},\"pressure\":{:.0}}}", r.gun.bullet().map_or("null".into(), |b| format!("[{:.6},{:.6},{:.6}]", b.x, b.y, b.z)), r.gun.pressure()).unwrap();
         }

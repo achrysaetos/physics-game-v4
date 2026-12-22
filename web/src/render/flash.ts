@@ -48,7 +48,7 @@ export class Flash {
     this.scene.matrixWorldAutoUpdate = false;
     this.gas = {
       uPlumePos: u(new THREE.Vector3()), uPlumeDir: u(new THREE.Vector3(0, 0, 1)), uPlume: u(new THREE.Vector4()), uPlumeShape: u(new THREE.Vector4()),
-      uPlumeGlow: u(new THREE.Vector3()), uOutSize: outSize,
+      uPlumeGlow: u(new THREE.Vector3()), uSparks: u(0), uOutSize: outSize,
     };
     const uniforms = { ...light, ...tex, ...this.gas };
     const params = { glslVersion: THREE.GLSL3, uniforms, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor } as const;
@@ -59,7 +59,7 @@ export class Flash {
     const quad = new THREE.InstancedBufferGeometry();
     quad.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
     quad.setIndex([0, 1, 2, 0, 2, 3]);
-    quad.instanceCount = 420;
+    quad.instanceCount = 90;
     this.embers = new THREE.Mesh(quad, new THREE.RawShaderMaterial({ name: 'embers', ...params, side: THREE.DoubleSide, vertexShader: glsl(embersVs), fragmentShader: glsl(motesFs) }));
     for (const m of [this.plume, this.embers]) m.frustumCulled = false;
   }
@@ -105,6 +105,9 @@ export class Flash {
       (this.gas.uPlumeDir!.value as THREE.Vector3).copy(shot.dir);
       (this.gas.uPlume!.value as THREE.Vector4).set(a0, a1, shot.seed, shot.bore);
       (this.gas.uPlumeShape!.value as THREE.Vector4).set((0.13 + 0.15 * h(1)) * size, (0.032 + 0.03 * h(2)) * size, 0.25 + 1.1 * h(3) ** 1.5, Math.sqrt(Math.max(shot.pressure, 1e6) / 101325));
+      // A pistol throws a few unburnt grains on some shots; the longer and wider the bore, the more.
+      const [most, some] = shot.bore < 0.004 ? [40, 0.8] : shot.bore < 0.006 ? [9, 0.45] : [90, 1];
+      this.gas.uSparks!.value = h(4) < some ? Math.ceil(most * (h(4) / some) ** 1.6) : 0;
       const g = GAS_NITS_PER_M * exposure * ((a1 - a0) / THREE.MathUtils.clamp(f.dt * shutter, 3e-4, SYNC[1]));
       (this.gas.uPlumeGlow!.value as THREE.Vector3).setScalar(g);
     }

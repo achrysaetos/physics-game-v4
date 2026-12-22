@@ -40,7 +40,9 @@ function pose(pos: readonly number[], yaw: number, local: Record<number, Q>, res
 }
 
 /** `cast=p01` in the page address fills every part with one person. */
-const CAST = Array.from({ length: 4 }, (_, i) => { const c = (new URLSearchParams(location.search).get('cast') ?? 'p01,p02,p03,p04').split(','); return c[i % c.length]!; });
+/** `cast=p01,p02` in the page's address names who is there, `crowd=10` how many; past the fourth they lie on the floor. */
+const PAGE = new URLSearchParams(location.search);
+const CAST = Array.from({ length: Number(PAGE.get('crowd') ?? 4) }, (_, i) => { const c = (PAGE.get('cast') ?? 'p01,p02,p03,p04').split(','); return c[i % c.length]!; });
 export const world: WorldDefs = {
   materials, room,
   bodyMeshes: room.props.map((p) => p.mesh),
@@ -85,6 +87,7 @@ export function mockFrame(time: number, dt: number): FrameInput {
   if (scene.has('run')) people[1] = { ...people[1]!, bones: pose([4.8 - (time % 3) * 1.6, 0, 0.1], -Math.PI / 2, { 7: ax(1, 0, 0, Math.sin(time * 9)), 11: ax(1, 0, 0, -Math.sin(time * 9)), 14: ax(1, 0, 0, -Math.sin(time * 9) * 0.6), 18: ax(1, 0, 0, Math.sin(time * 9) * 0.6) }, rest(CAST[1]!)) };
   // Lying on his back.
   add(pose([0.4, 0, 0.2], 0.7, { 7: down, 14: ax(0, 0, 1, 0.15), 15: ax(1, 0, 0, 0.5) }, rest(CAST[3]!), 0.86, ax(1, 0, 0, -Math.PI / 2)));
+  for (let i = 4; i < CAST.length; i++) add(pose([-3.4 + (i - 4) * 1.35, 0, 1.3 + hash(i) * 1.2], hash(i + 20) * 6.28, { 7: ax(0, 0, 1, -0.2 - hash(i + 30) * 0.5), 11: ax(0, 0, 1, 0.1 + hash(i + 40) * 0.6), 14: ax(0, 0, 1, 0.2 * hash(i + 50)), 15: ax(1, 0, 0, 0.9 * hash(i + 60)) }, rest(CAST[i]!), 0.86, ax(1, 0, 0, -Math.PI / 2)));
 
   if (model.pose) people.forEach((_, i) => { people[i] = i === 1 ? posed(CAST[1]!) : { ...people[i]!, bones: pose([0, -40, 0], 0, {}, rest(CAST[i]!)) }; });
 
