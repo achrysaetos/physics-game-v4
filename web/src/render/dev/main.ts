@@ -105,6 +105,24 @@ window.shoot = async (query) => {
       console.log(costs.sort((x, y) => y.ms - x.ms).slice(0, 24).map((c) => `${c.ms.toFixed(0)} ms ${c.what}`).join('\n'));
     }
     if (q.has('memory')) console.log(memory());
+    if (q.has('calls')) {
+      // What one frame of play asks of the browser, part by part.
+      const gl = renderer.three.getContext() as unknown as Record<string, unknown>, clock = renderer.clock, tally = new Map<string, Map<string, number>>(), own: string[] = [];
+      let part = 'setup';
+      const mark = clock.mark.bind(clock); clock.mark = (n) => { part = n; mark(n); };
+      for (const k in gl) {
+        const f = gl[k]; if (typeof f !== 'function') continue;
+        const group = k.startsWith('uniform') ? 'uniforms' : /^(draw(Arrays|Elements)|bindTexture|useProgram|bindVertexArray|bindFramebuffer|bufferSubData|bufferData|texSubImage|texImage|clear$|readPixels|getError)/.exec(k)?.[0] ?? 'other';
+        own.push(k); gl[k] = (...x: unknown[]) => { const t = tally.get(part) ?? tally.set(part, new Map()).get(part)!; t.set(group, (t.get(group) ?? 0) + 1); return (f as (...y: unknown[]) => unknown).apply(gl, x); };
+      }
+      renderer.render(before(0), camera(name), options); renderer.render(before(0), camera(name), options);
+      const kinds = new Map<string, [number, number, Set<string>]>();
+      for (const b of (renderer as unknown as { batches: Batch[] }).batches) if (b.gbuffer && !b.hidden) {
+        const k = `${b.placement.kind} ${(b.placement as { object?: number }).object ?? ''} ${b.gbuffer.id && b.surface.map?.name}/${b.surface.mat}/${b.surface.lightMap?.uuid.slice(0, 4)}/${b.cut}/${b.surface.color ?? ''}/${b.surface.rough ?? ''}/${b.surface.grain ?? ''}/${b.surface.map?.uuid.slice(0, 4)}/${b.surface.alpha ?? ''}/${b.surface.normalScale ?? ''}`, was = kinds.get(k) ?? [0, 0, new Set<string>()];
+        was[0]++; was[1] += (b.level?.count ?? b.mesh.geometry.index?.count ?? 0) / 3; was[2].add(b.mesh.geometry.attributes.position!.count + (b.sun ? 's' : '-') + ((b.mesh.geometry as THREE.InstancedBufferGeometry).instanceCount ?? 0)); kinds.set(k, was);
+      }
+      console.log([...kinds].sort((x, y) => y[1][0] - x[1][0]).map(([k, c]) => `${c[0]} draws ${Math.round(c[1])} tris ${k} ${[...c[2]].slice(0, 8).join(' ')}`).join('\n'));
+    }
     if (q.has('meter')) { const d = new Float32Array(4); renderer.three.readRenderTargetPixels((renderer as unknown as { meters: THREE.WebGLRenderTarget[] }).meters[1]!, 0, 0, 1, 1, d); console.log(`${name}: lens opened by ${d[0]!.toFixed(2)} stops, light ${d[1]!.toFixed(2)}`); }
     if (q.has('tally')) {
       // Where the triangles are.

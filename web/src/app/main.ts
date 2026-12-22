@@ -1,5 +1,6 @@
 import { createSound, type Sound } from '../audio';
 import { createRenderer, type PickResult, type RenderOptions, type Vec3 } from '../render';
+import { STEADY } from '../render/quality';
 import { brain, Game, type Moment } from '../sim/game';
 import { DO, type Deed, type Move } from '../sim/protocol';
 import { Crane } from './camera';
@@ -25,7 +26,7 @@ if (query.has('studio')) void studio(canvas, base); else if (query.has('measure'
 
 async function play(): Promise<void> {
   // 60 pictures a second leave 16.6 ms; the browser and the screen need the rest.
-  const renderer = createRenderer(canvas, base, query.has('scale') ? {} : { budget: 11 });
+  const renderer = createRenderer(canvas, base, query.has('scale') ? {} : { budget: STEADY });
   const crane = new Crane(), hands = new Controls(canvas, crane);
   const size = () => renderer.resize(innerWidth, innerHeight, Number(query.get('scale') ?? 1), devicePixelRatio);
   addEventListener('resize', size);
