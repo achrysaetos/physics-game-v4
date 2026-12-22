@@ -155,6 +155,8 @@ struct Past {
 struct Asleep {
     touches: [f64; 12],
     felt: DVec3,
+    /// How much harder than that it feels now, m/s2.
+    jolt: f64,
 }
 
 impl<const N: usize> Core<N> {
@@ -343,15 +345,18 @@ pub(crate) trait Works<const N: usize>: Sized {
         k.ang = inp.ang;
         let push = k.outside_push(inp);
         let touches = inp.touches();
-        if let Some(a) = &k.asleep {
-            let moved = (k.felt.0 - a.felt).length() > 8.0 || k.felt.1.length() > 150.0;
-            if !moved && a.touches.iter().zip(&touches).all(|(a, b)| (a - b).abs() < 0.03) {
+        if let Some(a) = &mut k.asleep {
+            // Springs hold every part at rest against three times its weight, some 0.1 m from the turning grip,
+            // and what lasts less than a millisecond moves none of them.
+            a.jolt += ((k.felt.0 - a.felt).length() + 0.1 * k.felt.1.length() - a.jolt) * (DT / 0.001);
+            if a.jolt < 30.0 && a.touches.iter().zip(&touches).all(|(a, b)| (a - b).abs() < 0.2) {
                 k.ext = (DVec3::ZERO, DVec3::ZERO);
                 self.touch(inp);
                 let k = self.core_mut();
                 let (force, torque) = k.ext;
                 k.hand = push;
                 k.past = Some(Past { lin: inp.lin, ang: inp.ang, force, torque });
+                self.cool();
                 return Output { force, torque, ..Output::default() };
             }
             k.wake();
@@ -374,10 +379,7 @@ pub(crate) trait Works<const N: usize>: Sized {
         out.torque = torque / SUBSTEPS as f64;
         self.core_mut().past = Some(Past { lin: inp.lin, ang: inp.ang, force: out.force, torque: out.torque });
         self.release(inp, &mut out);
-        let (_, carts) = self.split();
-        for c in carts {
-            c.round.heat *= 1.0 - DT / 45.0;
-        }
+        self.cool();
         self.core_mut().props = self.weigh();
         self.settle(touches);
         out
@@ -470,13 +472,19 @@ pub(crate) trait Works<const N: usize>: Sized {
         (force, torque)
     }
 
+    fn cool(&mut self) {
+        for c in self.split().1.filter(|c| c.round.heat > 0.0) {
+            c.round.heat *= 1.0 - DT / 45.0;
+        }
+    }
+
     fn settle(&mut self, touches: [f64; 12]) {
         let slow = self.still() && (0..N).all(|i| self.core().v[i].abs() < Self::CRAWL[i]);
         let k = self.core_mut();
         k.calm = if slow { k.calm + 1 } else { 0 };
         if k.calm > 30 {
             k.v = [0.0; N];
-            k.asleep = Some(Asleep { touches, felt: k.felt.0 });
+            k.asleep = Some(Asleep { touches, felt: k.felt.0, jolt: 0.0 });
             let (_, carts) = self.split();
             for c in carts {
                 c.v = DVec2::ZERO;
