@@ -1,13 +1,37 @@
 import type * as THREE from 'three';
 
+/** How long pictures take from the first command to the last pixel, for one at a time. Works where timers lie: a chip that lowers its clock makes them read high. */
+export class Pace {
+  private readonly gl: WebGL2RenderingContext;
+  private last = 0;
+  private from: number | null = null;
+  constructor(three: THREE.WebGLRenderer) { this.gl = three.getContext() as WebGL2RenderingContext; }
+
+  /** Milliseconds; for one still under way, what it has taken so far if that is more. */
+  get took(): number { return this.from === null ? this.last : Math.max(this.last, performance.now() - this.from); }
+
+  /** To be called when a picture that was begun at `from` has been handed to the GPU. */
+  watch(from: number): void {
+    const gl = this.gl, sync = this.from === null ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
+    if (!sync) return;
+    this.from = from; gl.flush();
+    const look = () => {
+      if (gl.isContextLost()) return;
+      if (gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.SIGNALED) { setTimeout(look, 1); return; }
+      this.last = performance.now() - from; this.from = null; gl.deleteSync(sync);
+    };
+    setTimeout(look, 1);
+  }
+}
+
 interface TimerExt { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number }
 interface Open { query: WebGLQuery; name: string; frame: number }
 
-/** What the GPU spends on a frame, in milliseconds, smoothed over about ten frames. Answers come a few frames late. */
+/** What the GPU spends on the parts of a frame, in milliseconds, smoothed over about ten frames. Answers come a few frames late. For development: asking costs time too. */
 export class GpuClock {
-  /** Per section when `split` is on, else only `frame`. Empty where the browser hides the timer. */
+  /** By section, and `frame` for all of them. Empty where the browser hides the timer. */
   readonly spent = new Map<string, number>();
-  /** Times every section on its own. Costs a little, so it is for development. */
+  /** Asks the GPU. */
   split = false;
   /** Waits for the GPU at each mark instead of asking it. For software rendering, which has no timer. */
   blocking = false;
@@ -25,14 +49,11 @@ export class GpuClock {
     this.gl = three.getContext() as WebGL2RenderingContext;
     this.ext = this.gl.getExtension('EXT_disjoint_timer_query_webgl2') as TimerExt | null;
   }
-  get works(): boolean { return this.ext !== null || this.blocking; }
-  /** Milliseconds for the last finished frame, or null when the browser will not say. */
-  get total(): number | null { return this.spent.get('frame') ?? null; }
-
-  begin(): void { this.frame++; this.collect(); if (this.blocking) this.drain(); this.start(this.split || this.blocking ? 'setup' : 'frame'); }
+  private get on(): boolean { return this.split || this.blocking; }
+  begin(): void { if (!this.on) return; this.frame++; this.collect(); if (this.blocking) this.drain(); this.start('setup'); }
   /** Everything drawn from here on belongs to `name`. */
-  mark(name: string): void { if (this.split || this.blocking) { this.stop(); this.start(name); } }
-  end(): void { this.stop(); }
+  mark(name: string): void { if (this.on) { this.stop(); this.start(name); } }
+  end(): void { if (this.on) this.stop(); }
 
   private start(name: string): void {
     this.section = name;
@@ -71,7 +92,7 @@ export class GpuClock {
       const ms = (gl.getQueryParameter(q.query, gl.QUERY_RESULT) as number) / 1e6;
       this.waiting.shift(); this.idle.push(q.query);
       if (broken) { this.sums.clear(); continue; }
-      if (q.name !== 'frame') this.note(q.name, ms);
+      this.note(q.name, ms);
       this.sum(q.frame, ms);
       if (this.waiting[0]?.frame !== q.frame) this.flush(q.frame + 1);
     }
