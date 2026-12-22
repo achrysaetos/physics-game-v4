@@ -43,7 +43,7 @@ def elbow(form, deg):
 
 
 # upper arm directions in the chest's frame, left side
-REACH = dict(down=(.17, -.98, .06), fwd=(-.20, -.10, .97), up=(.30, .94, .12))
+REACH = dict(down=(.26, -.96, .06), fwd=(-.20, -.10, .97), up=(.30, .94, .12))
 KEYS = {
     "top": {**{n: (lambda f, u, d=d: aim_arm(f, d, u)) for n, d in REACH.items()},
             "elbow": lambda f, u: elbow(f, 100 * u),
