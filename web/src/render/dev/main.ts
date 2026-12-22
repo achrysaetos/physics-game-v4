@@ -1,7 +1,9 @@
+import { memory } from './memory';
 import * as THREE from 'three';
 import type { Batch } from '../surfaces';
 import { levelsOf, pickLevel } from '../lod';
 import { TIERS } from '../quality';
+import { draw } from '../sun';
 import { createRenderer, type CameraState, type DebugView, type RenderOptions, type ScarView, type ShardDef } from '../index';
 import { gunMoment, gunView } from './guns';
 import { fixture, mockFrame, mockOverlay, model, near, placed, scene, views, world } from './mock';
@@ -68,6 +70,17 @@ window.shoot = async (query) => {
     shots.push({ name: cams.length ? String(k) : name.replaceAll('/', '~'), png: canvas.toDataURL('image/png') });
     console.log(`tier ${TIERS.indexOf((renderer as unknown as { governor: { tier: (typeof TIERS)[number] } | null }).governor?.tier ?? TIERS[0]!)}, ${renderer.three.domElement.width}x${renderer.three.domElement.height}`);
     console.log(`${name}: ${((performance.now() - t0) / Math.max(samples, 1)).toFixed(0)} ms a sample, ${renderer.three.info.render.calls} calls, ${renderer.three.info.render.triangles} triangles`);
+    if (q.has('batches')) {
+      // What each draw of the surfaces costs, one at a time over the finished depth of the rest.
+      const own = renderer as unknown as { batches: Batch[]; scene: THREE.Scene; view: { camera: THREE.Camera }; g: THREE.WebGLRenderTarget; clock: { drain(): void } };
+      const costs = own.batches.filter((b) => b.gbuffer).map((b) => {
+        own.clock.drain(); const from = performance.now(); draw(renderer.three, own.scene, own.view.camera, own.g, [b], (x) => x.gbuffer, true); own.clock.drain();
+        const g = b.mesh.geometry as THREE.InstancedBufferGeometry;
+        return { ms: performance.now() - from, what: `${b.placement.kind} ${b.mesh.material instanceof THREE.RawShaderMaterial ? Object.keys(b.mesh.material.defines).join('+') : ''} mat ${b.surface.mat} ${Math.round(((b.level?.count ?? g.index?.count ?? 0) / 3) * (g.isInstancedBufferGeometry ? g.instanceCount : 1))} tris dust ${b.surface.dust ?? 0}` };
+      });
+      console.log(costs.sort((x, y) => y.ms - x.ms).slice(0, 24).map((c) => `${c.ms.toFixed(0)} ms ${c.what}`).join('\n'));
+    }
+    if (q.has('memory')) console.log(memory());
     if (q.has('tally')) {
       // Where the triangles are.
       const sums = new Map<string, number>();

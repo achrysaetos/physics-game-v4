@@ -101,7 +101,8 @@ impl Clips {
         let y = f[F_P + 1] * x[SIZE] + x[CLIP + 5];
         let q = Quat::from_xyzw(x[3] as f64, x[4] as f64, x[5] as f64, x[6] as f64);
         let u = rot_y(-yaw_of(q)) * (q * crate::math::V3::Y);
-        (y - x[1]).abs() < 0.10 && u.dot(v3(f[F_UP] as f64, f[F_UP + 1] as f64, f[F_UP + 2] as f64)) > 0.93
+        let (far, tilt) = if f[F_P + 1] < 0.6 || f[F_UP + 1] < 0.5 { (0.2, 0.6) } else { (0.10, 0.93) };
+        (y - x[1]).abs() < far && u.dot(v3(f[F_UP] as f64, f[F_UP + 1] as f64, f[F_UP + 2] as f64)) > tilt
     }
     fn row(&self, x: &[f32], h: usize) -> &[f32] { &self.rows[(self.at[x[CLIP] as usize] as usize + x[CLIP + 1] as usize + h) * ROW..][..ROW] }
 }

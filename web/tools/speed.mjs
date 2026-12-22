@@ -39,4 +39,4 @@ const scenes = {
     for (let s = 0; s < 8; s += 2) say(`ten going limp, ${s} to ${s + 2} s`, ms.slice(s * 60, s * 60 + 120));
   },
 };
-for (const s of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(scenes)) scenes[s]();
+for (const s of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(scenes)) { scenes[s](); console.log(`${''.padEnd(28)} memory ${(x.memory.buffer.byteLength / 2 ** 20).toFixed(0)} MB`); }
