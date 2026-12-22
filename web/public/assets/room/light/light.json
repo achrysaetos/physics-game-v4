@@ -1,7 +1,6 @@
 {
  "units": {
-  "irradiance": "kilolux",
-  "radiance": "kilonit"
+  "irradiance": "kilolux"
  },
  "sun": {
   "dir": [
@@ -15,9 +14,6 @@
    0.9511974130300922,
    0.565740334969451
   ]
- },
- "street": {
-  "file": "street.exr"
  },
  "grid": {
   "file": "grid.bin",
@@ -38,115 +34,5 @@
   "file": "lightmap.exr",
   "size": 2048,
   "texelsPerMetre": 66.6
- },
- "reflect": [
-  {
-   "file": "reflect_front.exr",
-   "pos": [
-    -4.3,
-    1.4,
-    0.3
-   ],
-   "boxMin": [
-    -6,
-    0,
-    -3.75
-   ],
-   "boxMax": [
-    6,
-    3.2,
-    3.75
-   ]
-  },
-  {
-   "file": "reflect_glazed.exr",
-   "pos": [
-    -1.7,
-    1.4,
-    2.0
-   ],
-   "boxMin": [
-    -6,
-    0,
-    -3.75
-   ],
-   "boxMax": [
-    6,
-    3.2,
-    3.75
-   ]
-  },
-  {
-   "file": "reflect_brick.exr",
-   "pos": [
-    -0.2,
-    1.4,
-    -2.2
-   ],
-   "boxMin": [
-    -6,
-    0,
-    -3.75
-   ],
-   "boxMax": [
-    6,
-    3.2,
-    3.75
-   ]
-  },
-  {
-   "file": "reflect_middle.exr",
-   "pos": [
-    2.9,
-    1.4,
-    -0.9
-   ],
-   "boxMin": [
-    -6,
-    0,
-    -3.75
-   ],
-   "boxMax": [
-    6,
-    3.2,
-    3.75
-   ]
-  },
-  {
-   "file": "reflect_bench.exr",
-   "pos": [
-    3.6,
-    1.4,
-    2.2
-   ],
-   "boxMin": [
-    -6,
-    0,
-    -3.75
-   ],
-   "boxMax": [
-    6,
-    3.2,
-    3.75
-   ]
-  },
-  {
-   "file": "reflect_landing.exr",
-   "pos": [
-    4.6,
-    2.0,
-    -2.8
-   ],
-   "boxMin": [
-    -6,
-    0,
-    -3.75
-   ],
-   "boxMax": [
-    6,
-    3.2,
-    3.75
-   ]
-  }
- ]
+ }
 }

@@ -44,6 +44,10 @@ export class Skeletons {
   readonly uniform = u<THREE.Texture | null>(this.tex.texture);
   private specs: (PersonSpec | null)[] = [];
   private seen = false;
+  private readonly spheres: THREE.Sphere[] = [];
+
+  /** A sphere around a whole person this frame. */
+  around(person: number): THREE.Sphere | null { return this.spheres[person] ?? null; }
 
   setPeople(specs: (PersonSpec | null)[]): void {
     this.specs = specs; this.seen = false;
@@ -54,7 +58,10 @@ export class Skeletons {
     const d = this.tex.data;
     people.forEach((p, row) => {
       const spec = this.specs[row]; if (!spec) return;
-      const base = row * WIDTH * 4;
+      const base = row * WIDTH * 4, box = new THREE.Box3();
+      for (let i = 0; i < SEGMENTS.length; i++) box.expandByPoint(v0.set(p.bones[i * 7]!, p.bones[i * 7 + 1]!, p.bones[i * 7 + 2]!));
+      // Skin and cloth reach a hand's length past the last joints: toes, fingertips, the crown.
+      box.expandByScalar(0.25).getBoundingSphere((this.spheres[row] ??= new THREE.Sphere()));
       if (this.seen && !frozen) d.copyWithin(base + 512, base, base + 512);
       const put = (b: number, q: THREE.Quaternion, pos: THREE.Vector3, rest: Vec3) => {
         const o = base + b * 8;

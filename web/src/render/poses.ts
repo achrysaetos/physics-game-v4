@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { DataTex, u } from './gl';
 import type { Batch } from './surfaces';
 
+const LOW = new THREE.Vector3(), HIGH = new THREE.Vector3(), POINT = new THREE.Vector3();
+
 /**
  * Every rigid moving thing, packed for the GPU: this frame's pose and the last one's, grouped so that
  * all copies of a mesh are one draw.
@@ -17,6 +19,18 @@ export class PoseTable {
   batchesOf(key: string): readonly Batch[] { return this.groups.get(key) ?? []; }
   has(key: string): boolean { return this.groups.has(key); }
   batches(): Batch[] { return [...this.groups.values()].flat(); }
+
+  /** Puts a sphere around every copy of a mesh. */
+  private surround(key: string, count: number, keyOf: (i: number) => string, now: Float32Array, stride: number, offset: number): void {
+    const list = this.groups.get(key); if (!list?.length) return;
+    LOW.setScalar(Infinity); HIGH.setScalar(-Infinity);
+    for (let i = 0; i < count; i++) if (keyOf(i) === key) { const s = i * stride + offset; POINT.set(now[s]!, now[s + 1]!, now[s + 2]!); LOW.min(POINT); HIGH.max(POINT); }
+    for (const b of list) {
+      const g = b.mesh.geometry; if (!g.boundingSphere) g.computeBoundingSphere();
+      const own = g.boundingSphere!; b.bounds ??= new THREE.Sphere();
+      b.bounds.center.addVectors(LOW, HIGH).multiplyScalar(0.5); b.bounds.radius = LOW.distanceTo(HIGH) / 2 + own.center.length() + own.radius;
+    }
+  }
 
   begin(): void { this.cursor = 0; this.counts.clear(); }
 
@@ -35,6 +49,7 @@ export class PoseTable {
       this.counts.set(k, n);
       this.cursor += n;
     }
+    for (const k of sizes.keys()) this.surround(k, count, (i) => keys[i]!, now, stride, offset);
     if (this.tex.ensure(this.cursor * 4)) this.uniform.value = this.tex.texture;
     const d = this.tex.data;
     for (let i = 0; i < count; i++) {

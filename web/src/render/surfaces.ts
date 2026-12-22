@@ -66,6 +66,8 @@ export interface Batch {
   cut: CutGroup | null;
   base: THREE.IUniform<number>;
   hidden: boolean;
+  /** Where it is this frame. Null means it may be anywhere; static batches leave this to three. */
+  bounds: THREE.Sphere | null;
 }
 
 export class SurfaceFactory {
@@ -137,7 +139,7 @@ export class SurfaceFactory {
     const mesh = new THREE.Mesh(geometry, gbuffer);
     mesh.matrixAutoUpdate = false;
     if (placement.kind !== 'static') mesh.frustumCulled = false;
-    return { mesh, surface: s, gbuffer, sun, cube, placement, cut: s.cut ?? null, base, hidden: false };
+    return { mesh, surface: s, gbuffer, sun, cube, placement, cut: s.cut ?? null, base, hidden: false, bounds: null };
   }
 }
 
