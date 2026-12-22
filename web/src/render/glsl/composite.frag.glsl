@@ -1,7 +1,7 @@
 in vec2 vUv;
 layout(location = 0) out vec4 oColor;
-uniform sampler2D gAlbedo, gNormal, gIndirect, gParams, gDepth;
-uniform sampler2D uLit, uSsr, uAo, uOcclusion, uAir;
+uniform sampler2D gAlbedo, gNormal, gIndirect, gParams, gDepth, gMotion;
+uniform sampler2D uLit, uSsr, uAir;
 uniform int uDebug;
 vec4 reflection(vec2 uv, float z, float rough) {
   vec2 size = vec2(textureSize(uSsr, 0));
@@ -18,7 +18,7 @@ vec4 reflection(vec2 uv, float z, float rough) {
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   float depth = texelFetch(gDepth, px, 0).r;
-  vec3 c = texelFetch(uLit, px, 0).rgb;
+  vec4 lit = texelFetch(uLit, px, 0); vec3 c = lit.rgb;
   if (depth < 1.0) {
     vec4 g0 = texelFetch(gAlbedo, px, 0), g1 = texelFetch(gNormal, px, 0), g4 = texelFetch(gParams, px, 0);
     vec3 baked = texelFetch(gIndirect, px, 0).rgb;
@@ -28,7 +28,7 @@ void main() {
     vec3 f0 = mix(vec3(cls == CLASS_SKIN ? 0.028 : 0.04), albedo, g1.w);
     vec3 r = reflect(-v, n);
     r = normalize(mix(r, n, sq(rough) * 0.35));
-    float ao = textureLod(uAo, vUv, 0.0).r * g4.w * textureLod(uOcclusion, vUv, 0.0).r;
+    float ao = lit.a;
     float so = saturate(pow(nv + ao, exp2(-16.0 * rough - 1.0)) - 1.0 + ao);
     vec4 ssr = rough < 0.62 || g4.x > 0.3 ? reflection(vUv, linearDepth(depth), rough) : vec4(0.0);
     vec3 env = probeRadiance(p, r, rough);
@@ -47,6 +47,7 @@ void main() {
     }
     if (uDebug == 0 && cls != CLASS_CUT) c += spec;
     if (uDebug == 8) c = seen * 0.3;
+    if (uDebug == 9) { vec2 m = texelFetch(gMotion, px, 0).xy * uRes.xy; c = vec3(max(m, vec2(0.0)), max(-m.x, -m.y)) * 0.1; }
     if (uDebug == 7) c = vec3(abs(textureLod(uSsr, vUv, 0.0).a));
   }
   if (uDebug == 0) {

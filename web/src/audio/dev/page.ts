@@ -39,7 +39,7 @@ state.textContent = `Audio is ${before}. Click.`;
 
 const camera: CameraState = { position: [-1.5, 1.7, 1.6], target: [-4, 1.4, 0.1], fovY: 0.9 };
 const none = new Float32Array(0);
-const empty = { dt: 0, world: null, bodies: none, people: [], guns: [], rounds: none, bullets: none, shards: none, marks: none, grains: none, light: none, air: null };
+const empty = { dt: 0, world: null, bodies: none, people: [], guns: [], rounds: none, bullets: none, shards: none, marks: none, grains: none, light: none, clouds: none, glow: none, air: null };
 
 window.__listen = async () => {
   const url = URL.createObjectURL(new Blob([recorder], { type: 'text/javascript' }));

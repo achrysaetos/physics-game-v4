@@ -72,7 +72,7 @@ Skin, brows and teeth carry the same nine blend targets. Each is at full strengt
 | `grimace` | most of the above at once | pain, for a runtime with one slot to spare |
 
 - Offsets are shares of `mesh.extras.reach_m`, normal offsets are shares of 2.
-- Skin creases as the shapes come on. The blue channel of the skin's roughness picture holds how deep each fold is, forehead to mouth. The vertex attributes `_CREASE0` to `_CREASE2` hold how far each target opens the folds near that vertex, four targets to an attribute in target order. `surface.frag.glsl` (`vCrease`) turns both into relief.
+- Skin creases as the shapes come on. The blue channel of the skin's roughness picture holds how deep each fold is, forehead to mouth. The vertex attributes `_CREASE0` to `_CREASE2` hold how far each target opens the folds near that vertex, four targets to an attribute in target order. `surface.frag.glsl` (`vWrinkle`) turns both into relief.
 - Pain that convinces: `brow_knit` 1, `squint` 0.9, `snarl` 0.6, `mouth_stretch` 0.7, `jaw_open` 0.35, `lids_shut` 0.25.
 
 ## Looking at people

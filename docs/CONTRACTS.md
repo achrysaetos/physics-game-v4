@@ -31,7 +31,7 @@ Metres, kilograms, seconds, newtons, radians, kelvin. Right-handed, **Y up**. gl
 | `sim/src/person/` | body and balance | anatomy, muscles, senses, controller, injuries |
 | `sim/src/gun/` | guns | mechanisms |
 | `sim/src/ballistics/`, `sim/src/fracture/` | ballistics | bullets, material failure |
-| `sim/src/air/` | air | dust, smoke, blast flow |
+| `sim/src/gas.rs`, `sim/src/air.rs`, `sim/src/specks.rs` | air | smoke, dust and flame as small clouds; the room's own air and haze; crumbs that fly and settle |
 | `spec/materials.json` | lead | material table, ids are the array index |
 | `spec/room.json` + `assets/room/` | room | layout and art, baked light |
 | `spec/pistol.json` + `assets/guns/` | guns | part masses, travels, springs, geometry |
@@ -79,15 +79,18 @@ Each segment's joint connects it to its parent at the segment's proximal joint c
 | `bodies` | 8 | `def, px,py,pz, qx,qy,qz,qw` for every loose prop, `def` indexes `defs` |
 | `people[i].bones` | 7 × 22 | position of the segment's joint centre, rotation from rest |
 | `people[i].fingers` | 30 | bend in radians of the three joints of thumb, index, middle, ring, little of left, then right |
-| `people[i].face` | 6 | `lids` 0 open to 1 shut, `jaw` 0..1, `grimace` 0..1, `gaze_yaw`, `gaze_pitch`, `pallor` 0..1 |
+| `people[i].face` | 11 | `lids` 0 open to 1 shut and down to -0.16 for wide eyes, `jaw` 0..1, `grimace` 0..1, `gaze_yaw`, `gaze_pitch`, `pallor` 0..1, then 0..1 each: `brow_knit`, `brow_raise`, `squint`, `snarl`, `mouth_stretch`, for the blend shapes of those names |
+| `people[i].wounds` | 12 | places that show blood: `segment`, `px,py,pz` in rest space from the segment's joint, `radius` m, `lost` mL so far, `age` s, `seed`, `nx,ny,nz` the way out in rest space, `kind` 0 a bullet's way in, 1 its way out, 2 blood on a palm |
 | `guns[i]` | 7 × (1 + parts) | pose of the frame, then of each part in the order of `parts` in the gun's spec. A part with rotation 0,0,0,0 is not there; a magazine outside a gun is a row of its own with nothing but the magazine |
 | `rounds` | 9 | `kind, px..qw, heat` for every cartridge and case, in the gun, magazine or on the floor. kind 0 live 9 mm, 1 empty 9 mm, 2 live 5.56, 3 empty 5.56, 4 live 12 ga, 5 empty 12 ga |
 | `bullets` | 8 | `px,py,pz, vx,vy,vz, caliber, deform` in flight |
 | `shards` | 8 | `def, pose` pieces broken off things; `shardDefs[def]` has material and mesh |
 | `marks` | 14 | `kind, body(-1 static), px,py,pz, nx,ny,nz, tx,ty,tz, size, depth, seed` what lies on a surface for good: 6 a blood drop or pool, 7 a blood smear. `size` is a radius, `depth` the thickness of the film. Broken material is geometry, in `scars` |
-| `grains` | 8 | `px,py,pz, size, opacity, kind, heat, seed` dust, smoke, spall, splinters small enough to be particles |
-| `light` | 8 per flash | `px,py,pz, dx,dy,dz, energy_J, temperature_K` light emitted since the last frame |
-| `air` | grid | coarse 3D density of dust and smoke over the room, `nx,ny,nz` cells, one byte each |
+| `grains` | 8 | `px,py,pz, size, opacity, kind, heat, seed` spall, splinters and crumbs small enough to be particles |
+| `clouds` | 11 | `px,py,pz, xx,yy,zz,xy,xz,yz, area, of` one small cloud of smoke or dust: middle, variances of a Gaussian (m²), how much light it stops (m²), and what it is: -1 smoke, otherwise the material the dust came from |
+| `glow` | 11 | `px,py,pz, xx,yy,zz,xy,xz,yz, energy_J, temperature_K` one small piece of hot gas or an ember along its way, and the light it gave since the last frame |
+| `light` | 9 per flash | `px,py,pz, dx,dy,dz, energy_J, temperature_K, spread_m` all the glow of one shot since the last frame as one lamp, to light the room by |
+| `air` | grid | coarse 3D density of dust and smoke over the room, `nx,ny,nz` cells, one float each, extinction per metre |
 | `events` | 16 | see below, everything since the last poll |
 
 ## Events

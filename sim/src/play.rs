@@ -24,7 +24,7 @@ pub mod input {
     pub const TRIGGER: u32 = 3;
     /// person. Reload, or clear the gun if it has rounds and will not shoot.
     pub const RELOAD: u32 = 4;
-    /// person.
+    /// person. With empty hands, takes up the nearest gun instead.
     pub const DROP: u32 = 5;
     /// person, body of a gun, or 0 for the nearest.
     pub const FETCH: u32 = 10;
@@ -84,7 +84,7 @@ impl Play {
                 if self.world.tick % every == 0 {
                     let mut k = self.world.clone();
                     k.events.clear();
-                    k.damage.glow.clear();
+                    k.gas.glow.clear();
                     self.keys.push_back(k);
                     if self.keys.len() > KEYS { self.keys.pop_front(); }
                 }
@@ -105,7 +105,7 @@ impl Play {
         }
         while self.world.tick < tick { self.run(1); }
         self.world.events.clear();
-        self.world.damage.glow.clear();
+        self.world.gas.glow.clear();
         self.seen = self.world.tick;
     }
 }
@@ -131,7 +131,7 @@ fn apply(w: &mut World, i: Input) {
         input::RELOAD | input::DROP | input::FETCH => {
             let Some(mut s) = w.people.get_mut(a[0] as usize).and_then(|p| p.shooter.take()) else { return };
             use person::shooter::Act;
-            s.ask(&w.people[a[0] as usize], w, match i.kind { input::RELOAD => Act::Ready, input::DROP => Act::Drop, _ => Act::Fetch(a[1] as u32) });
+            s.ask(&w.people[a[0] as usize], w, match i.kind { input::RELOAD => Act::Ready, input::DROP if s.gun.is_some() => Act::Drop, input::DROP => Act::Fetch(0), _ => Act::Fetch(a[1] as u32) });
             w.people[a[0] as usize].shooter = Some(s);
         }
         input::GRAB => {
@@ -165,19 +165,20 @@ fn apply(w: &mut World, i: Input) {
 
 /// Put a loaded gun in someone's hands, 0 pistol or 1 carbine, and two full magazines on their belt. For a world not yet shown, before `play_new`.
 #[no_mangle]
-pub unsafe extern "C" fn sim_arm(host: *mut crate::ffi::Host, person: u32, rounds: u32, kind: u32) {
+pub unsafe extern "C" fn sim_arm(host: *mut crate::ffi::Host, person: u32, rounds: u32, kind: u32) { arm(&mut (*host).world, person as usize, rounds as usize, kind as usize); }
+
+/// Puts a loaded gun in someone's hands and two spare magazines in their pouch.
+pub fn arm(w: &mut World, person: usize, rounds: usize, kind: usize) {
     use crate::gun::{self, gunmech::{AnyGun, AnyMagazine, Mechanism}};
-    let w = &mut (*host).world;
     let seed = w.guns.len() as u64 + 1;
-    let mech = AnyGun::loaded(kind as usize, rounds as usize, seed);
-    let k = w.people[person as usize].seg[person::CHEST];
+    let mech = AnyGun::loaded(kind, rounds, seed);
+    let k = w.people[person].seg[person::CHEST];
     let at = w.origin(k) + w.kin[k as usize].q * V3::Z * 0.5;
     let g = gun::add(w, mech, at, w.kin[k as usize].q);
     let ahead = at + w.kin[k as usize].q * v3(0.0, -0.3, 6.0);
     let full = w.guns[g].mech.well().map_or(0, |m| m.capacity as usize);
-    let spares = [1, 2].map(|n| { gun::add_magazine(w, AnyMagazine::loaded(kind as usize, full, seed * 100 + n), at, Q::IDENTITY); w.mags.len() - 1 });
-    // The learned body falls within three seconds with a gun held out (tools/stand.py: 0 of 12 stand, the stepping one 12 of 12).
-    person::shooter::arm(w, person as usize, g, &spares, person::shooter::Order::at(ahead, 0.0));
+    let spares = [1, 2].map(|n| { gun::add_magazine(w, AnyMagazine::loaded(kind, full, seed * 100 + n), at, Q::IDENTITY); w.mags.len() - 1 });
+    person::shooter::arm(w, person, g, &spares, person::shooter::Order::at(ahead, 0.0));
 }
 
 /// `host` comes from `sim_new` and is used up: spawn people and set brains first.

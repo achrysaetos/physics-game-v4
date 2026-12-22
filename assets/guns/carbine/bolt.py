@@ -54,7 +54,7 @@ def cam_way(n=10):
     return out + [(d.cam.stop + 0.4, UP)]
 
 
-def pin_hole(z, a, r=3.35):
+def pin_hole(z, a, r=3.45):
     """Round cutter through the wall of the carrier, square to it at angle a."""
     return rod("x", (z, 0), r, 6, 16, n=28).turned("z", a)
 
@@ -89,7 +89,7 @@ def extractor():
     plan = [(-9.35, -18.8), (-9.35, front - 0.9), (-8.4, front + 0.05), (tip - 0.9, front + 0.05), (tip, front - 0.75), (tip, back), (-5.35, back), (-5.7, back - 0.4), (-5.9, -3.2), (-6.25, -4.4), (-6.25, -18.8)]
     s = prism("y", plan[::-1], e.y - 2.6, e.y + 2.6, 0.2)
     # Behind the lugs of the barrel no wider than the neck of the bolt, between them no wider than a lug.
-    s = s & (rod("z", (0, 0), 9.45, -30, -13.25, n=96) + [rod("z", (0, 0), 7.1, -14, 10, n=96), prism("z", [(-9.4, -1.35), (-4.0, -1.35), (-4.0, 1.35), (-9.4, 1.35)], -4.85, 10, 0.3)])
+    s = s & (rod("z", (0, 0), 9.45, -30, -13.25, n=96) + [rod("z", (0, 0), 7.1, -14, 10, n=96), prism("z", [(-9.4, -1.15), (-4.0, -1.15), (-4.0, 1.15), (-9.4, 1.15)], -4.85, 10, 0.3)])
     s = s - [rod("z", (0, 0), d.ammo.groove_r - 0.05, -2, 10, n=64), rod("y", (e.pivot[0] - 0.4, e.pivot[2]), 1.0, -6, 7, n=20)]
     groove = [prism("x", [(-17.6 + 1.4 * i - 0.3, -4), (-17.6 + 1.4 * i - 0.3, 4), (-17.6 + 1.4 * i + 0.3, 4), (-17.6 + 1.4 * i + 0.3, -4)], -12, -9.1) for i in range(3)]
     return (s - groove).paint("bolt")

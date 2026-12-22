@@ -17,7 +17,10 @@ mod run {
     /// Practice share per second of clip. Standing is short in the library and long in the game; lying and tumbling have their own lesson.
     const SHARE: [(&str, f32); 49] = [("Neutral_ID", 10.0), ("143_04", 6.0), ("104_*", 3.0), ("127_04", 3.0), ("StartStop_ID", 6.0), ("40_1*", 3.0), ("137_28", 3.0), ("139_02", 4.0), ("139_03", 4.0), ("139_04", 4.0), ("139_26", 4.0), ("139_27", 4.0), ("77_02", 4.0), ("77_04", 4.0), ("111_28", 5.0), ("113_21", 5.0),
         ("141_20", 1.0), ("23_14", 0.3), ("82_08", 3.0), ("83_*", 5.0), ("76_*", 2.5), ("69_16", 3.0), ("69_17", 3.0), ("69_18", 3.0), ("69_19", 3.0), ("StartStop_*", 0.6), ("Neutral_*", 0.5), ("Crouched_ID", 2.0), ("Crouched_*", 0.35), ("132_13", 0.4), ("91_24", 0.6), ("91_25", 0.6), ("91_26", 0.6), ("91_59", 3.0), ("22_12", 3.0), ("23_12", 3.0), ("16_*", 2.0), ("133_1*", 2.0), ("131_0*", 2.0),
-        ("114_*", 0.0), ("140_*", 0.0), ("111_0*", 0.0), ("111_12", 0.0), ("82_05", 0.0), ("113_08", 0.0), ("77_1*", 0.0), ("90_*", 0.0), ("80_08", 0.0), ("*", 1.0)];
+        ("114_*", -6.0), ("140_*", -6.0), ("111_0*", -6.0), ("111_12", 0.0), ("82_05", 0.0), ("113_08", -6.0), ("77_1*", -6.0), ("90_*", 0.0), ("80_08", 0.0), ("*", 1.0)];
+
+    /// The lesson of getting up and crawling, from clips cut to where the movement starts; a plus marks one a third faster.
+    const LOW: [(&str, f32); 17] = [("140_*", 4.0), ("77_16*", 3.0), ("77_17*", 2.0), ("77_18*", 2.0), ("114_02*", 2.0), ("114_11*", 1.5), ("111_06*", 1.5), ("111_07*", 3.0), ("113_08*", 3.0), ("111_03*", 2.0), ("111_12", 0.3), ("90_12", 0.3), ("90_13", 0.3), ("90_16", 0.3), ("90_18", 0.3), ("Neutral_ID", 0.5), ("*", 0.0)];
 
     /// Clips of plain standing, walking, turning and stopping, which show the judge what people look like.
     const PLAIN: [(&str, f32); 27] = [("Neutral_ID", 5.0), ("143_04", 4.0), ("104_5*", 3.0), ("104_09", 3.0), ("104_10", 3.0), ("127_04", 2.0), ("16_57", 3.0), ("16_08", 3.0), ("StartStop_ID", 0.0), ("40_1*", 5.0), ("137_28", 4.0), ("113_21", 3.0), ("Neutral_TR1", 1.5), ("Neutral_FW", 1.5), ("Neutral_BW", 0.7), ("Neutral_SW", 0.7), ("StartStop_*", 1.0), ("69_*", 2.5), ("16_1*", 3.0), ("16_2*", 3.0), ("16_3*", 3.0), ("82_08", 2.0), ("83_*", 2.0), ("41_*", 0.7), ("104_13", 1.0), ("09_12", 2.0), ("*", 0.0)];
@@ -42,7 +45,8 @@ mod run {
         // Pace of the habits and the body relative to the will's; they are not to forget how people move.
         let others: f32 = a.get("--others", 1.0);
         let clip = clips::read(&std::fs::read(a.get::<String>("--clips", "/tmp/work/clips.bin".into())).unwrap());
-        let w: Vec<f32> = clip.iter().map(|c| share(&c.name)).collect();
+        let low = a.0.iter().any(|x| x == "--low");
+        let w: Vec<f32> = clip.iter().map(|c| if low { pick(&LOW, &c.name) } else { share(&c.name) }).collect();
         let mats: Vec<sim::body::Material> = serde_json::from_str(include_str!("../../spec/materials.json")).unwrap();
         let threads = 4;
         let mut g = Gym::new(envs, threads, 1000.0, if from.is_empty() { 1 } else { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() }, &clip, &w, &mats);
@@ -82,8 +86,9 @@ mod run {
         let dir = format!("/tmp/train/{run}");
         std::fs::create_dir_all(&dir).unwrap();
         let floor = if mind.kind.obeys() { 0.5 } else { 0.0 };
-        let task = |g: &mut Gym, l: f64| g.task = Task { push: 100.0 * l, vary: 0.3 + 0.7 * l, hurt: 0.15 * l, load: 0.25 * l, effort: 0.3 + 0.7 * l, hop: 0.12, arms: if floor > 0.0 { 0.55 } else { 0.35 * l }, aim: 0.75, jolt: 0.25 * l.max(floor), fell: if floor > 0.0 { 0.3 } else { 0.0 }, fade: 0.6 * floor, wall: 0.6 * floor };
+        let task = |g: &mut Gym, lvl: f64| { let l = lvl.min(1.0); g.task = Task { push: 100.0 * lvl, vary: 0.3 + 0.7 * l, hurt: 0.15 * l, load: 0.25 * l, effort: 0.3 + 0.7 * l, hop: 0.12, arms: if floor > 0.0 { 0.55 } else { 0.35 * l }, aim: 0.75, jolt: 0.25 * l.max(floor), fell: if floor > 0.0 { 0.3 } else { 0.0 }, fade: 0.6 * floor, wall: 0.6 * floor, fallen: if low { 0.1 + 0.4 * l } else { 0.0 } } };
         task(&mut g, lvl);
+        if low { g.drop(128); }
         let blocks = batch / 16 / threads;
         let mut judge = Judge::new(&g, |n| pick(&PLAIN, n), &mut rng);
         for _ in 0..6 { let x = judge.people(&cl, 64, &mut rng); judge.net.norm.learn(&x); }
@@ -120,6 +125,8 @@ mod run {
         let mut log = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/log.txt")).unwrap();
         let mut mark = [0f64; 2];
         let (mut err, mut sum, mut size, mut n, mut m) = (0.0, vec![0.0; 3 + PARTS.len().max(ASKED.len())], 0.0, 0, 0);
+        // What is handed over is the mean of the last few hundred versions, which is steadier than any one of them.
+        let mut mean = { let mut o = vec![]; mind.save(&mut o); Mind::load(&mut &o[..]) };
         while t0.elapsed().as_secs_f64() < minutes * 60.0 {
             let s = Instant::now();
             live(every, &mind, &mut desks, &mut past, &mut g, &mut obs, &mut falls, &mut aim_falls, &mut seen, &mut ends);
@@ -159,7 +166,7 @@ mod run {
                 for (w, g) in desks.iter_mut().zip(g_) { w.gm = g; }
             }
             if !copy && age >= 300 && (!will || it >= start + 150) {
-                let t = each(&mut desks, |_, w| w.dream(&world, &mind, (style > 0.0).then_some((&judge, style)), &past, &cl, span, 100.0 * lvl, 0.25 * lvl.max(floor), share));
+                let t = each(&mut desks, |_, w| w.dream(&world, &mind, (style > 0.0).then_some((&judge, style)), &past, &cl, span, 100.0 * lvl, 0.25 * lvl.clamp(floor, 1.0), share));
                 for x in &t { for (a, b) in sum.iter_mut().zip(x) { *a += b / threads as f64; } }
                 let g_: Vec<Vec<Grad>> = desks.iter_mut().map(|w| std::mem::take(&mut w.gm)).collect();
                 size += mind.learn(&g_, [lr, lr * others]);
@@ -168,6 +175,7 @@ mod run {
             }
             spent[2] += s.elapsed().as_secs_f64();
             it += 1;
+            if it % 10 == 0 { for (a, b) in mean.nets.iter_mut().zip(&mind.nets) { a.near(b, 0.04); } }
             if it % 100 == 0 {
                 let mut e = [0f32; INFO];
                 for x in &ends { for j in 0..INFO { e[j] += if j == 13 { x[13] } else { x[j] / x[13].max(1.0) }; } }
@@ -183,19 +191,20 @@ mod run {
                     if will { ASKED.iter() } else { PARTS.iter() }.map(|p| p.0).chain(["tell", "style"]).enumerate().map(|(i, p)| format!("{p} {:.3}", sum[1 + i] / q)).collect::<Vec<_>>().join(" "));
                 let line = if copies > 0 { format!("{line} | apart {:.3}", apart / copies as f64) } else { line };
                 (apart, copies) = (0.0, 0);
+                let line = if will { let u = unrest(&past); format!("{line} | unrest {:.2} {:.2}", u[0], u[1]) } else { line };
                 println!("{line}");
                 writeln!(log, "{line}").unwrap();
                 falls = 0; aim_falls = 0; seen = 0; ends.clear(); mark = [0.0; 2]; spent = [0.0; 3]; err = 0.0; sum.fill(0.0); size = 0.0; n = 0; m = 0; tick = Instant::now();
-                if pm < 2.5 && it - first > 600 { lvl = (lvl + 0.04).min(1.0); } else if pm > 6.0 { lvl = (lvl - 0.01).max(0.0); }
+                if pm < 2.5 && it - first > 600 { lvl = (lvl + 0.04).min(if will { 1.4 } else { 1.0 }); } else if pm > 6.0 { lvl = (lvl - 0.01).max(0.0); }
                 task(&mut g, lvl);
             }
-            if it % 1000 == 0 {
+            if it % 500 == 0 {
                 let mut o = vec![];
                 o.extend(lvl.to_le_bytes()); o.extend((it as u64).to_le_bytes());
                 world.save(&mut o); mind.save(&mut o);
                 std::fs::write(format!("{dir}/tmp"), &o).unwrap();
                 std::fs::rename(format!("{dir}/tmp"), format!("{dir}/last.bin")).unwrap();
-                if will { std::fs::write(format!("{dir}/skills.bin"), mind.export()).unwrap(); }
+                if will { std::fs::write(format!("{dir}/skills.bin"), mean.export()).unwrap(); }
                 println!("  hardest: {}", g.worst().iter().take(12).map(|(n, f)| format!("{n} {f:.2}")).collect::<Vec<_>>().join(", "));
             }
         }

@@ -5,6 +5,7 @@ from scipy.spatial import ConvexHull
 sys.path.insert(0, os.path.dirname(__file__))
 import body as B
 import fit
+from looks import LOOKS
 from persons import SOLE
 from spec_weights import segment_weights
 
@@ -174,6 +175,7 @@ def write(pid):
     d = dict(id=pid, sex=p["sex"], height=p["height"], mass=p["mass"], sole=SOLE,
              joints={n: r3(J[n]) for n in fit.SEGMENTS}, tips={n: r3(x) for n, x in tips.items()},
              hulls={n: r3(H[n]) for n in fit.SEGMENTS}, eyes=r3(eyes))
+    if "vest" in LOOKS[pid]: d["armor"] = ["abdomen", "thorax", "chest"]
     for s in "lr":
         n, across, grip, axes = hand_frame(J, fingers, s)
         d[f"grip_{s}"] = r3(grip)

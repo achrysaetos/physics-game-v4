@@ -24,7 +24,7 @@ export class View {
     uViewProj: u(this.viewProj), uInvViewProj: u(new THREE.Matrix4()), uViewProjNJ: u(this.viewProjNJ),
     uPrevViewProjNJ: u(this.prevViewProjNJ), uView: u(new THREE.Matrix4()), uRes: u(new THREE.Vector4()),
     uProjInfo: u(new THREE.Vector4()), uCam: u(new THREE.Vector3()), uCamFwd: u(new THREE.Vector3()),
-    uJitter: u(new THREE.Vector2()), uTime: u(0), uExposure: u(1), uFrame: u(0), uEffort: u(new THREE.Vector4(...FINEST.effort)), uRoom: u(new THREE.Vector3()),
+    uJitter: u(new THREE.Vector2()), uTime: u(0), uExposure: u(1), uFrame: u(0), uEffort: u(new THREE.Vector4(...FINEST.effort)), uRoom: u(new THREE.Vector3()), uStands: u(new THREE.Vector4(100, 100, 100, 100)), uStandsIn: u(new THREE.Vector4(100, 0, 0, 100)),
   };
 
   reset(): void { this.fresh = true; }

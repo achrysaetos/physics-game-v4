@@ -31,6 +31,21 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 OUT = "/tmp/people/out"
 
 
+def slipped(form, shirt):
+    """Sleeves whose cuff came off the hand while the cloth was simulated: it hangs beside the wrist, crumpled flat."""
+    out = []
+    for p in shirt.pieces:
+        if not p.info.get("cuff_rows"):
+            continue
+        J, s = form.J, p.name[-1]
+        along = A.unit(J[f"hand_{s}"] - J[f"farm_{s}"])
+        across = A.unit(np.cross(along, [0, 0, 1.0]))
+        flat = (p.pos[-p.info["cuff_rows"]:] - J[f"hand_{s}"]) @ np.stack([across, np.cross(along, across)], 1) @ [1, 1j]
+        if (abs(np.angle(np.roll(flat, -1, 1) / flat).sum(1)) < np.pi).any():
+            out.append(p.name)
+    return out
+
+
 class Person:
     def __init__(self, pid):
         self.id, self.look = pid, LOOKS[pid]
@@ -66,6 +81,9 @@ class Person:
         lk = self.look
         legs = G.legs(self.form, **lk["legs"]["drape"])
         top = G.top(self.form, under=legs, **lk["top"]["drape"])
+        off = slipped(self.form, top["shirt"])
+        if off:
+            raise RuntimeError(f"{self.id}: the {' and '.join(off)} no longer goes round the wrist; change the sleeve's length, girth or seed in looks.py")
         return legs, top
 
     def kind(self, name):
