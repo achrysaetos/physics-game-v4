@@ -13,9 +13,14 @@ use crate::room::*;
 use crate::space::*;
 
 pub const NODES: usize = 32;
+/// Ways into the late field. What is sent twice at different times has to go different ways, or the
+/// whole tail carries the colour of that one pair of times.
+pub const GATES: usize = 4;
 const LINE: usize = 1 << 16;
 const SMEAR: usize = 1 << 13;
 const GROUPS: usize = NODES / 4;
+/// How far apart in path the parts of one patch lie, against its side.
+const SPREAD: f32 = 1.3;
 type Row = [f32; NODES];
 type Strip = [f32; MAX_BLOCK];
 
@@ -25,7 +30,8 @@ pub struct Bands {
     pub f: [f32; 4],
     /// Amplitude left after a mirror reflection, by face.
     pub mirror: [[f32; 4]; 6],
-    /// Power a face returns in all directions, of what falls on it.
+    /// Power a face returns, and how much of it in all directions, of what falls on it.
+    pub back: [[f32; 4]; 6],
     pub spread: [[f32; 4]; 6],
     /// Amplitude lost per metre, in nepers, in air.
     pub air: [f32; 4],
@@ -42,14 +48,14 @@ pub struct Field {
     pub hop: f32,
     /// What falls on each patch in this block.
     pub inbox: Box<[Strip; NODES]>,
-    /// What joins the diffuse sound in this block, by band.
-    pub late: [Strip; 4],
+    /// What joins the diffuse sound in this block, by gate and band.
+    pub late: [[Strip; 4]; GATES],
     lines: Vec<Vec<f32>>,
     smear: Vec<Vec<f32>>,
-    late_ring: Vec<f32>,
+    late_ring: Vec<Vec<f32>>,
     /// Length of each line, when it takes from `late`, and the spread of a patch, at full speed.
     tau: [f64; NODES],
-    join: [f64; NODES],
+    join: [[f64; NODES]; GATES],
     apart: [f64; NODES],
     /// Share of those lengths in use: slowed far enough, they would outgrow the rings.
     short: f64,
@@ -57,11 +63,11 @@ pub struct Field {
     keep: [Row; 4],
     /// One-pole weights of the band edges inside the lines, which sit where the losses bend.
     edge: [f32; 3],
-    join_gain: Row,
+    join_gain: [Row; GATES],
     in_gain: [Row; 4],
     lp: [Row; 6],
     lp_in: [Row; 3],
-    lp_late: Split,
+    lp_late: [Split; GATES],
     pub ears: [Path; NODES],
     left: i64,
     /// Solid angle of each patch at the listener, and the mean time sound takes from there.
@@ -80,22 +86,22 @@ impl Field {
             bands: Bands::default(),
             hop: 0.01,
             inbox: Box::new([[0.0; MAX_BLOCK]; NODES]),
-            late: [[0.0; MAX_BLOCK]; 4],
+            late: [[[0.0; MAX_BLOCK]; 4]; GATES],
             lines: (0..NODES).map(|_| ring(LINE)).collect(),
             smear: (0..NODES).map(|_| ring(SMEAR)).collect(),
-            late_ring: ring(LINE),
+            late_ring: (0..GATES).map(|_| ring(LINE)).collect(),
             tau: [0.03; NODES],
-            join: [0.0; NODES],
+            join: [[0.0; NODES]; GATES],
             apart: [0.0; NODES],
             short: 1.0,
             was_short: 1.0,
             keep: [[0.0; NODES]; 4],
             edge: [0.1; 3],
-            join_gain: [0.0; NODES],
+            join_gain: [[0.0; NODES]; GATES],
             in_gain: [[0.0; NODES]; 4],
             lp: [[0.0; NODES]; 6],
             lp_in: [[0.0; NODES]; 3],
-            lp_late: Split::default(),
+            lp_late: [Split::default(); GATES],
             ears: [Path::default(); NODES],
             left: 0,
             seen: [0.0; NODES],
@@ -115,33 +121,34 @@ impl Field {
         let hop = self.hop as f64;
         let longest = [250.0, 500.0, 1000.0, 2000.0].iter().map(|f| room.rt60(*f)).fold(0.0, f32::max) as f64;
         // Long enough together that the modes of the lines overlap and none is heard alone.
-        let mean = (0.038 * longest).clamp(2.5 * hop, 12.0 * hop).max(0.012);
+        let mean = (0.055 * longest).clamp(2.5 * hop, 14.0 * hop).max(0.012);
         let (a, b) = (0.45 * mean, 1.55 * mean);
+        // Times at random, one in each of as many equal steps: evenly spaced ones would sing.
+        let mut rng = Rng::new(0x5eed);
         for i in 0..NODES {
-            // Neighbours get unlike lengths, and no two lengths share a factor worth hearing.
-            let k = (i as u32).reverse_bits() >> 27;
-            let odd = ((k * 13 + 5) % 32) as f64 / 32.0 - 0.5;
-            self.tau[i] = a + (b - a) * (k as f64 + 0.5 + 0.7 * odd) / NODES as f64;
+            // Neighbours get unlike lengths.
+            let k = ((i as u32).reverse_bits() >> 27) as f64;
+            self.tau[i] = a + (b - a) * (k + rng.uni() as f64) / NODES as f64;
             // Lines that had been fed forever would return at these times: joining there gives an
             // even flow from the first moment instead of a wait for the shortest line.
-            let u = (k as f64 + 0.5 - 0.3 * odd) / NODES as f64 * mean;
-            self.join[i] = if u < a { u } else { b - ((b - a).powi(2) - 2.0 * (b - a) * (u - a)).max(0.0).sqrt() };
-            let (m, g) = (i / GROUPS, i % GROUPS);
-            let grid = [0.0, 0.17, 0.41, 0.73][m] + 0.021 * m as f64 * ((g * 5 % 8) as f64 - 3.5) / 3.5;
-            self.apart[i] = grid * (2.0 * self.patches[i].area.sqrt() / C) as f64;
+            for join in &mut self.join {
+                let u = (k + rng.uni() as f64) / NODES as f64 * mean;
+                join[i] = if u < a { u } else { b - ((b - a).powi(2) - 2.0 * (b - a) * (u - a)).max(0.0).sqrt() };
+            }
+            let part = [0.0, 0.05, 0.35, 0.65][i / GROUPS] + 0.3 * rng.uni() as f64;
+            self.apart[i] = if i < GROUPS { 0.0 } else { part * (SPREAD * self.patches[i].area.sqrt() / C) as f64 };
         }
         self.scale = 0.0;
         self.left = 0;
     }
 
     pub fn clear(&mut self) {
-        for r in self.lines.iter_mut().chain(&mut self.smear) {
+        for r in self.lines.iter_mut().chain(&mut self.smear).chain(&mut self.late_ring) {
             r.fill(0.0);
         }
-        self.late_ring.fill(0.0);
         self.lp = [[0.0; NODES]; 6];
         self.lp_in = [[0.0; NODES]; 3];
-        self.lp_late = Split::default();
+        self.lp_late = [Split::default(); GATES];
         self.quiet = LINE as u64;
         self.left = 0;
     }
@@ -162,6 +169,7 @@ impl Field {
         for i in 0..6 {
             for k in 0..4 {
                 let (back, rough) = (1.0 - room.absorption(i, b.f[k]).min(0.99), room.scattering(i, b.f[k]));
+                b.back[i][k] = back;
                 b.mirror[i][k] = (back * (1.0 - rough)).sqrt();
                 b.spread[i][k] = back * rough;
             }
@@ -187,8 +195,11 @@ impl Field {
                 self.keep[k][i] = (-0.5 * rate[k] * tau).exp();
                 self.in_gain[k][i] = (self.bands.spread[p.face][k] * area / p.area).sqrt();
             }
-            let early = (self.join[i] * self.short) as f32 - tau;
-            self.join_gain[i] = (flow / NODES as f32).sqrt() * (-0.5 * self.bands.decay[1] * early).exp().clamp(0.2, 5.0);
+            for (q, g) in self.join_gain.iter_mut().enumerate() {
+                let early = (self.join[q][i] * self.short) as f32 - tau;
+                let sign = if (i.wrapping_mul(0x9e37_79b9) >> (8 + 3 * q)) & 1 == 0 { 1.0 } else { -1.0 };
+                g[i] = sign * (flow / NODES as f32).sqrt() * (-0.5 * self.bands.decay[1] * early).exp().clamp(0.2, 5.0);
+            }
         }
     }
 
@@ -231,10 +242,10 @@ impl Field {
     }
 
     /// Plays one block of the room: takes what the emitters sent, adds at both ears.
-    pub fn run(&mut self, b: &Block, map: &TimeMap, k: &[f32; 3], ears: &mut Ears) {
+    pub fn run(&mut self, b: &Block, map: &TimeMap, k: &[f32; 3], mix: &mut [Mixer; 2], ears: &mut Ears) {
         let n = b.n;
         let loud = |x: &[f32]| x.iter().fold(0.0f32, |a, x| a.max(x.abs()));
-        let peak = self.inbox.iter().chain(&self.late).fold(0.0f32, |a, x| a.max(loud(&x[..n])));
+        let peak = self.inbox.iter().chain(self.late.iter().flatten()).fold(0.0f32, |a, x| a.max(loud(&x[..n])));
         if peak > 1e-8 {
             self.quiet = 0;
         }
@@ -245,19 +256,20 @@ impl Field {
         if self.quiet > (0.2 / b.dt) as u64 {
             // Nothing left to hear: run on with silence until the rings hold nothing else.
             let zero = [0.0; MAX_BLOCK];
-            for r in self.lines.iter_mut() {
+            for r in self.lines.iter_mut().chain(&mut self.late_ring) {
                 store(r, LINE, at, &zero[..n]);
             }
             for r in self.smear.iter_mut() {
                 store(r, SMEAR, at, &zero[..n]);
             }
-            store(&mut self.late_ring, LINE, at, &zero[..n]);
             self.quiet += n as u64;
             return;
         }
-        let mut mono = [0.0; MAX_BLOCK];
-        self.lp_late.join(&mut self.late, k, &mut mono[..n]);
-        store(&mut self.late_ring, LINE, at, &mono[..n]);
+        for ((x, z), ring) in self.late.iter().zip(&mut self.lp_late).zip(&mut self.late_ring) {
+            let mut mono = [0.0; MAX_BLOCK];
+            z.join(x, k, &mut mono[..n]);
+            store(ring, LINE, at, &mono[..n]);
+        }
 
         let (was, now) = (self.was_short, self.short);
         self.was_short = now;
@@ -267,10 +279,12 @@ impl Field {
         let mut tap = [0.0f32; MAX_BLOCK];
         for i in 0..NODES {
             read(&self.lines[i], LINE, b, map, ((self.tau[i] * was).max(least), (self.tau[i] * now).max(least)), &mut x[i][..n]);
-            read(&self.late_ring, LINE, b, map, (self.join[i] * was, self.join[i] * now), &mut tap[..n]);
-            let g = if (i ^ (i >> 2)) & 1 == 0 { self.join_gain[i] } else { -self.join_gain[i] };
-            for (a, t) in x[i][..n].iter_mut().zip(&tap) {
-                *a += t * g;
+            for q in 0..GATES {
+                read(&self.late_ring[q], LINE, b, map, (self.join[q][i] * was, self.join[q][i] * now), &mut tap[..n]);
+                let g = self.join_gain[q][i];
+                for (a, t) in x[i][..n].iter_mut().zip(&tap) {
+                    *a += t * g;
+                }
             }
         }
         let mut v = [[0.0f32; NODES]; MAX_BLOCK];
@@ -326,10 +340,10 @@ impl Field {
         }
         self.quiet = if top.max(peak) > 1e-8 { 0 } else { self.quiet + n as u64 };
         for i in 0..NODES {
-            self.ears[i].hear(&self.lines[i], LINE, b, map, ears);
+            self.ears[i].hear(&self.lines[i], LINE, b, map, mix, ears);
         }
         self.inbox.iter_mut().for_each(|x| x[..n].fill(0.0));
-        self.late.iter_mut().for_each(|x| x[..n].fill(0.0));
+        self.late.iter_mut().flatten().for_each(|x| x[..n].fill(0.0));
     }
 }
 

@@ -256,6 +256,7 @@ impl Engine {
         }
         self.field.clear();
         self.jump = Jump::Land;
+        self.split = [Split::default(); 2];
         self.ear.clear();
         self.synced = false;
         self.room.broken.iter_mut().for_each(|b| *b = false);
@@ -469,6 +470,7 @@ impl Engine {
         self.field.look(&now, b.n);
         self.turn = (self.turn + 1) % EMITTERS;
         let mut rest: Ears = [[[0.0; MAX_BLOCK]; 4]; 2];
+        let mut mix = [Mixer::new(), Mixer::new()];
         let mut near: Ears = [[[0.0; MAX_BLOCK]; 4]; 2];
         let mut out = [[0.0f32; MAX_BLOCK]; 2];
         self.stats.taps = 0;
@@ -489,13 +491,14 @@ impl Engine {
                 budget -= if e.fresh() { 0 } else { 1 };
                 e.look(&now, &self.field);
             }
-            e.hear(b, &self.map, &now, &mut self.field, &mut near, &mut rest);
+            e.hear(b, &self.map, &now, &mut self.field, &mut mix, &mut near, &mut rest);
             e.outer_ear(&mut near, b.n, &now, &k, &mut out);
             self.stats.taps += e.tap_count();
         }
         if !self.room.open {
-            self.field.run(b, &self.map, &k, &mut rest);
+            self.field.run(b, &self.map, &k, &mut mix, &mut rest);
         }
+        mix.iter_mut().zip(&mut rest).for_each(|(m, o)| m.flush(b.n, o));
         for (e, o) in [l, r].into_iter().enumerate() {
             self.split[e].join(&rest[e], &k, &mut out[e][..b.n]);
             for i in 0..b.n {

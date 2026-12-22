@@ -131,7 +131,7 @@ pub struct Room {
 
 /// Losses a half-finished shop has that the listed solids do not show: gaps, open joists,
 /// stacked stock, rough edges. Set so the bare unit lands between 0.8 and 1.2 s.
-const CLUTTER: [f32; 7] = [0.015, 0.030, 0.042, 0.050, 0.055, 0.062, 0.070];
+const CLUTTER: [f32; 7] = [0.015, 0.030, 0.042, 0.048, 0.048, 0.055, 0.065];
 /// Share of sound each bounce scatters out of the mirror direction for what no drawing shows:
 /// edges, frames, fixings, skirting. Relief that the solids do show comes on top.
 const SCATTER: [f32; 7] = [0.03, 0.05, 0.08, 0.12, 0.17, 0.22, 0.28];
