@@ -1,0 +1,182 @@
+/**
+ * What the renderer reads each frame. The layouts are the ones in docs/CONTRACTS.md.
+ * Every Float32Array holds exactly `count * stride` numbers and is only read during `render()`.
+ */
+
+export const SEGMENTS = [
+  'pelvis', 'abdomen', 'thorax', 'chest', 'neck', 'head',
+  'clav_l', 'uarm_l', 'farm_l', 'hand_l',
+  'clav_r', 'uarm_r', 'farm_r', 'hand_r',
+  'thigh_l', 'shank_l', 'foot_l', 'toes_l',
+  'thigh_r', 'shank_r', 'foot_r', 'toes_r',
+] as const;
+export type Segment = (typeof SEGMENTS)[number];
+
+export const STRIDE = {
+  bodies: 8, bones: 7, pose: 7, rounds: 9, bullets: 8, shards: 8,
+  marks: 14, grains: 8, light: 8, events: 16, panes: 8, wounds: 8,
+} as const;
+
+export const MARK = {
+  hole: 0,
+  exitHole: 1,
+  crater: 2,
+  dent: 3,
+  chip: 4,
+  scuff: 5,
+  blood: 6,
+  smear: 7,
+  splinter: 8,
+} as const;
+
+/**
+ * `marks[].body`: -1 is the fixed room in world space, 0..n is an index into `bodies` with the
+ * mark in that body's local space, and PERSON_MARK_BASE + person * 32 + segment is a person's
+ * segment with the mark in rest-pose space relative to the segment's joint.
+ */
+export const PERSON_MARK_BASE = 100000;
+
+export const GRAIN = { dust: 0, smoke: 1, spall: 2, splinter: 3, gypsum: 4, glass: 5, blood: 6, spark: 7 } as const;
+
+export const EVENT = {
+  impact: 1, slide: 2, roll: 3, muzzle: 4, gunPart: 5, bulletHit: 6, bulletPass: 7,
+  craze: 8, shatter: 9, wound: 10, breath: 11, cloth: 12, crack: 13,
+} as const;
+
+export interface PersonView {
+  /** 22 x 7: joint centre xyz, rotation from rest xyzw. */
+  bones: Float32Array;
+  /** Curl 0..1: thumb, index, middle, ring, little of the left hand, then the right. */
+  fingers: Float32Array;
+  /** lids, jaw, grimace, gaze yaw, gaze pitch, pallor. */
+  face: Float32Array;
+  /**
+   * Open wounds, 8 each: segment, xyz in rest space relative to the segment's joint,
+   * radius m, blood lost so far mL, age s, seed.
+   */
+  wounds?: Float32Array;
+}
+
+/** (1 + parts) x 7: the frame's pose, then each part in the order of `parts` in the gun's spec. */
+export type GunView = Float32Array;
+
+export interface AirGrid {
+  nx: number; ny: number; nz: number;
+  /** x fastest, then y, then z. 255 is an extinction of `AIR_FULL` per metre. */
+  density: Uint8Array;
+}
+export const AIR_FULL = 2.0;
+
+export interface FrameInput {
+  /** World time in simulated seconds. */
+  time: number;
+  /** Simulated seconds covered since the last frame that was drawn. 0 while paused. */
+  dt: number;
+  world: WorldDefs;
+  bodies: Float32Array;
+  people: readonly PersonView[];
+  guns: readonly GunView[];
+  rounds: Float32Array;
+  bullets: Float32Array;
+  shards: Float32Array;
+  marks: Float32Array;
+  grains: Float32Array;
+  light: Float32Array;
+  events: Float32Array;
+  air: AirGrid | null;
+  /** Per pane, 8 each: state 0 whole, 1 crazed, 2 gone; impact u, v (m from the pane centre); seed; seconds since crazing; spare x3. */
+  panes: Float32Array;
+}
+
+export interface ShardDef {
+  /** Index in spec/materials.json. */
+  material: number;
+  /** Local triangles, flat: positions and (optionally) normals; faces cut through the inside have `inner` = 1. */
+  positions: Float32Array;
+  normals?: Float32Array;
+  inner?: Float32Array;
+  index: Uint32Array | Uint16Array;
+}
+
+/** Things that rarely change. Append-only while a world lives; a new object means a new world. */
+export interface WorldDefs {
+  materials: readonly { id: string }[];
+  room: RoomSpec;
+  /** `bodies[].def` to a node name in props.glb. */
+  bodyMeshes: readonly string[];
+  /** `people[i]` to the id of its GLB. */
+  people: readonly string[];
+  /** `guns[i]` to the GLB id and the node name of each part. */
+  guns: readonly { id: string; parts: readonly string[] }[];
+  shardDefs: readonly ShardDef[];
+}
+
+export type Vec3 = readonly [number, number, number];
+export type Quat = readonly [number, number, number, number];
+export type CutGroup = 'west' | 'east' | 'north' | 'south' | 'ceiling' | 'partition';
+
+export interface RoomSpec {
+  size: Vec3;
+  sun: { dir: Vec3; lux: number; kelvin: number };
+  solids: readonly {
+    id: string; mat: string; shape: 'box' | 'hull'; size?: Vec3; pos?: Vec3; quat?: Quat;
+    points?: readonly Vec3[]; thick?: number; cut?: CutGroup | null; grain?: Vec3;
+  }[];
+  panes: readonly { id: string; mat: string; pos: Vec3; quat: Quat; size: Vec3 }[];
+  props: readonly { id: string; mesh: string; mat: string; mass: number; pos: Vec3; quat: Quat }[];
+}
+
+export interface CameraState {
+  position: Vec3;
+  target: Vec3;
+  /** Vertical field of view, radians. */
+  fovY: number;
+  /** Metres along the view axis; the target's distance when left out. */
+  focus?: number;
+  /** f-number on a 24 mm high sensor. 0 gives a pinhole. */
+  fStop?: number;
+}
+
+export interface OverlayItems {
+  /** 7 each: a xyz, b xyz, colour index. */
+  lines?: Float32Array;
+  /** 5 each: xyz, radius px, colour index. */
+  points?: Float32Array;
+  /** 7 each: tail xyz, vector xyz, colour index. */
+  arrows?: Float32Array;
+  /** 8 each: centre xyz, axis xyz scaled so that its length is the sweep in radians, radius m, colour index. */
+  arcs?: Float32Array;
+  polygons?: readonly { points: Float32Array; color: number }[];
+}
+export const OVERLAY_COLORS = [
+  0xffffff, 0xffc247, 0x4fc3ff, 0xff6b57, 0x7be08a, 0xc79bff, 0x9aa4ad,
+] as const;
+
+export interface RenderOptions {
+  /** Photographic exposure in EV100. */
+  ev?: number;
+  /** Fraction of the frame interval the shutter is open. */
+  shutter?: number;
+  overlay?: OverlayItems | null;
+  /** 0 lets the wall stand, 1 cuts it away; left out, the camera decides. */
+  cut?: Partial<Record<CutGroup, number>>;
+  /** Development timings. Never for the player's view. */
+  perf?: boolean;
+  debug?: DebugView;
+}
+export type DebugView =
+  | 'albedo' | 'normal' | 'rough' | 'irradiance' | 'ao' | 'sun' | 'velocity' | 'ssr' | 'air' | 'flash';
+
+export interface PickResult {
+  point: [number, number, number];
+  normal: [number, number, number];
+  distance: number;
+  hit:
+    | { kind: 'room' }
+    | { kind: 'prop'; index: number }
+    | { kind: 'person'; index: number; segment: number }
+    | { kind: 'gun'; index: number; part: number }
+    | { kind: 'round'; index: number }
+    | { kind: 'shard'; index: number }
+    | { kind: 'pane'; index: number };
+}
