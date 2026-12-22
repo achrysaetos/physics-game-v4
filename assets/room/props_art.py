@@ -3,6 +3,7 @@ import json, math, os
 import bpy, bmesh
 import numpy as np
 from mathutils import Matrix, Vector
+from scipy import ndimage as ndi
 import layout as LY
 from art import Art, V, PINE, PLANED, hash_
 from looks import L, LOOKS
@@ -191,15 +192,41 @@ def notched_trowel():
     p.loft('timber', [(-.064, .055, 0), (-.055, .055, 0), (-.03, .057, 0), (.0, .058, 0), (.03, .057, 0), (.055, .055, 0), (.064, .055, 0)], (.016, .024, .028, .031, .029, .025, .017), (.016, .024, .029, .032, .030, .025, .017), 2, 18, (.72, .50, .34)); p.box(None, 'adhesive', (.12, .003, .05), (.04, .0025, -.020), bevel=.0014); return p.b
 
 
+def welded(P, T):
+    """Smooth normals of a mesh that shares its corners."""
+    f = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]); N = np.zeros_like(P); [np.add.at(N, T[:, i], f) for i in range(3)]; return norm(N)
+
+
 def chunk(d):
-    """Broken plaster: noisy hull, old paint left on the top of the bigger ones."""
-    s, t = d['dims']; r = np.random.default_rng(hash_(d['id'])); bm = bmesh.new(); [bm.verts.new(v) for v in d['shapes'][0]['hull']]; bmesh.ops.convex_hull(bm, input=bm.verts); bmesh.ops.triangulate(bm, faces=bm.faces); bmesh.ops.subdivide_edges(bm, edges=bm.edges, cuts=3 if s > .05 else 2, use_grid_fill=True); bmesh.ops.triangulate(bm, faces=bm.faces); bm.verts.ensure_lookup_table(); P = np.array([v.co for v in bm.verts]); T = np.array([[v.index for v in f.verts] for f in bm.faces]); bm.free()
-    c = P.mean(0); w = r.uniform(0, 6, 6); k = 5 / s; wob = np.sin(P[:, 0] * k + w[0]) * np.sin(P[:, 2] * k * 1.3 + w[1]) + .5 * np.sin(P[:, 0] * k * 2.7 + w[2]) * np.sin(P[:, 1] * k * 3 + w[3]) + .5 * r.standard_normal(len(P)); flat = (P[:, 1] < 1e-6) | (P[:, 1] > t - 1e-6); D = norm(P - c); P = P + D * (wob * np.where(flat, .0004, .0035 * min(1, s / .06)))[:, None]; P[:, 1] = np.maximum(P[:, 1], 0)
-    e0, e1 = P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]; fn = np.cross(e0, e1); sg = np.sign((fn * (P[T].mean(1) - c)).sum(1)); T[sg < 0] = T[sg < 0][:, ::-1]; fn = fn * sg[:, None]; top = norm(fn)[:, 1] > .9; p = Prop()
-    for m, lk in ((top, 'chip_paint' if s > .035 and r.random() < .75 else 'plaster_edge'), (~top, 'plaster_edge')):
-        if not m.any(): continue
-        t_ = T[m]; pts = P[t_].reshape(-1, 3); nn = norm(np.repeat(fn[m], 3, 0)); vn = np.zeros_like(P); np.add.at(vn, t_.ravel(), np.repeat(fn[m], 3, 0)); vn = norm(vn)[t_.ravel()]; N = norm(vn * .6 + nn * .4); g = r.random() < .5
-        uv = np.stack([(.35 if g else 1.0) / 1 * 0 + (.6 + pts[:, 0]) / 12, ((2.6 if g else .9) + pts[:, 2]) / 3.2125], 1) if lk == 'chip_paint' else np.stack([pts[:, 0] + pts[:, 1], pts[:, 2] + pts[:, 1]], 1) / .5; p.b.add(None, lk, pts, N, uv, np.arange(len(pts)).reshape(-1, 3), pts[:, [0, 2]], 0, 1.05)
+    """A piece broken out of the wall: sanded plaster with its skim coat and paint on one face, or a lump of brick. The hull in the layout is what it was before its edges crumbled, so it always lies inside."""
+    s, t = d['dims']; r = np.random.default_rng(hash_(d['id'])); brick = d['mat'] == 'brick'; ring = A(d['shapes'][0]['hull'], float)[::2][:, [0, 2]]; n = len(ring); per = np.linalg.norm(np.roll(ring, -1, 0) - ring, axis=1); M = int(np.clip(per.sum() / .007, 16, 60)); R = 5 if s > .05 else 4 if s > .03 else 3
+    at = np.linspace(0, per.sum(), M, endpoint=False); L = np.concatenate([[0], np.cumsum(per)]); q = np.concatenate([ring, ring[:1]]); O = np.stack([np.interp(at, L, q[:, k]) for k in (0, 1)], 1); c = O.mean(0); rad = np.linalg.norm(O - c, axis=1, keepdims=True); D = (O - c) / rad
+    wave = lambda hi, fall: (lambda w: (w - w.min()) / max(np.ptp(w), 1e-9))(sum(np.cos(2 * math.pi * k * at / at[-1] + r.uniform(0, 6.28)) * r.normal(0, 1) / k ** fall for k in range(2, hi)))      # how far the break bites in, 0 to 1
+    bite = .16 * wave(6, .6) * s; lean = .12 * rad[:, 0] + (.35 * wave(5, .5) if not brick else .30 * wave(4, .3)) * t
+    crag = sum(ndi.gaussian_filter(r.standard_normal((R + 3, M)), (g * .6, g), mode=('nearest', 'wrap')) * g * w_ for g, w_ in ((3.0, 1.0), (1.3, .8), (.6, .5))); crag = (crag - crag.min()) / np.ptp(crag) * (.011 if brick else .0075) * min(1, s / .05)      # the break itself, rough in every direction
+    rows = [(0, .10), (.0, 0)] + [(k / R, 0) for k in range(1, R)] + [(1 - (.0025 / t if not brick else .06), 0), (1, .0)]; P = []
+    for k, (f, inn) in enumerate(rows): rough = (.0016 if k < len(rows) - 2 else .0006) * r.standard_normal(M) * min(1, s / .04) * (2 if brick else 1); y = np.full(M, f * t) + (.12 * t * r.standard_normal(M) / R if 1 < k < len(rows) - 2 else 0); P.append(np.stack([*(c + D * (rad - bite[:, None] - (lean * f)[:, None] - (np.abs(rough) + crag[k] + (.005 * ((2 * f - 1) ** 4) * min(1, s / .04) if brick else 0))[:, None] - inn * rad)).T, y.clip(0, t)], 1)[:, [0, 2, 1]])
+    top = P[-1]; K = len(rows); P = np.concatenate(P); a = np.arange(M); b = (a + 1) % M; T = np.concatenate([np.concatenate([np.stack([k * M + a, (k + 1) * M + b, k * M + b], 1), np.stack([k * M + a, (k + 1) * M + a, (k + 1) * M + b], 1)]) for k in range(K - 1)])
+    if np.cross(P[T[M * 2, 1]] - P[T[M * 2, 0]], P[T[M * 2, 2]] - P[T[M * 2, 0]]) @ np.array([D[0, 0], 0, D[0, 1]]) < 0: T = T[:, ::-1]
+    # the painted face: it has flaked back from the break here and there
+    flake = (.0010 + .006 * wave(M // 2, .5) ** 2) * min(1, s / .05); w1 = np.concatenate([top] + [np.stack([c[0] + (top[:, 0] - c[0]) * g - D[:, 0] * flake * (g > .5), np.full(M, t) + (0 if g > .9 else r.normal(0, .0003)), c[1] + (top[:, 2] - c[1]) * g - D[:, 1] * flake * (g > .5)], 1) for g in (1 - 1e-3, .55)] + [np.array([[c[0], t, c[1]]])])
+    F = lambda i: np.concatenate([np.stack([i * M + a, i * M + b, (i + 1) * M + b], 1), np.stack([i * M + a, (i + 1) * M + b, (i + 1) * M + a], 1)]); fan = np.stack([2 * M + a, 2 * M + b, np.full(M, 3 * M)], 1); rim, face = F(0), np.concatenate([F(1), fan])
+    if np.cross(w1[fan[0, 1]] - w1[fan[0, 0]], w1[fan[0, 2]] - w1[fan[0, 0]])[1] < 0: rim, face = rim[:, ::-1], face[:, ::-1]
+    down = not brick and r.random() < (.45 if s > .03 else .3); p = Prop(); turn = lambda P_, T_: (P_ * [1, -1, 1] + [0, t, 0], T_[:, ::-1]) if down else (P_, T_)
+    if down:        # the back of it: keyed into the bricks, so it is lumpy
+        base = P[:M]; back = np.concatenate([base] + [np.stack([c[0] + (base[:, 0] - c[0]) * g, np.abs(r.normal(0, .0016, M)) * min(1, s / .05), c[1] + (base[:, 2] - c[1]) * g], 1) for g in (.72, .4)] + [np.array([[c[0], .001, c[1]]])]); bT = np.concatenate([F(0), F(1), fan])
+        if np.cross(back[bT[0, 1]] - back[bT[0, 0]], back[bT[0, 2]] - back[bT[0, 0]])[1] > 0: bT = bT[:, ::-1]
+        T = np.concatenate([T, bT[:, :] + len(P)]); P = np.concatenate([P, back])
+    body = A((1, .97, .95)) * r.uniform(.8, 1.05) if brick else A((.86, .81, .73)) * r.uniform(.86, 1.06); skim = A((1.12, 1.11, 1.08)); lk = 'core_brick' if brick else 'plaster_edge'; o = r.uniform(0, 1, 2)
+    def put(P_, T_, look, uv, tint): P_, T_ = turn(P_, T_); p.b.add(None, look, P_, welded(P_, T_), uv, T_, P_[:, [0, 2]], 0, tint)
+    if brick: put(P, T, lk, np.stack([(.115 + (P[:, 0] + .6 * P[:, 1]) * .8) / .9, (.0335 + (P[:, 2] + .5 * P[:, 1]) * .42) / .45], 1), body)
+    else: put(P, T, lk, np.stack([P[:, 0] + .7 * P[:, 1], P[:, 2] + .7 * P[:, 1]], 1) / .5 + o, np.where((P[:, 1:2] > t - .0030), skim, body))
+    if not down:
+        flat = np.stack([w1[:, 0] + .1, w1[:, 2]], 1)
+        if brick: put(w1, np.concatenate([rim, face]), lk, np.stack([(.115 + w1[:, 0] * .8) / .9, (.0335 + w1[:, 2] * .42) / .45], 1), body * .92)
+        else:
+            put(w1, rim, lk, flat / .5 + o, skim); green = r.random() < .5; bare = r.random() < .2
+            put(w1, face, 'plaster_edge' if bare else 'chip_paint', flat / .5 + o if bare else np.stack([(.62 + r.uniform(-.2, .25) + w1[:, 0]) / 12, ((2.55 + r.uniform(-.15, .2) if green else r.uniform(.5, 1.6)) + w1[:, 2]) / 3.2125], 1), skim * .97 if bare else 1.0)
     return p.b
 
 

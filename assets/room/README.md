@@ -130,7 +130,19 @@ Blender steps run with `/opt/bl/bin/python`, painting with `/opt/tr/bin/python`.
 | Scanned props | `scans.py` | 1 min |
 | Textures | `paint.py`, or `paint.py <name>…` | 15 min |
 | `room.glb`, `props.glb` | `export.py` | 6 s |
-| Light | `bake.py grid map` | 15 min on 4 cores |
+| Light | `bake.py grid map`, or `bake.py map --fast` for a first look at new shapes | 25 min on 4 cores, 2 min |
 | Stills | `scene.py <samples> <width> <camera>…` | 1 to 10 min each |
 
 After a change of layout, run `layout.py`, `check.py`, `export.py` and `bake.py`. The light map belongs to the exact `room.glb` that was exported with it.
+
+What lies flat on the floor and casts no shadow worth having (crumbs, splinters, a cable) is added with weight 0. It then borrows the floor's light, takes no room in the light map, and can change without a new bake.
+
+## Looking at it
+
+`look.py` takes pictures in the game's own renderer through `node tools/shot.mjs --serve <port>`: the whole room, each wall, close-ups, and every material before and after a bullet (`web/takes/breaks.mjs`).
+Judge there, not in the texture files. Two traps:
+
+- `samples=4` leaves bright dashes on thin bright edges. Look again at `samples=16` before you call it a fault.
+- A mark that turns up every metre comes from a `detail_*` map, not from the surface's own picture. Those maps must hold no landmarks. `details()` in `paint.py` scrambles the scans for that reason.
+
+A floor or wall reads as fake when its scan carries cloudy patches 5 to 30 cm wide. `Surf.calm` takes them out, `Surf.trowel` and `Surf.roller` put back the marks a hand leaves.

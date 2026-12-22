@@ -58,7 +58,7 @@ def floor():
     ti, tj = np.floor((X + 5.98) / .305).astype(int), np.floor((Z + 3.72) / .305).astype(int); own = np.random.default_rng(46).uniform(-1, 1, (48, 48))[ti % 48, tj % 48].astype(f32)      # it held one-foot tiles, and each came up in its own way
     jd = np.minimum(np.abs(((X + 5.98) / .305 + .5) % 1 - .5), np.abs(((Z + 3.72) / .305 + .5) % 1 - .5)) * .305; bed = smooth(-1.10, -1.16, X) * counter; near = smooth(-1.2, -4.6, X); stuck = bed * smooth(.35, .75, .55 * own + .35 * near + .35 * S.n(.9, 47) + .18 * w3 + .22) * (1 - .8 * np.exp(-(jd / .0035) ** 2))
     ghost = bed * smooth(-.3, .8, S.n(.7, 48) + .8 * near); S.col *= (1 - .20 * np.exp(-(jd / .0022) ** 2) * ghost * (1 - stuck) + .05 * own * ghost)[..., None]
-    S.lay(tone(c2, (.070, .062, .054), .4, .8) * (.75 + .4 * comb)[..., None], .42 + .2 * r2, None, .0006 * comb, stuck * (.50 + .18 * np.tanh(w3 + .8 * mid)))
+    S.lay(tone(c2, (.070, .062, .054), .4, .8) * (.75 + .4 * comb)[..., None], .42 + .2 * r2, None, .0006 * comb, stuck * (.34 + .24 * np.tanh(w3 + .8 * mid)))
     edge = np.exp(-(box / .012) ** 2); S.col *= (1 - .45 * edge * smooth(-.6, .5, w1))[..., None]
     # bay joints line up with the column
     for v, c in ((X, -1.2), (X, 2.86), (Z, -.905)):
@@ -102,7 +102,7 @@ def floor():
     dust = (dust * (1 - .78 * lift) + .24 * leave * smooth(-.9, .3, S.n(1.0, 20) + .6)).clip(0, .96)
     S.lay(np.array([.56, .53, .475], f32) * (1 + .04 * fine[..., None]), .93, S.nor * .35, mask=dust); S.hgt += .0006 * dust * (1 + .3 * fine)
     # crumbs of plaster and grit
-    g = S.n(.0085, 21, .5, 2); m = smooth(2.6, 3.0, g + 1.6 * (dust - .25)); S.hgt += .0016 * m; S.lay((.60, .57, .51), .9, mask=m * .85)
+    g = S.n(.0085, 21, .5, 2); m = smooth(3.0, 3.4, g + 1.9 * (dust - .25)); S.hgt += .0016 * m; S.lay((.50, .47, .42), .9, mask=m * .8)
     # sawdust by the horses, thinset by the tiling
     kerf = lambda x_, z_, a_: np.exp(-np.abs((X - x_) * math.cos(a_) + (Z - z_) * math.sin(a_)) / .055) * np.exp(-(((X - x_) * -math.sin(a_) + (Z - z_) * math.cos(a_)) / .42) ** 4); sd = np.maximum.reduce([.55 * np.exp(-(((X + .1) / .80) ** 2 + ((Z - 2.05) / .42) ** 2)), kerf(.72, 2.2, .06), .8 * kerf(-.38, 2.3, -.03)]) * (.72 + .28 * np.tanh(1.5 * S.n(.10, 22, 1.2))); S.lay(np.array([.52, .36, .19]) * (1 + .15 * S.n(.01, 23, .5, 2))[..., None], .95, mask=(sd * .75).clip(0, .8))
     def drops(cx, cz, sx, sz, n, r0, r1, seed, near=None):
@@ -512,14 +512,15 @@ def railing():
 @job
 def beam():
     S = Surf(2.0, 1.0, 640, 26); w = S.wear('rusty_metal_sheet', 2.0, 1); S.lay(np.array([.23, .070, .042], f32) * (1 + .10 * w + .08 * S.n(.4, 2))[..., None], .72); rst = smooth(.9, 1.7, w + .4 * S.n(.2, 3)); S.lay((.15, .060, .028), .9, None, .0003, mask=rst * .8)
-    sc = S.wear('Scratches003', 1.0, 4, kind='opacity') if os.path.exists(f'{DL}/ac/Scratches003/Scratches003_2K-JPG_Opacity.jpg') else S.n(.02, 5); S.lay((.40, .36, .30), .9, mask=smooth(-.2, 1.8, S.n(.6, 6)) * .30); S.save('beam', 82)
+    sc = S.wear('Scratches003', 1.0, 4, kind='opacity') if os.path.exists(f'{DL}/ac/Scratches003/Scratches003_2K-JPG_Opacity.jpg') else S.n(.02, 5); S.lay((.40, .36, .30), .9, mask=smooth(-.6, 2.4, S.n(.6, 6)) * .14); S.save('beam', 82)
 
 
 @job
 def galvanised():
     S = Surf(1.0, 1.0, 1024, 27); pts = np.random.default_rng(1).random((900, 2)); from scipy.spatial import cKDTree
     tile = np.concatenate([pts + (i, j) for i in (-1, 0, 1) for j in (-1, 0, 1)]); _, idx = cKDTree(tile).query(np.stack([S.X, S.Y], -1).reshape(-1, 2)); t = np.random.default_rng(2).uniform(-1, 1, 900)[idx % 900].reshape(S.X.shape).astype(f32)
-    w = S.wear('rusty_metal_sheet', 1.5, 3); S.lay(np.array([.58, .60, .61], f32) * (1 + .09 * t + .05 * w)[..., None], .42 + .08 * t); S.met[:] = 1; ox = smooth(.9, 2.0, w); S.lay((.50, .50, .48), .8, mask=ox * .6); S.met *= 1 - .7 * ox * .6; S.save('galvanised', 82)
+    w = S.wear('rusty_metal_sheet', 1.5, 3); S.lay(np.array([.50, .515, .52], f32) * (1 + .07 * t + .05 * w)[..., None], .50 + .06 * t); S.met[:] = .55      # zinc dulls to a grey oxide that scatters light like paint
+    ox = smooth(.9, 2.0, w); S.lay((.50, .50, .48), .8, mask=ox * .6); S.met *= 1 - .7 * ox * .6; S.save('galvanised', 82)
 
 
 @job
@@ -530,7 +531,9 @@ def aluminium():
 
 @job
 def fire_door():
-    S, Z, Y = plane('fire_door', 2048 / 2.085, 29); y = Y - 1.02; a, b = enamel(S, (.235, .275, .290), 1, -.75, wood=False, gloss=.38, under=(.30, .30, .29), drag=.3); w = S.wear('blue_metal_plate', 1.6, 5); S.col *= (1 + .05 * w)[..., None]
+    S, Z, Y = plane('fire_door', 2048 / 2.085, 29); y = Y - 1.02; side = np.minimum(np.abs(Z + 3.415), np.abs(Z + 2.485))
+    # it rusts where it is kicked, wetted and knocked: along the foot, down the two edges, and nowhere else
+    worn = -2.6 + 3.5 * np.exp(-y / .07) + 2.4 * np.exp(-side / .007) + 1.1 * np.exp(-((y - 1.0) / .25) ** 2 - side / .05); a, b = enamel(S, (.235, .275, .290), 1, worn, wood=False, gloss=.38, under=(.30, .30, .29), drag=.3); w = S.n(.45, 5); S.col *= (1 + .05 * w)[..., None]
     S.hgt += .00005 * noise(S.h, S.w, .004 * S.ppm, .3, 6, 2)
     def scuff(d, k):
         R = np.random.default_rng(7)
@@ -761,8 +764,20 @@ def details():
     """Tiling close-up detail, one metre or less per repeat. R: brightness ratio / 2, G and B: normal x and y."""
     def out(name, S, c, n, k=1.0, nk=1.0):
         L = lum(c); lo = ndi.gaussian_filter(L, S.w / 40, mode='wrap'); q = np.clip((L / (lo + 1e-4) - 1) * k + 1, 0, 2) * .5; a = np.stack([q, n[..., 0] * nk * .5 + .5, n[..., 1] * nk * .5 + .5], -1).clip(0, 1); Image.fromarray((a * 255 + .5).astype(np.uint8)).save(f'{OUT}/detail_{name}.webp', quality=90, method=5); print('detail', name, flush=True)
-    for name, id, size, k, nk in (('concrete', 'scuffed_cement', 1.0, 2.2, 1.0), ('plaster', 'white_plaster_02', 1.0, 1.0, .8), ('brick', 'granular_concrete', 1.0, 1.2, 1.0), ('paper', 'Paper001', .5, 1.2, .4)):
+    def scrambled(a, seed):
+        """The same grain with every landmark dissolved: a scan's spectrum under one set of random phases, so it also wraps."""
+        f = np.exp(1j * np.angle(np.fft.fft2(np.random.default_rng(seed).standard_normal(a.shape[:2]))))[..., None]; m = a.mean((0, 1)); d = a - m; s = d.std((0, 1)); d = np.tanh(d / (2 * s)) * 2 * s
+        w = np.hanning(1024)[:, None] * np.hanning(1024); F = np.fft.fft2(d * w[..., None], axes=(0, 1)); q = np.fft.ifft2(F * f, axes=(0, 1)).real; return (q / q.std((0, 1)) * s + m).astype(f32)
+    for name, id, size, k, nk in (('concrete', 'scuffed_cement', 1.0, 1.3, .8), ('plaster', 'white_plaster_02', 1.0, 1.0, .8), ('brick', 'granular_concrete', 1.0, 1.2, 1.0), ('paper', 'Paper001', .5, 1.2, .4)):
         S = Surf(1.0, 1.0, 1024, 50); a = scan(id, 'diff', 2048)[:1024, :1024]; n = scan(id, 'nor', 2048)[:1024, :1024, :2]
+        if name in ('concrete', 'plaster'):
+            q = scrambled(np.concatenate([a, n], -1), 51); a, n = q[..., :3].clip(.02), q[..., 3:] - q[..., 3:].mean((0, 1))
+            if name == 'concrete':      # pinholes left by air, and grains of pale sand worn flush
+                R = np.random.default_rng(52); h = np.zeros((1024, 1024), f32)
+                for x, y, rad in zip(R.uniform(0, 1024, 1500), R.uniform(0, 1024, 1500), .7 + 2.0 * R.random(1500) ** 5):
+                    e = int(rad * 2 + 3); yy, xx = np.mgrid[int(y) - e:int(y) + e + 1, int(x) - e:int(x) + e + 1]; h[yy % 1024, xx % 1024] = np.maximum(h[yy % 1024, xx % 1024], smooth(rad + .7, rad - .3, np.hypot(xx - x, yy - y)))
+                sand = ndi.gaussian_filter(R.standard_normal((1024, 1024)).astype(f32), 1.1, mode='wrap'); sand = smooth(2.2, 3.2, sand / sand.std()); a = a * (1 - .5 * h + .22 * sand)[..., None]; n = n + np.stack([np.roll(h, -1, 1) - np.roll(h, 1, 1), np.roll(h, 1, 0) - np.roll(h, -1, 0)], -1) * .35
+            out(name, S, a, n, k, nk); continue
         # crossfade the crop onto itself so it still wraps
         t = smooth(0, .12, np.minimum(np.arange(1024), 1023 - np.arange(1024)) / 1024).astype(f32); m = np.minimum.outer(t, t)
         ar, nr = np.roll(a, (512, 512), (0, 1)), np.roll(n, (512, 512), (0, 1)); out(name, S, mix(ar, a, m), mix(nr, n, m), k, nk)
