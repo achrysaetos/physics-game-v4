@@ -21,6 +21,7 @@ MATERIALS = {
     "abs": _iso(1050, 2.3e9, 0.38, 0.018),
     "acetate": _iso(1250, 2.0e9, 0.38, 0.03),
     "polypropylene": _iso(905, 1.4e9, 0.42, 0.06),
+    "polyethylene": _iso(950, 0.9e9, 0.44, 0.07),
     "rubber": _iso(1150, 0.02e9, 0.48, 0.15),
     "tile": _iso(2300, 45e9, 0.2, 4e-3),
     "stoneware": _iso(2300, 55e9, 0.22, 2.5e-3),
@@ -34,6 +35,7 @@ def timber(grain, kind="pine"):
     rho, el, er, et, glr, glt, grt, eta = {
         "pine": (510, 10e9, 0.9e9, 0.5e9, 0.8e9, 0.7e9, 0.06e9, 0.009),
         "hickory": (800, 15e9, 1.6e9, 1.0e9, 1.2e9, 1.0e9, 0.35e9, 0.008),
+        "walnut": (630, 11.5e9, 1.2e9, 0.7e9, 1.0e9, 0.75e9, 0.25e9, 0.009),
         "beech": (700, 13e9, 1.8e9, 1.0e9, 1.2e9, 0.9e9, 0.40e9, 0.012),
     }[kind]
     return rho, fem.wood(el, er, et, glr, glt, grt, 0.35, grain), eta
@@ -256,7 +258,10 @@ class Model:
         return self
 
     def tail(self):
-        """How the spectrum goes on above the last mode: modes per hertz, their loss and their loudness at one mode's mean displacement."""
+        """How the spectrum goes on above the last mode: modes per hertz, their loss and their loudness at one mode's mean displacement.
+        Modes beyond 100 kHz are left to it: a hundred times slower they are dense and dull."""
+        keep = max(12, int((self.hz < 1e5).sum()))
+        self.hz, self.eta, self.gain, self.phi = self.hz[:keep], self.eta[:keep], self.gain[:keep], self.phi[:, :keep]
         top = self.hz[-1]
         n = len(self.hz)
         half = max(8, n // 2)

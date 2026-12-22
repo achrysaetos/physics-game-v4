@@ -11,9 +11,9 @@ import shapes
 from build import box, hull2, lid, loft, patches, plate, rect, sheet, skin, slab, solid, tin, turned
 from model import MATERIALS, Model, plywood, timber
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")
+ROOT = os.environ.get("GAME") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")
 spec = lambda n: json.load(open(f"{ROOT}/spec/{n}.json"))
-GUNS = {g: spec(g) for g in ("pistol", "carbine")}
+GUNS = {g: spec(g) for g in ("pistol", "carbine", "shotgun") if os.path.exists(f"{ROOT}/spec/{g}.json")}
 MASS = {}
 for _p in spec("room")["props"]:
     MASS.setdefault(_p["mesh"], _p["mass"])
@@ -47,6 +47,8 @@ def mass_of(gun, part):
 
 
 def part(gun, name, material, edge, tight, joint, mass="spec", **more):
+    if gun not in GUNS:
+        return
     THINGS[f"{gun}.{name}"] = lambda: solid(
         f"{gun}.{name}", f"{gun}.{name}", material, mass_of(gun, name) if mass == "spec" else mass, edge, tight, joint=joint,
         contacts=ids(gun, contacts.of_part(gun, name)), **{"points": 12, **more})
@@ -88,6 +90,42 @@ part("carbine", "mag_catch", "steel", 2.5, 0.10, 0.030, count=24)
 part("carbine", "handle", "aluminium", 5, 0.20, 0.030)
 part("carbine", "cover", "steel", 2.5, 0.10, 0.020)
 part("carbine", "follower", "nylon", 5, 0.15, 0.060, count=24)
+
+
+part("shotgun", "barrel", "steel", 9, 0.35, 0.012, gap=0.012)
+part("shotgun", "bolt", "steel", 6, 0.25, 0.030)
+part("shotgun", "carrier", "steel", 5, 0.20, 0.030)
+part("shotgun", "lock_block", "steel", 2.5, 0.10, 0.030, count=24)
+part("shotgun", "firing_pin", "steel", 2.5, 0.08, 0.020, count=32)
+part("shotgun", "extractor", "steel", 2, 0.08, 0.030, count=24)
+part("shotgun", "ejector", "steel", 2, 0.08, 0.030, count=24)
+part("shotgun", "lifter", "steel", 4, 0.15, 0.025)
+part("shotgun", "lifter_dog", "steel", 1, 0.04, 0.030, None, dead=0.0034, count=16)
+part("shotgun", "shell_latch", "steel", 2.5, 0.10, 0.030, count=32)
+part("shotgun", "shell_stop", "steel", 2.5, 0.10, 0.030, count=32)
+part("shotgun", "hammer", "steel", 4, 0.15, 0.020)
+part("shotgun", "sear", "steel", 2, 0.08, 0.030, count=24)
+part("shotgun", "trigger", "steel", 3, 0.12, 0.030, count=32)
+part("shotgun", "disconnector", "steel", 1.5, 0.06, 0.030, count=24)
+part("shotgun", "action_lock", "steel", 2.5, 0.10, 0.030, count=24)
+part("shotgun", "safety", "steel", 2, 0.08, 0.030, count=24)
+part("shotgun", "follower", "abs", 4, 0.15, 0.040, None, dead=0.0137, count=24)
+# Walnut round two steel bars.
+part("shotgun", "forend", ["steel", timber(2, "walnut")], 9, 0.35, 0.020, gap=0.010, points=16, split=lambda p: (p[:, 2] > 112) & ~((np.abs(p[:, 0]) > 11.8) & (np.abs(p[:, 0]) < 15.2) & (p[:, 2] < 172) & (p[:, 1] > -45) & (p[:, 1] < -17)))
+
+
+def shotgun_frame():
+    """Steel receiver and tube, walnut stock, rubber pad. The barrel is a thing of its own."""
+    m = shapes.load("shotgun.frame")
+    x, t = shapes.wild(*shapes.coarser(m.v, m.f, 0.7e-3, 20e-4), 18e-3, 0.4e-3)
+    p = x[t].mean(1) * 1e3
+    which = np.where(p[:, 2] > -204, 0, np.where(p[:, 2] > -477, 1, 2))
+    return Model("shotgun.frame", x, t, which, ["steel", timber(2, "walnut"), "rubber"], mass_of("shotgun", "frame") - 0.583, gap=0.010, joint=0.030,
+                 guess=100.0, points=16, contacts=ids("shotgun", contacts.of_part("shotgun", "frame")))
+
+
+if "shotgun" in GUNS:
+    THINGS["shotgun.frame"] = shotgun_frame
 
 
 @thing("carbine.frame")
@@ -187,14 +225,30 @@ def live(name, gun, shape, seat, nose, size, sides=28):
     volume = abs(np.pi / 3 * ((area[:, 0] + q[:, 0]) * cross).sum()) * 1e-9
     # Copper jacket over lead: as stiff as a third of its way to copper.
     core = c["bullet_mass"] / volume, MATERIALS["lead"][1] * 2.6, 0.02
-    top, mouth = c["length"] * 1e3, c["bullet_r"] * 1e3
-    return turned(name, [case_outline(**shape), bullet], ["brass", core], [size, 1.4 * size], sides, c["case_mass"] + c["bullet_mass"],
+    return turned(name, [case_outline(**shape), bullet], ["brass", core], [size, size], sides, c["case_mass"] + c["bullet_mass"],
                   dead=c["powder_mass"], joint=0.012, guess=2000.0, points=14, count=32,
-                  contacts=ids(gun, contacts.of_round(shape["outer"][-1][0], shape["outer"][-1][1])[:-3] + [("round_feed_ramp", (0, -0.6 * mouth, 0.93 * top), (0, -0.6, 0.8)), ("rounds_rattle", (0, 4.8, 0.3 * top), (0, 1, 0)), ("round_stripped", (4.8, 0, 0.3 * top), (1, 0, 0))]))
+                  contacts=ids(gun, contacts.of_round(c["length"] * 1e3, c["bullet_r"] * 1e3, loaded=True)))
 
 
 THINGS["round9"] = lambda: live("round9", "pistol", CASE9, 14.5, [(4.51, 19.6), (4.35, 21.5), (3.8, 24.2), (2.6, 27.1), (1.2, 29.1), (0, 29.7)], 0.9)
 THINGS["round556"] = lambda: live("round556", "carbine", CASE556, 38.5, [(2.85, 45.2), (2.7, 48), (2.1, 52), (1.2, 56), (0.4, 57.4), (0, 57.4)], 1.0)
+
+
+def shell(name, spent):
+    """12 gauge: a thin brassed steel cup round a plastic tube and base; shot and wad only weigh and rattle."""
+    c = GUNS["shotgun"]["cartridge"]
+    cup = [(0, 0), (10.8, 0), (11.15, 0.35), (11.15, 1.6), (10.35, 1.9), (10.22, 2.4), (10.22, 16), (9.94, 16), (9.94, 12), (9.94, 0.6), (0, 0.6)]
+    top = [(10.1, 69.5), (9.35, 69.5)] if spent else [(10.1, 56.5), (9.0, 57.6), (0, 57.6), (0, 56), (8.5, 56), (9.35, 55)]
+    tube = [(0, 0.6), (9.94, 0.6), (9.94, 12), (9.94, 16), (10.1, 16.4)] + top + [(9.35, 13.5), (8.6, 12.5), (0, 11.5)]
+    long = 69.5 if spent else 57.6
+    return turned(name, [cup, tube], ["steel", "polyethylene"], [2.2, 2.2], 36, c["case_mass"], dead=0.0 if spent else c["bullet_mass"] + c["powder_mass"],
+                  joint=0.02 if spent else 0.20, guess=300.0, points=16, count=32, air=np.array([(12, 9.35), (69.5, 9.35)]) * 1e-3 if spent else None,
+                  contacts=ids("shotgun", contacts.of_round(long, 10.1 if spent else 9.0, 10.15, not spent)))
+
+
+if "shotgun" in GUNS:
+    THINGS["case12"] = lambda: shell("case12", True)
+    THINGS["round12"] = lambda: shell("round12", False)
 
 
 # ---- the shop: turned from its own meshes ----
@@ -415,7 +469,7 @@ def cable_reel():
     """Moulded drum with rubber flex wound on it; the tube stand is weight."""
     spool = [(20, -45), (135, -45), (135, -41), (60, -41), (60, 41), (135, 41), (135, 45), (20, 45)]
     flex = [(60, -41), (115, -41), (115, 41), (60, 41)]
-    m = turned("cable_reel", [spool, flex], ["polypropylene", (900, MATERIALS["rubber"][1] * 0.5, 0.3)], [9, 14], 40, None, joint=0.030, count=32, guess=60.0)
+    m = turned("cable_reel", [spool, flex], ["polypropylene", (900, MATERIALS["rubber"][1] * 0.5, 0.3)], [11, 11], 40, None, joint=0.030, count=32, guess=60.0)
     m.x[:, 1] += 0.15
     m.dead = max(0.0, MASS["cable_reel"] - m.mass)
     return m
