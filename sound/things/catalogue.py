@@ -169,8 +169,8 @@ def carbine_magazine():
 
 # ---- cartridges ----
 
-# Head and wall of a 9 x 19 case as they are cut open and measured: 0.28 mm at the mouth, 0.7 mm above the web.
-# The rifle case's wall is set so that its lines fall on recorded 5.56 brass (12.6, 15.7, 18.9 kHz).
+# No case was cut open for these. Both walls start from common dimensions and were then thinned or thickened until the lines
+# fell on recorded brass (9 mm 10.2 to 11.4 kHz and about 1.8 times that; 5.56 12.6, 15.7, 18.9 kHz), so those recordings prove nothing.
 # Outside (height, radius) from the rim to the mouth, inside from the web to the mouth.
 CASE9 = dict(
     outer=[(0, 4.6), (0.35, 4.98), (1.27, 4.98), (1.5, 4.40), (2.9, 4.40), (3.6, 4.96), (9.0, 4.92), (14.0, 4.87), (19.15, 4.83)],
