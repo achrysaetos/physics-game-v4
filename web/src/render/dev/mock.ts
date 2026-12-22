@@ -1,6 +1,6 @@
 import materials from '../../../../spec/materials.json';
 import roomJson from '../../../../spec/room.json';
-import { SEGMENTS, type CameraState, type FrameInput, type OverlayItems, type PersonView, type RoomSpec, type ScarView, type WorldDefs } from '../frame';
+import { SEGMENTS, type CameraState, type FrameInput, type OverlayItems, type PersonView, type RoomSpec, type WorldDefs } from '../frame';
 import { bends, type PersonSpec } from '../people';
 import poses from '../../../../assets/people/poses.json';
 import { gunDefs } from './guns';
@@ -77,8 +77,8 @@ function posed(person: string): PersonView {
   }
   return { bones, fingers: bends(p.fingers), face: new Float32Array(model.face ?? p.face) };
 }
-/** Real scars and glass from `tools/damage`, when the page has loaded them. */
-export const fixture: { scars: ScarView[]; glass: Float32Array; gun: { index: number; view: Float32Array; rounds: number[] } | null } = { scars: [], glass: new Float32Array(0), gun: null };
+/** Real glass from `tools/damage`, when the page has loaded it. */
+export const fixture: { glass: Float32Array; gun: { index: number; view: Float32Array; rounds: number[] } | null } = { glass: new Float32Array(0), gun: null };
 
 /** A made-up but steady world: the room at rest, people swaying, a shot now and then. */
 export function mockFrame(time: number, dt: number): FrameInput {
@@ -141,7 +141,7 @@ export function mockFrame(time: number, dt: number): FrameInput {
   return {
     time, dt, world, bodies, people: held ? [] : scene.has('empty') ? people.map(gone) : people, guns: held ? gunDefs.map((_, i) => (i === held.index ? held.view : away(i))) : [], rounds: new Float32Array(rounds), bullets: new Float32Array(bullets), shards: scene.has('ruin') ? fixture.glass : new Float32Array(shards),
     marks: new Float32Array(marks), grains: new Float32Array(grains), light: new Float32Array(light), clouds: new Float32Array(clouds), glow: new Float32Array(glow), events: new Float32Array(0), air: null,
-    panes, scars: fixture.scars,
+    panes,
   };
 }
 

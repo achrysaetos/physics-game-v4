@@ -23,7 +23,7 @@ fn main() {
         let dy = 0.01 * (k as f32 * 0.3).sin();
         for f in &mut frames { f.o += F3::new(0.0, dy, 0.0); }
         for (i, (l, s)) in layers.iter_mut().zip(&cage.sheets).enumerate() {
-            let m = Moment { bones: &frames, folds: folds[i], under: folds[1], lean: F3::new(0.0, 0.0, 1.0), dt: 1.0 / 300.0, haste: 1.0, most: 15.0, torn: 3.0, solids: &[], worn: &[], flesh: &[], quiver: [F3::ZERO; 3], flip: k & 1 == 0, fresh: k == 0 };
+            let m = Moment { hems: None, bones: &frames, folds: folds[i], under: folds[1], lean: [F3::new(0.0, 0.0, 1.0); 5], dt: 1.0 / 300.0, haste: 1.0, most: 15.0, torn: 3.0, solids: &[], worn: &[], flesh: &[], quiver: [F3::ZERO; 3], flip: k & 1 == 0, fresh: k == 0 };
             fast = fast.max(l.step(s, &m, &mut desk).fastest);
         }
     }

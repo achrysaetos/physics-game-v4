@@ -373,6 +373,13 @@ impl Posture {
                 for k in 0..3 { goal[j + k] = self.laid[l][k]; }
             }
         }
+        // Pushing against the wall helps only for as long as the hips are over the feet. Beside them it throws the body further out.
+        let under = {
+            let hips = w.kin[p.seg[PELVIS] as usize].q * V3::X;
+            let [a, b] = [16, 20].map(|s| (w.origin(p.seg[PELVIS]) - w.origin(p.seg[s])).dot(hips));
+            let aside = if a * b < 0.0 { 0.0 } else { a.abs().min(b.abs()) };
+            1.0 - ((aside - 0.05) / 0.12).clamp(0.0, 1.0)
+        };
         for j in TRUNK.into_iter().chain(LEGS) {
             let to = if j >= 13 && !down { if limp > 0.0 { limp } else if slides { 0.85 } else { 0.0 } } else { on };
             if self.share[j] < 0.01 && to > 0.0 { self.c[j] = w.joints[p.joint[j] as usize].c; }
@@ -384,10 +391,11 @@ impl Posture {
                 let c = w.joints[p.joint[j] as usize].c;
                 // The faster it goes the harder they push against it, in fits and starts, for as long as the legs have it in them.
                 let quick = -w.kin[p.seg[PELVIS] as usize].v.y - self.sinks * (1.0 + 1.4 * wave(j, 0.6));
-                let push = (0.18 + 1.5 * quick).clamp(0.0, 0.9);
+                let push = (0.18 + 1.5 * quick).clamp(0.0, 0.9) * under;
                 self.c[j] = c - V3::X * push * match j { 13 | 17 => 1.0, 14 | 18 => 0.8, _ => 0.5 };
                 m.over = self.c[j];
-                m.over_w = V3::splat(self.share[j]);
+                // Sideways the balance stays with the learned body.
+                m.over_w = v3(self.share[j], 0.0, 0.0);
                 continue;
             }
             // Coming up out of a fold hurts and takes its time, going down into one does not.

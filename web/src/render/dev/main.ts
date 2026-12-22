@@ -5,7 +5,7 @@ import type { Batch } from '../surfaces';
 import { levelsOf, pickLevel } from '../lod';
 import { TIERS } from '../quality';
 import { draw } from '../sun';
-import { createRenderer, type CameraState, type DebugView, type FrameInput, type RenderOptions, type ScarView, type ShardDef, type Vec3 } from '../index';
+import { createRenderer, type CameraState, type DebugView, type FrameInput, type RenderOptions, type ShardDef, type Vec3 } from '../index';
 import { gunMoment, gunView } from './guns';
 import { openAreas } from '../../world/area';
 import { fixture, mockFrame, mockOverlay, model, near, openMock, placed, scene, views, world } from './mock';
@@ -44,7 +44,6 @@ async function moment(file: string): Promise<FrameInput> {
 async function setup(q: URLSearchParams): Promise<RenderOptions> {
   scene.clear();
   for (const s of (q.get('scene') ?? '').split(',')) scene.add(s);
-  if (scene.has('scars') && !fixture.scars.length) fixture.scars = await load<ScarView>('scars');
   if (scene.has('ruin') && !fixture.glass.length) {
     const defs = await load<ShardDef & { pose: number[] }>('glass'), first = world.shardDefs.length;
     (world.shardDefs as ShardDef[]).push(...defs);

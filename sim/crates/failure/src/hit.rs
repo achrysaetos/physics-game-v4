@@ -48,6 +48,8 @@ pub struct Hit {
     pub bonds: [Option<Bond>; 3],
     /// Where the face ends in open air close by.
     pub edges: [Option<Edge>; 2],
+    /// Which way the corner runs, when the struck face is the narrow bevel along it. Zero otherwise.
+    pub arris: DVec3,
     /// `material` is loose in a bag of this.
     pub wrap: Option<Wrap>,
 }
@@ -63,7 +65,7 @@ pub enum Wrap {
 
 impl Hit {
     pub fn new(point: DVec3, normal: DVec3, material: Material) -> Hit {
-        Hit { point, normal, material, grain: DVec3::ZERO, cell: None, sound: 1.0, bonds: [None; 3], edges: [None; 2], wrap: None }
+        Hit { point, normal, material, grain: DVec3::ZERO, cell: None, sound: 1.0, bonds: [None; 3], edges: [None; 2], arris: DVec3::ZERO, wrap: None }
     }
 }
 

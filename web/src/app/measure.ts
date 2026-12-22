@@ -28,7 +28,7 @@ const SCENES: Scene[] = [
   {
     name: 'Ten bodies, 500 cases, broken glass', first: { deed: [DO.cases, 500, -4.6, 0.05, -2.6, 1.8, 0.4, 2, 0], settle: 1.5 }, view: { at: [-1, 0.4, 0], yaw: -0.72, tilt: 0.7, tall: 4.2 },
     people: Array.from({ length: 10 }, (_, i) => ({ id: `p0${(i % 5) + 1}`, at: [-3.5 + (i % 5) * 1.3, 0, -1.6 + Math.floor(i / 5) * 1.6], yaw: i, limp: true })),
-    deeds: (t, was) => due(t, was, 0.5, [DO.shot, -5, 1.2, 2.7, 1, 0, 0.02]),
+    deeds: (t, was) => due(t, was, 0.5, [DO.shot, 0, -5, 1.2, 2.7, 1, 0, 0.02]),
   },
 ];
 
