@@ -51,6 +51,7 @@ KEYS = {
     "legs": {"hip": lambda f, u: both(lambda sg: dict(thigh=Z(sg * 6 * u) @ X(-90 * u))),
              "knee": lambda f, u: both(lambda sg: dict(shank=X(100 * u)))},
 }
+KEYS["loose"] = KEYS["top"] | {"hip": KEYS["legs"]["hip"]}          # a top worn outside the trousers
 
 
 class Puppet:
@@ -61,6 +62,8 @@ class Puppet:
         self.i, self.w = Wt.top4(Wb)
         self.boot = Bt.solid(form) if boots else None
         self.solids = []
+        self.below = Wb[:, [Wt.IX[n] for n in ("pelvis", "thigh_l", "thigh_r", "twist_thigh_l", "twist_thigh_r")]].sum(1)
+        self.trousers = 0.0         # how far cloth stands off the legs because something is worn there
 
     def body(self, local):
         R, t = Wt.pose(self.form, local)
@@ -68,6 +71,8 @@ class Puppet:
 
     def field(self, local):
         v, R, t = self.body(local)
+        if self.trousers:
+            v = v + D.vertex_normals(v, fit.TRIS) * (self.trousers * self.below)[:, None]
         f = D.Field(self.lo, self.hi, self.h).add(v, fit.TRIS)
         if self.boot:
             b, tr = self.boot
@@ -84,7 +89,7 @@ def particle_weights(form, Wb, g, ids, n, kind):
     out, cnt = np.zeros((n, len(Wt.JOINTS))), np.zeros(n)
     for q in g.pieces:
         side = q.name[-1] if q.name[-2:] in ("_l", "_r") else ""
-        part = "leg" if kind == "legs" else "sleeve" if q.name.startswith("sleeve") else "trunk"
+        part = "leg" if kind == "legs" else "sleeve" if q.name.startswith("sleeve") else "loose" if kind == "loose" else "trunk"
         v = q.pos.reshape(-1, 3)
         w = Wt.garment(form, Wb, v, part, np.full(len(v), side), rounds=0)
         np.add.at(out, ids[q.name].ravel(), w)
@@ -107,8 +112,11 @@ def simulate(form, Wb, kind, key, g, fabric, solids=(), steps=18, hold=60):
         lo, hi = np.array([-.86, .78 * k, -.36]), np.array([.86, form.J["neck"][1] + (.62 if key == "up" else .16), .80])
         if key == "stoop":
             hi[2] = .95
+        if key == "hip":
+            lo[1] = .60 * k
     p = Puppet(form, Wb, lo, hi, boots=kind == "legs")
     p.solids = list(solids)
+    p.trousers = .018 if key == "hip" and kind == "loose" else 0.0
     stiff = G.stiffness(g, kind)
     s = D.Sim(g, fabric, substeps=30, stiff=stiff, noise=0)
     X0 = np.zeros((s.n, 3))
@@ -139,8 +147,8 @@ def simulate(form, Wb, kind, key, g, fabric, solids=(), steps=18, hold=60):
 
 def cache_path(form, kind, key, g, fabric):
     src = b"".join(open(f"{G.HERE}/{f}", "rb").read() for f in ("cloth.c", "drape.py", "folds.py"))
-    h = hashlib.md5(src + repr((kind, key, fabric, form.F["id"])).encode() + b"".join(p.pos.round(4).tobytes() for p in g.pieces)).hexdigest()[:12]
-    return f"{G.CACHE}/fold_{form.F['id']}_{kind}_{key}_{h}.pkl"
+    h = hashlib.md5(src + repr((kind.replace("loose", "top"), key, fabric, form.F["id"])).encode() + b"".join(p.pos.round(4).tobytes() for p in g.pieces)).hexdigest()[:12]
+    return f"{G.CACHE}/fold_{form.F['id']}_{kind.replace("loose", "top")}_{key}_{h}.pkl"
 
 
 def posed(form, Wb, kind, key, g, fabric, solids=()):

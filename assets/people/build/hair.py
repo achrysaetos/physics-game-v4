@@ -63,6 +63,7 @@ def strands(path, colour, grey=0.0, seed=1, curl=0.0, density=1.0):
                 y = y + .030 * rng.normal() * u * u * (1 if kind not in ("upper", "lower") else .25) + .008 * np.sin(u * rng.uniform(3, 8) + rng.uniform(0, 6)) * head
                 if curl:
                     y = y + curl * np.sin(u * rng.uniform(22, 34) + rng.uniform(0, 6))
+                begin = rng.uniform(0, .30) if head else 0          # hairs root at different depths, so no card shows a straight cut edge
                 taper = np.clip((end[i] - u) / (.5 if head else .85), 0, 1) ** .55
                 lum = np.clip(rng.normal(1, .22), .5, 1.6) * tint[j]
                 g = float(rng.random() < grey)
@@ -71,7 +72,7 @@ def strands(path, colour, grey=0.0, seed=1, curl=0.0, density=1.0):
                 r0 = wide[i] * ss * taper
                 for k in range(-3, 4):
                     r = np.round(yy).astype(int) + k
-                    cov = np.clip(r0 + .5 - abs(r - yy), 0, 1) * (u < end[i])
+                    cov = np.clip(r0 + .5 - abs(r - yy), 0, 1) * (u < end[i]) * (u >= begin)
                     ok = (r >= lo) & (r < hi) & (cov > .03)
                     rr, xx, cc = r[ok], x[ok], cov[ok]
                     # round hairs: lit along the middle
@@ -149,7 +150,7 @@ STYLES = {
     # length on top, at the front, on the sides, at the nape (m); lift (degrees) top and sides; sweep of the front to one side;
     # cards in the undercoat, in the locks and among the loose hairs; card width; how strongly neighbours gather into locks
     "short": dict(top=.032, front=.037, side=.0125, nape=.006, lift=(25, 20), sweep=.75, count=(1700, 1500, 500), width=.0074, gather=.6),
-    "crop": dict(top=.015, front=.018, side=.008, nape=.005, lift=(40, 20), sweep=.1, count=(1900, 1200, 400), width=.0062, gather=.25),
+    "crop": dict(top=.015, front=.018, side=.008, nape=.005, lift=(40, 20), sweep=.1, count=(2900, 1300, 500), width=.0056, gather=.25),
     "swept": dict(top=.055, front=.068, side=.022, nape=.016, lift=(28, 13), sweep=.9, count=(1300, 1500, 500), width=.0088, gather=.55),
     "back": dict(top=.085, front=.095, side=.080, nape=.060, lift=(10, 7), sweep=0, count=(800, 620, 140), width=.0120, gather=.5, back=True),
     "buzz": dict(top=.0065, front=.0060, side=.0035, nape=.0025, lift=(58, 50), sweep=.1, count=(3000, 0, 700), width=.0042, gather=.1),
@@ -181,12 +182,19 @@ def growth(p, m, d, L, st, up, k):
     return unit(g - m * (g * m).sum(1, keepdims=True))
 
 
+def off_ears(v, L, k):
+    """0 on the ears, which stand wider than the head above them, else 1."""
+    over = abs(v[:, 1] - L["eye"][1] - .062 * k) < .006
+    return 1 - smooth(abs(v[:, 0]) - abs(v[over, 0]).max(), -.001, .002) * (v[:, 1] < L["eye"][1] + .056 * k)
+
+
 def head_hair(P, sk, st, rng):
     f = P.form
     L = K.landmarks(f)
     v, n, t = sk["hi"], sk["hi_n"], sk["hi_t"]
     G = K.regions(v, f)
     dens = G["scalp"] * (v[:, 1] > f.J["neck"][1] + .02)
+    dens = dens * off_ears(v, L, f.k)
     if "recede" in st:
         crown = np.exp(-(((v[:, 0]) / .055) ** 2 + ((v[:, 2] - L["axis"][2] - st.get("bald_z", -.01)) / .07) ** 2)) * (n[:, 1] > .5)
         dens = dens * (1 - st["recede"] * crown)
@@ -297,7 +305,7 @@ def beard(P, sk, rng, length=.006, count=1600, width=.0050):
     L = K.landmarks(f)
     v, n, t = sk["hi"], sk["hi_n"], sk["hi_t"]
     G = K.regions(v, f)
-    w = np.clip(G["beard"] - .25, 0, 1) * (v[:, 1] > f.J["neck"][1] + .01) * np.clip(1 - 1.2 * K.lip_mask(sk), 0, 1)
+    w = np.clip(G["beard"] - .25, 0, 1) * smooth(v[:, 1] - f.J["neck"][1], .030, .055) * np.clip(1 - 1.2 * K.lip_mask(sk), 0, 1) * off_ears(v, L, f.k)
     p, m = scatter(v, n, t, w, count, rng, .0016)
     d = p - L["axis"]
     lip = np.exp(-((p[:, 1] - L["mouth"][1] - .012) / .010) ** 2) * (d[:, 2] > .06)
