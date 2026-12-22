@@ -153,6 +153,7 @@ try {
   for (const [i, session] of sessions.entries()) {
     // Between two sessions the room is opened again, which takes the worker real time.
     if (i) { await turn([send('key', 'keydown', { code: 'KeyN' }), send('key', 'keyup', { code: 'KeyN' })]); await turn([]); await turn([]); }
+    while (!(await ask(() => Boolean(window.clock.poses)))) await turn([]);
     await play(session, clock);
   }
 } catch (e) { console.error(`FAILED ${String(e).slice(0, 1500)}`); code = 1; }
