@@ -201,8 +201,34 @@ impl Drive {
 pub struct Cage {
     pub person: String,
     pub sheets: Vec<Sheet>,
+    pub hems: Option<Hems>,
     /// Whether anything hangs on a finger.
     pub fingers: bool,
+}
+
+/// A top that hangs over the trousers, and what of them it may meet when it has slid or a thigh swings into it.
+pub struct Hems {
+    /// The sheet of the trousers, and the nodes of it that the top can reach.
+    pub legs: usize,
+    pub under: Vec<u32>,
+    /// How far off the trousers each free node of the top stays, or nothing for one that does not get there.
+    pub room: Vec<Option<f32>>,
+}
+
+impl Hems {
+    fn find(sheets: &[Sheet]) -> Option<Hems> {
+        let legs = sheets.iter().position(|s| s.name == "legs")?;
+        let (l, t) = (&sheets[legs], sheets.iter().find(|s| s.top)?);
+        let room: Vec<_> = (0..t.free).map(|i| {
+            let (k, d) = l.rest.iter().map(|p| (*p - t.rest[i]).square()).enumerate().min_by(|a, b| a.1.total_cmp(&b.1))?;
+            // What is tucked in stays in.
+            let out = (t.rest[i] - l.rest[k]).dot(l.normal[k]);
+            (d < 0.12 * 0.12 && out > 0.0 && !t.back[i].arm).then_some(out.min(0.005))
+        }).collect();
+        let low = room.iter().zip(&t.rest).filter(|r| r.0.is_some()).map(|r| r.1.array()[1]).reduce(f32::min)?;
+        let under = (0..l.rest.len() as u32).filter(|&i| l.rest[i as usize].array()[1] > low - 0.15).collect();
+        Some(Hems { legs, under, room })
+    }
 }
 
 #[derive(Deserialize)]
@@ -281,7 +307,7 @@ impl Cage {
             sheets.push(s);
         }
         let fingers = sheets.iter().any(|s: &Sheet| s.bone.iter().chain(&s.by).chain(s.blends.iter().map(|b| &b.0)).flatten().any(|i| (22..52).contains(i)));
-        Some(Cage { person: head.person, sheets, fingers })
+        Some(Cage { person: head.person, hems: Hems::find(&sheets), sheets, fingers })
     }
 
     /// Finds what lies over the belly and the thighs. `joint` is where a segment begins at rest.

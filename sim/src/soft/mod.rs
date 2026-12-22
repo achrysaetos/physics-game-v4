@@ -178,8 +178,9 @@ impl Soft {
         let (mut fastest, mut change) = (0.0f32, 0.0f32);
         let folds: Vec<_> = cage.sheets.iter().map(|s| s.drive.as_ref().map_or(Default::default(), |d| fold_weights(d, &bones.turns))).collect();
         let under = cage.sheets.iter().position(|s| s.name == "legs").map_or(Default::default(), |k| folds[k]);
+        let trousers = cage.hems.as_ref().map(|h| Trousers::lay(h, &cage.sheets[h.legs], &layers[h.legs], &bones.frames, &folds[h.legs], &flesh));
         for (k, (l, s)) in layers.iter_mut().zip(&cage.sheets).enumerate() {
-            let m = Moment { bones: &bones.frames, folds: folds[k], under, lean, dt: dt as f32, haste: HASTE * (-ease).exp() + 4.0 * stir.sqrt(), most: (4.0 + 2.0 * stir.sqrt()).min(15.0), torn: TORN + ease * ease, solids: &solids, worn: &worn, flesh: &flesh, quiver: self.quiver.map(|q| q[0]), flip: (w.tick / BRISK) & 1 == 0, fresh: self.fresh };
+            let m = Moment { hems: cage.hems.as_ref().zip(trousers.as_ref()), bones: &bones.frames, folds: folds[k], under, lean, dt: dt as f32, haste: HASTE * (-ease).exp() + 4.0 * stir.sqrt(), most: (4.0 + 2.0 * stir.sqrt()).min(15.0), torn: TORN + ease * ease, solids: &solids, worn: &worn, flesh: &flesh, quiver: self.quiver.map(|q| q[0]), flip: (w.tick / BRISK) & 1 == 0, fresh: self.fresh };
             let pulse = DESK.with_borrow_mut(|desk| l.step(s, &m, desk));
             (fastest, change) = (fastest.max(pulse.fastest), change.max(pulse.change));
         }
