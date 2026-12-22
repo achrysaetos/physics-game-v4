@@ -106,12 +106,16 @@ impl People {
         self.touches.clear();
         self.squeeze.clear();
     }
-    /// The person a limb belongs to: whoever's head was nearest when it first touched something.
+    /// The person a limb belongs to: whoever's head was nearest when it first touched something,
+    /// until that head is too far off to be on the same body.
     fn owner(&mut self, body: i32, at: V3) -> i32 {
-        if let Some(p) = self.owner.get(&body) {
-            return *p;
-        }
         let far = |h: &V3| (h[0] - at[0]).powi(2) + (h[2] - at[2]).powi(2);
+        if let Some(p) = self.owner.get(&body) {
+            if self.heads.get(p).is_some_and(|h| far(h) < 9.0) {
+                return *p;
+            }
+            self.foot.remove(p);
+        }
         let near = self.heads.iter().map(|(p, h)| (*p, far(h))).min_by(|a, b| a.1.total_cmp(&b.1));
         match near {
             Some((p, d)) if d < 2.5 => {
