@@ -6,9 +6,9 @@ use crate::math::*;
 use crate::world::*;
 use std::sync::Arc;
 
-pub const N: [usize; 3] = [50, 14, 32];
+pub const N: [usize; 3] = [50, 15, 32];
 pub const CELL: f64 = 0.25;
-pub const ORG: V3 = V3::new(-6.25, -0.05, -4.0);
+pub const ORG: V3 = V3::new(-6.25, -0.25, -4.0);
 const EVERY: f64 = 1.0 / 30.0;
 const CELLS: usize = N[0] * N[1] * N[2];
 
@@ -63,6 +63,12 @@ impl Air {
             let d = v3(x as f64, y as f64, z as f64) - g;
             self.haze[at(x as usize, y as usize, z as usize)] += (amount / (CELL * CELL * CELL) * 0.06 * exp(-d.length_squared() / (r * r))) as f32;
         } } }
+    }
+
+    /// Haze inside the room, x fastest, then y, then z.
+    pub fn room(&self, out: &mut Vec<f32>) {
+        if self.haze.iter().all(|&h| h < 1e-4) { return; }
+        for z in 1..N[2] - 1 { for y in 1..N[1] - 1 { for x in 1..N[0] - 1 { out.push(self.haze[at(x, y, z)]); } } }
     }
 
     fn wake(&mut self) {

@@ -1,12 +1,13 @@
 import { createRenderer, type CameraState, type DebugView, type RenderOptions, type ScarView, type ShardDef } from '../index';
-import { fixture, mockFrame, mockOverlay, scene, views, world } from './mock';
+import { gunMoment, gunView } from './guns';
+import { fixture, mockFrame, mockOverlay, model, placed, scene, views, world } from './mock';
 
 interface Shot { name: string; png: string }
 declare global { interface Window { shoot: (query: string) => Promise<Shot[]> } }
 
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
-const renderer = createRenderer(canvas, new URLSearchParams(location.search).get('assets') ?? './assets/', { compress: new URLSearchParams(location.search).has('press') });
-const camera = (name: string): CameraState => views[name] ?? views.wide!;
+const renderer = createRenderer(canvas, new URLSearchParams(location.search).get('assets') ?? './assets/', { compress: new URLSearchParams(location.search).has('press'), rehearse: new URLSearchParams(location.search).has('rehearse') });
+const camera = (name: string): CameraState => gunView(name, innerWidth / innerHeight) ?? placed(name) ?? views[name] ?? views.wide!;
 
 /** Reads what `tools/damage` wrote: every array in the JSON is [byte offset, length] in the .bin beside it. */
 async function load<T>(name: string): Promise<T[]> {
@@ -25,6 +26,9 @@ async function setup(q: URLSearchParams): Promise<RenderOptions> {
     (world.shardDefs as ShardDef[]).push(...defs);
     fixture.glass = new Float32Array(defs.flatMap((d, i) => [first + i, ...d.pose]));
   }
+  model.pose = q.get('pose');
+  model.at = (q.get('at') ?? '4.8,0.1,-90').split(',').map(Number) as [number, number, number];
+  fixture.gun = q.has('gun') ? await gunMoment(q.get('gun')!) : null;
   renderer.resize(innerWidth, innerHeight, Number(q.get('scale') ?? 1));
   return { ev: Number(q.get('ev') ?? 9.9), haze: Number(q.get('haze') ?? 1), ...(q.has('debug') ? { debug: q.get('debug') as DebugView } : {}) };
 }
@@ -37,13 +41,16 @@ window.shoot = async (query) => {
   if (scene.has('overlay')) options.overlay = mockOverlay(frame);
   renderer.render(frame, camera('wide'), options);
   await renderer.readyPromise;
-  for (const name of (q.get('view') ?? 'wide').split(',')) {
+  renderer.clock.blocking = q.has('profile'); renderer.clock.spent.clear();
+  const cams = (q.get('cam') ?? '').split(';').filter(Boolean);
+  for (const [k, name] of (cams.length ? cams : (q.get('view') ?? 'wide').split(',')).entries()) {
     const t0 = performance.now();
     for (let i = warm; i >= 0 && warm; i--) renderer.render(mockFrame(t - i * dt, dt), camera(name), options);
     if (samples) renderer.capture(frame, camera(name), { ...options, samples });
     if (scene.has('pick')) for (const [x, y] of [[0.5, 0.5], [0.3, 0.6], [0.7, 0.4]] as const) console.log(name, x, y, JSON.stringify(renderer.pick(x * innerWidth, y * innerHeight)));
-    shots.push({ name, png: canvas.toDataURL('image/png') });
+    shots.push({ name: cams.length ? String(k) : name.replaceAll('/', '~'), png: canvas.toDataURL('image/png') });
     console.log(`${name}: ${((performance.now() - t0) / Math.max(samples, 1)).toFixed(0)} ms a sample, ${renderer.three.info.render.calls} calls, ${renderer.three.info.render.triangles} triangles`);
+    if (renderer.clock.blocking) { console.log(`${name} ` + [...renderer.clock.spent].map(([k, ms]) => `${k} ${ms.toFixed(0)}`).join(', ')); renderer.clock.spent.clear(); }
   }
   return shots;
 };

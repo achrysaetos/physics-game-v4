@@ -45,7 +45,7 @@ void main() {
       vec3 envc = probeRadiance(p, reflect(-v, n), 0.08) * so;
       c *= 1.0 - fc; spec = spec * (1.0 - fc) + fc * (ssr.rgb + envc * (1.0 - ssr.a));
     }
-    if (uDebug == 0) c += spec;
+    if (uDebug == 0 && cls != CLASS_CUT) c += spec;
     if (uDebug == 8) c = seen * 0.3;
     if (uDebug == 7) c = vec3(abs(textureLod(uSsr, vUv, 0.0).a));
   }

@@ -17,12 +17,19 @@ flat out vec4 vTurn;         // local to world
 out float vAmount;
 #endif
 uniform mat4 modelMatrix;
+#ifdef CAP
+in vec2 aSpan;               // bottom and top of the sliced solid
+uniform vec4 uCut;
+#endif
 
 #ifdef INSTANCED
 uniform sampler2D uPoses;    // 4 texels: pos id | quat | prev pos, extra | prev quat
 uniform int uBase;
 #ifdef SLOTTED
 in float aSlot;
+#endif
+#ifdef SPRING
+in vec3 aSqueeze;            // to the fully squeezed shape
 #endif
 vec4 poseTexel(int i) { return texelFetch(uPoses, ivec2(i & 1023, i >> 10), 0); }
 #endif
@@ -42,6 +49,11 @@ vec3 bonePoint(int b, vec3 p, bool prev) {
 uniform sampler2D uMorph;    // rows: target; columns wrap at 2048
 uniform float uMorphWeight[8];
 uniform int uMorphRows;
+#endif
+#ifdef FOLDS
+uniform sampler2D uFolds;    // like uMorph: offsets of eight targets, then their normal offsets
+uniform float uFoldWeight[16];
+uniform int uFoldRows;
 #endif
 #endif
 uniform int uKind;           // object kind for picking
@@ -72,6 +84,10 @@ flat out vec4 vExtra;
 
 void main() {
   vec3 p = position, n = normal;
+#ifdef CAP
+  p.y = uCut.w;
+  if (p.y <= aSpan.x || p.y >= aSpan.y) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+#endif
   vec3 world, prev, wn;
   ivec2 id = ivec2(uKind, uIndex);
   vec4 extra = vec4(0.0);
@@ -83,6 +99,9 @@ void main() {
   #endif
   vec4 a = poseTexel(i), q = poseTexel(i + 1), c = poseTexel(i + 2), d = poseTexel(i + 3);
   id.y = int(a.w); extra.x = c.w;
+  #ifdef SPRING
+  p += aSqueeze * c.w;
+  #endif
   world = qrot(q, p) + a.xyz; wn = qrot(q, n); prev = qrot(d, p) + c.xyz;
   #ifdef LAYERED
   vLayer = int(aLayer.x + 0.5); vAmount = aLayer.y; vTurn = q;
@@ -95,6 +114,16 @@ void main() {
   #ifdef MORPH
   for (int k = 0; k < 8; k++) if (uMorphWeight[k] != 0.0)
     p += uMorphWeight[k] * texelFetch(uMorph, ivec2(gl_VertexID & 2047, (gl_VertexID >> 11) + k * uMorphRows), 0).xyz;
+  #endif
+  #ifdef FOLDS
+  float left = smoothstep(-0.03, 0.03, position.x);
+  for (int k = 0; k < 8; k++) {
+    float w = mix(uFoldWeight[k + 8], uFoldWeight[k], left);
+    if (w == 0.0) continue;
+    ivec2 at = ivec2(gl_VertexID & 2047, (gl_VertexID >> 11) + k * uFoldRows);
+    p += w * texelFetch(uFolds, at, 0).xyz;
+    n += w * texelFetch(uFolds, at + ivec2(0, 8 * uFoldRows), 0).xyz;
+  }
   #endif
   world = vec3(0.0); wn = vec3(0.0); prev = vec3(0.0);
   float best = -1.0; int seg = 0;

@@ -827,6 +827,12 @@ impl Segment {
             }
         }
 
+        // A hit hand opens: the withdrawal reflex lets go before anything is decided, and broken bones keep it open.
+        if w.segment == seg::ARM[0] + 3 || w.segment == seg::ARM[1] + 3 {
+            let split = w.bones.iter().any(|x| x.broken) as u32 as f64;
+            add(Some(w.segment), Axis::Grip, 1.0, 0.45 * split, 1.0 - 0.3 * m::exp(-w.energy / 12.0) - 0.7 * m::exp(-w.energy / 3.0));
+        }
+
         let mut flow = 0.0;
         let mut vitals = Vec::new();
         for c in &self.cables {

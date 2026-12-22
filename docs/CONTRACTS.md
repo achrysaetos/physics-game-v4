@@ -78,9 +78,9 @@ Each segment's joint connects it to its parent at the segment's proximal joint c
 |---|---|---|
 | `bodies` | 8 | `def, px,py,pz, qx,qy,qz,qw` for every loose prop, `def` indexes `defs` |
 | `people[i].bones` | 7 × 22 | position of the segment's joint centre, rotation from rest |
-| `people[i].fingers` | 10 | curl 0 (straight) to 1 (fist): thumb, index, middle, ring, little of left, then right |
+| `people[i].fingers` | 30 | bend in radians of the three joints of thumb, index, middle, ring, little of left, then right |
 | `people[i].face` | 6 | `lids` 0 open to 1 shut, `jaw` 0..1, `grimace` 0..1, `gaze_yaw`, `gaze_pitch`, `pallor` 0..1 |
-| `guns[i]` | 7 × (1 + parts) | pose of the frame, then of each part in the order of `parts` in the gun's spec |
+| `guns[i]` | 7 × (1 + parts) | pose of the frame, then of each part in the order of `parts` in the gun's spec. A part with rotation 0,0,0,0 is not there; a magazine outside a gun is a row of its own with nothing but the magazine |
 | `rounds` | 9 | `kind, px..qw, heat` for every cartridge and case, in the gun, magazine or on the floor. kind 0 live 9 mm, 1 empty 9 mm, 2 live 5.56, 3 empty 5.56, 4 live 12 ga, 5 empty 12 ga |
 | `bullets` | 8 | `px,py,pz, vx,vy,vz, caliber, deform` in flight |
 | `shards` | 8 | `def, pose` pieces broken off things; `shardDefs[def]` has material and mesh |
@@ -102,13 +102,13 @@ Each segment's joint connects it to its parent at the segment's proximal joint c
 | 4 | muzzle | gun kind, muzzle pressure Pa, powder gas mass kg, bullet speed m/s |
 | 5 | gun_part | part index, energy J, relative speed m/s, contact id from the gun spec's `sounds` |
 | 6 | bullet_hit | energy lost J, speed in m/s, speed out m/s (0 stopped), outcome 0 stop 1 through 2 ricochet 3 breakup |
-| 7 | bullet_pass | closest distance to listener m, speed m/s, 0, 0 |
+| 7 | bullet_pass | closest distance to listener m, speed m/s, 0, 0 (not sent: the sound engine works out the crack from the muzzle) |
 | 8 | craze | pane id in idA, area m², 0, 0 |
 | 9 | shatter | pane id in idA, area m², pieces, 0 |
 | 10 | wound | segment index, energy J, depth m, 1 if it left the body |
 | 11 | breath | flow L/s signed (+ out), effort 0..1, pain 0..1, wetness 0..1 |
-| 12 | cloth | rubbing speed m/s, area m², tension 0..1, 0 |
-| 13 | crack | stress energy J, length m, 0, 0 (wood, plaster, tile giving way) |
+| 12 | cloth | rubbing speed m/s, area m², tension 0..1, 0 sleeves and shirt or 1 trousers |
+| 13 | crack | stress energy J, length m, 0, 0 (wood, plaster, tile giving way; not sent yet) |
 
 `matA`, `matB` index `spec/materials.json`.
 

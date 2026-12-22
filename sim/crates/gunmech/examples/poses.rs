@@ -1,4 +1,4 @@
-//! cargo run --release --example poses -- <scene> <out.json> <ms per frame> : part and round poses of one scene.
+//! cargo run --release --example poses -- <gun> <scene> <out.json> <ms per frame> : part and round poses of one scene.
 //! Scenes: cycle (magazine half full), last (last round, locks open), limp (a hold that jams).
 use gunmech::rig::{Hold, Rig};
 use gunmech::*;
@@ -12,10 +12,11 @@ fn pose(p: DVec3, q: DQuat) -> String {
 
 fn main() {
     let arg = |i: usize| std::env::args().nth(i).unwrap();
-    let step: f64 = arg(3).parse().unwrap();
+    assert_eq!(arg(1), "pistol");
+    let step: f64 = arg(4).parse().unwrap();
     let every = (step * 6.0).round().max(1.0) as usize;
     let spec = Arc::new(Spec::pistol());
-    let (n, hold, ms) = match arg(1).as_str() {
+    let (n, hold, ms) = match arg(2).as_str() {
         "cycle" => (8, Hold::FIRM, 62.0),
         "last" => (0, Hold::FIRM, 62.0),
         "limp" => (8, Hold::LIMP, 90.0),
@@ -70,5 +71,5 @@ fn main() {
         }
         k += 1;
     });
-    std::fs::write(arg(2), format!("{{\"frames\":[{frames}]}}")).unwrap();
+    std::fs::write(arg(3), format!("{{\"frames\":[{frames}]}}")).unwrap();
 }

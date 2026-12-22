@@ -31,3 +31,9 @@ inherits = "release"
 lto = false
 codegen-units = 8
 debug = 0
+
+# The game's module: small and without debug names.
+[profile.web]
+inherits = "release"
+debug = 0
+strip = true

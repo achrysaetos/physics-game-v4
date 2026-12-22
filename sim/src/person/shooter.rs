@@ -183,6 +183,9 @@ impl Shooter {
 
     pub fn gaze(&self) -> (f64, f64) { self.eyes }
 
+    /// Which arms the gun has claimed. The others are free to flinch, guard a wound or break a fall.
+    pub fn busy(&self) -> [bool; 2] { self.taken.map(|t| t > 0.01) }
+
     fn chest(&self, p: &Person, w: &World) -> Felt {
         let b = p.seg[CHEST];
         let k = &w.kin[b as usize];
@@ -285,7 +288,13 @@ impl Shooter {
         for i in 0..2 {
             let h = &self.hands[i];
             let busy = h.on != On::Nothing || (i == 0 && !self.jobs.is_empty());
-            self.taken[i] += (if busy { 1.0 } else { 0.0 } - self.taken[i]) * (dt / 0.12);
+            let was = self.taken[i];
+            self.taken[i] += (if busy { 1.0 } else { 0.0 } - was) * (dt / 0.12);
+            if !busy && self.taken[i] < 0.01 {
+                if was >= 0.01 { for &n in &self.chain[i].joints { let m = &mut p.muscles[n]; (m.over_w, m.push, m.stiff, m.quick) = (V3::ZERO, V3::ZERO, V3::ONE, 1.0); } self.taken[i] = 0.0; }
+                self.arm[i] = Plan::still(std::array::from_fn(|n| w.joints[p.joint[self.chain[i].joints[n]] as usize].c));
+                continue;
+            }
             let share = match (h.on, load) {
                 (On::Gun, Some((m, at))) => Load { m: m / both, at, turn: 0.004 / both, force: brace / both - if i == 1 { other } else { V3::ZERO } },
                 (On::Mag(n), _) => { let b = w.mags[n].body as usize; Load { m: w.bodies[b].m, at: w.kin[b].x, ..Load::default() } }

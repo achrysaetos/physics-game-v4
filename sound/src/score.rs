@@ -773,7 +773,7 @@ impl Engine {
         }
         let g = self.loud(pa * 3.0);
         let e = self.emitter(at, None);
-        let i = self.scuff(key(PERSON, id) ^ 0x55, e);
+        let i = self.scuff(key(PERSON, id) ^ (0x55 + p[3].clamp(0.0, 7.0) as u64), e);
         let s = &mut self.scuffs[i];
         s.until = b.end() + 0.03;
         s.rms = pa * g;

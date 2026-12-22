@@ -1,8 +1,9 @@
-"""Builds the gun and the rounds, unwraps them and writes what the painter needs.
-build.py <pistol|round9> <texture size> <work dir>
+"""Builds a gun or its rounds, unwraps them and writes what the painter needs.
+build.py <gun|rounds> <texture size> <work dir>
 
 Work dir gets model.blend, and maps.npz with one entry per texel: position in the node's own
 frame (mm), normal, part, material, and three visibility terms."""
+import json
 import math
 import sys
 import time
@@ -12,17 +13,18 @@ import bpy
 import numpy as np
 import kit
 import look
+import parts
 import posed
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
+from scipy.spatial import cKDTree
 
 WIRE = ("spring",)
 STRIP = 0.985  # the atlas above this holds a patch of wire shared by every coil
 
 
 def rounds():
-    names = {"live": "round_9mm_live", "case": "round_9mm_empty", "bullet": "round_9mm_bullet"}
-    return {n: posed.merged([posed.ROUND[k]()], n, bevel=0.05, segments=1) for k, n in names.items()}
+    return {n: posed.merged([make()], n, bevel=0.05, segments=1) for n, make in parts.ROUND.values()}
 
 
 def layer(me):
@@ -60,6 +62,7 @@ def exposure(gun, frames):
     th = math.pi * (1 + 5 ** 0.5) * i
     dirs = np.column_stack([np.cos(th) * np.sin(phi), np.sin(th) * np.sin(phi), np.cos(phi)])
     out = {k: np.zeros(len(o.data.polygons)) for k, o in gun.ob.items()}
+    chosen = {k: sample(o.data) for k, o in gun.ob.items()}
     for f in frames:
         gun.pose(f, hold=True)
         bpy.context.view_layer.update()
@@ -71,11 +74,11 @@ def exposure(gun, frames):
             p += [tuple(a + base for a in q.vertices) for q in o.data.polygons]
         tree = BVHTree.FromPolygons(v, p)
         for k, o in gun.ob.items():
-            if o.hide_render or k in ("recoil_spring", "mag_spring"):
+            if o.hide_render or k in parts.SQUEEZED:
                 continue
             m = o.matrix_world
             r = m.to_3x3()
-            for q in o.data.polygons:
+            for q in (o.data.polygons[int(i)] for i in chosen[k]):
                 at, nn = m @ q.center, r @ q.normal
                 hits = free = 0
                 for w in dirs:
@@ -87,20 +90,36 @@ def exposure(gun, frames):
                     if tree.ray_cast(at + nn * 0.02, w, 400)[0] is None:
                         free += 1
                 out[k][q.index] = max(out[k][q.index], free / max(hits, 1))
+    for k, o in gun.ob.items():
+        at, n, _ = shape(o.data)
+        out[k] = out[k][chosen[k]][cKDTree(np.hstack([at, 4 * n])[chosen[k]]).query(np.hstack([at, 4 * n]))[1]]
     return out
 
 
-BOOST = {"barrel": 1.15, "extractor": 1.4, "magazine": 0.8, "hammer": 1.15, "slide": 1.05, "follower": 0.8}
+def shape(me):
+    """Centre, normal and area of every face."""
+    n = len(me.polygons)
+    at, nn, area = np.empty(n * 3), np.empty(n * 3), np.empty(n)
+    me.polygons.foreach_get("center", at)
+    me.polygons.foreach_get("normal", nn)
+    me.polygons.foreach_get("area", area)
+    return at.reshape(-1, 3), nn.reshape(-1, 3), area
+
+
+def sample(me, most=2500):
+    """The big faces and a spread of the small ones, which can take their neighbours' answer."""
+    _, _, area = shape(me)
+    if len(area) <= most:
+        return np.arange(len(area))
+    big = np.argsort(-area)
+    return np.sort(np.concatenate([big[:most // 2], big[most // 2::max(1, 2 * len(area) // most)]]))
 
 
 def charts(me, limit=52.0):
     """Chart number of every face. A chart grows from its biggest face over neighbours that look
     the same way, so a flat keeps its broken edges. Scraps join the neighbour they share most with."""
     nf = len(me.polygons)
-    nrm, area = np.empty(nf * 3), np.empty(nf)
-    me.polygons.foreach_get("normal", nrm)
-    me.polygons.foreach_get("area", area)
-    nrm = nrm.reshape(-1, 3)
+    _, nrm, area = shape(me)
     wire = wire_mask(me)
     by_edge = {}
     for q in me.polygons:
@@ -151,8 +170,7 @@ def project(o, weight):
     me.vertices.foreach_get("co", co)
     p = co.reshape(-1, 3)[vi]
     c = chart[face]
-    area = np.empty(len(me.polygons))
-    me.polygons.foreach_get("area", area)
+    area = shape(me)[2]
     k = np.zeros(len(axis))
     ok = chart >= 0
     np.maximum.at(k, chart[ok], (weight * (area > 0.02))[ok])
@@ -171,6 +189,16 @@ def project(o, weight):
     return len(axis)
 
 
+def focus(o):
+    """Finer texture near the places people zoom in on, for whatever is on show there."""
+    at = shape(o.data)[0] + np.array(parts.rest(o.name)[0])
+    out = np.ones(len(at))
+    for spot, near, far, gain in parts.FOCUS:
+        r = np.linalg.norm(at - np.array(spot), axis=1)
+        out = np.maximum(out, 1 + (gain - 1) * np.clip((far - r) / (far - near), 0, 1))
+    return out
+
+
 def unwrap(obs, seen, size):
     todo = []
     for name, o in obs.items():
@@ -180,7 +208,7 @@ def unwrap(obs, seen, size):
         w = wire_mask(me)
         if w.all():
             continue
-        s = np.ones(len(me.polygons)) if seen is None else np.clip(0.14 + 2.6 * seen[name], 0.14, 1.0) * BOOST.get(name, 1.0)
+        s = np.ones(len(me.polygons)) if seen is None else np.clip(0.12 + 2.6 * seen[name], 0.12, 1.0) * parts.BOOST.get(name, 1.0) * focus(o)
         n = project(o, s)
         me.polygons.foreach_set("select", ~w)
         me.update()
@@ -253,7 +281,7 @@ def bake(obs, size, samples):
     sc.render.engine = "CYCLES"
     sc.cycles.device = "CPU"
     sc.render.threads_mode = "FIXED"
-    sc.render.threads = 2
+    sc.render.threads = 4
     sc.cycles.use_denoising = False
     sc.render.bake.use_clear = False
     sc.render.bake.margin = 0
@@ -292,6 +320,12 @@ def bake(obs, size, samples):
     def nrm(n, l, m):
         emit(n, l, n.new("ShaderNodeNewGeometry").outputs["Normal"])
 
+    def bev(n, l, m):
+        b = n.new("ShaderNodeBevel")
+        b.samples = 8
+        b.inputs["Radius"].default_value = parts.ROUNDING.get(m.name, 0.22)
+        emit(n, l, b.outputs[0])
+
     def ident(n, l, m):
         c = n.new("ShaderNodeCombineXYZ")
         a = n.new("ShaderNodeAttribute")
@@ -312,30 +346,42 @@ def bake(obs, size, samples):
             l.new(a.outputs["AO"], c.inputs[i])
         emit(n, l, c.outputs[0])
 
-    out = {"pos": run("pos", 1, pos), "nrm": run("nrm", 1, nrm), "id": np.rint(run("id", 1, ident)).astype(np.uint8), "vis": run("vis", samples, seen).astype(np.float32)}
+    out = {"pos": run("pos", 1, pos), "nrm": run("nrm", 1, nrm), "bev": run("bev", samples, bev), "id": np.rint(run("id", 1, ident)).astype(np.uint8), "vis": run("vis", samples, seen).astype(np.float32)}
     out["pos"][..., 0] -= APART * out["id"][..., 0]
     bpy.data.objects.remove(whole)
     return out, names, slots
 
 
+def follow(maps, names):
+    """Where a node came from a distance field, take the field's own normal texel by texel, so the
+    triangles that stand for it leave no trace."""
+    for name, (field, moved) in kit.FIELDS.items():
+        sel = maps["id"][..., 0] == names.index(name) + 1
+        n = maps["nrm"][sel]
+        n /= np.maximum(np.linalg.norm(n, axis=1), 1e-6)[:, None]
+        d, want = field.sample(maps["pos"][sel] - moved)
+        ours = (np.abs(d) < 0.03) & ((want * n).sum(1) > 0.8)
+        maps["bev"][sel] += np.where(ours[:, None], want - n, 0).astype(np.float32)
+
+
 def main():
     what, size, work = sys.argv[1], int(sys.argv[2]), sys.argv[3]
     look.fresh()
-    if what == "pistol":
-        import json
+    if what == "gun":
         gun = posed.Gun()
-        fs = [json.load(open(Path(work).parent / f"{k}.json"))["frames"] for k in ("cycle", "last")]
-        seen = exposure(gun, [fs[0][0], fs[1][-1]])
+        poses = [json.load(open(Path(work).parent / f"{k}.json"))["frames"] for k, _ in parts.SEEN]
+        seen = exposure(gun, [fs[i] for fs, (_, i) in zip(poses, parts.SEEN)])
         for o in gun.rounds:
             bpy.data.objects.remove(o)
         obs = gun.ob
-        # The magazine is also seen on its own.
-        seen["magazine"] = np.maximum(seen["magazine"], 0.22)
+        for k, least in parts.ALONE.items():
+            seen[k] = np.maximum(seen[k], least)
     else:
         obs, seen = rounds(), None
     print("faces", {k: len(o.data.polygons) for k, o in obs.items()}, flush=True)
     unwrap(obs, seen, size)
-    maps, names, slots = bake(obs, size, 12)
+    maps, names, slots = bake(obs, size, 12 if size <= 2048 else 6)
+    follow(maps, names)
     for o in obs.values():
         o.matrix_world.identity()
         o.hide_render = False
