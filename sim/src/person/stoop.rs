@@ -12,6 +12,8 @@ pub struct Stoop {
     /// Where the ankles and the feet's headings were when it began.
     ankle: [V3; 2],
     yaw: [f64; 2],
+    /// How the soles lie: level in the shop, as they stand on a slope or a kerb.
+    sole: [Q; 2],
     face: f64,
     floor: f64,
     /// How far down: 0 upright, 1 as low as this body goes with its feet flat.
@@ -39,7 +41,8 @@ impl Stoop {
         let yaw = feet.map(|s| yaw_of(w.kin[p.seg[s] as usize].q));
         let now = |j: [usize; 3]| Plan::still(std::array::from_fn(|n| if n < 3 { w.joints[p.joint[j[n]] as usize].c } else { V3::ZERO }));
         let floor = (ankle[0].y + ankle[1].y) * 0.5 - p.def.joint(FOOT_L).y;
-        Some(Stoop { ankle, yaw, face: yaw[0] + 0.5 * turn(yaw[1] - yaw[0]), floor, deep: Ease::default(), share: 0.0, side: if hand == 1 { 1.0 } else { -1.0 }, over: None, swing: 0.0, owed: 0.0, calm: false, legs: LEG.map(|s| now([s - 1, s, s + 1])), spine: now(SPINE) })
+        let sole = [0, 1].map(|i| if w.out.is_some() { w.kin[p.seg[feet[i]] as usize].q } else { rot_y(yaw[i]) });
+        Some(Stoop { ankle, yaw, sole, face: yaw[0] + 0.5 * turn(yaw[1] - yaw[0]), floor, deep: Ease::default(), share: 0.0, side: if hand == 1 { 1.0 } else { -1.0 }, over: None, swing: 0.0, owed: 0.0, calm: false, legs: LEG.map(|s| now([s - 1, s, s + 1])), spine: now(SPINE) })
     }
 
     pub fn face(&self) -> f64 { self.face }
@@ -148,7 +151,7 @@ impl Stoop {
         };
         for i in 0..2 {
             let hip = at + q_pel * (p.def.joint(LEG[i]) - p.def.joint(0));
-            let r = reach_leg(p, w, LEG[i], q_pel, hip, self.ankle[i], rot_y(self.yaw[i]));
+            let r = reach_leg(p, w, LEG[i], q_pel, hip, self.ankle[i], self.sole[i]);
             set(p, &mut self.legs[i], [LEG[i] - 1, LEG[i], LEG[i] + 1], [r[0], r[1], r[2], V3::ZERO]);
         }
         set(p, &mut self.spine, SPINE, [v3(bend[0], 0.0, roll[0]), v3(bend[1], 0.0, roll[1]), v3(bend[2], 0.0, roll[2]), V3::ZERO]);

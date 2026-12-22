@@ -181,7 +181,8 @@ impl World {
         let verts = shape.as_convex_polyhedron().map(|c| Arc::new(c.points().to_vec()));
         let planes = shape.as_convex_polyhedron().map(|c| Arc::new(c.faces().iter().map(|f| (f.normal, f.normal.dot(c.points()[c.vertices_adj_to_face()[f.first_vertex_or_edge as usize] as usize]))).collect::<Vec<_>>()));
         let bb = shape.compute_local_aabb();
-        self.colliders.push(Collider { body, shape, local, mat, layer, mask, round: None, half, verts, bc: bb.center(), bh: bb.half_extents(), fibre: V3::ZERO, planes, firm: 1.0, rod: false, drag: 0.0, ghost: false, alive: true });
+        let slab = body == 0 && planes.is_some() && !Out::inside(local * bb.center());
+        self.colliders.push(Collider { body, shape, local, mat, layer, mask, round: None, half, verts, bc: bb.center(), bh: bb.half_extents(), fibre: V3::ZERO, planes, slab, firm: 1.0, rod: false, drag: 0.0, ghost: false, alive: true });
         let id = (self.colliders.len() - 1) as u32;
         self.bodies[body as usize].colliders.push(id);
         if body == 0 { self.grid_dirty = true } else { self.sleep_dirty = true }
@@ -812,9 +813,26 @@ impl World {
         }
     }
 
+    /// Nobody walks off the edge of the world, or down anything deeper than a step, of their own accord.
+    fn stop_short(&mut self) {
+        let Some(o) = &self.out else { return };
+        for i in 0..self.people.len() {
+            let (p, v) = (&self.people[i], self.people[i].cmd.vel);
+            let speed = v[0].hypot(v[1]);
+            if speed < 0.05 { continue; }
+            let c = p.com(self).0;
+            let k = (0.45 + 0.35 * speed) / speed;
+            let to = v3(c.x + v[0] * k, c.y, c.z + v[1] * k);
+            if Out::inside(c) || Out::inside(to) || o.ground(to.x, to.z).is_some_and(|g| g > p.balance.floor - 0.35) { continue; }
+            self.people[i].cmd.vel = [0.0; 2];
+            self.people[i].cmd.anchor = [c.x, c.z];
+        }
+    }
+
     /// Put quiet islands to sleep.
     fn rest(&mut self, dt: f64) {
         self.lose();
+        self.stop_short();
         let n = self.bodies.len();
         let mut root: Vec<u32> = (0..n as u32).collect();
         fn find(r: &mut [u32], mut i: u32) -> u32 {
