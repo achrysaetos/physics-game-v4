@@ -385,6 +385,32 @@ fn a_drop_on_the_muzzle_does_not_fire() {
 }
 
 #[test]
+fn the_spec_lists_the_parts_and_sounds_the_code_uses() {
+    let j = Json::parse(SHOTGUN_JSON);
+    let texts = |list: &str, key: &str| -> Vec<String> { j.list(list).iter().map(|e| e.text(key).to_string()).collect() };
+    assert_eq!(texts("parts", "id"), Shotgun::PARTS.iter().map(|p| p.name()).collect::<Vec<_>>());
+    for e in j.list("sounds") {
+        let hit = Hit::ALL[e.num("id") as usize];
+        assert_eq!((hit.name(), hit.part().name()), (e.text("name"), e.text("part")));
+    }
+    let named = texts("sounds", "name");
+    let mut rig = Rig::new(ready(2, 3), Hold::SHOULDER);
+    let mut pump = Pump::new(GRAB, 140.0);
+    load(&mut rig, 0.6);
+    for _ in 0..5 {
+        for hit in shoot_and_pump(&mut rig, &mut pump, Stroke::PRACTISED).hits {
+            assert!(named.iter().any(|n| n == hit.name()), "{} has no sound", hit.name());
+        }
+    }
+    let gun = Shotgun::new(spec(), 1);
+    for (e, &part) in j.list("parts").iter().zip(Shotgun::PARTS) {
+        let o = e.nums("origin");
+        let at = gun.part_pose(part).unwrap().0;
+        assert!((at - DVec3::new(o[0], o[1], o[2])).length() < 2.0e-4, "{} rests at {at}, spec says {o:?}", part.name());
+    }
+}
+
+#[test]
 #[ignore = "needs a quiet machine: cargo test --release -- --ignored --nocapture"]
 fn a_step_is_cheap() {
     let busy = (0..5)

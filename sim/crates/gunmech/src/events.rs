@@ -164,6 +164,8 @@ const PLACES: usize = 256;
 const REACH: usize = 10;
 /// Shapes that overlap without having been driven together part at this speed, m/s.
 const EASE: f64 = 0.3;
+/// Up to this overlap. More would store enough to throw a part that is wedged between two others.
+const EASED: f64 = 6.0e-4;
 
 #[derive(Clone)]
 pub(crate) struct Hits {
@@ -196,7 +198,8 @@ impl Hits {
     fn driven(&mut self, key: Key, pen: f64, rate: f64, across: f64) -> f64 {
         let (at, was) = self.find(key);
         let was = was.map_or(0.0, |s| s.depth as f64);
-        let depth = pen.min((was + 1.05 * rate * H).max(0.0) + (EASE + 0.35 * across.abs()) * H);
+        let ease = if was < EASED { EASE + 0.35 * across.abs() } else { 0.0 };
+        let depth = pen.min((was + 1.05 * rate * H).max(0.0) + ease * H);
         self.seen[at] = Seen { key, step: self.step, depth: depth as f32, ..self.seen[at] };
         depth
     }

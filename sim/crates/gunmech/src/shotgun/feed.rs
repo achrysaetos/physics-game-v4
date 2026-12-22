@@ -105,16 +105,19 @@ impl Shotgun {
             wall.balls(c, rims.into_iter(), &mut p);
             let mut q = Presses::new();
             mouth.balls(c, lips.into_iter(), &mut q);
-            mouth.edge(60, c, front[1], 1.0, long, side, &mut q);
+            mouth.brink(60, c, front[1], 1.0, long, 0.004, side, &mut q);
             mouth.edge(61, c, front[2], -1.0, long, side, &mut q);
             mouth.edge(62, c, front[3], -1.0, long, side, &mut q);
-            mouth.edge(63, c, lead[2], -1.0, long, side, &mut q);
+            mouth.brink(63, c, lead[2], -1.0, long, 0.004, side, &mut q);
+            mouth.flat(56, c, front[1], long, ck.mouth_r - LIP, &mut q);
+            mouth.flat(57, c, front[2], long, ck.mouth_r - LIP, &mut q);
             let where_ = |p: DVec2| if p.y > hi + 0.002 { Hit::ShellChamber } else { Hit::ShellTube };
             wall.press(hits, TUBE, c, &p, where_);
             mouth.press(hits, spot::BARREL, c, &q, where_);
             let mut p = Presses::new();
             post.balls(c, all(), &mut p);
             post.edge(60, c, p2(s.loading.z_rear, s.loading.post), -1.0, long, side, &mut p);
+            post.flat(56, c, p2(s.loading.z_rear, s.loading.post), 0.0, ck.rim_r - EDGE, &mut p);
             post.press(hits, POST, c, &p, |_| Hit::ShellLifter);
 
             if c.rail == Rail::Under {

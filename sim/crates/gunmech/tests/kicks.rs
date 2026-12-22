@@ -1,6 +1,8 @@
 //! The frame of a dropped gun changes its speed within one step. Whatever is inside must take it.
 use glam::DVec3;
+use gunmech::rig::Thumb;
 use gunmech::*;
+use std::sync::Arc;
 
 const G: DVec3 = DVec3::new(0.0, -9.81, 0.0);
 
@@ -34,7 +36,12 @@ enum State {
     Feeding,
     /// Magazine out, a round in the chamber.
     Bare,
+    /// A shell half way in through the loading port.
+    Loading,
 }
+
+/// Rounds a full gun holds in its magazine.
+const MOST: [usize; 3] = [16, 30, 6];
 
 struct Case {
     gun: AnyGun,
@@ -59,6 +66,29 @@ fn set(kind: usize, state: State, n: usize, seed: u64, dice: &mut Dice) -> Case 
     c.rest(40.0);
     match state {
         State::Closed => {}
+        State::Loading => {
+            let thumb = Thumb::new(Arc::new(ShotgunSpec::new()), 0.25, 60.0);
+            let (at, rot) = thumb.start();
+            assert!(c.gun.offer_round(Round::live(-1.0), at, rot, DVec3::Z * 0.2));
+            for _ in 0..(300.0 * dice.unit() * 6.0) as usize {
+                let (magazine, tilt) = c.gun.round_in_port().map_or((DVec3::ZERO, 0.0), |r| thumb.push(&r));
+                c.step(&Inputs { magazine, tilt, ..Inputs::at_rest(G) });
+            }
+        }
+        State::Open | State::Feeding if kind == 2 => {
+            // Back with the release pressed. Nothing but friction holds it there.
+            let pull = Inputs { slide: Some((DVec3::Z * -90.0, DVec3::new(0.0, -0.031, 0.2))), slide_stop: 25.0, ..Inputs::at_rest(G) };
+            for _ in 0..(200.0 * 6.0) as usize {
+                c.step(&pull);
+            }
+            assert!(c.gun.worked().0 < -0.09, "it is not open");
+            if state == State::Feeding {
+                let push = Inputs { slide: Some((DVec3::Z * 60.0, DVec3::new(0.0, -0.031, 0.1))), ..Inputs::at_rest(G) };
+                for _ in 0..(90.0 * dice.unit() * 6.0) as usize {
+                    c.step(&push);
+                }
+            }
+        }
         State::Bare => {
             let mut touch = Inputs { mag_catch: 60.0, ..Inputs::at_rest(G) };
             for i in 0..4000 {
@@ -98,13 +128,13 @@ fn set(kind: usize, state: State, n: usize, seed: u64, dice: &mut Dice) -> Case 
 fn kick(case: &mut Case, dice: &mut Dice, free: f64) -> Result<(f64, f64), String> {
     let had = case.gun.cartridges().len();
     // The plunger in the carbine's bolt throws a round by itself.
-    let slack = [1.0, 3.5][case.gun.kind()];
+    let slack = [1.0, 3.5, 2.0][case.gun.kind()];
     let spots: Vec<DVec3> = case.gun.cartridges().iter().map(|c| c.1).collect();
     let reach = spots.iter().map(|p| p.length()).fold(0.12, f64::max);
     let mut gone = 0;
     let mut given = free;
     let mut worst = (0.0f64, 0.0f64);
-    let turning = [Part::Hammer, Part::Sear, Part::Trigger, Part::SlideStop, Part::Decocker, Part::Strut, Part::TriggerBar, Part::Disconnector, Part::Magazine, Part::MagSpring, Part::Follower];
+    let turning = [Part::Hammer, Part::Sear, Part::Trigger, Part::SlideStop, Part::Decocker, Part::Strut, Part::TriggerBar, Part::Disconnector, Part::Magazine, Part::MagSpring, Part::Follower, Part::Lifter, Part::LifterDog, Part::ActionLock];
     let second = 1 + (30.0 * dice.unit()) as usize;
     let mut before = snap(&case.gun);
     for i in 0..600 {
@@ -159,6 +189,9 @@ fn snap(g: &AnyGun) -> Snap {
 
 /// Both ends of every round below the lips are inside the tube, which a full magazine shows.
 fn in_tube(kind: usize, g: &AnyGun) -> Result<(), String> {
+    if kind == 2 {
+        return in_shotgun(g);
+    }
     let full = AnyGun::loaded(kind, 99, 1).cartridges();
     let long = DVec3::Z * g.cartridge().length;
     let line: Vec<(DVec3, DVec3)> = full.iter().filter(|c| c.1.y < -0.004).map(|c| (c.1, c.1 + c.2 * long)).collect();
@@ -180,8 +213,21 @@ fn in_tube(kind: usize, g: &AnyGun) -> Result<(), String> {
     Ok(())
 }
 
+/// A shell ahead of the receiver is in line with the tube or with the chamber.
+fn in_shotgun(g: &AnyGun) -> Result<(), String> {
+    for (r, p, q) in g.cartridges() {
+        let nose = p + q * DVec3::Z * if r.spent { 0.0695 } else { 0.058 };
+        for e in [p, nose] {
+            if e.z > 0.004 && e.x.hypot(e.y).min(e.x.hypot(e.y + 0.0312)) > 0.0035 {
+                return Err(format!("a shell at y {:.1} z {:.1} mm stands in the steel", e.y * 1e3, e.z * 1e3));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn batter(kind: usize, state: State, times: u64) {
-    let most = [16, 30][kind];
+    let most = MOST[kind];
     let mut bad = Vec::new();
     let mut top = (0.0f64, 0.0f64);
     for seed in seeds(times) {
@@ -192,7 +238,7 @@ fn batter(kind: usize, state: State, times: u64) {
             2 => 1 + (dice.unit() * 3.0) as usize,
             _ => (dice.unit() * most as f64) as usize,
         };
-        let n = if state == State::Closed || state == State::Bare { n } else { n.max(1) };
+        let n = if matches!(state, State::Closed | State::Bare | State::Loading) { n } else { n.max(1) };
         let mut case = set(kind, state, n, seed, &mut dice);
         // A blow can take the action off its catch, and then its spring drives it.
         let free = if matches!(state, State::Feeding | State::Open) { 5.0 } else { 0.8 };
@@ -211,11 +257,11 @@ fn batter(kind: usize, state: State, times: u64) {
 /// Trigger held, catches brushed and blow after blow, in every state. Shots give their own energy, so this only
 /// asks for numbers, whole counts, speeds a gun can give, and rounds that keep to their tube.
 fn maul(kind: usize, times: u64) {
-    let most = [16, 30][kind];
+    let most = MOST[kind];
     let mut bad = Vec::new();
     for seed in seeds(times) {
         let mut dice = Dice(seed * 6007 + kind as u64);
-        let state = [State::Closed, State::Open, State::Feeding, State::Bare][seed as usize % 4];
+        let state = [State::Closed, State::Open, State::Feeding, if kind == 2 { State::Loading } else { State::Bare }][seed as usize % 4];
         let n = (dice.unit() * (most as f64 + 0.99)) as usize;
         let mut case = set(kind, state, if matches!(state, State::Open | State::Feeding) { n.max(1) } else { n }, seed, &mut dice);
         let had = case.gun.cartridges().len();
@@ -267,6 +313,11 @@ fn carbine_mauled() {
     maul(1, times(160));
 }
 
+#[test]
+fn shotgun_mauled() {
+    maul(2, times(160));
+}
+
 /// The cases to run, or the one in SEED.
 fn seeds(times: u64) -> std::ops::RangeInclusive<u64> {
     let one: Option<u64> = std::env::var("SEED").ok().and_then(|s| s.parse().ok());
@@ -291,4 +342,8 @@ kicks! {
     carbine_open: 1 Open 200;
     carbine_feeding: 1 Feeding 300;
     carbine_without_magazine: 1 Bare 100;
+    shotgun_closed: 2 Closed 300;
+    shotgun_open: 2 Open 200;
+    shotgun_feeding: 2 Feeding 300;
+    shotgun_loading: 2 Loading 200;
 }
