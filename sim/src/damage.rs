@@ -127,7 +127,7 @@ impl World {
     }
 }
 
-fn stuff(mat: u16) -> Stuff { Stuff::from_index(mat as u32).expect("material row") }
+pub fn stuff(mat: u16) -> Stuff { Stuff::from_index(mat as u32).expect("material row") }
 pub fn frame_in(f: &Frame, x: V3, q: Q) -> Frame { let r = q.inverse(); Frame { o: r * (f.o - x), u: r * f.u, v: r * f.v, n: r * f.n } }
 
 impl Damage {

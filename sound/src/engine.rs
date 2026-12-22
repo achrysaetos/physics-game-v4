@@ -16,7 +16,7 @@ const MUZZLES: usize = 3;
 const EMITTERS: usize = 13;
 const MAX_BODIES: usize = 48;
 const MAX_SHOCKS: usize = 96;
-const MAX_BURSTS: usize = 40;
+const MAX_BURSTS: usize = 64;
 const MAX_SHOWERS: usize = 14;
 const MAX_QUEUE: usize = 6000;
 
@@ -285,7 +285,10 @@ impl Engine {
             let t = self.now;
             let weight = |b: &Burst| b.rms * (-((t - b.t0).max(0.0) as f32) / b.fall).exp();
             let (i, w) = self.bursts.iter().enumerate().map(|(i, b)| (i, weight(b))).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
-            self.stats.dropped += 1;
+            // Nobody misses what has all but died away.
+            if w.min(s.rms) > 0.02 * self.bursts.iter().map(weight).fold(s.rms, f32::max) {
+                self.stats.dropped += 1;
+            }
             if w > s.rms {
                 return;
             }

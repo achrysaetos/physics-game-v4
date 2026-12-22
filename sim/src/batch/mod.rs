@@ -6,6 +6,7 @@ pub mod dream;
 pub mod follow;
 pub mod nn;
 pub mod tape;
+pub mod show;
 pub mod simd;
 
 use crate::math::{self, V3};

@@ -287,7 +287,7 @@ impl World {
         self.sleep_dirty = true;
     }
 
-    fn collider_pose(&self, c: &Collider) -> Pose { body_pose(&self.kin[c.body as usize]) * c.local }
+    pub fn collider_pose(&self, c: &Collider) -> Pose { body_pose(&self.kin[c.body as usize]) * c.local }
 
     fn refresh_lists(&mut self) {
         if self.grid_dirty {
@@ -417,6 +417,7 @@ impl World {
 
     pub fn step(&mut self) {
         let h = self.rates.h;
+        crate::person::instinct::look_about(self);
         let mut people = std::mem::take(&mut self.people);
         for p in people.iter_mut() { p.update(self); }
         self.people = people;
