@@ -318,5 +318,26 @@ impl Person {
             let wet = ((1.0 - g.lungs) * 1.2).min(1.0);
             w.events.push(Event::new(BREATH, w.tick, self.id, 0, 0, 0, at, k.q * V3::Z, [g.air, g.effort, g.pain * g.awake, wet]));
         }
+        if w.record_events { self.rustle(w); }
+    }
+
+    /// Sleeves and trouser legs rub as the limbs bend. One sound for each end of the body, where it moves most.
+    fn rustle(&self, w: &mut World) {
+        // Joint, how much cloth folds there.
+        for (end, ends) in [&[(5, 0.7), (6, 1.0), (7, 0.8), (9, 0.7), (10, 1.0), (11, 0.8), (0, 0.6), (1, 0.6), (2, 0.6)][..], &[(13, 1.0), (14, 1.0), (17, 1.0), (18, 1.0)][..]].into_iter().enumerate() {
+            let (mut sum, mut most) = (0.0, (0.0, 0));
+            for &(j, k) in ends {
+                let v = w.joints[self.joint[j] as usize].cdot.length() * k;
+                sum += v;
+                if v > most.0 { most = (v, j); }
+            }
+            // Skin slides under cloth at about a limb's radius from the joint's axis.
+            let v = 0.055 * (most.0 + 0.4 * (sum - most.0));
+            if v < 0.03 { continue; }
+            let j = &w.joints[self.joint[most.1] as usize];
+            let pull = (j.c.x.abs() / 2.0).min(1.0);
+            let at = w.origin(self.seg[most.1 + 1]);
+            w.events.push(Event::new(CLOTH, w.tick, self.id, 0, 0, 0, at, V3::Y, [v, 0.05 + 0.02 * ends.len() as f64, pull, end as f64]));
+        }
     }
 }

@@ -223,6 +223,8 @@ export interface RenderOptions {
   cut?: Partial<Record<CutGroup, number>>;
   /** How far a simplified shape may stray on screen, as a multiple of a quarter of a pixel. 0 always draws every triangle. */
   detail?: number;
+  /** Points the inner wall must not hide. It is cut away while it stands before one of them. */
+  keep?: Vec3[];
   /** Development timings. Never for the player's view. */
   perf?: boolean;
   debug?: DebugView;

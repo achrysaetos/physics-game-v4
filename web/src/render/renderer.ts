@@ -20,7 +20,7 @@ import dofFs from './glsl/dof.frag.glsl?raw';
 import tileFs from './glsl/tilemax.frag.glsl?raw';
 import pickFs from './glsl/pick.frag.glsl?raw';
 import motionFs from './glsl/motionblur.frag.glsl?raw';
-import type { CameraState, CutGroup, DebugView, FrameInput, PickResult, RenderOptions, RoomSpec, WorldDefs } from './frame';
+import type { CameraState, CutGroup, DebugView, FrameInput, PickResult, RenderOptions, RoomSpec, Vec3, WorldDefs } from './frame';
 import { STRIDE } from './frame';
 
 import { Air } from './air';
@@ -271,7 +271,9 @@ class ShopRenderer implements Renderer {
 
   resetHistory(): void { this.reset = true; this.frame = 0; this.view.reset(); this.prev = null; this.skeletons.forget(); }
 
+  private inner: THREE.Box3 | null = null;
   private setWorld(world: WorldDefs): void {
+    this.inner = null;
     this.world = world; this.open = false;
     const room = world.room;
     this.sun.fit(room);
@@ -331,6 +333,21 @@ class ShopRenderer implements Renderer {
     this.giDirty = false;
   }
 
+  /** How far the inner wall stands between the lens and any of these points, 0 to 1. */
+  private between(points: Vec3[]): number {
+    const cam = this.view.camera.position, box = this.inner ??= this.world!.room.solids.filter((s) => s.cut === 'partition' && s.shape === 'box').reduce((b, s) => b.union(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(...s.pos!), new THREE.Vector3(...s.size!))), new THREE.Box3());
+    if (box.isEmpty()) return 0;
+    const x = (box.min.x + box.max.x) / 2;
+    let most = 0;
+    for (const p of points) {
+      const s = (x - cam.x) / (p[0] - cam.x);
+      if (!(s > 0 && s < 1)) continue;
+      const y = cam.y + (p[1] - cam.y) * s, z = cam.z + (p[2] - cam.z) * s, near = THREE.MathUtils.smoothstep(Math.min(z - box.min.z, box.max.z - z, box.max.y - y), -0.45, -0.1);
+      most = Math.max(most, near * THREE.MathUtils.smoothstep(Math.abs(p[0] - x), 0.05, 0.25));
+    }
+    return most;
+  }
+
   private cuts(options: RenderOptions): void {
     const room = this.world!.room, cam = this.view.camera.position, H = room.size[1];
     const auto = (nx: number, nz: number, d: number) => {
@@ -339,7 +356,7 @@ class ShopRenderer implements Renderer {
     };
     const amount: Record<CutGroup, number> = {
       west: auto(-1, 0, room.size[0] / 2), east: auto(1, 0, room.size[0] / 2), north: auto(0, -1, room.size[2] / 2), south: auto(0, 1, room.size[2] / 2),
-      ceiling: THREE.MathUtils.smoothstep(cam.y, H - 0.5, H + 0.1), partition: 0,
+      ceiling: THREE.MathUtils.smoothstep(cam.y, H - 0.5, H + 0.1), partition: this.between(options.keep ?? []),
     };
     // With the ceiling off, the walls end where it hung.
     const top = THREE.MathUtils.lerp(H + 1, H - 0.001, options.cut?.ceiling ?? amount.ceiling);
