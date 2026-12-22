@@ -1,17 +1,23 @@
 import * as THREE from 'three';
-import { depthTexture, target, u, type Uniforms } from './gl';
+import { depthTexture, glsl, Pass, target, u, type Uniforms } from './gl';
 import type { RoomSpec } from './frame';
-import type { Batch } from './surfaces';
+import { levelsOf, pickLevel } from './lod';
+import { Kind, type Batch } from './surfaces';
 
-export const SUN_MAP = 4096;
+/** The windows are three times as wide as high, seen from the sun. */
+const WIDE = 4096, HIGH = 2048;
+/** Frames a thing lies still before its shadow is kept, and how often newly settled things may join. */
+const SETTLED = 30;
 
 /** The sun's depth map, fitted to the light that comes through the shop front's panes. */
 export class SunShadow {
   readonly dir = new THREE.Vector3();   // toward the sun
-  readonly map = depthTexture(SUN_MAP, SUN_MAP);
-  private readonly rt = target(SUN_MAP, SUN_MAP, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }], this.map);
-  private readonly stillRt = target(SUN_MAP, SUN_MAP, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }], depthTexture(SUN_MAP, SUN_MAP));
-  private kept: Batch[] = [];
+  readonly map = depthTexture(WIDE, HIGH, THREE.UnsignedShortType);
+  private readonly rt = target(WIDE, HIGH, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }], this.map);
+  private readonly stillRt = target(WIDE, HIGH, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }], depthTexture(WIDE, HIGH, THREE.UnsignedShortType));
+  private readonly restore = new Pass('sun-still', glsl('uniform sampler2D uStill;\nout vec4 oColor;\nvoid main() { gl_FragDepth = texelFetch(uStill, ivec2(gl_FragCoord.xy), 0).r; oColor = vec4(0.0); }'), { uStill: u(this.stillRt.depthTexture) }, { depthTest: true, depthWrite: true, depthFunc: THREE.AlwaysDepth });
+  private kept = new Set<Batch>();
+  private age = 0;
   private holes = -1;
   readonly camera = new THREE.OrthographicCamera();
   private readonly scene = new THREE.Scene();
@@ -52,32 +58,34 @@ export class SunShadow {
       (2 * travel.x) / depth, (2 * travel.y) / depth, (2 * travel.z) / depth, (-2 * near) / depth - 1,
       0, 0, 0, 1);
     this.matrix.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(this.viewProj);
-    this.scale.set(1 / w, 1 / h, depth, Math.max(w, h) / SUN_MAP);
+    this.scale.set(1 / w, 1 / h, depth, Math.max(w / WIDE, h / HIGH));
     this.camera.projectionMatrix.copy(this.viewProj);
     this.camera.projectionMatrixInverse.copy(this.viewProj).invert();
   }
 
-  /** The fixed room is drawn once and kept until a hole is made in it; only what moves is drawn again. */
+  compile(r: THREE.WebGLRenderer): Promise<unknown> { return this.restore.compile(r); }
+
+  /** The room and whatever lies still in it are drawn once and kept; only what moves is drawn every frame. */
   render(r: THREE.WebGLRenderer, batches: readonly Batch[], holes: number): void {
-    const still = batches.filter((b) => b.placement.kind === 'static'), sun = (b: Batch) => b.sun;
-    if (holes !== this.holes || still.length !== this.kept.length || still.some((b, i) => b !== this.kept[i])) {
-      draw(r, this.scene, this.camera, this.stillRt, still, sun, true);
-      this.kept = still; this.holes = holes;
+    const sun = (b: Batch) => b.sun, still = batches.filter((b) => b.sun && (b.placement.kind === 'static' || (b.placement.kind === 'instanced' && b.placement.object === Kind.Prop && b.rest > SETTLED)));
+    const grown = still.some((b) => !this.kept.has(b)), stale = still.filter((b) => this.kept.has(b)).length < this.kept.size;
+    if (holes !== this.holes || stale || (grown && this.age > SETTLED)) {
+      draw(r, this.scene, this.camera, this.stillRt, still, sun, true, 0, 0.0006);
+      this.kept = new Set(still); this.holes = holes; this.age = 0;
     }
-    const gl = r.getContext() as WebGL2RenderingContext, frame = (rt: THREE.WebGLRenderTarget) => (r.properties.get(rt) as { __webglFramebuffer: WebGLFramebuffer }).__webglFramebuffer;
-    r.setRenderTarget(this.rt);
-    r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, frame(this.stillRt)); r.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, frame(this.rt));
-    gl.blitFramebuffer(0, 0, SUN_MAP, SUN_MAP, 0, 0, SUN_MAP, SUN_MAP, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
-    draw(r, this.scene, this.camera, this.rt, batches.filter((b) => b.placement.kind !== 'static'), sun, false);
+    this.age++;
+    r.setRenderTarget(this.rt); r.clear(true, true, false);
+    this.restore.run(r, this.rt);
+    draw(r, this.scene, this.camera, this.rt, batches.filter((b) => !this.kept.has(b)), sun, false);
   }
 }
 
 const FRUSTUM = new THREE.Frustum(), CLIP = new THREE.Matrix4();
 
-/** Draws every batch in the camera's sight with the material that `pick` returns. */
+/** Draws every batch in the camera's sight with the material that `pick` returns, as finely as the view needs or to within `reach` metres. */
 export function draw(
   r: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, rt: THREE.WebGLRenderTarget | null,
-  batches: readonly Batch[], pick: (b: Batch) => THREE.Material | null, clear: boolean, face = 0,
+  batches: readonly Batch[], pick: (b: Batch) => THREE.Material | null, clear: boolean, face = 0, reach?: number,
 ): void {
   scene.children.length = 0;
   FRUSTUM.setFromProjectionMatrix(CLIP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
@@ -86,6 +94,7 @@ export function draw(
     const m = pick(b);
     if (!m) continue;
     b.mesh.material = m;
+    b.drawn = b.level && reach !== undefined ? pickLevel(levelsOf(b.mesh.geometry)!, reach) : b.level;
     scene.children.push(b.mesh);
   }
   r.setRenderTarget(rt, face);

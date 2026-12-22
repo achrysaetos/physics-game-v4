@@ -45,7 +45,8 @@ import { TexturePress } from './press';
 import { SunShadow, draw } from './sun';
 import { clearFilm, Kind, SurfaceFactory, type Batch } from './surfaces';
 import { View } from './view';
-import { loadWorld } from './world';
+import { levelsOf, pickLevel } from './lod';
+import { loadWorld, ROUND_STEPS } from './world';
 
 export interface Renderer {
   render(frame: FrameInput, camera: CameraState, options?: RenderOptions): void;
@@ -66,6 +67,7 @@ export interface Renderer {
 const TILE = 24;
 /** The camera is set for midday daylight, so the low sun stays warm and the sky a little blue. */
 const WHITE = 5400;
+const SPHERE = new THREE.Sphere();
 const DEBUG: Record<Exclude<DebugView, 'linear'>, number> = { albedo: 1, normal: 2, rough: 3, irradiance: 4, ao: 5, sun: 6, ssr: 7, velocity: 9, air: 10, flash: 11 };
 
 export interface RendererSetup {
@@ -373,6 +375,7 @@ class ShopRenderer implements Renderer {
     this.uploadPoses(frame);
     this.skeletons.update(frame.people, paused);
     for (const b of this.fixed) if (b.placement.kind === 'skinned') b.bounds = this.skeletons.around(b.placement.person);
+    this.simplify(options.detail ?? 1);
     this.occluders.update(frame);
     this.blood.update(r, frame);
     frame.people.forEach((p, i) => { const f = this.faces[i]; if (f) for (let k = 0; k < 3; k++) f.value[k] = p.face[k] ?? 0; });
@@ -434,7 +437,7 @@ class ShopRenderer implements Renderer {
   /** Plays one of everything where nobody sees it, so that nothing has to be built or uploaded during play. */
   private async rehearse(world: WorldDefs, specs: Parameters<typeof rehearsal>[1]): Promise<void> {
     const r = this.three, play = rehearsal(world, specs, this.fixed, (i) => this.poses.batchesOf(`body:${world.bodyMeshes[i]}`)), cam = this.view.camera;
-    const builds: Promise<unknown>[] = Object.values(this.pass).map((p) => p.compile(r));
+    const builds: Promise<unknown>[] = [this.sun, ...Object.values(this.pass)].map((p) => p.compile(r));
     for (const pick of [(b: Batch) => b.gbuffer, (b: Batch) => b.sun, (b: Batch) => b.cube]) {
       this.scene.children = this.batches.flatMap((b) => { const m = pick(b); if (!m) return []; b.mesh.material = m; return [b.mesh]; });
       builds.push(r.compileAsync(this.scene, cam));
@@ -475,7 +478,7 @@ class ShopRenderer implements Renderer {
     this.settle(r);
     this.mirrors.capture(r, this.view.uniforms.uExposure!.value as number, (camera, rt, face) => {
       this.view.borrow(camera, size);
-      draw(r, this.scene, camera, g, this.fixed.filter((b) => b.placement.kind !== 'skinned'), (b) => b.gbuffer, true);
+      draw(r, this.scene, camera, g, this.fixed.filter((b) => b.placement.kind !== 'skinned'), (b) => b.gbuffer, true, 0, 0.002);
       this.sunlight(r, suns);
       this.pass.light.run(r, rt, face);
       this.over(rt, [this.glass.mesh], face);
@@ -532,13 +535,33 @@ class ShopRenderer implements Renderer {
     this.pass.tone.run(r, null);
   }
 
+  /** Gives every mesh as many triangles as its size on screen can show: at most a quarter of a pixel off. */
+  private simplify(detail: number): void {
+    const eye = this.view.camera.position, pixel = 2 * Math.tan(this.view.fovY / 2) / this.h;
+    for (const b of this.batches) {
+      if (!b.level) continue;
+      const g = b.mesh.geometry;
+      let near = b.near;
+      if (near === null) {
+        let s = b.bounds;
+        if (b.placement.kind === 'static') { if (!g.boundingSphere) g.computeBoundingSphere(); s = SPHERE.copy(g.boundingSphere!).applyMatrix4(b.mesh.matrixWorld); }
+        near = s ? s.center.distanceTo(eye) - s.radius : 0;
+      }
+      b.level = pickLevel(levelsOf(g)!, 0.25 * detail * pixel * Math.max(near, 0));
+    }
+  }
+
   private uploadPoses(f: FrameInput): void {
     const w = f.world, p = this.poses, prev = this.prev, bodyKey = (i: number) => `body:${w.bodyMeshes[f.bodies[i * STRIDE.bodies]!]}`;
-    const broke = this.shards.update(f), hurt = this.scars.update(f, this.fixed.filter((b) => b.placement.kind === 'static'), (b) => p.batchesOf(bodyKey(b)));
+    const broke = this.shards.update(f), hurt = this.scars.update(f, this.fixed.filter((b) => b.gbuffer && b.placement.kind === 'static'), (b) => p.batchesOf(bodyKey(b)));
     if (broke || hurt) this.batches = [...this.fixed, ...this.shards.batches(), ...this.scars.batches()];
-    p.begin();
+    p.begin(this.view.camera.position);
     p.add(f.bodies.length / STRIDE.bodies, bodyKey, f.bodies, prev?.bodies ?? null, STRIDE.bodies, 1, (i) => this.marks.run(i));
-    p.add(f.rounds.length / STRIDE.rounds, (i) => `round:${f.rounds[i * STRIDE.rounds]}`, f.rounds, prev?.rounds ?? null, STRIDE.rounds, 1, (i) => f.rounds[i * STRIDE.rounds + 8]!);
+    const eye = this.view.camera.position, round = (i: number) => {
+      const o = i * STRIDE.rounds, d = Math.hypot(f.rounds[o + 1]! - eye.x, f.rounds[o + 2]! - eye.y, f.rounds[o + 3]! - eye.z);
+      return `round:${f.rounds[o]}@${ROUND_STEPS.findLastIndex((s) => d >= s)}`;
+    };
+    p.add(f.rounds.length / STRIDE.rounds, round, f.rounds, prev?.rounds ?? null, STRIDE.rounds, 1, (i) => f.rounds[i * STRIDE.rounds + 8]!);
     this.shards.setBase(p.add(f.shards.length / STRIDE.shards, () => Shards.KEY, f.shards, prev?.shards ?? null, STRIDE.shards, 1, () => 0));
     const scars = this.scars.poses, before = prev?.scars.length === scars.length ? prev.scars : null;
     this.scars.setBase(p.add(scars.length / 7, () => Scars.KEY, scars, before, 7, 0, () => 0, (i) => Math.max(f.scars![i]!.body, 0)));

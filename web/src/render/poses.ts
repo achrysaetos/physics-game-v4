@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { DataTex, u } from './gl';
 import type { Batch } from './surfaces';
 
-const LOW = new THREE.Vector3(), HIGH = new THREE.Vector3(), POINT = new THREE.Vector3();
+/** All copies of a mesh in one frame: how many, the box around their origins, the nearest one to the eye, and whether any moved. */
+interface Herd { count: number; low: THREE.Vector3; high: THREE.Vector3; near: number; moved: boolean }
 const AXIS = new THREE.Vector3(), TURN = new THREE.Quaternion();
 
 /** A coil that is `from` metres of travel slack and `to` metres full: the travel of one part of a gun along an axis of another. */
@@ -19,24 +20,14 @@ export class PoseTable {
   /** Springs by the key of their mesh. */
   readonly springs = new Map<string, Spring>();
   private cursor = 0;
+  private readonly eye = new THREE.Vector3();
   private counts = new Map<string, number>();
 
   register(key: string, batches: Batch[]): void { this.groups.set(key, [...(this.groups.get(key) ?? []), ...batches]); }
-  batchesOf(key: string): readonly Batch[] { return this.groups.get(key) ?? []; }
+  /** What the eye sees of a mesh. */
+  batchesOf(key: string): readonly Batch[] { return this.groups.get(key)?.filter((b) => b.gbuffer) ?? []; }
   has(key: string): boolean { return this.groups.has(key); }
   batches(): Batch[] { return [...this.groups.values()].flat(); }
-
-  /** Puts a sphere around every copy of a mesh. */
-  private surround(key: string, count: number, keyOf: (i: number) => string, now: Float32Array, stride: number, offset: number): void {
-    const list = this.groups.get(key); if (!list?.length) return;
-    LOW.setScalar(Infinity); HIGH.setScalar(-Infinity);
-    for (let i = 0; i < count; i++) if (keyOf(i) === key) { const s = i * stride + offset; POINT.set(now[s]!, now[s + 1]!, now[s + 2]!); LOW.min(POINT); HIGH.max(POINT); }
-    for (const b of list) {
-      const g = b.mesh.geometry; if (!g.boundingSphere) g.computeBoundingSphere();
-      const own = g.boundingSphere!; b.bounds ??= new THREE.Sphere();
-      b.bounds.center.addVectors(LOW, HIGH).multiplyScalar(0.5); b.bounds.radius = LOW.distanceTo(HIGH) / 2 + own.center.length() + own.radius;
-    }
-  }
 
   /** How far the spring drawn under `key` is squeezed, 0 to 1, in the gun whose poses are `g`. */
   squeeze(key: string, g: Float32Array): number {
@@ -47,7 +38,7 @@ export class PoseTable {
     return (run - s.from) / (s.to - s.from);
   }
 
-  begin(): void { this.cursor = 0; this.counts.clear(); }
+  begin(eye: THREE.Vector3): void { this.cursor = 0; this.counts.clear(); this.eye.copy(eye); }
 
   /**
    * Adds `count` items of one kind. `keyOf` names an item's mesh ('' hides it); `now` and `before` hold
@@ -55,16 +46,26 @@ export class PoseTable {
    */
   add(count: number, keyOf: (i: number) => string, now: Float32Array, before: Float32Array | null, stride: number, offset: number, extra: (i: number) => number, idOf: (i: number) => number = (i) => i): number {
     const first = this.cursor;
-    const keys: string[] = new Array(count), sizes = new Map<string, number>();
-    for (let i = 0; i < count; i++) { const k = keyOf(i); keys[i] = k; if (k) sizes.set(k, (sizes.get(k) ?? 0) + 1); }
+    const keys: string[] = new Array(count), herds = new Map<string, Herd>(), p = new THREE.Vector3();
+    for (let i = 0; i < count; i++) {
+      const k = keyOf(i), s = i * stride + offset; keys[i] = k; if (!k) continue;
+      let h = herds.get(k); if (!h) herds.set(k, (h = { count: 0, low: new THREE.Vector3(Infinity, Infinity, Infinity), high: new THREE.Vector3(-Infinity, -Infinity, -Infinity), near: Infinity, moved: !before }));
+      p.set(now[s]!, now[s + 1]!, now[s + 2]!); h.count++; h.low.min(p); h.high.max(p); h.near = Math.min(h.near, p.distanceTo(this.eye));
+      if (before && !h.moved) for (let j = 0; j < 7; j++) if (Math.abs(now[s + j]! - (before[s + j] ?? 1e9)) > 1e-5) h.moved = true;
+    }
     const at = new Map<string, number>();
-    for (const [k, n] of sizes) {
+    for (const [k, h] of herds) {
+      const n = h.count;
       at.set(k, this.cursor);
-      for (const b of this.groups.get(k) ?? []) { b.base.value = this.cursor; (b.mesh.geometry as THREE.InstancedBufferGeometry).instanceCount = n; }
+      for (const b of this.groups.get(k) ?? []) {
+        const g = b.mesh.geometry as THREE.InstancedBufferGeometry; if (!g.boundingSphere) g.computeBoundingSphere();
+        const reach = g.boundingSphere!.center.length() + g.boundingSphere!.radius, s = (b.bounds ??= new THREE.Sphere());
+        b.base.value = this.cursor; g.instanceCount = n; b.near = h.near - reach; b.rest = h.moved ? 0 : b.rest + 1;
+        s.center.addVectors(h.low, h.high).multiplyScalar(0.5); s.radius = h.low.distanceTo(h.high) / 2 + reach;
+      }
       this.counts.set(k, n);
       this.cursor += n;
     }
-    for (const k of sizes.keys()) this.surround(k, count, (i) => keys[i]!, now, stride, offset);
     if (this.tex.ensure(this.cursor * 4)) this.uniform.value = this.tex.texture;
     const d = this.tex.data;
     for (let i = 0; i < count; i++) {

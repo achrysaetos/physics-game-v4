@@ -221,6 +221,8 @@ export interface RenderOptions {
   haze?: number;
   /** 0 lets the wall stand, 1 cuts it away; left out, the camera decides. */
   cut?: Partial<Record<CutGroup, number>>;
+  /** How far a simplified shape may stray on screen, as a multiple of a quarter of a pixel. 0 always draws every triangle. */
+  detail?: number;
   /** Development timings. Never for the player's view. */
   perf?: boolean;
   debug?: DebugView;
