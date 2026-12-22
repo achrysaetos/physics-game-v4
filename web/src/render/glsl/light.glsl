@@ -95,7 +95,8 @@ vec2 sunSoft(vec3 p, vec3 n, vec2 px, int taps) {
   if (count > 11.5 && sum / 12.0 * SUN_TAN < wide * 0.6) return vec2(0.0);
   float radius = max(sum / count * SUN_TAN, uSunScale.w * 1.1);
   float lit = 0.0;
-  float bias = (0.002 + 0.0016 * (abs(slope.x) + abs(slope.y))) / uSunScale.z;
+  // Simplified shapes stray a little from the ones that cast.
+  float bias = (0.002 + 0.3 * distance(p, uCam) * 2.0 * uProjInfo.y * uRes.w + 0.0016 * (abs(slope.x) + abs(slope.y))) / uSunScale.z;
   for (int i = 0; i < taps; i++) {
     vec2 o = vogel(i, taps, phi + 2.4) * radius, at = c.xy + o * uSunScale.xy;
     vec2 inside = step(vec2(0.0), at) * step(at, vec2(1.0));
