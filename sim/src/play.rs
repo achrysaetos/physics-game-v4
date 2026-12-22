@@ -24,7 +24,7 @@ pub mod input {
     pub const TRIGGER: u32 = 3;
     /// person. Reload, or clear the gun if it has rounds and will not shoot.
     pub const RELOAD: u32 = 4;
-    /// person.
+    /// person. With empty hands, takes up the nearest gun instead.
     pub const DROP: u32 = 5;
     /// person, body of a gun, or 0 for the nearest.
     pub const FETCH: u32 = 10;
@@ -131,7 +131,7 @@ fn apply(w: &mut World, i: Input) {
         input::RELOAD | input::DROP | input::FETCH => {
             let Some(mut s) = w.people.get_mut(a[0] as usize).and_then(|p| p.shooter.take()) else { return };
             use person::shooter::Act;
-            s.ask(&w.people[a[0] as usize], w, match i.kind { input::RELOAD => Act::Ready, input::DROP => Act::Drop, _ => Act::Fetch(a[1] as u32) });
+            s.ask(&w.people[a[0] as usize], w, match i.kind { input::RELOAD => Act::Ready, input::DROP if s.gun.is_some() => Act::Drop, input::DROP => Act::Fetch(0), _ => Act::Fetch(a[1] as u32) });
             w.people[a[0] as usize].shooter = Some(s);
         }
         input::GRAB => {
