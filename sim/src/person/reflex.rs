@@ -163,6 +163,7 @@ pub fn nurse(at: &Place, rng: &mut Rng) -> ([V3; JOINTS], f64) {
 /// The trunk of someone who makes themselves small.
 pub fn cower(fear: f64) -> [V3; JOINTS] {
     let mut b = Bow([V3::ZERO; JOINTS]);
-    b.trunk([18.0 * fear, 15.0 * fear, 12.0 * fear], 0.0, 0.0);
+    let k = 0.35 + 0.65 * fear;
+    b.trunk([27.0 * k, 20.0 * k, 14.0 * k], 0.0, 0.0);
     b.0
 }
