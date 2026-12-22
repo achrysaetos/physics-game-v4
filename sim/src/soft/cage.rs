@@ -172,6 +172,8 @@ pub struct Sheet {
     pub facing: Vec<F3>,
     /// Drawn with other weights than it is held by.
     pub apart: Vec<bool>,
+    /// Which soft part of the body each node lies on, and how much it goes with it: `BELLY`, or a thigh.
+    pub plump: Vec<(u8, f32)>,
     pub tri: Vec<[u32; 3]>,
     /// Offsets of the blend targets: node `i` has those from `fold_at[i]` up to `fold_at[i + 1]`.
     pub folds: Vec<Fold>,
@@ -254,7 +256,7 @@ impl Cage {
                 grip: floats("grip")?, loss: floats("loss")?, free: h.free, held: h.held,
                 drag: (0.5 * 1.2 * 1.3 / h.rho) as f32,
                 pair: words(k, "pair")?.chunks_exact(2).map(|c| [c[0], c[1]]).collect(), length: floats("length")?, chord: floats("chord")?, pull: floats("pull")?.iter().map(|k| [*k, 0.6 * k.sqrt()]).collect(),
-                tell: vec![], facing: vec![], apart: vec![], tri: words(k, "tri")?.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(), folds: own, fold_at, left: vec![], dressed: vec![], threads: vec![], fours: vec![], knots: vec![], drive: h.drive.as_ref().map(Drive::found),
+                tell: vec![], facing: vec![], apart: vec![], plump: vec![], tri: words(k, "tri")?.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(), folds: own, fold_at, left: vec![], dressed: vec![], threads: vec![], fours: vec![], knots: vec![], drive: h.drive.as_ref().map(Drive::found),
             };
             let n = h.count as u32;
             let sound = h.free <= h.held && h.held <= h.count && s.pair.iter().all(|p| p[0] < h.free as u32 && p[1] < h.held as u32) && s.rest.len() == h.count && s.slip.len() == h.count && s.bone.len() == h.count && s.pair.len() == h.edges
@@ -280,6 +282,22 @@ impl Cage {
         }
         let fingers = sheets.iter().any(|s: &Sheet| s.bone.iter().chain(&s.by).chain(s.blends.iter().map(|b| &b.0)).flatten().any(|i| (22..52).contains(i)));
         Some(Cage { person: head.person, sheets, fingers })
+    }
+
+    /// Finds what lies over the belly and the thighs. `joint` is where a segment begins at rest.
+    pub fn pad(&mut self, joint: impl Fn(usize) -> F3) {
+        let bell = |t: f32| (std::f32::consts::PI * t.clamp(0.0, 1.0)).sin();
+        for s in &mut self.sheets {
+            s.plump = s.rest.iter().zip(&s.normal).zip(&s.bone).map(|((x, n), b)| match b[0] {
+                0..=2 => { let (lo, hi) = (joint(14).array()[1], joint(2).array()[1] + 0.05); (0, bell((x.array()[1] - lo) / (hi - lo)) * (n.array()[2] * 1.5).clamp(0.0, 1.0)) }
+                14 | 18 | 56 | 60 => {
+                    let k = if matches!(b[0], 14 | 56) { 14 } else { 18 };
+                    let (hip, knee) = (joint(k), joint(k + 1));
+                    (if k == 14 { 1 } else { 2 }, bell(((*x - hip).dot(knee - hip) / (knee - hip).square() + 0.15) / 1.1))
+                }
+                _ => (0, 0.0),
+            }).collect();
+        }
     }
 
     /// Leaves out of `near` what is too far from a node at rest for its cloth to get there. `apart(segment, point)` is how far that is.

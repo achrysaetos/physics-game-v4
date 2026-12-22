@@ -172,7 +172,7 @@ fn main() {
                 }
                 if top > 0.0 && flag("tell") { print!("{} {:.1} cm  ", m.name, top * 100.0); }
             }
-            if let (Some(s), true) = (&q.soft, flag("tell")) { println!("{t:.3} s {}", s.tell()); }
+            if let (Some(s), Some(f), true) = (&q.soft, &q.flesh, flag("tell")) { println!("{t:.3} s {}, flesh of face and arms {:.1?} mm, belly and thighs {:.1?}", s.tell(), f.stir().map(|x| x * 1e3), s.shaken().map(|x| x * 1e3)); }
         }
         for g in &w.guns { film.gun(w, g, art.get_or_insert_with(|| sim::film::art::Art::load(&format!("{root}web/public/assets"), &[]))); }
         let px = film.frame();

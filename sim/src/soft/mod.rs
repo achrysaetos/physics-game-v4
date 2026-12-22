@@ -28,6 +28,8 @@ const STIR: f32 = 0.10;
 const TILT: f32 = 0.6;
 /// Quiet for this long is asleep, s.
 const QUIET: f64 = 0.3;
+/// Belly, left thigh, right thigh: the segment that carries it, how often it swings a second on someone slim, and how far it goes at most, m.
+const PLUMP: [(usize, f32, f32); 3] = [(1, 9.0, 0.010), (14, 11.0, 0.007), (18, 11.0, 0.007)];
 /// Over a body at rest cloth gives up straightening itself within this time, s.
 const EASE: f64 = 0.4;
 
@@ -51,12 +53,14 @@ pub struct Soft {
     mean: [F3; SEGS],
     before: [[F3; 2]; SEGS],
     lean: F3,
+    /// Belly and thighs: how far off their bones and how fast against them.
+    quiver: [[F3; 2]; 3],
 }
 
 impl Soft {
     pub fn new(cage: Arc<Cage>, lumps: Vec<Lump>) -> Soft {
         let layers = Arc::new(cage.sheets.iter().map(Layer::still).collect());
-        Soft { cage, layers, lumps: Arc::new(lumps), seen: Arc::new(vec![0.0]), asleep: true, last: 0, fresh: false, calm: 0.0, idle: 0.0, due: 0.0, mean: [F3::ZERO; SEGS], before: [[F3::ZERO; 2]; SEGS], lean: F3::ZERO }
+        Soft { cage, layers, lumps: Arc::new(lumps), seen: Arc::new(vec![0.0]), asleep: true, last: 0, fresh: false, calm: 0.0, idle: 0.0, due: 0.0, mean: [F3::ZERO; SEGS], before: [[F3::ZERO; 2]; SEGS], lean: F3::ZERO, quiver: [[F3::ZERO; 2]; 3] }
     }
 }
 
@@ -145,12 +149,14 @@ impl Soft {
             for (l, s) in Arc::make_mut(&mut self.layers).iter_mut().zip(&cage.sheets) {
                 l.wake(s, &bones.frames, &s.drive.as_ref().map_or(Default::default(), |d| fold_weights(d, &bones.turns)));
             }
+            self.shake(p, &now, BRISK as f32 * h as f32);
             (self.asleep, self.fresh, self.last, self.calm, self.due, self.before) = (false, true, w.tick, 0.0, 0.0, now);
             return;
         }
         let passed = w.tick - self.last;
         let dt = passed as f64 * h;
         if passed < EASY && dt < self.due as f64 && astray.sqrt() * (dt as f32) < ASTRAY { return; }
+        self.shake(p, &now, dt as f32);
         self.before = now;
         self.idle = if stir < 0.25 * STIR * STIR { self.idle + dt } else { 0.0 };
         let bones = Skeleton::of(p, w, self.cage.fingers);
@@ -166,7 +172,7 @@ impl Soft {
         let folds: Vec<_> = cage.sheets.iter().map(|s| s.drive.as_ref().map_or(Default::default(), |d| fold_weights(d, &bones.turns))).collect();
         let under = cage.sheets.iter().position(|s| s.name == "legs").map_or(Default::default(), |k| folds[k]);
         for (k, (l, s)) in layers.iter_mut().zip(&cage.sheets).enumerate() {
-            let m = Moment { bones: &bones.frames, folds: folds[k], under, lean, dt: dt as f32, haste: HASTE * (-ease).exp() + 4.0 * stir.sqrt(), most: (4.0 + 2.0 * stir.sqrt()).min(15.0), torn: TORN + ease * ease, solids: &solids, worn: &worn, flesh: &flesh, flip: (w.tick / BRISK) & 1 == 0, fresh: self.fresh };
+            let m = Moment { bones: &bones.frames, folds: folds[k], under, lean, dt: dt as f32, haste: HASTE * (-ease).exp() + 4.0 * stir.sqrt(), most: (4.0 + 2.0 * stir.sqrt()).min(15.0), torn: TORN + ease * ease, solids: &solids, worn: &worn, flesh: &flesh, quiver: self.quiver.map(|q| q[0]), flip: (w.tick / BRISK) & 1 == 0, fresh: self.fresh };
             let pulse = DESK.with_borrow_mut(|desk| l.step(s, &m, desk));
             (fastest, change) = (fastest.max(pulse.fastest), change.max(pulse.change));
         }
@@ -181,6 +187,20 @@ impl Soft {
             self.seen = Arc::new(seen);
             self.asleep = true;
             self.lean = lean;
+            self.quiver = Default::default();
+        }
+    }
+
+    /// Belly and thighs stay behind when their bones are jolted, and swing back.
+    fn shake(&mut self, p: &Person, now: &[[F3; 2]; SEGS], dt: f32) {
+        let stout = (p.def.mass / p.def.height.powi(2) / 24.0).clamp(0.8, 1.5) as f32;
+        for ((seg, often, most), q) in PLUMP.into_iter().zip(&mut self.quiver) {
+            let (swing, most) = (std::f32::consts::TAU * often / stout, most * stout * stout);
+            // First on to where it is shown already, so that no step can be seen.
+            q[0] += q[1] * dt;
+            // The farther it is out, the harder it is held.
+            let pull = swing * swing * (1.0 + 4.0 * q[0].square() / (most * most));
+            q[1] = (q[1] - (now[seg][0] - self.before[seg][0]) - q[0] * (pull * dt)) * (1.0 / (1.0 + 2.0 * 0.45 * swing * dt + pull * dt * dt));
         }
     }
 
@@ -192,14 +212,18 @@ impl Soft {
         o.push(self.cage.nodes() as f32);
         let late = ((w.tick - self.last) as f64 * w.rates.h) as f32;
         let bones = Skeleton::of(p, w, self.cage.fingers);
+        let quiver = self.quiver.map(|q| q[0] + q[1] * late);
+        let shakes = quiver.iter().any(|q| q.square() > 1e-8);
         for (l, s) in self.layers.iter().zip(&self.cage.sheets) {
             let folds = s.drive.as_ref().map(|d| fold_weights(d, &bones.turns)).unwrap_or_default();
             let mut place = vec![F3::ZERO; s.held];
-            let off: Vec<F3> = (0..s.held).map(|i| {
+            let shaken = |i: usize| { let (k, much) = s.plump[i]; quiver[k as usize] * much };
+            let off: Vec<F3> = (0..if shakes { s.rest.len() } else { s.held }).map(|i| {
+                if i >= s.held { return Frame::blend(&bones.frames, &s.bone[i], &s.weight[i]).undo(shaken(i)); }
                 let (f, rest, n) = (s.threads[i].frame(&bones.frames), draped(s, i, &folds), &l.node[i]);
-                let d = n.off + n.u * late;
+                let d = n.off + n.u * late + shaken(i);
                 place[i] = f.point(rest + s.slip[i]) + d;
-                if i >= s.free { return F3::ZERO; }
+                if i >= s.free { return Frame::blend(&bones.frames, &s.bone[i], &s.weight[i]).undo(shaken(i)); }
                 if s.apart[i] { let f = Frame::blend(&bones.frames, &s.bone[i], &s.weight[i]); f.undo(place[i] - f.point(rest)) } else { f.undo(d) }
             }).collect();
             spell(s, &off, &creases(s, &place), o);
@@ -209,6 +233,9 @@ impl Soft {
     pub fn cage(&self) -> &Cage { &self.cage }
     /// Whether it rests, and base steps since the last of its own.
     pub fn pace(&self, tick: u64) -> (bool, u64) { (self.asleep, tick - self.last) }
+
+    /// How far belly and thighs are off their bones, m. For tests.
+    pub fn shaken(&self) -> [f32; 3] { self.quiver.map(|q| q[0].len()) }
 
     /// How it is doing, for the test pictures.
     pub fn tell(&self) -> String {
@@ -231,6 +258,7 @@ impl Soft {
 
     pub fn eat(&self, mut f: impl FnMut(f64)) {
         for l in self.layers.iter() { for v in l.node.iter().flat_map(|n| [&n.off, &n.u]).chain(&l.still) { for k in 0..3 { f(v.array()[k] as f64); } } }
+        for v in self.quiver.iter().flatten() { for k in 0..3 { f(v.array()[k] as f64); } }
     }
 }
 
@@ -242,8 +270,7 @@ fn spell(s: &Sheet, off: &[F3], crease: &[[f32; 2]], o: &mut Vec<f32>) {
     let now = facing(s, |i| off.get(i).map_or(s.rest[i], |d| s.rest[i] + *d));
     for (i, (a, b)) in s.facing.iter().zip(&now).enumerate() {
         // Nodes out of reach of any that moves have no triangles here.
-        if a.square() == 0.0 { o.extend([0.0; 4]); continue; }
-        let turn = a.cross(*b) * (1.0 / (2.0 * (1.0 + a.dot(*b)).max(0.02)).sqrt());
+        let turn = if a.square() == 0.0 { F3::ZERO } else { a.cross(*b) * (1.0 / (2.0 * (1.0 + a.dot(*b)).max(0.02)).sqrt()) };
         let (d, c) = (off.get(i).copied().unwrap_or_default(), crease.get(i).copied().unwrap_or_default());
         o.extend((d * (1.0 / REACH)).packed(c[0], turn, c[1]));
     }
@@ -271,7 +298,7 @@ pub fn dress(w: &mut World, person: usize, file: &[u8]) -> bool {
     let p = &w.people[person];
     let lumps: Vec<Lump> = (0..SEGS).map(|s| lump(w, p.seg[s])).collect();
     let twin = w.people.iter().filter_map(|p| p.soft.as_ref()).find(|s| s.cage.person == cage.person).map(|s| s.cage.clone());
-    let cage = twin.unwrap_or_else(|| { cage.trim(|s, at| lumps[s].apart(at - p.def.joint(s).into())); Arc::new(cage) });
+    let cage = twin.unwrap_or_else(|| { cage.trim(|s, at| lumps[s].apart(at - p.def.joint(s).into())); cage.pad(|s| p.def.joint(s).into()); Arc::new(cage) });
     w.people[person].soft = Some(Box::new(Soft::new(cage, lumps)));
     true
 }

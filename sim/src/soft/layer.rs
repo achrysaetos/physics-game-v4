@@ -182,10 +182,16 @@ pub struct Moment<'a> {
     /// Things hung on the body over the cloth, which they keep down.
     pub worn: &'a [Solid],
     pub flesh: &'a [Flesh<'a>],
+    /// How far belly and thighs are off their bones.
+    pub quiver: [F3; 3],
     /// Which way the edges are swept, so that no end of a chain is favoured.
     pub flip: bool,
     /// First step after a rest: take on the body's speed.
     pub fresh: bool,
+}
+
+impl Moment<'_> {
+    fn shaken(&self, s: &Sheet, i: usize) -> F3 { let (k, much) = s.plump[i]; self.quiver[k as usize] * much }
 }
 
 impl Layer {
@@ -244,7 +250,7 @@ fn carry(folded: &[F3], node: &mut [Node], s: &Sheet, m: &Moment, desk: &mut Des
     lost.clear();
     node[held] = Node::default();
     for i in n..held {
-        let goal = threads[i].point(bones, folded[i]);
+        let goal = threads[i].point(bones, folded[i]) + m.shaken(s, i);
         let with = (goal - node[i].aim) * rate;
         node[i] = Node { off: F3::ZERO, u: F3::ZERO, aim: goal, with };
     }
@@ -257,10 +263,11 @@ fn carry(folded: &[F3], node: &mut [Node], s: &Sheet, m: &Moment, desk: &mut Des
         for l in 0..4 {
             let i = own[l];
             let t = &threads[i];
-            goal[l] = t.point(bones, folded[i]);
+            let shaken = m.shaken(s, i);
+            goal[l] = t.point(bones, folded[i]) + shaken;
             let c = &backs[t.blend as usize];
             (normal[l], axis[l]) = (c.turn(t.normal()), c.turn(t.axis()));
-            centre[l] = c.point(if t.dressed == 0 { t.back() } else { folded[held + t.dressed as usize - 1] });
+            centre[l] = c.point(if t.dressed == 0 { t.back() } else { folded[held + t.dressed as usize - 1] }) + shaken;
         }
         let (goal, normal, centre, axis) = (Flock::of(goal), Flock::of(normal), Flock::of(centre), Flock::of(axis));
         let old = own.map(|i| &node[i]);

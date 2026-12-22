@@ -393,5 +393,8 @@ impl Flesh {
         (off, now, creases)
     }
 
+    /// How far flesh is from its bones at most, m: face, left arm, right arm. For tests.
+    pub fn stir(&self) -> [f32; 3] { [0, 1, 2].map(|k| self.dots[self.give.parts[k].nodes.clone()].iter().map(|d| d.off.square()).fold(0.0, f32::max).sqrt()) }
+
     pub fn eat(&self, mut f: impl FnMut(f64)) { if !self.asleep() { for d in self.dots.iter() { for v in [d.off, d.u] { for k in 0..3 { f(v.array()[k] as f64); } } } } }
 }
