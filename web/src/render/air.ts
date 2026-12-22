@@ -13,8 +13,9 @@ import chipsVs from './glsl/chips.vert.glsl?raw';
 import chipsFs from './glsl/chips.frag.glsl?raw';
 
 const MOTES = 26000;
-/** Extinction per metre of the dust that never settles: people have been cutting and sanding here. */
-const HAZE = 0.0078;
+/** Extinction per metre of the dust that never settles: people have been cutting and sanding here. Three times as much is a brown veil before
+ * everything in the shade as soon as the camera looks through a sunbeam. */
+const HAZE = 0.0026;
 const quad = (): THREE.InstancedBufferGeometry => {
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));

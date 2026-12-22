@@ -16,7 +16,8 @@ void main() {
   vec4 key = giDirection(uGi, p + n * 0.1);
   // The bright side of the room, but never from below the surface.
   vec3 l = normalize(key.xyz + n * 0.35);
-  float open = 1.0, keyed = 1.0;
+  // Limbs of one body lie before and beside each other. Taking each as if it hid its own part of the room would leave soot on the wall behind.
+  float open = 1.0, keyed = 1.0, most = 0.0, mostKeyed = 0.0;
   int count = int(c1.x);
   for (int i = 0; i < count; i++) {
     vec4 a = texelFetch(uCapsules, ivec2(2 + i * 2, vRow), 0), b = texelFetch(uCapsules, ivec2(3 + i * 2, vRow), 0);
@@ -25,7 +26,8 @@ void main() {
     vec3 to = a.xyz + ab * t - p; float r = mix(a.w, b.w, t), D = length(to), h = max(D / r, 1.0);
     // Sphere against the hemisphere, stretched along the capsule.
     float stretch = 1.0 + 0.6 * saturate(sqrt(L2) / (D + r) - 0.2);
-    open *= 1.0 - saturate(saturate(dot(n, to / D) + 0.25 / h) / (h * h) * stretch) * 0.9;
+    float shut = saturate(saturate(dot(n, to / D) + 0.25 / h) / (h * h) * stretch) * 0.7;
+    open *= 1.0 - shut; most = max(most, shut);
     // Cone toward the light against the capsule.
     float lab = dot(l, ab), lap = dot(l, ap), aab = dot(ab, ap), den = L2 - lab * lab;
     float s = den > 1e-6 ? saturate((aab - lap * lab) / den) : 0.0;
@@ -33,8 +35,11 @@ void main() {
     vec3 q = a.xyz + ab * s; float rs = mix(a.w, b.w, s), miss = length(q - (p + l * along)), dist = max(length(q - p), rs);
     float cone = 0.62 * dist;       // tangent of the soft light's half-angle
     float cover = smoothstep(cone + rs, abs(cone - rs) * 0.6, miss) * min(1.0, sq(rs / cone) * 1.5);
-    keyed *= 1.0 - cover * step(0.001, along) * 0.85;
+    // The bright side is a sunlit floor or a wall of windows: no body hides much of it.
+    cover *= step(0.001, along) * 0.4;
+    keyed *= 1.0 - cover; mostKeyed = max(mostKeyed, cover);
   }
+  open = mix(1.0 - most, open, 0.35); keyed = mix(1.0 - mostKeyed, keyed, 0.35);
   float fade = smoothstep(1.0, 0.7, max(far.x, max(far.y, far.z)));
   float v = mix(open, open * keyed, key.w);
   o = vec4(mix(1.0, max(v, 0.06), fade));

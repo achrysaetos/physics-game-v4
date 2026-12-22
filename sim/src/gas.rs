@@ -631,6 +631,8 @@ fn toss(r: &mut Rng) -> V3 { v3(r.normal(), r.normal(), r.normal()).normalize_or
 
 /// Dust of a hit: how fast each class of grain falls, m/s, how much a gram of it hides, m2, and its share of the mass.
 const CLASS: [(f64, f64, f64); 3] = [(0.006, 0.16, 0.16), (0.07, 0.036, 0.30), (0.42, 0.011, 0.54)];
+/// Plaster has no grit in it: a bullet crushes it to flour, which hides more than twice as much a gram as what comes off concrete.
+fn flour(material: u16) -> f64 { if material == 2 { 2.3 } else { 1.0 } }
 
 impl Gas {
     /// Dust thrown off a face. `parts` go the same way out; together they drag the air along.
@@ -642,7 +644,7 @@ impl Gas {
         let every = (parts.len() / 14).max(1);
         let mean = parts.iter().map(|g| g.vel.length()).sum::<f64>() / parts.len() as f64;
         // A little dust makes do with few clouds, each standing for several: they are needed where more is to be seen.
-        let hidden = mass * 1e3 * CLASS.iter().map(|c| c.1 * c.2).sum::<f64>();
+        let hidden = mass * flour(parts[0].material as u16) * 1e3 * CLASS.iter().map(|c| c.1 * c.2).sum::<f64>();
         let times = if parts.len() < 60 { 2 } else { 1 };
         let kept = (hidden / (0.3e-4 * (7 * times * parts.len()) as f64)).clamp(0.1, 1.0);
         for (i, g) in parts.iter().enumerate() {
@@ -657,9 +659,9 @@ impl Gas {
                     if rng.f() > kept { continue; }
                     let off = v3(rng.normal(), rng.normal(), rng.normal()) * (0.35 * g.size);
                     // Every speed down to almost none, so that a tail joins the puff to the hole.
-                    let fast = rng.range(0.05, 1.25) * [0.8, 1.0, 1.25][k];
+                    let fast = (0.05 + 1.2 * libm::pow(rng.f(), 1.5)) * [0.8, 1.0, 1.25][k];
                     let r = g.size * rng.range(0.25, 0.55);
-                    let mut c = Cloud::new(g.pos + off + n_out(n, off), dir * (speed * fast) + toss(&mut rng) * (0.3 * speed), Sym::round(r), g.mass * 1e3 * hides * share / (some as f64 * kept) * rng.range(0.4, 1.6), g.material as u16);
+                    let mut c = Cloud::new(g.pos + off + n_out(n, off), dir * (speed * fast) + toss(&mut rng) * (0.3 * speed), Sym::round(r), g.mass * flour(g.material as u16) * 1e3 * hides * share / (some as f64 * kept) * rng.range(0.4, 1.6), g.material as u16);
                     c.spread.along(dir * (r * 3.5 * rng.f()), 1.0);
                     c.sink = sink * rng.range(0.6, 1.5);
                     c.riot = 1.5 * riot(mass * mean);
