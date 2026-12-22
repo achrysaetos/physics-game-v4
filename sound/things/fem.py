@@ -165,7 +165,7 @@ def modes(x, t, mat, stiff, rho, count, guess=300.0):
     n = 3 * len(x)
     try:
         w, v = eigsh(k, count + 6, big, sigma=-shift, OPinv=LinearOperator((n, n), f.solve), tol=1e-8,
-                     ncv=min(n - 1, 2 * count + 32), v0=np.random.default_rng(0).standard_normal(n))
+                     ncv=min(n - 1, int(1.6 * count) + 28), v0=np.random.default_rng(0).standard_normal(n))
     finally:
         f.free()
     o = np.argsort(w)

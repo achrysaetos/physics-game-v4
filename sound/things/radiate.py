@@ -24,16 +24,26 @@ def rms(p):
     return np.sqrt(np.mean(np.abs(p) ** 2, 0))
 
 
-def face(points, normals, areas, v, f, two_sided, room=6_000_000):
+def face(points, normals, areas, v, f, two_sided, room=4_000_000):
     """High frequencies: every patch pushes the air before it as a plane wave does (p = rho c v)."""
     k = 2 * np.pi * f / C
-    d = directions(k * np.linalg.norm(points - points.mean(0), axis=1).max())
+    d = directions(k * np.linalg.norm(points - points.mean(0), axis=1).max())[::2]
+    # Patches that lie together, well within a wavelength, and face the same way act as one.
+    side = np.argmax(np.hstack([normals, -normals]), 1)
+    cell = np.round(points * 9 * f / C).astype(np.int64)
+    _, own = np.unique(np.column_stack([cell, side]), axis=0, return_inverse=True)
+    total = lambda q: np.stack([np.bincount(own.ravel(), q[:, i]) for i in range(q.shape[1])], 1)
+    size = total(areas[:, None])
+    points, normals, push = total(points * areas[:, None]) / size, total(normals * areas[:, None]) / size, total(v * areas[:, None])
+    x, n, push = np.float32(k * points.T), np.float32(normals.T), np.float32(push)
     out = []
-    for s in range(0, len(d), max(1, room // len(points))):
-        e = d[s:s + max(1, room // len(points))]
-        c = e @ normals.T
+    step = max(1, room // len(points))
+    for s in range(0, len(d), step):
+        e = np.float32(d[s:s + step])
+        c = e @ n
         w = 2 * c if two_sided else 1 + c
-        out.append((w * np.exp(-1j * k * (e @ points.T))) @ (v * areas[:, None]))
+        phase = e @ x
+        out.append((w * np.cos(phase)) @ push - 1j * ((w * np.sin(phase)) @ push))
     return rms(np.vstack(out) * k * Z / (4 * np.pi))
 
 

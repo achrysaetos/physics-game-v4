@@ -23,7 +23,7 @@ def partials(x, sr, at, length=0.12, skip=0.002, count=10, low=300):
     if len(s) < 1024:
         return []
     n = 1 << 17
-    w = np.exp(-np.linspace(0, 3, len(s)))
+    w = np.hanning(len(s))
     spec = np.abs(np.fft.rfft(s * w, n))
     f = np.fft.rfftfreq(n, 1 / sr)
     db = 20 * np.log10(spec + 1e-12)

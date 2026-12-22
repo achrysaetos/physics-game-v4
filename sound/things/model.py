@@ -13,8 +13,8 @@ def _iso(rho, e, nu, eta):
 
 
 MATERIALS = {
-    "steel": _iso(7850, 205e9, 0.29, 4e-4),
-    "brass": _iso(8530, 110e9, 0.345, 5e-4),
+    "steel": _iso(7850, 205e9, 0.29, 2.5e-4),
+    "brass": _iso(8530, 110e9, 0.345, 3.8e-4),
     "aluminium": _iso(2700, 70e9, 0.33, 4e-4),
     "lead": _iso(11300, 16e9, 0.44, 0.03),
     "nylon": _iso(1370, 7.5e9, 0.38, 0.02),
@@ -58,29 +58,37 @@ def plywood(thin):
 
 class Model:
     def __init__(self, name, x, t, mat, materials, mass=None, sheet=None, gap=0.0, joint=0.0, contacts=(), liquid=None,
-                 count=40, points=18, note=""):
+                 dead=0.0, air=None, guess=300.0, count=40, points=16):
         """x, t: straight tets; mat: index into `materials` per tet; mass: of the simulation, reached by scaling density.
         sheet: (vertices, triangles) of the middle of a thin open wall, else the outside radiates as a closed body.
-        gap: openings up to this wide do not breathe. joint: loss factor added by whatever is fastened on or loose inside.
-        contacts: (id, position, normal or None). liquid: dict(points, normals, areas, level, rho, eta)."""
-        self.name, self.mat, self.note = name, np.asarray(mat), note
+        gap: openings up to this wide do not breathe. joint: loss factor at 4 kHz added by whatever is fastened on or loose inside.
+        contacts: (id, position, normal or None). liquid: dict(points, normals, areas, level, rho, eta, mass, com).
+        dead: mass that hangs loosely inside and takes no part. air: outline (height, radius) in metres of an open hollow, from its closed end.
+        guess: a frequency near or below the first mode."""
+        self.name, self.mat, self.dead, self.air, self.guess = name, np.asarray(mat), dead, air, guess
+        used, t = np.unique(t, return_inverse=True)
+        x, t = x[used], t.reshape(-1, 4)
         self.x, self.t = fem.quadratic(x, t)
         self.materials = [MATERIALS[m] if isinstance(m, str) else m for m in materials]
         self.rho = np.array([m[0] for m in self.materials], float)[self.mat]
         self.vol = shapes.volumes(x, t)
         own = float(self.rho @ self.vol)
         self.scale = 1.0 if mass is None else mass / own
+        # Small differences are fittings that the mesh leaves out: weight without stiffness. Large ones mean that spec and
+        # mesh disagree; then the pitch of the real shape and material is kept and only the modal mass follows the spec.
+        self.stiffer = 1.0 if 0.78 < self.scale < 1.28 else self.scale
         self.rho = self.rho * self.scale
         self.mass = own * self.scale
         self.sheet, self.gap, self.joint, self.contacts, self.liquid = sheet, gap, joint, contacts, liquid
         self.count, self.npoints = count, points
 
-    def solve(self, guess=300.0):
-        stiff = np.array([m[1] for m in self.materials])
-        many = self.count if self.liquid is None else 3 * self.count
-        self.hz, self.u, self.solid = fem.modes(self.x, self.t, self.mat, stiff, self.rho, many, guess)
+    def solve(self):
+        stiff = np.array([m[1] for m in self.materials]) * self.stiffer
+        many = self.count if self.liquid is None else 2 * self.count + 20
+        self.hz, self.u, self.solid = fem.modes(self.x, self.t, self.mat, stiff, self.rho, many, self.guess)
         share = self.strain_shares(stiff)
-        self.eta = share @ np.array([m[2] for m in self.materials]) + self.joint
+        # Dry recordings of guns: what is loose or oiled eats about the same time from every partial above 3 kHz.
+        self.eta = share @ np.array([m[2] for m in self.materials]) + self.joint * np.minimum(1.6, (4000 / self.hz) ** 0.7)
         self.surface()
         if self.liquid is not None:
             self.wet()
@@ -155,7 +163,7 @@ class Model:
         self.gain, self.how = np.zeros(len(hz)), np.array(["-"] * len(hz), dtype=object)
         if self.sheet is None:
             area = self.sa.sum()
-            h = np.sqrt(area / 1100)
+            h = np.sqrt(area / 850)
             u = self.moved(self.sq)
             body = radiate.Body(self.sx, self.sn, self.sa, self.occupied, h, self.gap)
             self.skin_area = body.a.sum()
@@ -170,7 +178,7 @@ class Model:
             w = 1 / (dist ** 2 + 0.05 * a[:, None])
             w /= w.sum(1, keepdims=True)
             vn = np.einsum("pk,pkim,pi->pm", w, self.moved(self.sq)[i], n)
-            body = radiate.Sheet(p, n, a, rim, 1300)
+            body = radiate.Sheet(p, n, a, rim, 1000)
             self.skin_area = body.a.sum()
             v, two, fine = body.velocity(vn), True, (p, n, a, vn)
             limit = 1.3 / np.sqrt(body.a.mean())
@@ -206,6 +214,9 @@ class Model:
             com = com + (self.liquid["com"] - com) * self.liquid["mass"] / self.mass
         ext = np.ptp(self.x, axis=0)
         self.com, self.axis = com, int(np.argmax(ext))
+        r = self.x[self.t[:, :4]].mean(1) - com
+        w = self.rho * self.vol * self.mass / (self.rho @ self.vol)
+        self.inertia = np.einsum("e,ei,ei->", w, r, r) * np.eye(3) - np.einsum("e,ei,ej->ij", w, r, r)
         self.half = float(np.abs(self.x[:, self.axis] - com[self.axis]).max())
         size = np.linalg.norm(ext)
         at, nrm, ids = [], [], []
@@ -240,6 +251,7 @@ class Model:
         self.at, self.nrm, self.ids = np.array(at), np.array(nrm), np.array(ids)
         _, i = cKDTree(self.sx).query(self.at, k=3)
         self.phi = np.einsum("pim,pi->pm", self.moved(self.sq)[i].mean(1), self.nrm)
+        self.mass += self.dead
         return self
 
     def tail(self):
@@ -258,6 +270,43 @@ class Model:
         self.tail_gain = float(np.sqrt(np.mean(self.gain[-half:] ** 2)))
         self.tail_eta = float(np.exp(np.mean(np.log(self.eta[-half:]))))
         return self
+
+    def breathe(self):
+        """Resonances of the air in an open hollow, driven by the body's own jolt J along the hollow's axis: rows of Hz,
+        loss factor and Pa at 1 m per N s. They are listed, not mixed into the modes."""
+        self.hollow = np.zeros((0, 3))
+        if self.air is not None:
+            self.hollow = np.column_stack(_breathe(self.air, self.mass, 2))
+        return self
+
+
+def _breathe(profile, mass, count):
+    """Air column behind an open mouth: profile (height, radius) from the closed end. When the body is knocked along the
+    axis its air stays behind and sounds like a blown bottle. Returns Hz, loss factor and Pa at 1 m per N s along the axis."""
+    z, r = np.array(profile).T
+    n = 400
+    end = z[-1] + 0.61 * r[-1]
+    g = np.linspace(z[0], end, n + 1)
+    mid = 0.5 * (g[1:] + g[:-1])
+    s = np.pi * np.interp(mid, z, r) ** 2
+    h = g[1] - g[0]
+    a = np.zeros((n, n))
+    i = np.arange(n - 1)
+    a[i, i] += s[:-1] / h
+    a[i, i + 1] -= s[:-1] / h
+    a[i + 1, i] -= s[:-1] / h
+    a[i + 1, i + 1] += s[:-1] / h
+    a[n - 1, n - 1] += s[-1] / h
+    w = np.full(n, h)
+    w[0] = h / 2
+    m = np.pi * np.interp(g[:-1], z, r) ** 2 * w
+    k2, p = eigh(a, np.diag(m))
+    k2, p = k2[:count], np.vstack([p[:, :count], np.zeros(count)])
+    om, slope = np.sqrt(k2) * radiate.C, np.diff(p, axis=0) / h
+    mouth = s[-1] * slope[-1]
+    drive = (s[:, None] * slope).sum(0) * h
+    lost = 1.476 * 2 * np.sqrt(1.5e-5 / (2 * om)) / np.average(r)
+    return om / (2 * np.pi), mouth ** 2 * radiate.C / (4 * np.pi * om) + lost, mouth * drive * radiate.RHO * radiate.C ** 2 / (4 * np.pi * om * mass)
 
 
 def sheet_points(v, f):
