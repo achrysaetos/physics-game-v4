@@ -245,6 +245,8 @@ pub struct Hold {
     pub f_max: f64,
     pub t_max: f64,
     pub alive: bool,
+    /// Velocity of the place on `a`, on top of that of `a` itself: a hand on its way.
+    pub run: V3,
     /// How far past its budget it was pulled in the last step, 0 when holding.
     pub slip: f64,
     lp: V3,
@@ -255,7 +257,7 @@ pub struct Hold {
 
 impl Hold {
     pub fn new(a: u32, b: u32, la: V3, lb: V3, q_ab: Q) -> Self {
-        Hold { a, b, la, lb, q_ab, k: 4.0e4, c: 120.0, ka: 60.0, ca: 0.6, f_max: 300.0, t_max: 12.0, alive: true, slip: 0.0, lp: V3::ZERO, lw: V3::ZERO, ra: V3::ZERO, rb: V3::ZERO }
+        Hold { a, b, la, lb, q_ab, k: 4.0e4, c: 120.0, ka: 60.0, ca: 0.6, f_max: 300.0, t_max: 12.0, alive: true, run: V3::ZERO, slip: 0.0, lp: V3::ZERO, lw: V3::ZERO, ra: V3::ZERO, rb: V3::ZERO }
     }
 
     pub fn force(&self, h: f64) -> V3 { self.lp / h }
@@ -303,7 +305,7 @@ impl Hold {
         let sa = skew(self.ra);
         let sb = skew(self.rb);
         let k = M3::from_diagonal(V3::splat(a.im + b.im + g)) - sa * a.ii * sa - sb * b.ii * sb;
-        let vrel = b.v + b.w.cross(self.rb) - a.v - a.w.cross(self.ra);
+        let vrel = b.v + b.w.cross(self.rb) - a.v - a.w.cross(self.ra) - self.run;
         let x = k.inverse() * -(vrel + err * (self.k / d) + self.lp * g);
         let old = self.lp;
         let mut n = old + x;

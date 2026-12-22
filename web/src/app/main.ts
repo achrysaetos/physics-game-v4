@@ -7,6 +7,8 @@ import { Controls, SPEEDS } from './controls';
 import { measure } from './measure';
 import { studio } from './studio';
 
+declare global { interface Window { /** Told about every picture by the tools that play the app. */ seen?: (what: object, canvas: HTMLCanvasElement) => void } }
+
 const base = `${import.meta.env.BASE_URL}assets/`;
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const query = new URLSearchParams(location.search);
@@ -136,6 +138,7 @@ async function play(): Promise<void> {
       view = crane.update(dt, mid, crane.tall < 3 && to ? to : null);
       const options: RenderOptions = { keep: [chest, bone(now, ME, HEAD)], overlay: overlay && now.overlay ? { lines: now.overlay } : null };
       renderer.render(now.frame, view, options);
+      window.seen?.({ tick: now.tick, head: now.head, aim: under?.point, view, yaw: crane.yaw, tall: crane.tall, hit: under?.hit, cost: now.cost }, canvas);
       s?.frame(now.frame, view, wind < 0 || held ? 0 : rate);
       if (!picking) {
         picking = true;

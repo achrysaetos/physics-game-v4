@@ -79,8 +79,8 @@ pub struct World {
     pub specks: Specks,
     pub gas: Gas,
     pub air: Air,
-    /// The player's hold on something, an index into `holds`.
-    pub hand: Option<u32>,
+    /// The player's own hand, while it is at something.
+    pub hand: Option<crate::hand::Hand>,
     /// Contacts that ended their first few milliseconds during this step.
     pub knocks: Vec<Knock>,
 }
@@ -433,6 +433,7 @@ impl World {
         for p in people.iter_mut() { p.update(self); }
         self.people = people;
         gun::step(self);
+        crate::hand::step(self);
         if self.tick % self.rates.collide == 0 || self.sleep_dirty || self.grid_dirty { self.collide(); }
         self.solve(h);
         self.tick += 1;
@@ -698,8 +699,8 @@ impl World {
         any
     }
 
-    pub fn ray(&mut self, o: V3, d: V3, max: f64, skip: impl Fn(&World, u32) -> bool) -> Option<RayHit> {
-        self.refresh_lists();
+    /// Asks every collider, so it needs no lists and may be used at any time.
+    pub fn ray(&self, o: V3, d: V3, max: f64, skip: impl Fn(&World, u32) -> bool) -> Option<RayHit> {
         let ray = Ray::new(o, d);
         let mut best: Option<RayHit> = None;
         for (i, c) in self.colliders.iter().enumerate() {

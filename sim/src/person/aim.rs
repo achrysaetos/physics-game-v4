@@ -8,6 +8,8 @@ use super::*;
 
 /// How far the chest turns away from the target toward the gun hand.
 pub const BLADE: f64 = 0.10;
+/// How far the finger goes when it pulls through, m.
+const PULLED: f64 = 0.016;
 /// Delay of sight, in control ticks.
 const SEE: usize = 25;
 
@@ -172,7 +174,9 @@ impl Shooter {
         f.on = self.aim.up.x > 0.6 && self.aim.work.x < 0.15 && self.hands[1].squeeze > 0.1 && self.jobs.is_empty();
         // The trigger of the shotgun breaks after 3 mm.
         let wall = if gun.mech.kind() == 2 { 0.0015 } else { 0.0072 };
-        let goal = if !f.on { 0.0 } else if self.order.trigger { 0.016 } else { wall };
+        let goal = if !f.on { 0.0 } else if self.order.trigger { PULLED } else { wall };
+        // A click is a whole pull, however short it was and however slow the world runs.
+        if f.tap && (!f.on || f.want >= PULLED) { f.tap = false; self.order.trigger = false; }
         let speed = if goal > f.want { if self.order.trigger { 0.24 } else { 0.10 } } else { 0.30 };
         f.want += (goal - f.want).clamp(-speed * dt, speed * dt);
         // The index finger lies along the frame until it goes to the trigger, then rides on the pad.
