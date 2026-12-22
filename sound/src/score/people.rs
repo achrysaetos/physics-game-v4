@@ -403,7 +403,8 @@ impl Engine {
 
     fn planks(&mut self, mat: usize, at: V3) -> Option<usize> {
         let (id, dims) = self.room.solid_at(at, mat).map(|(i, s)| (i as i32, s.dims()))?;
-        Some(self.fixed_body(id, mat, dims, at))
+        let voice = self.fixed_body(id, mat, dims);
+        Some(self.wake(&voice, at))
     }
 
     /// Gain for a contact whose loudest moment of late was `peak`. A whole step is drawn with

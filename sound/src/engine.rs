@@ -98,10 +98,12 @@ pub struct Engine {
     /// False leaves the overloaded ear out, so that peaks go past full scale.
     pub ear_on: bool,
     panes_stamp: u32,
-    /// How long two materials touch, for touches of about the same size, weight and speed.
-    pub(crate) touches: std::collections::HashMap<((usize, usize), [i16; 4]), f32>,
+    /// The longest touch of two surfaces of about these sizes, with this weight and speed.
+    pub(crate) touches: std::collections::HashMap<([[u32; 2]; 2], [i16; 4]), crate::contact::Pulse>,
     /// Knocks of a gun's loose parts by gun, pair and speed.
     pub(crate) knocked: std::collections::HashMap<(&'static str, usize, i16), Rc<Vec<crate::contact::Pulse>>>,
+    /// What the things are that have rung since the last reset.
+    pub(crate) whats: std::collections::HashMap<u64, Rc<What>>,
     /// Loudness of everything solid that rings.
     pub(crate) din: f32,
     /// What lies where, once asked: the solid and its size by material and place, for contacts that go on and on.
@@ -115,6 +117,13 @@ pub struct Engine {
     mute: f32,
     pub crack_from_muzzle: Vec<(f64, V3)>,
     pub stats: Stats,
+}
+
+/// A thing that can ring, by the name its body goes by.
+#[derive(Clone)]
+pub struct Voice {
+    pub key: u64,
+    pub what: Rc<What>,
 }
 
 /// A listener who is suddenly elsewhere is heard there after one block of fading out and one of
@@ -194,6 +203,7 @@ impl Engine {
             panes_stamp: 0,
             found: Default::default(),
             touches: Default::default(),
+            whats: Default::default(),
             knocked: Default::default(),
             din: 0.0,
             turn: 0,
@@ -291,6 +301,7 @@ impl Engine {
     pub fn reset(&mut self) {
         self.queue.clear();
         self.weighed.clear();
+        self.whats.clear();
         self.shocks.clear();
         self.bursts.clear();
         self.crackles.clear();
@@ -452,9 +463,21 @@ impl Engine {
             Body::new(key, em, pos, &modes, hold, e.dt(), seed, e.now)
         })
     }
-    /// The same for a thing.
-    pub fn thing(&mut self, key: u64, pos: V3, make: impl FnOnce(&Engine, &mut Rng) -> What) -> usize {
-        self.ringing(key, pos, |e, rng, em, seed| Body::of(key, em, pos, Rc::new(make(e, rng)), e.dt(), seed))
+    /// What the thing `key` is. It takes up no voice until it is woken.
+    pub fn thing(&mut self, key: u64, make: impl FnOnce(&Engine, &mut Rng) -> What) -> Voice {
+        if let Some(what) = self.whats.get(&key) {
+            return Voice { key, what: what.clone() };
+        }
+        let what = Rc::new(make(self, &mut Rng::new(mix(self.seed ^ mix(key)))));
+        if self.whats.len() > 1024 {
+            self.whats.clear();
+        }
+        self.whats.insert(key, what.clone());
+        Voice { key, what }
+    }
+    /// The body of a thing that is about to ring.
+    pub fn wake(&mut self, v: &Voice, pos: V3) -> usize {
+        self.ringing(v.key, pos, |e, _, em, seed| Body::of(v.key, em, pos, v.what.clone(), e.dt(), seed))
     }
     fn ringing(&mut self, key: u64, pos: V3, make: impl FnOnce(&Engine, &mut Rng, usize, u64) -> Body) -> usize {
         let e = self.emitter(pos, None);
