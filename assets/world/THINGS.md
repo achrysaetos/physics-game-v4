@@ -9,6 +9,10 @@
 | Check the layout without writing it | `-c "import build; build.spec('street')"` |
 | Write `area.json` | `build.py street` |
 | Lay all pictures on the shared sheets; write `fixed.glb`, `props.glb`, `tex/t_*` | `things_export.py` (needs every thing painted on this machine) |
+| Work out the solids of a found model again: `car.json`, `cover.json`, `loose.json` | `things_car.py measure`, `things_cover.py measure`, `things_loose.py measure` |
+| Let the skip's rubble fall in again: `rubble.json` | `things_rubble.py drop` |
+| Find where loose things come to rest, to start them from there | in `sim`: `cargo run --release --example settle ../web/areas/street/area.json 4 id...` |
+| Check them all: still, breakable, not to be sunk into | in `sim`: `cargo test --release --test street` |
 
 `ONLY=things_x,things_y` loads just those groups.
 

@@ -94,6 +94,34 @@ Every picture on the people is painted by `assets/people/build/` from these. Hai
 |---|---|---|---|
 | Roboto Condensed Bold | https://www.npmjs.com/package/roboto-fontface (0.10.0, unpacked to TTF) | Apache 2.0, Copyright 2011 Google Inc. | guns: engraved lettering, `assets/guns/common/roboto-condensed-bold.ttf` |
 
+## Things in the street
+
+Everything drawn on them is painted by `assets/world/things_*.py` from these and from scans listed under "Room". CC-BY 4.0: https://creativecommons.org/licenses/by/4.0/
+
+| Name | Source | License | Used for |
+|---|---|---|---|
+| "Modern Hatchback" by DanielZhabotinsky | https://sketchfab.com/3d-models/055ff8a21b8d4d279debca089e2fafcd | CC-BY 4.0 | the parked hatchback. Changed: windows made flat, new grille, number plates, paint, dirt and wear, unseen parts left out |
+| rusty_metal_03 | https://polyhaven.com/a/rusty_metal_03 | CC0 1.0 | skip |
+| Scratches004 | https://ambientcg.com/a/Scratches004 | CC0 1.0 | scuffs on metal and plastic |
+| asphalt_02 | https://polyhaven.com/a/asphalt_02 | CC0 1.0 | road lines, where the paint is worn off |
+| kitchen_wood | https://polyhaven.com/a/kitchen_wood | CC0 1.0 | blackboard frame, slats of the chairs |
+| Leaking001 | https://ambientcg.com/a/Leaking001 | CC0 1.0 | dirt run down lamps, shelter, cabinet |
+| Leaking002 | https://ambientcg.com/a/Leaking002 | CC0 1.0 | dirt on the roadworks |
+| Leaking003 | https://ambientcg.com/a/Leaking003 | CC0 1.0 | dirt run down lamps, shelter, cabinet |
+| Rust001 | https://ambientcg.com/a/Rust001 | CC0 1.0 | rust stains |
+| Rubber004 | https://ambientcg.com/a/Rubber004 | CC0 1.0 | feet of barriers and cones |
+| SurfaceImperfections015 | https://ambientcg.com/a/SurfaceImperfections015 | CC0 1.0 | water marks on bins, sacks and table |
+| ManholeCover007 | https://ambientcg.com/a/ManholeCover007 | CC0 1.0 | cover in the footway, labels painted out |
+| ManholeCover011 | https://ambientcg.com/a/ManholeCover011 | CC0 1.0 | cover in the footway, labels painted out |
+| Grate002 | https://ambientcg.com/a/Grate002 | CC0 1.0 | gully, maker painted out |
+| RoadLines003 | https://ambientcg.com/a/RoadLines003 | CC0 1.0 | yellow lines |
+| ChewingGum001 | https://ambientcg.com/a/ChewingGum001 | CC0 1.0 | chewing gum |
+| ScatteredLeaves006 | https://ambientcg.com/a/ScatteredLeaves006 | CC0 1.0 | leaves in the gutter |
+| LeafSet021 | https://ambientcg.com/a/LeafSet021 | CC0 1.0 | leaves in the gutter |
+| Paper001 | https://ambientcg.com/a/Paper001 | CC0 1.0 | litter |
+
+The covered car is covered_car and the rubbish sacks are trashbag, both listed under "Room". Changed: paler and dirtier, bent into three different sacks, fewer triangles.
+
 ## Code that ships in the page
 
 | Name | Source | License | Used for |

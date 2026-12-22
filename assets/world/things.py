@@ -9,7 +9,7 @@ from typing import Callable
 from site_plan import *
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-GROUPS = [g for g in ('things_skip', 'things_rubble', 'things_car', 'things_cover', 'things_works', 'things_metal', 'things_loose', 'things_green', 'things_flat') if os.path.exists(f'{HERE}/{g}.py') and g in os.environ.get('ONLY', g).split(',')]
+GROUPS = [g for g in ('things_skip', 'things_rubble', 'things_car', 'things_cover', 'things_works', 'things_metal', 'things_loose', 'things_flat') if g in os.environ.get('ONLY', g).split(',')]
 for _m in ('lead', 'mineral_wool', 'rubber', 'polymer', 'leather', 'cardboard', 'cloth'): SHOP.CORE.setdefault(_m, dict(lead='core_steel').get(_m, 'cloth'))      # what shows inside a hole, for materials the shop has no solids of
 
 
@@ -40,7 +40,4 @@ def loose(R, id, thing, mat, mass, com, shapes, at, q=None, yaw=0.0, part=None):
 
 
 def build(R):
-    import things_plain as P
     for m in modules(): m.build(R)
-    if 'things_metal' not in GROUPS: P.furniture(R)
-    if 'things_works' not in GROUPS: P.loose(R)
