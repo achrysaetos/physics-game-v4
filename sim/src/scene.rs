@@ -49,6 +49,9 @@ pub struct Prop {
     pub pos: [f64; 3],
     #[serde(default = "unit")]
     pub quat: [f64; 4],
+    /// An open cardboard box whose walls buckle and whose flaps bend. See `carton`.
+    #[serde(default)]
+    pub carton: bool,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -121,6 +124,8 @@ pub fn load(w: &mut World, room: &Room) -> Placed {
             shapes.push((sh, Pose::from_parts(arr(s.pos), quat(s.quat))));
         }
         let b = w.add_prop(&shapes, p.mass, m, arr(p.pos), quat(p.quat), Tag::Prop(i as u32));
+        // The room's list only says what a bag is full of.
+        w.bodies[b as usize].wrap = if p.id.starts_with("cement_bag") { Some(failure::Wrap::Paper) } else if p.id.starts_with("rubble_bag") { Some(failure::Wrap::Film) } else { None };
         let cs = w.bodies[b as usize].colliders.clone();
         for (c, s) in cs.iter().zip(&p.shapes) {
             if let Some(n) = &s.mat { w.colliders[*c as usize].mat = w.mat(n); }
@@ -129,6 +134,7 @@ pub fn load(w: &mut World, room: &Room) -> Placed {
             col.rod = cs.len() == 1 && s.cyl.map_or(false, |c| c[1] > 4.0 * c[0]);
             if let (Some(c), Some(tip)) = (s.cyl, s.tip) { col.round = Some(Round { r0: tip, r1: 2.0 * c[0] - tip, h: c[1] }); }
         }
+        if p.carton { let c = crate::carton::Carton::new(w, b, &p.shapes); w.cartons.push(c); }
         out.props.push(b);
     }
     out

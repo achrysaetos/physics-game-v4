@@ -411,7 +411,7 @@ fn look(mat: Material, layer: Layer, p: DVec3) -> Look {
             Lead => Look { albedo: c(0.55, 0.56, 0.60), metal: 0.7, gloss: 1.0, rough: 0.3 },
             _ => matt(c(0.6, 0.6, 0.6)),
         },
-        Layer::Crushed => match mat {
+        Layer::Crushed | Layer::Stretched => match mat {
             Concrete => matt(c(0.70, 0.69, 0.66)),
             Brick => matt(c(0.70, 0.36, 0.22)),
             Polymer => matt(c(0.80, 0.52, 0.45)),
@@ -421,7 +421,7 @@ fn look(mat: Material, layer: Layer, p: DVec3) -> Look {
             _ => matt(c(0.85, 0.84, 0.81)),
         },
         Layer::PaperTorn => matt(if mat == Cardboard { c(0.62, 0.47, 0.30) } else { c(0.60, 0.54, 0.45) } * (1.0 + 0.14 * grit(p, 0.0005, 31))),
-        Layer::BareMetal => {
+        Layer::BareMetal | Layer::Dent => {
             let a = match mat {
                 Aluminium => c(0.86, 0.87, 0.89),
                 Brass => c(0.90, 0.70, 0.35),
@@ -450,14 +450,7 @@ fn look(mat: Material, layer: Layer, p: DVec3) -> Look {
             MineralWool => matt(c(0.72, 0.62, 0.36)),
             _ => matt(c(0.17, 0.22, 0.38)),
         },
-        Layer::Behind => {
-            if mat == Tile {
-                matt(c(0.50, 0.49, 0.46) * (1.0 + 0.08 * grit(p, 0.002, 51)))
-            } else {
-                matt(c(0.56, 0.50, 0.42) * (1.0 + 0.12 * grit(p, 0.003, 52)))
-            }
-        }
-        Layer::Crack => matt(c(0.03, 0.03, 0.03)),
+        Layer::Behind | Layer::Crack => matt(c(0.03, 0.03, 0.03)),
     }
 }
 

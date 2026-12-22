@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { glsl, u, type Uniforms } from './gl';
 import type { FrameInput } from './frame';
+import holdChunk from './glsl/hold.glsl?raw';
 import lightChunk from './glsl/light.glsl?raw';
 import probesChunk from './glsl/probes.glsl?raw';
 import lensVs from './glsl/lens.vert.glsl?raw';
@@ -40,7 +41,7 @@ export class Lenses {
       name: 'lens', glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false,
       uniforms: { ...this.light, uPos: u(at), uQuat: u(turn), uMiddle: u((min.z + max.z) / 2) },
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      vertexShader: glsl(lensVs), fragmentShader: glsl(lightChunk, probesChunk, lensFs),
+      vertexShader: glsl(lensVs), fragmentShader: glsl(lightChunk, probesChunk, holdChunk, lensFs),
     }));
     mesh.matrixAutoUpdate = mesh.frustumCulled = false;
     return { mesh, at, turn };

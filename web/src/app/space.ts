@@ -26,6 +26,12 @@ export function sight(view: { position: Vec3; target: Vec3; fovY: number }, x: n
   return { from: view.position, way: unit(add(add(ahead, right, (2 * x - 1) * h * aspect), up, (1 - 2 * y) * h)), ahead };
 }
 
+/** Where a point is in the picture, as shares of its width and height from the top left. */
+export function seen(view: { position: Vec3; target: Vec3; fovY: number }, p: Vec3, aspect: number): [number, number] {
+  const ahead = unit(sub(view.target, view.position)), right = unit([-ahead[2], 0, ahead[0]]), up = cross(right, ahead), d = sub(p, view.position), h = 2 * Math.tan(view.fovY / 2) * dot(d, ahead);
+  return [0.5 + dot(d, right) / h / aspect, 0.5 - dot(d, up) / h];
+}
+
 /** Where a line of sight goes through a plane. Null when it runs along it or away from it. */
 export function meet(s: Sight, on: Vec3, normal: Vec3): V3 | null {
   const across = dot(s.way, normal), t = dot(sub(on, s.from), normal) / across;

@@ -57,7 +57,7 @@ export class Game {
     const all: readonly Spot[] = spots ?? [{ id: 'shooter', at: shooter.pos, yaw: shooter.yaw, armed: 15 }, ...people.slice(0, 4).map((s, i) => ({ id: `p0${i + 1}`, at: s.pos, yaw: s.yaw }))];
     const cast = all.map(({ id, at = [0, 0, 0], yaw = 0, limp, armed, untaught }): Cast => ({ id, def: personFile(id), x: at[0], y: at[1], z: at[2], yaw, limp, armed, untaught }));
     const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-    const setup: Setup = { wasm: new URL(`${base}sim.wasm`, document.baseURI).href, materials: materialsText, room: areas.length ? JSON.stringify(join(room, areas)) : roomText, people: cast, stands, brain: brain && new URL(brain, document.baseURI).href, soft: new URL(`${base}people/soft/`, document.baseURI).href, settle };
+    const setup: Setup = { wasm: new URL(`${base}sim.wasm`, document.baseURI).href, materials: materialsText, room: areas.length ? JSON.stringify(join(room, areas)) : roomText, people: cast, stands, brain: brain && new URL(brain, document.baseURI).href, soft: new URL(`${base}people/soft/`, document.baseURI).href, fields: ['pistol'].map((k) => new URL(`${base}guns/${k}.field`, document.baseURI).href), settle };
     const ready = await new Promise<{ step: number; props: number[]; segments: number[][] }>((yes, no) => {
       worker.onmessage = ({ data }: MessageEvent<FromWorker>) => { if ('ready' in data) yes(data.ready); else if ('failed' in data) no(new Error(data.failed)); };
       worker.onerror = (e) => no(new Error(e.message));
@@ -71,9 +71,9 @@ export class Game {
   get busy(): boolean { return this.waiting !== null; }
 
   /** One picture. Only one question at a time; the arrays of the moment before last are used again. */
-  async ask(move: Move, deeds: readonly Deed[] = [], overlay = false): Promise<Moment> {
+  async ask(move: Move, deeds: readonly Deed[] = [], overlay = false, fine = true): Promise<Moment> {
     if (this.waiting) throw new Error('still working on the last picture');
-    const ask: Ask = { n: ++this.asked, deeds, move, overlay, spare: this.spare };
+    const ask: Ask = { n: ++this.asked, deeds, move, overlay, fine, spare: this.spare };
     this.spare = null;
     const reply = await new Promise<Reply>((yes, no) => {
       this.waiting = { yes, no };
@@ -122,7 +122,7 @@ export class Game {
     const frame: FrameInput = {
       time: r.tick * this.step, dt: r.span * this.step, paused: r.passed === 0, world: this.world, bodies: view('bodies'), people,
       guns: held,
-      rounds: view('rounds'), bullets: view('bullets'), shards: view('shards'), marks: view('marks'), scars: this.scarList, grains: view('grains'), light: view('light'), clouds: view('clouds'), glow: view('glow'), events: view('events'),
+      rounds: view('rounds'), bullets: view('bullets'), shards: view('shards'), marks: view('marks'), folds: view('folds'), scars: this.scarList, grains: view('grains'), light: view('light'), clouds: view('clouds'), glow: view('glow'), events: view('events'),
       air: haze.length ? { ...AIR, density: haze } : null, panes: view('panes'),
     };
     return { frame, ids: view('ids') };
