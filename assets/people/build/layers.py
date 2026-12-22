@@ -136,9 +136,53 @@ def pinned(inner, outer, near=.014, far=.045, share=None):
 
 
 def cuffed(shirt, skin, wrists):
-    """Cuffs move with the wrist and the heel of the hand, which would otherwise come through them when the hand bends back."""
+    """Cuffs move with the wrist and the heel of the hand, which would otherwise come through them when the hand bends back.
+    Fingers and thumb do not pull at them."""
+    import weights as Wt
+    W = skin["W"].copy()
+    for s in "lr":
+        fingers = [i for name, i in Wt.IX.items() if name.startswith(f"finger_{s}")]
+        W[:, Wt.IX[f"hand_{s}"]] += W[:, fingers].sum(1)
+        W[:, fingers] = 0
     at = np.min([np.linalg.norm(shirt["v"] - w, axis=1) for w in wrists], 0)
-    return pinned(shirt, skin, .012, .040, 1 - smooth(at, .050, .160))
+    share = 1 - smooth(at, .050, .160)
+    out = pinned(shirt, skin | dict(W=W), .022, .060, share)
+    even = Wt.relax(out["v"], out["t"], out["W"], 10)
+    near = (share > 0)[:, None]
+    return out | dict(W=np.where(near, even, out["W"]).astype(out["W"].dtype))
+
+
+# turns of the left wrist in degrees about the rest axes; the first is the hand that supports a pistol
+WRIST = ((64, -18, -22), (45, 0, 0), (-45, 0, 0), (0, 0, 28), (0, 0, -28), (35, 0, -25))
+
+
+def roomy(form, shirt, skin, rounds=3):
+    """Cuffs widened where a bent wrist would push the hand through them."""
+    import folds as F
+    import weights as Wt
+    from scipy.spatial.transform import Rotation as Ro
+    wrists = [form.J[f"hand_{s}"] for s in "lr"]
+    near = [np.flatnonzero(np.min([np.linalg.norm(p["v"] - w, axis=1) for w in wrists], 0) < r) for p, r in ((skin, .10), (shirt, .12))]
+    v = shirt["v"].copy()
+    tree = cKDTree(skin["v"][near[0]])
+    d, i = tree.query(v[near[1]], k=12, distance_upper_bound=.03)
+    d2, k = cKDTree(v[near[1]]).query(v[near[1]], k=16, distance_upper_bound=.014)
+    out = skin["n"][near[0]][i[:, 0].clip(0, len(near[0]) - 1)]
+    for _ in range(rounds):
+        push = np.zeros(len(near[0]))
+        for x, y, z in WRIST:
+            local = {f"hand_{s}": Ro.from_rotvec([x, y * m, z * m], degrees=True).as_matrix() for s, m in (("l", 1), ("r", -1))}
+            pose = Wt.pose(form, local)
+            M, t = F.blend(*Wt.top4(skin["W"][near[0]]), *pose)
+            kv, kn = np.einsum("vab,vb->va", M, skin["v"][near[0]]) + t, np.einsum("vab,vb->va", M, skin["n"][near[0]])
+            M, t = F.blend(*Wt.top4(shirt["W"]), *pose)
+            gap = room(dict(v=kv, n=unit(kn)), dict(v=np.einsum("vab,vb->va", M, v) + t, t=shirt["t"]), .032, .015)
+            push = np.maximum(push, np.where(np.isfinite(gap), .0012 - gap, 0))
+        most = np.append(push, 0)[np.where(np.isfinite(d), i, len(push))].max(1)
+        most = np.append(most, 0)[k].sum(1) / np.isfinite(d2).sum(1)
+        v[near[1]] += (out * most[:, None]).astype(v.dtype)
+        print(f"cuffs: {(push > .0012).sum()} places where a bent wrist comes through, most {push.max() * 1e3:.1f} mm", flush=True)
+    return shirt | dict(v=v)
 
 
 def shrunk(skin, shirt, above, give=.012):

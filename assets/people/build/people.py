@@ -199,6 +199,7 @@ def layer_stage(P):
     """What lies beneath gives way: skin at the neck, a T-shirt under the shirt, trousers under a shirt worn loose."""
     shirt, *over = P.get("top_cut")
     shirt = layers.cuffed(shirt, P.get("skin_cut")[0], [P.form.J[f"hand_{s}"] for s in "lr"])
+    shirt = layers.roomy(P.form, shirt, P.get("skin_cut")[0])
     P.put("top", [shirt, *over])
     tee = [layers.ride(p, np.ones(len(p["v"]), bool), shirt, np.ones(len(shirt["v"]), bool), .012, .050) for p in P.get("under_cut")]
     P.put("skin", [layers.shrunk(p, shirt, P.form.J["thorax"][1]) for p in P.get("skin_cut")])
@@ -329,8 +330,8 @@ def teeth(P):
     im = im * np.array([1.0, .90, .74]) * (.10 + .90 * T.smooth(deep, -.026, -.004))[..., None]
     A.save(f"{P.dir}/teeth_color.jpg", A.srgb(im), 90)
     morph = {}
-    for name, units in faces.UNITS.items():
-        to = fit_to(B.offsets(units, len(f.F["v"])) * f.k)[0]
+    for name in faces.UNITS:
+        to = fit_to(B.offsets(faces.units(name, f), len(f.F["v"])) * f.k)[0]
         morph[name] = (to - v)[at], (Fl.normals(to, Fl.tri(q)) - n)[at]
     W = np.zeros((len(at), len(Wt.JOINTS)))
     W[:, Wt.IX["head"]] = 1

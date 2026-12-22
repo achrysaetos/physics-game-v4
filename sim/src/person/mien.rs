@@ -2,7 +2,7 @@
 use super::*;
 use super::harm::Harm;
 
-/// Lids, jaw, grimace, brows drawn together, brows up, squint, nose and upper lip up, mouth corners back.
+/// Lids, jaw, grimace (never used: it is the other pulls at once, and on top of them it crushes the face), brows drawn together, brows up, squint, nose and upper lip up, mouth corners back.
 pub const PULLS: usize = 8;
 type Pulls = [f64; PULLS];
 const EVERY: f64 = 0.01;
@@ -133,7 +133,6 @@ impl Mien {
         let lids = blink.max(jump).max(0.12 * w + 0.75 * ((w - 0.45) / 0.55).max(0.0));
         to[0] = (to[0] + 0.12 * sore + faint - 0.16 * fright).max(-0.16) * (1.0 - lids) + lids;
         to[1] += gasp + 0.16 * work + 0.16 * (0.4 + work.max(harm.winded)).min(1.0) * fear.max(pain) * inward + 0.08 * fright + 0.18 * harm.winded + if cry { 0.42 * w } else { 0.0 } + 0.10 * faint;
-        to[2] += 0.45 * w + 0.2 * jump;
         to[3] += 0.9 * w + 0.6 * sore + 0.42 * fright + 0.35 * jump;
         to[4] += 0.55 * fright * (1.0 - jump);
         to[5] += 0.85 * w + 0.4 * sore + 0.6 * jump;
