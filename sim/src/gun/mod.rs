@@ -5,12 +5,14 @@ use crate::body::*;
 use crate::damage;
 use crate::events::*;
 use crate::math::*;
+use crate::soft::lanes::Frame;
 use crate::world::*;
 use gunmech::{AnyGun, AnyMagazine, Cartridge, Inputs, Loose, Mechanism, Muzzle, Output};
 use parry3d_f64::shape::SharedShape;
 use serde::Deserialize;
 use std::sync::Arc;
 
+pub mod field;
 pub use gunmech;
 
 /// Time constant of a cartridge cooling in air, s.
@@ -208,6 +210,15 @@ pub fn step(w: &mut World) {
 impl Gun {
     /// Position and rotation of the gun's own axes.
     pub fn pose(&self, w: &World) -> Pose { Pose::from_parts(w.origin(self.body), w.kin[self.body as usize].q) }
+
+    /// Its solids, for skin that touches it.
+    pub fn metal<'a>(&self, w: &World, field: &'a field::Field) -> field::Metal<'a> {
+        let at = self.pose(w);
+        field::Metal { field, at: field.solids.iter().enumerate().filter_map(|(k, s)| {
+            let (x, q) = match s.part { None => (V3::ZERO, Q::IDENTITY), Some(p) => self.mech.part_pose(p)? };
+            Some((k, Frame::new(at.rotation * q, at.transform_point(x))))
+        }).collect() }
+    }
 
     /// Where the bore points: a point on its axis at the muzzle, and the direction.
     pub fn bore(&self, w: &World) -> (V3, V3) {
