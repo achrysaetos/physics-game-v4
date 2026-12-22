@@ -2,6 +2,7 @@
  * Plays the real app by hand, slowly: node tools/review/hand.mjs OUT [WxH] < commands   (or from a fifo: mkfifo h; tail -f h | node ... &)
  * Every picture drawn moves the world by at most 1/30 s, however long it takes to draw, so the pictures kept make a film at real speed.
  *   move X Y       the pointer, 0 to 1 across and down      down / up        the left button        turn DX DY  right drag, pixels
+ *   glide X Y N    the pointer moves there over N pictures, as a hand would
  *   wheel N        zoom, minus is nearer                    key K [N]        holds a key for N pictures (default a tap)
  *   wait N         N pictures                               shot NAME        keeps the picture on the screen
  *   rec NAME       starts a film of every picture           cut              ends it and writes NAME.mp4 at 30 pictures a second
@@ -50,6 +51,7 @@ const at = { x: 0.5, y: 0.5 };
 const cut = async () => { if (!film) return; await page.evaluate(() => { window.__rec = false; }); await page.waitForTimeout(500); const f = film; film = null; const over = new Promise((r) => f.on('close', r)); f.stdin.end(); await over; };
 const DO = {
   move: async (x, y) => { at.x = +x; at.y = +y; await mouse.move(x * w, y * h); },
+  glide: async (x, y, n) => { const [a, b] = [at.x, at.y]; for (let i = 1; i <= +n; i++) { const k = i / +n, e = k * k * (3 - 2 * k); await DO.move(a + (+x - a) * e, b + (+y - b) * e); await wait(1); } },
   down: () => mouse.down(), up: () => mouse.up(),
   turn: async (dx, dy) => { await mouse.down({ button: 'right' }); await mouse.move(at.x * w + +dx, at.y * h + +dy, { steps: 6 }); await mouse.up({ button: 'right' }); await mouse.move(at.x * w, at.y * h); },
   wheel: (n) => mouse.wheel(0, 100 * n),
