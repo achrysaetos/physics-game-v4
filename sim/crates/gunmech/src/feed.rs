@@ -181,7 +181,7 @@ impl Works<'_> {
         let ck = &self.s.cartridge;
         let head = c.head();
         let near = head.x - self.slide;
-        if near > 0.006 || near < -0.004 || c.rail == Rail::Under {
+        if !(-0.004..=0.006).contains(&near) || c.rail == Rail::Under {
             c.hook = Hook::Free;
             return;
         }
@@ -360,7 +360,7 @@ impl Pistol {
             let leaving = c.hook == Hook::Under && face < tip.z && (h.x - bolt).abs() < 0.003;
             let adrift = c.hook == Hook::Free && self.mag.is_none() && h.y < -0.012;
             if leaving || adrift {
-                c.to_flight();
+                c.take_off();
             }
         }
     }
@@ -390,6 +390,11 @@ impl Pistol {
         self.ext.1.z -= 8.1e-8 * std::f64::consts::TAU / 0.25 * push.bullet / s.cartridge.bullet_mass;
         if was {
             shot.v -= self.felt.0.z * crate::events::H;
+            // The bore carries the bullet along sideways.
+            let p = DVec3::Z * (s.cartridge.bullet_base + shot.z);
+            let w = self.ang;
+            let a = self.felt.0 + self.felt.1.cross(p) + w.cross(w.cross(p)) + 2.0 * w.cross(DVec3::Z * shot.v);
+            self.external(p, DVec3::new(a.x, a.y, 0.0) * -s.cartridge.bullet_mass);
         }
         if push.left {
             let (o, a) = self.barrel_pose();

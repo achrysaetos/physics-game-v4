@@ -15,15 +15,16 @@ enum On {
 /// A solid block of the gun: lowest and highest corner.
 type Block = (DVec3, DVec3, On);
 
+const D: f64 = std::f64::consts::FRAC_1_SQRT_2;
 const SPOKES: [(f64, f64); 8] = [
     (1.0, 0.0),
-    (0.707_106_781, 0.707_106_781),
+    (D, D),
     (0.0, 1.0),
-    (-0.707_106_781, 0.707_106_781),
+    (-D, D),
     (-1.0, 0.0),
-    (-0.707_106_781, -0.707_106_781),
+    (-D, -D),
     (0.0, -1.0),
-    (0.707_106_781, -0.707_106_781),
+    (D, -D),
 ];
 
 impl Pistol {

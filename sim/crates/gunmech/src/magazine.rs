@@ -127,9 +127,9 @@ impl Magazine {
         let m = &s.magazine;
         let sh = DVec3::new(0.0, shift.y, shift.x);
         let shell = DVec3::new(2.0e-4, 6.0e-5, 1.6e-4) * (m.mass / 0.074);
-        acc.add(m.mass + 0.5 * m.spring_mass, m.com + sh, DMat3::from_diagonal(shell));
+        acc.add(m.mass + 2.0 / 3.0 * m.spring_mass, m.com + sh, DMat3::from_diagonal(shell));
         let f = self.follower_point(s) + shift;
-        acc.add(m.follower_mass + 0.5 * m.spring_mass, DVec3::new(0.0, f.y - 0.006, f.x + 0.014), DMat3::from_diagonal(DVec3::splat(4.0e-7)));
+        acc.add(m.follower_mass + m.spring_mass / 3.0, DVec3::new(0.0, f.y - 0.006, f.x + 0.014), DMat3::from_diagonal(DVec3::splat(4.0e-7)));
         for c in &self.rounds[..self.n] {
             acc.add_cart(c, shift);
         }
@@ -163,8 +163,10 @@ impl Magazine {
 }
 
 /// Two cartridges lying side by side. They can touch at the rear end of their overlap,
-/// at a case mouth, and near a bullet tip.
-pub(crate) fn pair(s: &Spec, hits: &mut Hits, lo: &mut Cart, up: &mut Cart, down: DVec2, slope: (f64, f64)) {
+/// at a case mouth, and near a bullet tip. Returns the push of the tapering side walls
+/// on both, down the tube, for the walls to take back.
+pub(crate) fn pair(s: &Spec, hits: &mut Hits, lo: &mut Cart, up: &mut Cart, down: DVec2, slope: (f64, f64)) -> f64 {
+    let mut wedge = 0.0;
     let c = &s.cartridge;
     let ahead = (up.head() - lo.head()).dot(lo.a);
     let tip = |k: &Cart| if k.round.spent { c.case_length } else { NOSE.0 };
@@ -194,11 +196,14 @@ pub(crate) fn pair(s: &Spec, hits: &mut Hits, lo: &mut Cart, up: &mut Cart, down
         up.push(q, f);
         lo.push(q, -f);
         let side = press * dx / dist;
-        up.f += down * (side * up.side * slope.1);
-        lo.f -= down * (side * lo.side * slope.0);
+        let (on_up, on_lo) = (side * up.side * slope.1, -side * lo.side * slope.0);
+        up.f += down * on_up;
+        lo.f += down * on_lo;
+        wedge += on_up + on_lo;
         up.lat += side.abs();
         lo.lat += side.abs();
     }
+    wedge
 }
 
 /// Radius without the extractor groove, for contacts along the whole case.
@@ -241,12 +246,11 @@ impl Magazine {
         let vm = col.down * tube.v;
         let n = self.n;
         let mut slopes = [0.0; MAX];
-        for i in 0..n {
-            let c = &mut self.rounds[i];
+        for (c, wall) in self.rounds[..n].iter_mut().zip(&mut slopes) {
             let depth = (c.head() - home).dot(col.down);
             let (half, slope) = col.half(s, depth);
             c.x = c.side * half;
-            slopes[i] = slope;
+            *wall = slope;
         }
         if n > 0 {
             let line = col.lip + col.down * tube.follower - col.n * s.cartridge.rim_r;
@@ -262,7 +266,7 @@ impl Magazine {
         }
         for i in 1..n {
             let (a, b) = self.rounds.split_at_mut(i);
-            pair(s, hits, &mut a[i - 1], &mut b[0], col.down, (slopes[i - 1], slopes[i]));
+            load.mag -= pair(s, hits, &mut a[i - 1], &mut b[0], col.down, (slopes[i - 1], slopes[i]));
         }
         let inv = tube.inv;
         for c in &mut self.rounds[..n] {

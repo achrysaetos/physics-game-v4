@@ -17,7 +17,6 @@ fn main() {
     let mut steps = 0;
     let mut fired = 0;
     for shot in 0..18 {
-        let before = rig.clone();
         let (mut fire, mut back, mut home, mut vmax, mut out, mut deep) = (0.0, 0.0, 0.0, 0.0f64, None, 0.0f64);
         let mut v = 0.0;
         let mut pull = 0.0f64;
@@ -56,9 +55,6 @@ fn main() {
                 out.map_or("none".into(), |(v, w, t, s)| format!("{} [{:5.2} {:5.2} {:5.2}] spin {:5.0} at {:4.1}", s as u8, v.x, v.y, v.z, w, t * 1e3)), rig.gun.magazine().map_or(0, |m| m.count()), ok);
         }
         if ok != "ready" {
-            if !quiet && ok != "locked open" {
-                replay(before);
-            }
             break;
         }
     }
@@ -66,35 +62,20 @@ fn main() {
     println!("hold {:.2} seed {seed}: fired {fired}, {end}, {:.1} us per base step", arg(1, 0.0), start.elapsed().as_secs_f64() * 1e6 / steps as f64);
 }
 
-/// Run a failed shot again and show what happened inside.
-fn replay(mut rig: Rig) {
-    let mut k = 0;
-    rig.run(0.16, |r, _, t| {
-        r.finger.want = if t < 0.06 { t * 0.24 } else { 0.0 };
-        for e in r.gun.events() {
-            if e.hit != Hit::RoundRattle {
-                println!("{:8.3} {:22} {:8.4} J {:6.2}", (t + e.dt) * 1e3, e.hit.name(), e.energy, e.speed);
-            }
-        }
-        if k % 12 == 0 {
-            let top = r.gun.rounds().take(2).map(|(c, p, q)| format!("|{} {:6.1} {:6.1} {:5.1} t{:5.1}", c.spent as u8, p.z * 1e3, p.y * 1e3, p.x * 1e3, -2.0 * q.x.atan2(q.w).to_degrees())).collect::<String>();
-            println!("   {:6.1} slide {:6.2} trig {:5.3} hammer {:5.3} pin {:6.2} {} {top}", t * 1e3, r.gun.slide().0 * 1e3, r.gun.trigger_angle(), r.gun.hammer().0, r.gun.part_pose(Part::FiringPin).unwrap().0.z * 1e3, r.gun.debug());
-        }
-        k += 1;
-    });
-}
-
 fn r_ok(g: &Pistol) -> &'static str {
     if g.slide_locked() {
         return "locked open";
     }
-    if !g.in_battery() {
-        return "JAM out of battery";
-    }
-    match g.chambered() {
-        Some(r) if r.spent => "JAM spent case in chamber",
-        None => "JAM empty chamber",
-        Some(_) if !g.is_cocked() => "ready, hammer down",
-        Some(_) => "ready",
+    let inside = |spent: bool| g.rounds().find(|(c, p, _)| c.spent == spent && p.y > -0.012);
+    match (g.in_battery(), inside(true), inside(false)) {
+        (true, None, Some(_)) if g.is_cocked() => "ready",
+        (true, None, Some(_)) => "ready, hammer down",
+        (true, None, None) => "JAM closed on an empty chamber",
+        (true, Some(_), _) => "JAM spent case in the chamber",
+        (false, Some((_, p, _)), _) if p.y > 0.002 || p.x < -0.004 => "JAM stovepipe",
+        (false, Some(_), _) => "JAM case not ejected",
+        (false, None, Some((_, p, _))) if p.z > -0.004 => "JAM not quite in battery",
+        (false, None, Some(_)) => "JAM round stuck on the ramp",
+        (false, None, None) => "JAM slide stuck open",
     }
 }

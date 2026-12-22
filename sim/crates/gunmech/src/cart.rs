@@ -180,10 +180,6 @@ impl Cart {
         let meff = 1.0 / (self.minv(p, n) + wo);
         // A round wedged deep into something is eased out, not fired out.
         let fn_ = hits.press_shared(hit, pen.min(5.0e-4), -v.dot(n), meff, at_x(self.x, p));
-        #[cfg(feature = "trace")]
-        if fn_ > 1200.0 {
-            eprintln!("BIG {hit:?} {fn_:.0} N pen {:.3} mm v {:.2} at {:.2} n {:.2} head {:.2} a {:.2}", pen * 1e3, v.dot(n), p * 1e3, n, self.head() * 1e3, self.a.y);
-        }
         let t = n.perp();
         let mt = 1.0 / (self.minv(p, t) + wo);
         let f = n * fn_ - t * slip(v.dot(t), mu * fn_, mt);
@@ -207,7 +203,7 @@ impl Cart {
         }
     }
 
-    pub fn to_flight(&mut self) {
+    pub fn take_off(&mut self) {
         self.fly = Some(Flight {
             pos: at_x(self.x, self.c),
             rot: pitch(self.a),

@@ -76,11 +76,6 @@ impl Rig {
         gun.spec.frame.web + gun.spec.frame.grip_axis * 0.035
     }
 
-    pub fn momentum(&self) -> DVec3 {
-        let p = self.gun.mass_props();
-        (self.lin + self.ang.cross(self.rot * p.com)) * p.mass
-    }
-
     /// Trigger pad travel from rest, metres.
     pub fn pad_travel(&self) -> f64 {
         let t = &self.gun.spec.trigger;

@@ -90,6 +90,10 @@ impl Json {
         .unwrap_or_else(|| panic!("spec: no field {path}")))
     }
 
+    pub fn has(&self, key: &str) -> bool {
+        matches!(self, Json::Map(m) if m.iter().any(|(k, _)| k == key))
+    }
+
     pub fn num(&self, path: &str) -> f64 {
         match self.at(path) {
             Json::Num(n) => *n,

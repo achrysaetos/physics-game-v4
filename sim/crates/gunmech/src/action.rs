@@ -72,11 +72,11 @@ impl Pistol {
         let ms = &s.mainspring;
         let lever = (p - zy(hp)).perp().dot(p - zy(ms.seat)) / len;
         self.add(D::Hammer, (ms.force0 + ms.rate * (self.strut0 - len)) * lever - slip(hv, hm.friction, hm.inertia));
-        self.stop(Hit::HammerStop, h - hm.max, (D::Hammer, -1.0), hp);
+        self.stop(Hit::HammerStop, (h - hm.max) * hm.length, (D::Hammer, -hm.length), hp);
 
         // Sear nose against the hammer's hooks.
         self.add(D::Sear, -sr.spring0 - sr.spring_rate * e);
-        self.stop(Hit::SearTab, e - sr.max, (D::Sear, -1.0), sr.pivot);
+        self.stop(Hit::SearTab, (e - sr.max) * sr.tab_r, (D::Sear, -sr.tab_r), sr.pivot);
         let nose = hm.hook_r + sr.nose_r * e;
         let at = hp + DVec3::new(0.0, -0.0057, 0.0057);
         let full_tip = hm.hook_r + hm.hook_depth;
@@ -122,8 +122,8 @@ impl Pistol {
         // Trigger and its spring.
         let tr = &s.trigger;
         self.add(D::Trigger, -tr.spring0 - tr.spring_rate * t - slip(tv, tr.friction, self.mob.d[D::Trigger as usize]));
-        self.stop(Hit::TriggerReturn, -t, (D::Trigger, 1.0), tr.pivot);
-        self.stop(Hit::TriggerStop, t - tr.max, (D::Trigger, -1.0), tr.pivot);
+        self.stop(Hit::TriggerReturn, -t * tr.bar_r, (D::Trigger, tr.bar_r), tr.pivot);
+        self.stop(Hit::TriggerStop, (t - tr.max) * tr.pad_r, (D::Trigger, -tr.pad_r), tr.pivot);
 
         // The cocked hammer holds the bar part way forward.
         let bar = &s.trigger_bar;
@@ -175,10 +175,10 @@ impl Pistol {
         let dk = &s.decocker;
         let c = self.q[D::Decock as usize];
         self.add(D::Decock, -dk.spring0 - dk.spring_rate * c - slip(self.v[D::Decock as usize], 0.008, dk.inertia));
-        self.stop(Hit::Decocker, -c, (D::Decock, 1.0), dk.pivot);
-        self.stop(Hit::Decocker, c - dk.max, (D::Decock, -1.0), dk.pivot);
+        self.stop(Hit::Decocker, -c * dk.thumb_r, (D::Decock, dk.thumb_r), dk.pivot);
+        self.stop(Hit::Decocker, (c - dk.max) * dk.thumb_r, (D::Decock, -dk.thumb_r), dk.pivot);
         let gear = dk.lift / dk.max;
-        self.between(Hit::SearTab, gear * c - 0.004 - e, (D::Sear, 1.0), (D::Decock, -gear), sr.pivot);
+        self.between(Hit::SearTab, (gear * c - 0.004 - e) * sr.tab_r, (D::Sear, sr.tab_r), (D::Decock, -gear * sr.tab_r), sr.pivot);
     }
 
     pub(crate) fn action(&mut self) {
@@ -327,7 +327,7 @@ impl Pistol {
         let arm = st.pivot.z - st.catch_z;
         let at = DVec3::new(0.011, st.catch_y, st.catch_z);
         self.add(D::Stop, -st.spring * arm - slip(av, 0.004, st.inertia));
-        self.stop(Hit::StopDown, -a, (D::Stop, 1.0), at);
+        self.stop(Hit::StopDown, -a * arm, (D::Stop, arm), at);
         let top = st.catch_y + arm * a;
         let zc = st.catch_z - sz;
         let over = top - (s.slide.y_bottom + 1.0e-4);

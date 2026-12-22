@@ -2,114 +2,178 @@
   "id": "pistol",
   "name": "9 mm service pistol, double/single action, tilting barrel",
   "units": "SI. Gun axes: +Z muzzle, +Y up, +X left. Origin on the bore axis at the breech face with the slide in battery. Angles are radians.",
-
   "slide": {
-    "mass": 0.330, "com": [0, -0.0005, 0.024],
-    "z_rear": -0.060, "z_front": 0.1115, "width": 0.0262, "y_top": 0.0123, "y_bottom": -0.0130,
-    "travel": 0.0450,
-    "rail_y": -0.0083, "channel_y": -0.0103,
-    "friction": 3.0, "friction_mu": 0.10,
-    "stop_e": 0.38, "battery_e": 0.12
+    "mass": 0.44, "com": [0, -0.0005, 0.024], "z_rear": -0.06, "z_front": 0.1115, "width": 0.0262, "y_top": 0.0123,
+    "y_bottom": -0.013, "travel": 0.045, "rail_y": -0.0083, "channel_y": -0.0103, "friction": 5.0, "friction_mu": 0.1
   },
-  "port": { "z_rear": -0.0008, "z_front": 0.0335, "y_low": -0.0082, "x_top": 0.0030, "wall_r": 0.0118 },
-  "breech": { "recess_r": 0.0054, "face_top": 0.0060 },
-
+  "port": {
+    "z_rear": -0.0008, "z_front": 0.0335, "y_low": -0.0082, "x_top": 0.003, "wall_r": 0.0118
+  },
+  "breech": {
+    "recess_r": 0.0054, "face_top": 0.006
+  },
   "barrel": {
-    "mass": 0.105, "com": [0, -0.0010, 0.050], "inertia": 1.15e-4,
-    "length": 0.114, "r_muzzle": 0.0072, "r_body": 0.0067, "hood_z": 0.0,
-    "travel": 0.0064, "lock_travel": 0.0026, "drop_end": 0.0060, "drop": 0.0027, "tilt": 0.0262,
-    "cam_z": 0.0100,
-    "lug_height": 0.0014, "lug_clearance": 0.00006, "hood_clearance": 0.00008,
-    "lug_z": 0.0335,
-    "friction": 3.0, "stop_e": 0.05
+    "mass": 0.105, "com": [0, -0.001, 0.05], "inertia": 0.000115, "length": 0.114, "r_muzzle": 0.0072, "r_body": 0.0067,
+    "hood_z": 0.0, "travel": 0.0064, "lock_travel": 0.0026, "drop_end": 0.006, "drop": 0.0027, "tilt": 0.0262, "cam_z": 0.01,
+    "lug_height": 0.0014, "lug_clearance": 6e-05, "hood_clearance": 8e-05, "lug_z": 0.0335, "friction": 3.0
   },
   "chamber": {
-    "face_z": 0.0030, "r_mouth": 0.00520, "r_rear": 0.00502, "r_front": 0.00489, "depth_z": 0.01925,
-    "ramp_z0": 0.0024, "ramp_y0": -0.0108, "ramp_z1": 0.0080, "ramp_y1": -0.00500,
-    "throat_r": 0.00455
+    "face_z": 0.003, "r_mouth": 0.0052, "r_rear": 0.00502, "r_front": 0.00489, "depth_z": 0.01925, "ramp_z0": -0.0006,
+    "ramp_y0": -0.0139, "ramp_z1": 0.008, "ramp_y1": -0.005, "throat_r": 0.00455
   },
-
   "recoil_spring": {
-    "force0": 28.0, "rate": 800.0, "mass": 0.0085, "damping": 0.35,
-    "y": -0.0152, "z_seat": 0.0255, "z_front": 0.1030, "r": 0.0053, "wire": 0.0011, "coils": 17
+    "force0": 39.0, "rate": 940.0, "mass": 0.0085, "damping": 0.35, "y": -0.0152, "z_seat": 0.0255, "z_front": 0.103, "r": 0.0053,
+    "wire": 0.0011, "coils": 17
   },
-  "guide_rod": { "mass": 0.013, "r": 0.0031, "z0": 0.0225, "z1": 0.1095 },
-
+  "guide_rod": {
+    "mass": 0.013, "r": 0.0031, "z0": 0.0225, "z1": 0.1095
+  },
   "hammer": {
-    "mass": 0.027, "com_r": 0.0125, "inertia": 9.5e-6,
-    "pivot": [0, -0.0270, -0.0570], "face_offset": 0.0030, "length": 0.0350, "strike_r": 0.0270,
-    "cock": 0.930, "half": 0.260, "max": 1.170,
-    "hook_r": 0.0080, "hook_depth": 0.00055, "half_depth": 0.00160,
-    "lug_r": 0.0085, "lug_overlap": 0.0027, "hold_travel": 0.0036,
-    "spur_r": 0.0290,
-    "friction": 0.010
+    "mass": 0.027, "com_r": 0.0125, "inertia": 9.5e-06, "pivot": [0, -0.027, -0.057], "face_offset": 0.003, "length": 0.035,
+    "strike_r": 0.027, "cock": 0.93, "half": 0.26, "max": 1.17, "hook_r": 0.008, "hook_depth": 0.00055, "half_depth": 0.0016,
+    "lug_r": 0.0105, "lug_overlap": 0.0027, "hold_travel": 0.0036, "spur_r": 0.029, "friction": 0.01
   },
-  "mainspring": { "strut_r": 0.0068, "strut_phase": 0.60, "seat": [0, -0.0800, -0.0720], "force0": 66.0, "rate": 5200.0 },
-
+  "mainspring": {
+    "strut_r": 0.0068, "strut_phase": 0.6, "seat": [0, -0.08, -0.072], "force0": 58.0, "rate": 4200.0
+  },
   "sear": {
-    "mass": 0.0040, "inertia": 2.6e-7, "pivot": [0, -0.04044, -0.05912],
-    "nose_r": 0.0110, "tab_r": 0.0100, "spring0": 0.026, "spring_rate": 0.05, "max": 0.26, "mu": 0.20
+    "mass": 0.004, "inertia": 2.6e-07, "pivot": [0, -0.04044, -0.05912], "nose_r": 0.011, "tab_r": 0.01, "spring0": 0.05,
+    "spring_rate": 0.05, "max": 0.26, "mu": 0.26
   },
-  "disconnector": { "mass": 0.0016, "z": -0.0390, "drop": 0.0032, "cam_start": 0.0012, "cam_end": 0.0032, "spring": 1.2 },
-
+  "disconnector": {
+    "mass": 0.0016, "z": -0.039, "drop": 0.0032, "cam_start": 0.0012, "cam_end": 0.0032, "spring": 1.2
+  },
   "trigger": {
-    "mass": 0.0085, "inertia": 1.25e-6, "pivot": [0, -0.0300, 0.0170], "pad_r": 0.0215, "pad_phase": 0.10,
-    "bar_r": 0.0120, "max": 0.640, "spring0": 0.060, "spring_rate": 0.055, "friction": 0.010
+    "mass": 0.0085, "inertia": 1.25e-06, "pivot": [0, -0.03, 0.017], "pad_r": 0.0215, "pad_phase": 0.1, "bar_r": 0.012,
+    "max": 0.64, "spring0": 0.075, "spring_rate": 0.055, "friction": 0.01
   },
   "trigger_bar": {
-    "mass": 0.0090, "com": [-0.0118, -0.0200, -0.0220],
-    "sear_gap": 0.0051, "sear_overlap": 0.0029, "hammer_gap": 0.0005,
-    "drop_max": 0.0036, "spring": 1.6, "drop_mass": 0.0050
+    "mass": 0.009, "com": [-0.0118, -0.02, -0.022], "sear_gap": 0.0051, "sear_overlap": 0.0029, "hammer_gap": 0.0005,
+    "drop_max": 0.0036, "spring": 1.6, "drop_mass": 0.005
   },
   "firing_pin": {
-    "mass": 0.0048, "length": 0.0596, "rest_gap": 0.0016, "rear_proud": 0.0011, "travel": 0.0032,
-    "spring0": 5.0, "rate": 1400.0, "tip_r": 0.0008, "block_travel": 0.0046, "block_gap": 0.0008
+    "mass": 0.0048, "length": 0.0596, "rest_gap": 0.0016, "rear_proud": 0.0011, "travel": 0.0032, "spring0": 5.0, "rate": 1400.0,
+    "tip_r": 0.0008, "block_travel": 0.0046, "block_gap": 0.0008
   },
   "extractor": {
-    "mass": 0.0045, "eff_mass": 0.0022, "pivot": [-0.0092, 0.0002, -0.0240],
-    "x_free": -0.00425, "y": 0.0002, "half_width": 0.0024, "hook_z": 0.00142, "hook_len": 0.0016, "bevel": 0.0009,
-    "spring0": 22.0, "rate": 9000.0, "max": 0.0016
+    "mass": 0.0045, "eff_mass": 0.0022, "pivot": [-0.0092, -0.0008, -0.024], "x_free": -0.00425, "y": -0.0008,
+    "half_width": 0.0026, "hook_z": 0.00142, "hook_len": 0.0016, "bevel": 0.0009, "spring0": 22.0, "rate": 9000.0, "max": 0.0016
   },
-  "ejector": { "tip": [0.0034, -0.0046, -0.0368], "r": 0.0009 },
+  "ejector": {
+    "tip": [0.0034, -0.0062, -0.0368], "r": 0.0009
+  },
   "slide_stop": {
-    "mass": 0.0125, "inertia": 2.6e-6, "pivot": [0, -0.0172, 0.0185],
-    "catch_z": -0.0100, "catch_y": -0.0142, "tab_z": -0.0120, "tab_y": -0.0212, "tab_x": 0.0062, "thumb_z": -0.0230,
-    "lift": 0.0026, "notch_z": 0.0330, "notch_len": 0.0062, "spring": 0.7, "mu": 0.22
+    "mass": 0.0125, "inertia": 2.6e-06, "pivot": [0, -0.0172, 0.0185], "catch_z": -0.01, "catch_y": -0.0142, "tab_z": -0.012,
+    "tab_y": -0.0212, "tab_x": 0.0062, "thumb_z": -0.023, "lift": 0.0026, "notch_z": 0.033, "notch_len": 0.0062, "spring": 2.6,
+    "mu": 0.22
   },
-  "decocker": { "mass": 0.0080, "inertia": 9.0e-7, "pivot": [0.0135, -0.0290, -0.0300], "thumb_r": 0.0180, "max": 0.42, "spring0": 0.050, "spring_rate": 0.12, "lift": 0.098 },
-  "mag_catch": { "mass": 0.0045, "z": 0.0010, "y": -0.0535, "travel": 0.0026, "overlap": 0.0019, "spring0": 7.0, "rate": 2200.0 },
-
+  "decocker": {
+    "mass": 0.008, "inertia": 9e-07, "pivot": [0.0135, -0.029, -0.03], "thumb_r": 0.018, "max": 0.42, "spring0": 0.05,
+    "spring_rate": 0.12, "lift": 0.098
+  },
+  "mag_catch": {
+    "mass": 0.0045, "z": 0.001, "y": -0.0535, "travel": 0.0026, "overlap": 0.0019, "spring0": 7.0, "rate": 2200.0
+  },
   "magazine": {
-    "mass": 0.074, "com": [0, -0.0660, -0.0560], "origin": [0, -0.0050, -0.0385],
-    "capacity": 16, "axis": [0, -0.95106, -0.30902],
-    "round_tilt": 0.0611, "top_y": -0.0106, "head_z": -0.0385,
-    "front_gap": 0.0002, "rear_gap": 0.0001,
-    "lip_front": 0.0135, "front_wall_drop": 0.0052,
-    "half_width": 0.00425, "taper": 0.0215,
-    "wall": 0.0009, "well_length": 0.1080, "insert_over": 0.0012, "friction": 1.2,
-    "spring0": 9.5, "rate": 185.0, "spring_mass": 0.012,
-    "follower_mass": 0.0085, "follower_height": 0.0130, "follower_empty_rise": 0.0045, "stop_shelf": -0.0083,
-    "mouth_tolerance": 0.0035, "angle_tolerance": 0.10
+    "mass": 0.074, "com": [0, -0.066, -0.056], "origin": [0, -0.005, -0.0385], "capacity": 16, "axis": [0, -0.95106, -0.30902],
+    "round_tilt": 0.0611, "top_y": -0.0106, "head_z": -0.0385, "front_gap": 0.0002, "rear_gap": 0.0001, "lip_front": 0.0135,
+    "front_wall_drop": 0.0052, "half_width": 0.00425, "taper": 0.0215, "wall": 0.0009, "well_length": 0.108, "insert_over": 0.0012,
+    "friction": 0.3, "spring0": 9.5, "rate": 185.0, "spring_mass": 0.012, "follower_mass": 0.0085, "follower_height": 0.013,
+    "follower_empty_rise": 0.0045, "stop_shelf": -0.0083, "mouth_tolerance": 0.0035, "angle_tolerance": 0.1
   },
-
   "cartridge": {
-    "bullet_mass": 0.0080, "case_mass": 0.0040, "powder_mass": 0.00040,
-    "length": 0.0297, "case_length": 0.01915, "rim_r": 0.00498, "rim_t": 0.00127, "groove_r": 0.00440, "groove_z": 0.0029,
-    "body_r": 0.00496, "mouth_r": 0.00483, "bullet_r": 0.00451, "bullet_base": 0.0145, "primer_r": 0.0022,
-    "com_live": 0.0169, "com_case": 0.0080,
-    "it_live": 8.6e-7, "ia_live": 1.25e-7, "it_case": 1.75e-7, "ia_case": 7.0e-8
+    "bullet_mass": 0.008, "case_mass": 0.004, "powder_mass": 0.0004, "length": 0.0297, "case_length": 0.01915, "rim_r": 0.00498,
+    "rim_t": 0.00127, "groove_r": 0.0044, "groove_z": 0.0029, "body_r": 0.00496, "mouth_r": 0.00483, "bullet_r": 0.00451,
+    "bullet_base": 0.0145, "primer_r": 0.0022, "com_live": 0.0169, "com_case": 0.008, "it_live": 8.6e-07, "ia_live": 1.25e-07,
+    "it_case": 1.75e-07, "ia_case": 7e-08
   },
-
   "ballistics": {
-    "area": 6.39e-5, "chamber_volume": 6.2e-7, "force": 1.14e6, "gamma": 1.22, "covolume": 9.5e-4,
-    "burn_time": 4.0e-4, "burn_ref": 1.0e8, "burn_exp": 0.75, "start_pressure": 2.2e7,
-    "engrave_force": 900.0, "bore_friction": 260.0, "heat_loss": 0.03,
-    "variation": 0.005, "ignition_delay": 2.0e-4, "blowdown": 3.0e-4, "gas_exit_speed": 1150.0, "gas_temperature": 1700.0,
-    "primer_force": 520.0, "primer_energy": 0.085, "primer_depth": 0.00055
+    "area": 6.39e-05, "chamber_volume": 6.2e-07, "force": 1140000.0, "gamma": 1.22, "covolume": 0.00095, "burn_time": 0.0004,
+    "burn_ref": 100000000.0, "burn_exp": 0.75, "start_pressure": 22000000.0, "engrave_force": 900.0, "bore_friction": 260.0,
+    "heat_loss": 0.03, "variation": 0.005, "ignition_delay": 0.0002, "gas_exit_speed": 1150.0, "gas_temperature": 1700.0,
+    "primer_force": 420, "primer_energy": 0.06, "primer_depth": 0.00055
   },
-
   "frame": {
-    "mass": 0.420, "com": [0, -0.0560, -0.0290], "inertia": [9.4e-4, 5.9e-4, 4.6e-4],
-    "web": [0, -0.0320, -0.0640], "grip_axis": [0, -0.95106, -0.30902], "grip_width": 0.0325
+    "mass": 0.3, "com": [0, -0.056, -0.029], "inertia": [0.00094, 0.00059, 0.00046], "web": [0, -0.032, -0.064],
+    "grip_axis": [0, -0.95106, -0.30902], "grip_width": 0.0325
+  },
+  "parts": [
+    {"id": "slide", "index": 0, "node": "slide", "mass": 0.44, "motion": "slides along z", "origin": [0, 0, 0], "travel": [-0.045, 0], "unit": "m"},
+    {"id": "barrel", "index": 1, "node": "barrel", "mass": 0.105, "motion": "slides back and drops on its cam", "origin": [0, 0, 0], "travel": [-0.0064, 0], "unit": "m"},
+    {"id": "recoil_spring", "index": 2, "node": "recoil_spring", "mass": 0.0085, "motion": "shape key compress", "origin": [0, -0.0152, 0.0255], "travel": [0, 1], "unit": "1"},
+    {"id": "guide_rod", "index": 3, "node": "guide_rod", "mass": 0.013, "motion": "fixed", "origin": [0, -0.0152, 0.0225]},
+    {"id": "hammer", "index": 4, "node": "hammer", "mass": 0.027, "motion": "turns about x", "origin": [0, -0.027, -0.057], "travel": [0, 1.17], "unit": "rad"},
+    {"id": "strut", "index": 5, "node": "strut", "mass": 0, "motion": "follows the hammer pin, points at the mainspring seat", "on": "hammer"},
+    {"id": "sear", "index": 6, "node": "sear", "mass": 0.004, "motion": "turns about x", "origin": [0, -0.04044, -0.05912], "travel": [0, 0.26], "unit": "rad"},
+    {"id": "disconnector", "index": 7, "node": "disconnector", "mass": 0.0016, "motion": "slides along y", "origin": [-0.0108, -0.013, -0.039], "travel": [-0.0032, 0], "unit": "m"},
+    {"id": "trigger", "index": 8, "node": "trigger", "mass": 0.0085, "motion": "turns about x", "origin": [0, -0.03, 0.017], "travel": [0, 0.64], "unit": "rad"},
+    {"id": "trigger_bar", "index": 9, "node": "trigger_bar", "mass": 0.009, "motion": "pinned to the trigger, rear end drops", "origin": [-0.0118, -0.018, 0.017], "travel": [-0.0036, 0], "unit": "m", "on": "trigger"},
+    {"id": "firing_pin", "index": 10, "node": "firing_pin", "mass": 0.0048, "motion": "slides along z in the slide", "origin": [0, 0, -0.0016], "travel": [0, 0.0032], "unit": "m", "on": "slide"},
+    {"id": "extractor", "index": 11, "node": "extractor", "mass": 0.0045, "motion": "turns about y in the slide", "origin": [-0.0092, -0.0008, -0.024], "travel": [0, 0.0016], "unit": "m at the claw", "on": "slide"},
+    {"id": "ejector", "index": 12, "node": "ejector", "mass": 0, "motion": "fixed", "origin": [0.0034, -0.0062, -0.0368]},
+    {"id": "slide_stop", "index": 13, "node": "slide_stop", "mass": 0.0125, "motion": "turns about x", "origin": [0, -0.0172, 0.0185], "travel": [0, 0.0912], "unit": "rad"},
+    {"id": "decocker", "index": 14, "node": "decocker", "mass": 0.008, "motion": "turns about x", "origin": [0.0135, -0.029, -0.03], "travel": [0, 0.42], "unit": "rad"},
+    {"id": "mag_catch", "index": 15, "node": "mag_catch", "mass": 0.0045, "motion": "slides along x", "origin": [0, -0.0535, 0.001], "travel": [-0.0026, 0], "unit": "m"},
+    {"id": "magazine", "index": 16, "node": "magazine", "mass": 0.074, "motion": "slides along its axis, then leaves the gun", "origin": [0, -0.005, -0.0385], "travel": [0, 0.108], "unit": "m", "absent": "pose is null while no magazine is in the gun"},
+    {"id": "follower", "index": 17, "node": "follower", "mass": 0.0085, "motion": "slides along the magazine axis", "travel": [-0.0045, 0.0855], "unit": "m", "on": "magazine", "absent": "pose is null while no magazine is in the gun"},
+    {"id": "mag_spring", "index": 18, "node": "mag_spring", "mass": 0.012, "motion": "shape key compress", "origin": [0.0, -0.11247, -0.073419], "travel": [0, 1], "unit": "1", "on": "magazine", "absent": "pose is null while no magazine is in the gun"}
+  ],
+  "springs": {
+    "recoil": {"node": "recoil_spring", "shape_key": "compress", "zero": "slide in battery", "one": "slide at the rear stop"},
+    "magazine": {"node": "mag_spring", "shape_key": "compress", "zero": "empty magazine, follower at the top", "one": "0.0900 m of follower travel, about sixteen rounds"}
+  },
+  "sounds": [
+    {"id": 0, "name": "sear_break", "part": "sear", "min_speed": 0.0, "what": "sear nose slips off the full cock hook"},
+    {"id": 1, "name": "hammer_firing_pin", "part": "firing_pin", "min_speed": 0.3, "what": "hammer face strikes the firing pin"},
+    {"id": 2, "name": "hammer_slide", "part": "hammer", "min_speed": 0.15, "what": "hammer meets the rear of the slide or is swept back by it"},
+    {"id": 3, "name": "hammer_cock", "part": "sear", "min_speed": 0.05, "what": "sear drops into the full cock hook"},
+    {"id": 4, "name": "hammer_half_cock", "part": "sear", "min_speed": 0.05, "what": "sear catches the half cock notch"},
+    {"id": 5, "name": "hammer_rear_stop", "part": "hammer", "min_speed": 0.2, "what": "hammer hits its rear stop"},
+    {"id": 6, "name": "firing_pin_primer", "part": "firing_pin", "min_speed": 0.3, "what": "firing pin dents the primer"},
+    {"id": 7, "name": "firing_pin_return", "part": "firing_pin", "min_speed": 0.3, "what": "firing pin snaps back or stops in the slide"},
+    {"id": 8, "name": "slide_unlock", "part": "slide", "min_speed": 0.5, "what": "barrel lugs leave the slide"},
+    {"id": 9, "name": "barrel_stop", "part": "barrel", "min_speed": 0.2, "what": "barrel foot hits the frame"},
+    {"id": 10, "name": "slide_rear_stop", "part": "slide", "min_speed": 0.05, "what": "slide hits the frame at the end of its travel"},
+    {"id": 11, "name": "slide_battery", "part": "slide", "min_speed": 0.08, "what": "slide and barrel close"},
+    {"id": 12, "name": "locking_lugs", "part": "barrel", "min_speed": 0.3, "what": "lugs take up load"},
+    {"id": 13, "name": "barrel_under_slide", "part": "barrel", "min_speed": 0.3, "what": "barrel hood runs under the slide"},
+    {"id": 14, "name": "breech_round", "part": "slide", "min_speed": 0.3, "what": "breech face, claw or slide against a cartridge rim"},
+    {"id": 15, "name": "round_stripped", "part": "magazine", "min_speed": 0.0, "what": "top round leaves the lips"},
+    {"id": 16, "name": "round_feed_ramp", "part": "barrel", "min_speed": 0.2, "what": "bullet or case on the ramp"},
+    {"id": 17, "name": "round_chamber", "part": "barrel", "min_speed": 0.3, "what": "case on the chamber wall or its ledge"},
+    {"id": 18, "name": "extractor_snap", "part": "extractor", "min_speed": 0.1, "what": "claw snaps over a rim"},
+    {"id": 19, "name": "extractor_rest", "part": "extractor", "min_speed": 0.3, "what": "claw returns to its rest"},
+    {"id": 20, "name": "case_ejector", "part": "ejector", "min_speed": 0.2, "what": "case head hits the ejector"},
+    {"id": 21, "name": "case_port", "part": "slide", "min_speed": 0.2, "what": "loose case hits slide, port edge or barrel"},
+    {"id": 22, "name": "slide_slide_stop", "part": "slide_stop", "min_speed": 0.05, "what": "slide lands on the slide stop"},
+    {"id": 23, "name": "slide_stop_up", "part": "slide_stop", "min_speed": 0.1, "what": "slide stop hits the slide or its upper stop"},
+    {"id": 24, "name": "slide_stop_down", "part": "slide_stop", "min_speed": 0.1, "what": "slide stop falls back"},
+    {"id": 25, "name": "follower_stop", "part": "follower", "min_speed": 0.1, "what": "follower reaches the lips"},
+    {"id": 26, "name": "follower_slide_stop", "part": "follower", "min_speed": 0.1, "what": "follower shelf hits the slide stop"},
+    {"id": 27, "name": "magazine_seat", "part": "magazine", "min_speed": 0.1, "what": "magazine bottoms in the well"},
+    {"id": 28, "name": "magazine_latch", "part": "mag_catch", "min_speed": 0.05, "what": "catch snaps into the magazine"},
+    {"id": 29, "name": "magazine_release", "part": "mag_catch", "min_speed": 0.1, "what": "catch bottoms or magazine drops on it"},
+    {"id": 30, "name": "trigger_reset", "part": "trigger_bar", "min_speed": 0.03, "what": "trigger bar rises behind the sear again"},
+    {"id": 31, "name": "trigger_rear_stop", "part": "trigger", "min_speed": 0.05, "what": "trigger hits its rear stop"},
+    {"id": 32, "name": "trigger_front_stop", "part": "trigger", "min_speed": 0.05, "what": "trigger returns to its front stop"},
+    {"id": 33, "name": "disconnector", "part": "disconnector", "min_speed": 0.1, "what": "disconnector on the slide or the bar"},
+    {"id": 34, "name": "decocker", "part": "decocker", "min_speed": 0.05, "what": "decocking lever on a stop"},
+    {"id": 35, "name": "rounds_rattle", "part": "magazine", "min_speed": 0.35, "what": "cartridges in the magazine against each other or the tube"},
+    {"id": 36, "name": "trigger_bar_sear", "part": "trigger_bar", "min_speed": 0.1, "what": "trigger bar on the sear"},
+    {"id": 37, "name": "trigger_bar_hammer", "part": "trigger_bar", "min_speed": 0.1, "what": "trigger bar on the hammer"}
+  ],
+  "grips": {
+    "note": "Points on the gun where hands act, gun axes. The web of the hand sits at web.", "web": [0, -0.032, -0.064],
+    "palm": [0, -0.065, -0.059], "front_strap": [0, -0.056, -0.017], "trigger_pad": [0, -0.0514, 0.0191],
+    "trigger_guard_front": [0, -0.044, 0.044], "slide_grab": [[0.0131, 0.001, -0.045], [-0.0131, 0.001, -0.045]],
+    "slide_stop_thumb": [0.0148, -0.0162, -0.023], "decocker_thumb": [0.016, -0.029, -0.048],
+    "mag_catch_thumb": [0.016, -0.0535, 0.001], "hammer_spur": [0, 0.001, -0.064], "magazine_base": [0.0, -0.12198, -0.076509]
+  },
+  "hulls": {
+    "note": "Boxes for the world contact solver: centre, half size, pitch about x in radians (nose up positive). The slide box moves with the slide, the magazine box with the magazine.",
+    "frame": [{"centre": [0, -0.019, 0.025], "half": [0.011, 0.0075, 0.083], "pitch": 0}, {"centre": [0, -0.073, -0.045], "half": [0.016, 0.048, 0.025], "pitch": -0.31416}, {"centre": [0, -0.056, 0.017], "half": [0.005, 0.002, 0.025], "pitch": 0}, {"centre": [0, -0.041, 0.042], "half": [0.005, 0.015, 0.002], "pitch": 0}],
+    "slide": [{"centre": [0, -0.0003, 0.0258], "half": [0.0131, 0.0126, 0.0858], "pitch": 0}],
+    "hammer": [{"centre": [0, -0.004, -0.066], "half": [0.004, 0.009, 0.006], "pitch": 0}],
+    "magazine": [{"centre": [0, -0.118, -0.0755], "half": [0.016, 0.004, 0.029], "pitch": 0}]
   }
 }

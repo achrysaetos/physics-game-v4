@@ -6,10 +6,6 @@ edition = "2021"
 [lib]
 crate-type = ["rlib"]
 
-[features]
-# Print contacts that push a round harder than any real one should.
-trace = []
-
 [dependencies]
 glam = { version = "0.33.12", default-features = false, features = ["std", "f64", "libm"] }
 libm = "0.2.16"

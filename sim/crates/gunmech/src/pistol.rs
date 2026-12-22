@@ -149,7 +149,6 @@ pub(crate) struct Mobility {
     pub rise: f64,
     pub swing: f64,
     pub bend: f64,
-    pub bend_swing: f64,
 }
 
 #[derive(Clone)]
@@ -175,6 +174,8 @@ pub struct Pistol {
     pub(crate) felt: (DVec3, DVec3),
     pub(crate) ang: DVec3,
     past: Option<Past>,
+    /// Plane wrench of everything outside, followed from `outside_push`.
+    hand: Row,
     calm: u32,
     asleep: Option<Asleep>,
     props: MassProps,
@@ -197,10 +198,10 @@ struct Asleep {
 }
 
 impl Pistol {
-    /// An empty, decocked gun without a magazine. `seed` drives shot to shot variation.
+    /// An empty gun without a magazine, its hammer at rest on the half cock notch. `seed` drives shot to shot variation.
     pub fn new(spec: Arc<Spec>, seed: u64) -> Pistol {
         let col = Arc::new(Column::new(&spec));
-        let zero = Mobility { u: [Row::ZERO; N], d: [1.0; N], rise: 0.0, swing: 0.0, bend: 0.0, bend_swing: 0.0 };
+        let zero = Mobility { u: [Row::ZERO; N], d: [1.0; N], rise: 0.0, swing: 0.0, bend: 0.0 };
         let mut gun = Pistol {
             col,
             q: [0.0; N],
@@ -220,6 +221,7 @@ impl Pistol {
             felt: (DVec3::Y * 9.81, DVec3::ZERO),
             ang: DVec3::ZERO,
             past: None,
+            hand: Row::ZERO,
             calm: 0,
             asleep: None,
             props: MassProps { mass: 1.0, com: DVec3::ZERO, inertia: DMat3::IDENTITY },
@@ -228,7 +230,8 @@ impl Pistol {
         };
         let s = &gun.spec;
         gun.q[D::Pin as usize] = -s.firing_pin.rest_gap;
-        gun.q[D::Sear as usize] = s.hammer.half_depth / s.sear.nose_r;
+        gun.q[D::Hammer as usize] = s.hammer.half + 1.0e-4;
+        gun.sides.half = Side::Behind;
         gun.strut0 = gun.strut_length(0.0).0;
         gun.props = gun.weigh();
         gun
@@ -291,7 +294,7 @@ impl Pistol {
         self.hits.list.clear();
         self.hits.now = 0.0;
         self.ang = inp.ang;
-        let hand = self.outside_push(inp);
+        let push = self.outside_push(inp);
         let touches = inp.touches();
         if let Some(a) = &self.asleep {
             let moved = (self.felt.0 - a.felt).length() > 8.0 || self.felt.1.length() > 150.0;
@@ -299,6 +302,7 @@ impl Pistol {
                 self.ext = (DVec3::ZERO, DVec3::ZERO);
                 self.touch(inp);
                 let (force, torque) = self.ext;
+                self.hand = push;
                 self.past = Some(Past { lin: inp.lin, ang: inp.ang, force, torque });
                 return Output { force, torque, ..Output::default() };
             }
@@ -306,7 +310,9 @@ impl Pistol {
         }
 
         let mut out = Output::default();
-        let inv = self.frame_inverse();
+        let (inv, follow) = self.frame_inverse();
+        self.hand += (push - self.hand) * follow;
+        let hand = self.hand;
         let mut force = DVec3::ZERO;
         let mut torque = DVec3::ZERO;
         for _ in 0..SUBSTEPS {
@@ -349,8 +355,11 @@ impl Pistol {
         Row::new(f.z, f.y, -t.x)
     }
 
-    /// Inverse of the frame's plane inertia as felt when every free part is let go.
-    fn frame_inverse(&mut self) -> DMat3 {
+    /// Inverse of the frame's plane inertia as felt when every free part is let go, and
+    /// how fast the estimate of the hand may follow. A rigid hold answers each step with
+    /// the opposite of the last wrench, a loop whose gain is free mass over frame mass, so
+    /// following at frame mass over whole mass settles it for any hold.
+    fn frame_inverse(&mut self) -> (DMat3, f64) {
         self.mobility();
         let p = self.props;
         let c = zy(p.com);
@@ -374,7 +383,9 @@ impl Pistol {
             drop(Row::new(0.0, c.m, c.m * at.x), c.m);
             drop(Row::new(0.0, 0.0, c.it), c.it);
         }
-        a.inverse()
+        let inv = a.inverse();
+        let gain = (m * inv.x_axis.x).max(m * inv.y_axis.y).max(io * inv.z_axis.z);
+        (inv, 1.0 / gain)
     }
 
     pub(crate) fn active(&self, i: usize) -> bool {
@@ -415,7 +426,7 @@ impl Pistol {
         let acc = *inv * rhs;
 
         // Then the parts, and the reaction their motion leaves on the whole gun.
-        let mut back = Row::new(0.0, -bent, 0.0);
+        let mut back = Row::ZERO;
         let mut momentum = DVec3::ZERO;
         let mut moment = DVec3::ZERO;
         let w = self.ang;
@@ -425,9 +436,16 @@ impl Pistol {
             }
             let u = self.mob.u[i];
             let a = (self.tau[i] - u.dot(acc)) / self.mob.d[i];
+            let was = self.v[i];
             self.v[i] += a * H;
             self.q[i] += self.v[i] * H;
-            back -= u * a;
+            // Parts that turn or ride the cam change direction, so take the change of
+            // momentum itself. It balances to the last digit whatever the step.
+            back -= match i {
+                BARREL => (barrel_row(&self.spec, self.q[i]).0.0 * self.v[i] - u * was) / H,
+                HAMMER => (hammer_row(&self.spec, self.q[i]).0 * self.v[i] - u * was) / H,
+                _ => u * a,
+            };
             let p = DVec3::new(0.0, u.y, u.x) * self.v[i];
             momentum += p;
         }
@@ -524,12 +542,6 @@ impl Pistol {
         let m = &mut self.mob;
         let q = &self.q;
         let slider = |mass: f64, dir: DVec2, at: DVec2| (Row::new(mass * dir.x, mass * dir.y, mass * at.perp_dot(dir)), mass * dir.length_squared());
-        // `way` is +1 when the coordinate grows counter-clockwise (nose up).
-        let lever = |mass: f64, inertia: f64, pivot: DVec2, arm: DVec2, way: f64| {
-            let j = arm.perp() * way;
-            let about = inertia - mass * arm.length_squared();
-            (Row::new(mass * j.x, mass * j.y, mass * (pivot + arm).perp_dot(j) + about.max(0.0) * way), inertia)
-        };
         let mut put = |i: D, r: (Row, f64)| {
             m.u[i as usize] = r.0;
             m.d[i as usize] = r.1;
@@ -537,21 +549,11 @@ impl Pistol {
         let z = DVec2::X;
         let y = DVec2::Y;
         let sz = q[D::Slide as usize];
-        put(D::Slide, slider(s.slide.mass + s.recoil_spring.mass / 3.0, z, zy(s.slide.com) + z * sz));
+        put(D::Slide, slider(s.slide.mass + s.extractor.mass + s.recoil_spring.mass / 3.0, z, zy(s.slide.com) + z * sz));
 
-        let (rise, swing, bend, bend_swing) = cam(s, q[D::Barrel as usize]).1;
-        let j = p2(1.0, rise + swing * (s.barrel.com.z - s.barrel.cam_z));
-        let at = zy(s.barrel.com) + z * q[D::Barrel as usize];
-        let mb = s.barrel.mass;
-        put(
-            D::Barrel,
-            (
-                Row::new(mb, mb * j.y, mb * at.perp_dot(j) + s.barrel.inertia * swing),
-                mb * (1.0 + j.y * j.y) + s.barrel.inertia * swing * swing,
-            ),
-        );
-        let h = &s.hammer;
-        put(D::Hammer, lever(h.mass, h.inertia, zy(h.pivot), turn(q[D::Hammer as usize]).perp() * h.com_r, 1.0));
+        let ((row, d), slope) = barrel_row(s, q[D::Barrel as usize]);
+        put(D::Barrel, (row, d));
+        put(D::Hammer, hammer_row(s, q[D::Hammer as usize]));
         put(D::Sear, lever(s.sear.mass, s.sear.inertia, zy(s.sear.pivot), p2(0.002, 0.003), -1.0));
         let t = &s.trigger;
         let mut row = lever(t.mass, t.inertia, zy(t.pivot), p2(0.0, -0.0085), -1.0);
@@ -571,10 +573,7 @@ impl Pistol {
         put(D::Mag, slider(g.mass + g.spring_mass * 2.0 / 3.0, down, zy(g.com) + down * q[D::Mag as usize]));
         put(D::Catch, (Row::ZERO, s.mag_catch.mass));
         put(D::Decock, (Row::ZERO, s.decocker.inertia));
-        m.rise = rise;
-        m.swing = swing;
-        m.bend = bend;
-        m.bend_swing = bend_swing;
+        (m.rise, m.swing, m.bend) = slope;
     }
 
     fn weigh(&self) -> MassProps {
@@ -584,7 +583,9 @@ impl Pistol {
         acc.add(s.frame.mass, s.frame.com, DMat3::from_diagonal(s.frame.inertia));
         acc.add(s.guide_rod.mass, DVec3::new(0.0, s.recoil_spring.y, 0.5 * (s.guide_rod.z0 + s.guide_rod.z1)), DMat3::from_diagonal(DVec3::new(8.2e-6, 8.2e-6, 6.0e-8)));
         let sz = self.q[D::Slide as usize];
-        let ms = s.slide.mass + s.recoil_spring.mass;
+        // A third of a spring's mass moves with its free end, here and in `mobility`.
+        let ms = s.slide.mass + s.recoil_spring.mass / 3.0;
+        acc.add(2.0 / 3.0 * s.recoil_spring.mass, DVec3::new(0.0, s.recoil_spring.y, 0.060), small(s.recoil_spring.mass, 0.02));
         acc.add(ms, s.slide.com + DVec3::Z * sz, DMat3::from_diagonal(DVec3::new(8.6e-4, 8.7e-4, 4.6e-5) * (ms / 0.34)));
         let (o, a) = self.barrel_pose();
         acc.add(s.barrel.mass, at_x(0.0, o + a * s.barrel.com.z), DMat3::from_diagonal(DVec3::new(s.barrel.inertia, s.barrel.inertia, 4.5e-6)));
@@ -870,19 +871,6 @@ impl Pistol {
         })
     }
 
-    #[doc(hidden)]
-    pub fn flights(&self) -> Vec<String> {
-        self.loose.iter().flatten().filter_map(|c| c.fly.map(|f| {
-            let a = f.rot * DVec3::Z;
-            format!("com {:6.2} {:6.2} {:6.2} v {:5.2} {:5.2} {:5.2} axis {:5.2} {:5.2} {:5.2} w {:5.0} {:5.0} {:5.0} {:?}", f.pos.x * 1e3, f.pos.y * 1e3, f.pos.z * 1e3, f.vel.x, f.vel.y, f.vel.z, a.x, a.y, a.z, f.ang.x, f.ang.y, f.ang.z, c.hook)
-        })).collect()
-    }
-
-    #[doc(hidden)]
-    pub fn debug(&self) -> String {
-        format!("e {:.4} bar {:.2} disc {:.2} {:?}", self.q[3], self.q[5] * 1e3, self.q[6] * 1e3, self.sides)
-    }
-
     pub(crate) fn barrel_pose(&self) -> (DVec2, DVec2) {
         let b = self.q[D::Barrel as usize];
         let (y, tilt) = cam(&self.spec, b).0;
@@ -904,13 +892,38 @@ impl Pistol {
     }
 }
 
+const BARREL: usize = D::Barrel as usize;
+const HAMMER: usize = D::Hammer as usize;
+
+/// Momentum row and inertia of a lever. `way` is +1 when its coordinate grows nose up.
+fn lever(mass: f64, inertia: f64, pivot: DVec2, arm: DVec2, way: f64) -> (Row, f64) {
+    let j = arm.perp() * way;
+    let about = inertia - mass * arm.length_squared();
+    (Row::new(mass * j.x, mass * j.y, mass * (pivot + arm).perp_dot(j) + about.max(0.0) * way), inertia)
+}
+
+fn hammer_row(s: &Spec, q: f64) -> (Row, f64) {
+    let h = &s.hammer;
+    lever(h.mass, h.inertia, zy(h.pivot), turn(q).perp() * h.com_r, 1.0)
+}
+
+/// Row and inertia, then (rise, swing, curvature of the cam) per unit of travel.
+fn barrel_row(s: &Spec, q: f64) -> ((Row, f64), (f64, f64, f64)) {
+    let b = &s.barrel;
+    let (rise, swing, bend) = cam(s, q).1;
+    let j = p2(1.0, rise + swing * (b.com.z - b.cam_z));
+    let at = zy(b.com) + DVec2::X * q;
+    let row = Row::new(b.mass, b.mass * j.y, b.mass * at.perp_dot(j) + b.inertia * swing);
+    ((row, b.mass * (1.0 + j.y * j.y) + b.inertia * swing * swing), (rise, swing, bend))
+}
+
 pub(crate) fn shifted(m: f64, c: DVec3) -> DMat3 {
     let outer = DMat3::from_cols(c * c.x, c * c.y, c * c.z);
     (DMat3::IDENTITY * c.length_squared() - outer) * m
 }
 
 type Pose = (f64, f64);
-type Slope = (f64, f64, f64, f64);
+type Slope = (f64, f64, f64);
 
 /// Height and tilt of the barrel at the cam for a rearward travel, with derivatives.
 pub(crate) fn cam(s: &Spec, b: f64) -> (Pose, Slope) {
@@ -920,5 +933,5 @@ pub(crate) fn cam(s: &Spec, b: f64) -> (Pose, Slope) {
     let f = u * u * (3.0 - 2.0 * u);
     let df = 6.0 * u * (1.0 - u) / len;
     let ddf = if u > 0.0 && u < 1.0 { (6.0 - 12.0 * u) / (len * len) } else { 0.0 };
-    ((-k.drop * f, k.tilt * f), (k.drop * df, -k.tilt * df, -k.drop * ddf, k.tilt * ddf))
+    ((-k.drop * f, k.tilt * f), (k.drop * df, -k.tilt * df, -k.drop * ddf))
 }
