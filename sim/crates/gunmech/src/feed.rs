@@ -148,6 +148,13 @@ impl Works<'_> {
                 }
             }
         }
+        // The rim under the roof, which carries the case down with the barrel at unlocking.
+        let p = local(c.at(0.5 * ck.rim_t, ck.rim_r));
+        let (a, b) = roof[0];
+        let e = (b - a).normalize();
+        if (0.0..=(b - a).length()).contains(&(p - a).dot(e)) {
+            add(p, e.perp(), -(p - a).dot(e.perp()));
+        }
         // Edges of the chamber against the side of the case.
         for (k, sign) in [(floor[1].1, -1.0), (roof[0].1, 1.0)] {
             let w = world(k);
