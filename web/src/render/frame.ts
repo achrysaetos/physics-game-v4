@@ -2,6 +2,7 @@
  * What the renderer reads each frame. The layouts are the ones in docs/CONTRACTS.md.
  * Every Float32Array holds exactly `count * stride` numbers and is only read during `render()`.
  */
+import type { Area } from '../world/area';
 
 export const SEGMENTS = [
   'pelvis', 'abdomen', 'thorax', 'chest', 'neck', 'head',
@@ -154,6 +155,8 @@ export type ShardDef = { material: number } & (DamageMesh | { raft: Raft });
 export interface WorldDefs {
   materials: readonly { id: string }[];
   room: RoomSpec;
+  /** Places loaded beside the shop. Their panes and props are numbered on from the shop's, area by area. */
+  areas?: readonly Area[];
   /** `bodies[].def` to a node name in props.glb. */
   bodyMeshes: readonly string[];
   /** `people[i]` to the id of its GLB. */
@@ -165,7 +168,7 @@ export interface WorldDefs {
 
 export type Vec3 = readonly [number, number, number];
 export type Quat = readonly [number, number, number, number];
-export type CutGroup = 'west' | 'east' | 'north' | 'south' | 'ceiling' | 'partition';
+export type CutGroup = 'west' | 'east' | 'north' | 'south' | 'ceiling' | 'partition' | 'column';
 
 export type PropShape = { pos?: Vec3; quat?: Quat } & ({ box: Vec3 } | { cyl: readonly [number, number] } | { hull: readonly Vec3[] });
 
@@ -174,7 +177,7 @@ export interface RoomSpec {
   sun: { dir: Vec3; lux: number; kelvin: number };
   solids: readonly {
     id: string; mat: string; shape: 'box' | 'hull'; size?: Vec3; pos?: Vec3; quat?: Quat;
-    points?: readonly Vec3[]; thick?: number; cut?: CutGroup | null; grain?: Vec3;
+    points?: readonly Vec3[]; thick?: number; cut?: CutGroup | null; grain?: Vec3; look?: string;
   }[];
   panes: readonly { id: string; mat: string; pos: Vec3; quat: Quat; size: Vec3; cut?: CutGroup | null }[];
   props: readonly { id: string; mesh: string; mat: string; mass: number; pos: Vec3; quat: Quat; shapes?: readonly PropShape[]; carton?: boolean }[];
@@ -218,7 +221,7 @@ export interface RenderOptions {
   cut?: Partial<Record<CutGroup, number>>;
   /** How far a simplified shape may stray on screen, as a multiple of a quarter of a pixel. 0 always draws every triangle. */
   detail?: number;
-  /** Points the inner wall must not hide. It is cut away while it stands before one of them. */
+  /** Points that the inner wall and the column must not hide. They are cut away while they stand before one of them. */
   keep?: Vec3[];
   /** Development timings. Never for the player's view. */
   perf?: boolean;

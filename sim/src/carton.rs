@@ -152,8 +152,11 @@ impl Carton {
 
     fn place(&self, w: &mut World) {
         let com = w.bodies[self.body as usize].com;
+        let mut shift = 0.0f64;
         let mut set = |c: u32, pos: V3, q: Q, half: V3| {
             let c = &mut w.colliders[c as usize];
+            let turn = c.local.rotation.angle_between(q);
+            shift = shift.max((pos - com - c.local.translation).length() + (half - c.bh).length() + turn * half.length());
             c.local = Pose::from_parts(pos - com, q);
             if c.half != Some(half) {
                 c.shape = SharedShape::cuboid(half.x, half.y, half.z);
@@ -170,6 +173,7 @@ impl Carton {
             let wide = v3(if f.out.x == 0.0 { self.left.x } else { 1.0 }, 1.0, if f.out.z == 0.0 { self.left.z } else { 1.0 });
             set(f.c, f.crease * self.left + q * V3::Y * (f.half.y + HINGE), q, f.half * wide);
         }
+        w.reshaped(self.body, shift);
     }
 }
 

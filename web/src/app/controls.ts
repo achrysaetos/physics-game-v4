@@ -1,46 +1,79 @@
 import type { Crane } from './camera';
 
-/** Simulated seconds per second, from real time down to a hundredth. */
-export const SPEEDS = [1, 0.5, 0.25, 0.1, 0.05, 0.02, 0.01] as const;
+/** A key or button going down or up. The left button is called Fire. */
+export interface Press { key: string; down: boolean }
+
+const TAKEN = new Set(['Space', 'Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Backspace', 'Quote', 'Slash']);
+/** Real milliseconds after the last movement of two fingers during which the view still counts as being turned. */
+const COASTING = 160;
 
 /**
- * What the hands are doing. Mouse: left fires, right drag turns the view, wheel zooms, middle drag turns too.
- * Trackpad: two fingers turn and tilt, a pinch zooms.
+ * What the hands are doing. Mouse: left fires, right drag turns the view, middle drag moves it, the wheel zooms.
+ * Trackpad: two fingers turn and tilt, a pinch zooms. With Shift, what turns the view moves it instead.
  */
 export class Controls {
+  /** Everything held down. */
   readonly down = new Set<string>();
-  /** Keys and clicks since the last picture. */
-  pressed: string[] = [];
+  /** The pointer, as a share of the picture's width and height. */
   x = 0.5; y = 0.5;
-  fire = false;
   /** While the list of keys is up, they do nothing. */
   idle = false;
-  private turning = false;
+  private presses: Press[] = [];
+  private drag: { from: [number, number]; pan: boolean } | null = null;
+  private coasting = -Infinity;
+  private pinch = 1;
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly crane: Crane) {
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('pointerdown', (e) => {
       canvas.setPointerCapture(e.pointerId);
       this.point(e);
-      if (e.button === 0) { this.fire = true; this.pressed.push('Fire'); } else this.turning = true;
+      if (e.button === 0) this.press('Fire'); else this.drag = { from: [e.clientX, e.clientY], pan: e.button === 1 || e.shiftKey };
     });
     canvas.addEventListener('pointermove', (e) => {
       this.point(e);
-      if (this.turning) crane.orbit(e.movementX * 0.0055, e.movementY * 0.0045);
+      if (!this.drag) return;
+      const [x, y] = this.drag.from;
+      this.steer(e.clientX - x, e.clientY - y, this.drag.pan, 1);
+      this.drag.from = [e.clientX, e.clientY];
     });
-    const up = (e: PointerEvent) => { if (e.button === 0) { this.fire = false; this.pressed.push('Release'); } else this.turning = false; };
-    canvas.addEventListener('pointerup', up);
-    canvas.addEventListener('pointercancel', () => { this.fire = this.turning = false; });
+    canvas.addEventListener('pointerup', (e) => { if (e.button === 0) this.lift('Fire'); else this.drag = null; });
+    canvas.addEventListener('pointercancel', () => this.letGo());
     canvas.addEventListener('wheel', (e) => { e.preventDefault(); this.wheel(e); }, { passive: false });
+    // Safari tells of a pinch in its own way.
+    for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+      addEventListener(type, (e) => {
+        e.preventDefault();
+        const { scale } = e as Event & { scale: number };
+        if (type === 'gesturechange') this.crane.zoom(-Math.log(scale / this.pinch));
+        this.pinch = type === 'gesturechange' ? scale : 1;
+      }, { passive: false });
+    }
     addEventListener('keydown', (e) => {
-      if (this.idle) return;
-      if (e.metaKey || e.ctrlKey && e.code !== 'ControlLeft') return;
-      if (['Space', 'Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Backspace', 'Quote', 'Slash'].includes(e.code)) e.preventDefault();
-      if (!e.repeat) this.pressed.push(e.code);
-      this.down.add(e.code);
+      // While Cmd is down a Mac does not say when other keys come up.
+      if (e.metaKey) return this.letGo();
+      if (e.ctrlKey) return;
+      if (TAKEN.has(e.code)) e.preventDefault();
+      if (!e.repeat) this.press(e.code);
     });
-    addEventListener('keyup', (e) => this.down.delete(e.code));
-    addEventListener('blur', () => { this.down.clear(); this.fire = this.turning = false; });
+    addEventListener('keyup', (e) => this.lift(e.code));
+    addEventListener('blur', () => this.letGo());
+  }
+
+  /** The view is being turned or moved by hand. */
+  get turning(): boolean { return this.drag !== null || performance.now() - this.coasting < COASTING; }
+
+  private press(key: string): void {
+    if (this.idle && key !== 'KeyH' && key !== 'Escape') return;
+    this.down.add(key);
+    this.presses.push({ key, down: true });
+  }
+
+  private lift(key: string): void { if (this.down.delete(key)) this.presses.push({ key, down: false }); }
+
+  private letGo(): void {
+    for (const key of [...this.down]) this.lift(key);
+    this.drag = null;
   }
 
   private point(e: PointerEvent): void {
@@ -49,19 +82,35 @@ export class Controls {
     this.y = (e.clientY - r.top) / r.height;
   }
 
+  private steer(dx: number, dy: number, pan: boolean, speed: number): void {
+    if (this.idle) return;
+    if (pan) this.crane.pan(dx / this.canvas.clientHeight, dy / this.canvas.clientHeight); else this.crane.orbit(dx * 0.0055 * speed, dy * 0.0045 * speed);
+  }
+
   private wheel(e: WheelEvent): void {
+    if (this.idle) return;
     // Browsers report a pinch as a wheel with Ctrl held.
     if (e.ctrlKey) return this.crane.zoom(e.deltaY * 0.012);
-    const notched = e.deltaMode !== 0 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 100 && Number.isInteger(e.deltaY));
-    if (notched) this.crane.zoom(Math.sign(e.deltaY) * 0.16); else this.crane.orbit(e.deltaX * 0.004, e.deltaY * 0.003);
+    const turns = notches(e);
+    if (turns) return this.crane.zoom(turns * 0.16);
+    this.coasting = performance.now();
+    this.steer(-e.deltaX, -e.deltaY, e.shiftKey, 0.7);
   }
 
   /** Walking direction on the screen: right and up, at most 1 long. */
   get stride(): [number, number] {
-    const on = (...keys: string[]) => (keys.some((k) => this.down.has(k)) ? 1 : 0);
-    const r = on('KeyD') - on('KeyA'), u = on('KeyW') - on('KeyS'), n = Math.hypot(r, u) || 1;
+    const on = (key: string) => (this.down.has(key) ? 1 : 0), r = on('KeyD') - on('KeyA'), u = on('KeyW') - on('KeyS'), n = Math.hypot(r, u) || 1;
     return [r / n, u / n];
   }
 
-  take(): string[] { const p = this.pressed; this.pressed = []; return p; }
+  /** Everything pressed and let go since the last picture, in order. */
+  take(): Press[] { const p = this.presses; this.presses = []; return p; }
+}
+
+/** Clicks of a mouse wheel, or 0 for two fingers on a trackpad, for which browsers give old and new units three to one. */
+function notches(e: WheelEvent): number {
+  const old = Math.abs((e as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY ?? 0), y = Math.abs(e.deltaY), way = Math.sign(e.deltaY);
+  if (e.deltaMode !== 0) return way;
+  if (e.deltaX !== 0 || Math.abs(old - 3 * y) < 1) return 0;
+  return old ? way * Math.min(3, Math.max(0.25, old / 120)) : y >= 100 && Number.isInteger(y) ? way : 0;
 }

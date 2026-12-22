@@ -41,19 +41,22 @@ export function propGeometry(shapes: readonly PropShape[]): THREE.BufferGeometry
  * What a level slice through the walls shows: one flat rectangle per solid, which the shader lifts to the height of the cut.
  * Where the long walls run past the end walls, the corner goes with whichever is cut, and the long wall shows its own end.
  */
-export function roomCaps(room: RoomSpec): { geometry: THREE.BufferGeometry; material: string; cut: CutGroup; cutWith: CutGroup }[] {
-  const groups = new Map<string, { material: string; cut: CutGroup; cutWith: CutGroup; position: number[]; normal: number[]; span: number[] }>(), end = room.size[0] / 2, side = room.size[2] / 2;
-  const add = (cut: CutGroup, material: string, quad: readonly V3[], normal: V3, span: readonly [number, number], cutWith = cut) => {
-    const key = `${cut}|${cutWith}|${material}`;
+export function roomCaps(room: RoomSpec): { geometry: THREE.BufferGeometry; material: string; core: string; cut: CutGroup; cutWith: CutGroup }[] {
+  const groups = new Map<string, { material: string; core: string; cut: CutGroup; cutWith: CutGroup; position: number[]; normal: number[]; span: number[] }>(), end = room.size[0] / 2, side = room.size[2] / 2;
+  const add = (cut: CutGroup, material: string, quad: readonly V3[], normal: V3, span: readonly [number, number], cutWith = cut, core = `core_${material}`) => {
+    const key = `${cut}|${cutWith}|${material}|${core}`;
     let g = groups.get(key);
-    if (!g) groups.set(key, (g = { material, cut, cutWith, position: [], normal: [], span: [] }));
+    if (!g) groups.set(key, (g = { material, core, cut, cutWith, position: [], normal: [], span: [] }));
     for (const k of [0, 1, 2, 0, 2, 3]) { g.position.push(...quad[k]!); g.normal.push(...normal); g.span.push(...span); }
   };
   for (const s of room.solids) {
-    if (s.shape !== 'box' || !s.cut || s.cut === 'ceiling' || s.cut === 'partition') continue;
+    if (s.shape !== 'box' || !s.cut || s.cut === 'ceiling') continue;
     const [w, h, d] = s.size!, [x, y, z] = s.pos ?? [0, 0, 0], long = s.cut === 'north' || s.cut === 'south';
     const span = [y - h / 2, y + h / 2] as const, [x0, x1, z0, z1] = [x - w / 2, x + w / 2, z - d / 2, z + d / 2], most = long ? end : Infinity;
-    const flat = (cut: CutGroup, a: number, b: number) => { if (b > a) add(cut, s.mat, [[a, 0, z0], [a, 0, z1], [b, 0, z1], [b, 0, z0]], [0, 1, 0], span, s.cut!); };
+    // A level cut runs along the grain of a plate and across that of a post.
+    const core = s.mat === 'pine' && s.grain && Math.abs(s.grain[2]) > 0.5 ? 'along_pine' : undefined;
+    const flat = (cut: CutGroup, a: number, b: number) => { if (b > a) add(cut, s.mat, [[a, 0, z0], [a, 0, z1], [b, 0, z1], [b, 0, z0]], [0, 1, 0], span, s.cut!, core); };
+    if (s.cut === 'partition') { flat(s.cut, x0, x1); continue; }
     flat(s.cut, Math.max(x0, -most), Math.min(x1, most));
     if (!long) {
       // The end wall's masonry reaches a plaster's thickness behind the long wall's face.
@@ -67,12 +70,12 @@ export function roomCaps(room: RoomSpec): { geometry: THREE.BufferGeometry; mate
     if (x1 > end - 0.01) { const e = Math.min(x1, most); add(s.cut, s.mat, [[e, 0, z1], [e, 0, z0], [e, 1, z0], [e, 1, z1]], [1, 0, 0], span); }
     if (x0 < 0.01 - end) { const e = Math.max(x0, -most); add(s.cut, s.mat, [[e, 0, z0], [e, 0, z1], [e, 1, z1], [e, 1, z0]], [-1, 0, 0], span); }
   }
-  return [...groups.values()].map(({ material, cut, cutWith, position, normal, span }) => {
+  return [...groups.values()].map(({ material, core, cut, cutWith, position, normal, span }) => {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
     geometry.setAttribute('aSpan', new THREE.Float32BufferAttribute(span, 2));
-    return { geometry, material, cut, cutWith };
+    return { geometry, material, core, cut, cutWith };
   });
 }
 type V3 = readonly [number, number, number];
