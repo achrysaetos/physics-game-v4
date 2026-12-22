@@ -2,7 +2,7 @@
 
 Rest-pose bodies, clothes and skins. `spec/people/<id>.json` is what the simulation reads. `web/public/assets/people/<id>.glb` is what the renderer draws. Both come out of `assets/people/build/` from the same fitted body, so joints match to the millimetre.
 
-**After rebuilding a GLB, run `build/soft.py` for that person too**, or the clothes stay stiff. `sim/src/soft/README.md` says how.
+**After rebuilding a GLB, run `build/soft.py` for that person too**, or the clothes stay stiff. `sim/src/soft/README.md` says how. For p04, whose vest hides most of his sweater, first run `hidden.py p04 top vest .008 .08` and `leaveout.mjs p04 top`: what nobody sees is left out, so it cannot come through the vest when he moves.
 
 ## Bones in the GLB
 
