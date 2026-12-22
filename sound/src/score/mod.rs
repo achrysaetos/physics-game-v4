@@ -30,9 +30,10 @@ const GUN: u64 = 3;
 const PERSON: u64 = 4;
 const PAIR: u64 = 5;
 
-/// How much louder than the loudness law has it the work of a bullet is drawn. By the law a hit comes
-/// 13 dB under the shot that made it, where the room's answer to the shot covers most of it.
-const PUSH: f32 = 1.6;
+/// How much louder than the loudness law has it the work of a bullet is drawn: 1.9 dB. By the law a
+/// hit leaves its wall 16 to 24 dB under the shot that made it, where the room's answer to the shot
+/// covers most of it.
+const PUSH: f32 = 1.25;
 
 impl Engine {
     pub fn on_event(&mut self, t: f64, ev: &Event, b: &Block) {
