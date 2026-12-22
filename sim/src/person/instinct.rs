@@ -96,8 +96,8 @@ struct Arm {
     prop: Option<Prop>,
     /// Where on the floor it has been put down to hold the trunk up.
     plant: Option<V3>,
-    /// Whether it still has to come round from behind the back.
-    round: bool,
+    /// For how long it still tries to come round from behind the back, s.
+    round: f64,
     /// Until when it hangs dead: a bullet through or near its nerves takes the feeling and the strength at once.
     numb: u64,
 }
@@ -186,7 +186,7 @@ impl Instinct {
 
     pub fn new(p: &Person, w: &World) -> Self {
         let mut rng = Rng::new(p.id as u64 * 15_485_863 + 11);
-        let still = Arm { task: Task::Free, rest: Task::Free, doing: Task::Free, from: 0, share: 0.0, at: V3::ZERO, v: V3::ZERO, was: Plan::still(HANG), bend: LAX, prop: None, plant: None, round: false, numb: 0 };
+        let still = Arm { task: Task::Free, rest: Task::Free, doing: Task::Free, from: 0, share: 0.0, at: V3::ZERO, v: V3::ZERO, was: Plan::still(HANG), bend: LAX, prop: None, plant: None, round: 0.0, numb: 0 };
         Instinct {
             chain: [[5, 6, 7, 8], [9, 10, 11, 12]].map(|j| Chain::new(p, w, CHEST, &j)), shape: [p.def.hand(0), p.def.hand(1)],
             front: std::array::from_fn(|s| p.def.hulls[NAMES[s]].iter().map(|x| x[2]).fold(f64::NEG_INFINITY, f64::max) - p.def.joint(s).z), arm: [still.clone(), still],
@@ -320,8 +320,10 @@ impl Instinct {
                 self.arm[i].numb = self.arm[i].numb.max(after(long));
             }
             // The other wounds of a volley change nothing until the hands are free again.
-            if self.sore.map_or(false, |s| s.1 > x.pain) { continue; }
-            self.sore = Some((place, x.pain));
+            // Through the hand and into the shoulder, it is the shoulder that is held.
+            let worse = if place.part == Part::Hand { 0.5 } else { 1.0 } * x.pain;
+            if self.sore.map_or(false, |s| s.1 > worse) { continue; }
+            self.sore = Some((place, worse));
             (self.fold, self.low) = nurse(&place, &mut self.rng);
             self.other = self.second(&place);
             if let Some((_, i, k)) = reach {
@@ -944,8 +946,8 @@ impl Instinct {
         let is = chest.inverse_transform_point(ho + hq * palm);
         if matches!(task, Task::Guard(_) | Task::Join(_) | Task::Tuck) {
             let caught = (is - a.at).length() > 0.20;
-            if (a.doing != task || caught) && !a.round && is.z < 0.14 && is.x * s < 0.30 { a.round = true; (a.at, a.v) = (is, V3::ZERO); }
-        } else { a.round = false; }
+            if (a.doing != task || caught) && a.round <= 0.0 && is.z < 0.14 && is.x * s < 0.30 { a.round = 0.8; (a.at, a.v) = (is, V3::ZERO); }
+        } else { a.round = 0.0; }
         a.doing = task;
         a.share += (want - a.share) * (dt / if task == Task::Hang { 0.12 } else { 0.05 }).min(1.0);
         if a.share < 0.02 {
@@ -965,13 +967,15 @@ impl Instinct {
             });
             a.was = Plan::still(goal);
             for (n, &j) in self.chain[i].joints.iter().enumerate() { let m = &mut p.muscles[j]; m.over = goal[n]; m.push *= exp(-dt / 0.06); }
-        } else if want > 0.0 && a.round {
+        } else if want > 0.0 && a.round > 0.0 {
             let c: [V3; MAX] = std::array::from_fn(|n| a.was.c[n] + (AHEAD[n] - a.was.c[n]).clamp(V3::splat(-7.0 * dt), V3::splat(7.0 * dt)));
             let next = a.was.next(&c, self.chain[i].len(), dt);
             let l = self.chain[i].lay(&chest, &c);
             drive(p, w, &self.chain[i], &next, &l, &Load::default(), Drive { eager: 0.6, lead: 1.0, taken: 1.0 });
             a.was = next;
-            if is.z > 0.18 { (a.round, a.at, a.v) = (false, is, V3::ZERO); }
+            // Folded up on the floor the thighs are in the way, and it goes for the wound from where it has got to.
+            a.round -= dt;
+            if is.z > 0.18 || a.round <= 0.0 { (a.round, a.at, a.v) = (0.0, is, V3::ZERO); }
         } else if want > 0.0 {
             // The hand heads for its goal the way hands do: fast off the mark, slowing as it arrives.
             // Held up in the air no hand is still: it wanders, and it shakes with fear.
