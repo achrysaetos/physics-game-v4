@@ -320,9 +320,20 @@ def draped_counter():
     """A dust sheet dropped over the old counter by Blender's cloth solver, cached."""
     f = '/tmp/room/build/drape.npz'
     if not os.path.exists(f): drape(f)
-    d = np.load(f); P, UV, T = d['P'], d['UV'], d['T']; N = np.zeros_like(P); fn = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]); [np.add.at(N, T[:, k], fn) for k in range(3)]; N = norm(N)
+    d = np.load(f); nx, ny = 136, 102; G = d['P'].reshape(nx, ny, 3)
+    # a crease that runs across the threads comes out of the solver as a saw: ease it, then draw it on a finer weave whose quads are split along the crease
+    for a in (.5, -.52) * 5: E = np.pad(G, ((1, 1), (1, 1), (0, 0)), mode='reflect', reflect_type='odd'); G = G + a * ((E[2:, 1:-1] + E[:-2, 1:-1] + E[1:-1, 2:] + E[1:-1, :-2]) / 4 - G)
+    m, n = 2 * nx - 1, 2 * ny - 1; g = np.stack(np.meshgrid(np.arange(m) / 2, np.arange(n) / 2, indexing='ij')); G = np.stack([ndi.map_coordinates(G[..., k], g, order=3, mode='nearest') for k in range(3)], -1); G[..., 1] = np.maximum(G[..., 1], .001); P = G.reshape(-1, 3); UV = np.stack([g[0].ravel() / (nx - 1), g[1].ravel() / (ny - 1)], 1)
+    i = (np.arange(m - 1)[:, None] * n + np.arange(n - 1)).ravel(); a, b, c, e = i, i + n, i + n + 1, i + 1; short = np.linalg.norm(P[a] - P[c], axis=1) < np.linalg.norm(P[b] - P[e], axis=1); T = np.concatenate([np.where(short[:, None], np.stack([a, b, c], 1), np.stack([a, b, e], 1)), np.where(short[:, None], np.stack([a, c, e], 1), np.stack([b, c, e], 1))])
+    me = bpy.data.meshes.new('d'); me.from_pydata(P.tolist(), [], T.tolist()); uv = me.uv_layers.new(name='u'); uv.data.foreach_set('uv', UV[T.ravel()].ravel()); o = bpy.data.objects.new('d', me); bpy.context.scene.collection.objects.link(o); q = o.modifiers.new('d', 'DECIMATE'); q.ratio = .42; o = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+    P = np.empty(len(o.vertices) * 3); o.vertices.foreach_get('co', P); P = P.reshape(-1, 3); T = np.empty(len(o.polygons) * 3, int); o.polygons.foreach_get('vertices', T); T = T.reshape(-1, 3); w = np.empty(len(T) * 6); o.uv_layers[0].data.foreach_get('uv', w); UV = np.zeros((len(P), 2)); UV[T.ravel()] = w.reshape(-1, 2); N = welded(P, T)
     if N[:, 1].mean() < 0: N, T = -N, T[:, ::-1]
-    p = Prop(); p.b.add(None, 'cloth_sheet', P, N, UV, T, UV * [3.2, 2.4], 0); return p.b
+    p = Prop(); p.b.add(None, 'cloth_sheet', P, N, UV, T, UV * [3.2, 2.4], 0)
+    # the counter itself, which shows where the sheet hangs short
+    p.box(None, 'frame_painted', (1.24, .79, .47), (0, .475, 0), bevel=.002); p.box(None, 'plastic', (1.18, .08, .42), (0, .04, 0), bevel=0, tint=(.10, .09, .08)); p.box(None, 'timber', (1.28, .026, .53), (0, .884, 0), bevel=.004, grain=0, tint=(.52, .40, .30))
+    for sz in (-1, 1):
+        for x, y, w, h in [(0, .835, 1.26, .07), (0, .125, 1.26, .09)] + [(x, .475, .07, .65) for x in (-.595, -.2, .2, .595)]: p.box(None, 'frame_painted', (w, h, .014), (x, y, sz * .242), bevel=.003)
+    return p.b
 
 
 def drape(f, nx=136, ny=102):

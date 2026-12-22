@@ -619,7 +619,9 @@ def cloth_dirt():
     """Unique stains for the 3.2 x 2.4 m dust sheet, multiplied over the weave."""
     S = Surf(3.2, 2.4, 320, 39); w = S.wear('concrete_floor_02', 1.8, 1); S.col[:] = (.95, .94, .91); S.col *= (1 - .16 * smooth(.2, 1.8, w) - .06 * S.n(.8, 2))[..., None]; R = np.random.default_rng(3); C = ((.62, .60, .54), (.14, .19, .16), (.30, .11, .06), (.75, .74, .70))
     for i, col in enumerate(C):
-        p = [(R.normal(1.6, .8), R.normal(1.2, .6), a, a * R.uniform(.6, 1.6)) for a in R.gamma(1.1, .006, 70).clip(.001, .05)]; S.lay(np.array(col) * 1.2, .8, mask=blobs(S, p, .001) * .85)
+        p = [(R.normal(1.6, .8), R.normal(1.2, .6), a, a * R.uniform(.85, 1.2)) for a in R.gamma(.7, .0045, 110).clip(.0008, .03)]; ragged = blobs(S, p, .001) * (1 + .35 * S.n(.012, 50 + i, 1, 3)); S.lay(np.array(col) * 1.2, .8, mask=smooth(.42, .62, ragged) * .8 * smooth(-1.6, .4, S.n(.05, 60 + i, 1, 3)))
+    # the roller tray stood on it once, and somebody wiped a brush
+    rub = S.n(.10, 70, 1.4) + .8 * S.n(.02, 71); S.lay((.80, .78, .73), .8, mask=(smooth(.8, 2.0, rub) * smooth(.30, .20, np.hypot(S.X - 1.05, (S.Y - 1.75) * 1.7))) * .5)
     S.save('cloth_dirt', 82, ao=False)
 
 
