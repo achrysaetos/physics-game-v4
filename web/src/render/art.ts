@@ -22,6 +22,7 @@ export async function loadTexture(url: string, srgb: boolean): Promise<THREE.Tex
   const r = await fetch(url, { method: 'HEAD' }).catch(() => null);
   if (!r?.ok || !(r.headers.get('content-type') ?? '').startsWith('image')) return null;
   const t = await textures.loadAsync(url);
+  t.name = url;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   t.flipY = false;

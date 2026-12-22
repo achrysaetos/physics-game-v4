@@ -35,6 +35,7 @@ import { Shards } from './shards';
 import { Occluders } from './occluders';
 import { Skeletons } from './people';
 import { PoseTable } from './poses';
+import { TexturePress } from './press';
 import { SunShadow, draw } from './sun';
 import { Kind, SurfaceFactory, type Batch } from './surfaces';
 import { View } from './view';
@@ -59,8 +60,9 @@ const TILE = 24;
 const WHITE = 6300;
 const DEBUG: Record<DebugView, number> = { albedo: 1, normal: 2, rough: 3, irradiance: 4, ao: 5, sun: 6, ssr: 7, velocity: 9, air: 10, flash: 11 };
 
-export function createRenderer(canvas: HTMLCanvasElement, assetsBase: string): Renderer {
-  return new ShopRenderer(canvas, assetsBase);
+/** `compress: false` keeps pictures as they came, for machines where packing them takes longer than drawing them. */
+export function createRenderer(canvas: HTMLCanvasElement, assetsBase: string, setup: { compress?: boolean } = {}): Renderer {
+  return new ShopRenderer(canvas, assetsBase, setup.compress ?? true);
 }
 
 function blank(): THREE.Texture { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true; return t; }
@@ -115,6 +117,7 @@ class ShopRenderer implements Renderer {
   private readonly out = u(new THREE.Vector2());
   private frame = 0;
   private readonly meter = new Meter();
+  private readonly press: TexturePress;
   private reset = true;
   private lastTime = NaN;
   private lastEv = 0;
@@ -122,13 +125,14 @@ class ShopRenderer implements Renderer {
   private giDirty = true;
   private mirrorsDirty = true;
 
-  constructor(canvas: HTMLCanvasElement, private readonly assetsBase: string) {
+  constructor(canvas: HTMLCanvasElement, private readonly assetsBase: string, compress: boolean) {
     const r = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
     r.autoClear = false;
     r.info.autoReset = false;
     r.setPixelRatio(1);
     r.setClearColor(0x000000, 0);
     this.three = r;
+    this.press = new TexturePress(r, compress);
     this.scene.matrixWorldAutoUpdate = this.overlay.matrixWorldAutoUpdate = false;
 
     this.shared = { ...this.view.uniforms, ...this.marks.uniforms, uPoses: this.poses.uniform, uBones: this.skeletons.uniform };
@@ -143,7 +147,7 @@ class ShopRenderer implements Renderer {
     this.gi = new ProbeGi(this.lightU, this.flash.uniforms);
     this.lightU.uFlashGi!.value = this.gi.flash.texture;
 
-    this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, (p) => this.blood.uniform(p));
+    this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, (p) => this.blood.uniform(p), this.press);
     this.haze = new Air(this.lightU, this.tex, this.flash.uniforms, this.out);
     this.glass = new Glass(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.sun);
     this.occluders = new Occluders(this.lightU, this.tex);
@@ -235,13 +239,14 @@ class ShopRenderer implements Renderer {
     this.giDirty = true;
     this.haze.setRoom(room);
     this.glass.setRoom(room);
-    this.pending = Promise.all([loadWorld(world, this.assetsBase, this.factory, this.poses), this.glass.loadFilm(this.assetsBase)]).then(([loaded]) => {
+    this.pending = Promise.all([loadWorld(world, this.assetsBase, this.factory, this.poses), this.glass.loadFilm(this.assetsBase, this.press)]).then(([loaded]) => {
       if (this.world !== world) return;
       this.gi.setBaked(loaded.grid);
       this.fixed = loaded.batches; this.scars.clear(); this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces;
       this.skeletons.setPeople(loaded.specs);
       this.blood.setPeople(loaded.specs, loaded.blood);
       this.occluders.setWorld(loaded.specs, loaded.capsules);
+      this.press.release();
       this.reset = true; this.giDirty = this.mirrorsDirty = true;
       this.settled();
     });

@@ -7,6 +7,7 @@ import shadowFs from './glsl/shadow.frag.glsl?raw';
 import blockoutChunk from './glsl/blockout.glsl?raw';
 import layersChunk from './glsl/layers.glsl?raw';
 import type { CutGroup } from './frame';
+import type { TexturePress } from './press';
 
 export const enum Cls { Std, Skin, Hair, Cloth, Eye, Coat, Aniso }
 export const enum Kind { Room, Prop, Person, Gun, Round, Shard, Pane }
@@ -66,12 +67,21 @@ export interface Batch {
 
 export class SurfaceFactory {
   readonly cutPlanes: Record<CutGroup, THREE.IUniform<THREE.Vector4>>;
-  constructor(readonly shared: Uniforms, readonly sunU: Uniforms, readonly cubeU: Uniforms, readonly blood: (person: number) => THREE.IUniform<THREE.Texture | null>) {
+  constructor(readonly shared: Uniforms, readonly sunU: Uniforms, readonly cubeU: Uniforms, readonly blood: (person: number) => THREE.IUniform<THREE.Texture | null>, private readonly press: TexturePress) {
     const plane = () => u(new THREE.Vector4(0, 1, 0, 1e6));
     this.cutPlanes = { west: plane(), east: plane(), north: plane(), south: plane(), ceiling: plane(), partition: plane() };
   }
 
-  batch(geometry: THREE.BufferGeometry, s: Surface, placement: Placement, castsShadow = true): Batch {
+  private pressed(s: Surface): Surface {
+    const p = this.press, small = <T extends { map: THREE.Texture }>(m: T): T => ({ ...m, map: p.press(m.map) });
+    return {
+      ...s, map: p.press(s.map ?? null), normalMap: p.press(s.normalMap ?? null), orm: p.press(s.orm ?? null),
+      ...(s.cutMap ? { cutMap: small(s.cutMap) } : {}), ...(s.detail ? { detail: small(s.detail) } : {}),
+    };
+  }
+
+  batch(geometry: THREE.BufferGeometry, surface: Surface, placement: Placement, castsShadow = true): Batch {
+    const s = this.pressed(surface);
     const defines: Record<string, string> = {};
     const has = (n: string) => geometry.hasAttribute(n);
     if (has('uv')) defines.HAS_UV = '';

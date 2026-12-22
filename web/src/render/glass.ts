@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { glsl, target, u, type Uniforms } from './gl';
 import { loadTexture } from './art';
 import { STRIDE, type FrameInput, type RoomSpec } from './frame';
+import type { TexturePress } from './press';
 import type { SunShadow } from './sun';
 import lightChunk from './glsl/light.glsl?raw';
 import probesChunk from './glsl/probes.glsl?raw';
@@ -57,11 +58,11 @@ export class Glass {
   /** Adds something else that dims the sun like glass does. */
   shade(mesh: THREE.Mesh): void { this.sunScene.add(mesh); }
 
-  async loadFilm(base: string): Promise<void> {
+  async loadFilm(base: string, press: TexturePress): Promise<void> {
     const [front, inner, street] = await Promise.all([loadTexture(`${base}room/tex/glass_w_d.webp`, true), loadTexture(`${base}room/tex/glass_p_d.webp`, true), loadTexture(`${base}sky/street.webp`, false)]);
     this.own.uStreet!.value = street;
-    if (front) this.film.uFilmFront!.value = front;
-    if (inner) this.film.uFilmInner!.value = inner;
+    if (front) this.film.uFilmFront!.value = press.press(front);
+    if (inner) this.film.uFilmInner!.value = press.press(inner);
   }
 
   setRoom(room: RoomSpec): void {
