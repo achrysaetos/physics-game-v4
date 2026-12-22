@@ -1,27 +1,31 @@
 /**
  * Checks looking back, without a renderer: node tools/rewind.mjs
  * Plays seconds of shooting, then winds through them at many speeds. Every picture must be the one that was shown, scars and all, and going on from any
- * moment must give the same world again. Prints how long the player waits and what the pictures weigh.
+ * moment must give the same world again. Then it plays with the time keys as the app does, on uneven frames. Prints how long the player waits and what the
+ * pictures weigh.
  */
 import { build } from 'vite';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '../..'), read = (f) => readFileSync(path.join(root, f));
-const [{ output: [{ code }] }] = await build({ configFile: false, logLevel: 'error', build: { write: false, target: 'esnext', lib: { entry: path.join(root, 'web/src/sim/engine.ts'), formats: ['es'] } } });
-const { Engine } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+const load = async (entry) => {
+  const [{ output: [{ code }] }] = await build({ configFile: false, logLevel: 'error', build: { write: false, target: 'esnext', lib: { entry: path.join(root, 'web/src', entry), formats: ['es'] } } });
+  return import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+};
+const { Engine } = await load('sim/engine.ts'), { Reins } = await load('app/reins.ts');
 globalThis.fetch = async (f) => new Response(read(f));
 const room = JSON.parse(read('spec/room.json')), { shooter, people } = room.spawns;
 const cast = [{ id: 'shooter', ...shooter, armed: 15 }, ...people.slice(0, 4).map((s, i) => ({ id: `p0${i + 1}`, ...s }))];
 const e = await Engine.load({
-  wasm: 'web/public/assets/sim.wasm', brain: 'web/public/assets/brain.bin', soft: 'web/public/assets/people/soft/', settle: 1.2, materials: read('spec/materials.json').toString(), room: read('spec/room.json').toString(),
-  people: cast.map(({ id, pos, yaw, armed }) => ({ id, def: read(`spec/people/${id}.json`).toString(), x: pos[0], y: pos[1], z: pos[2], yaw, armed })),
+  wasm: 'web/public/assets/sim.wasm', brain: 'web/public/assets/brain.bin', soft: 'web/public/assets/people/soft/', fields: ['web/public/assets/guns/pistol.field'], settle: 1.2, materials: read('spec/materials.json').toString(), room: read('spec/room.json').toString(),
+  stands: [], people: cast.map(({ id, pos, yaw, armed }) => ({ id, def: read(`spec/people/${id}.json`).toString(), x: pos[0], y: pos[1], z: pos[2], yaw, armed })),
 });
 
 let n = 0, faults = 0, scars = [];
 const fail = (t) => { faults++; if (faults < 12) console.log(`FAULT ${t}`); };
 const ask = (move, deeds = [], overlay = false) => {
-  const r = e.answer({ n: ++n, deeds, move, overlay, spare: null });
+  const r = e.answer({ n: ++n, deeds, move, overlay, fine: true, spare: null });
   if (r.scars) scars = r.scars.map((s) => s.name);
   return { ...r, scarred: scars.join() };
 };
@@ -83,5 +87,73 @@ const r = ask({ run: 100 }, [[2, 0, -5, 1, 3, 1]]);
 if (r.head !== r.tick || r.tick !== film[21].tick) fail('the old future is still there');
 for (let i = 0; i < 30; i++) ask({ run: 100 });
 if (look(film[45].tick, 100).tick !== film[45].tick) fail('cannot look back on the new past');
+
+// The keys, as the app hands them on: one question a picture, and the work between two pictures.
+const reins = new Reins(e.step, 1 / 40), down = new Set(), AIM = [2, 0, 5, 1.4, 0.1, 1], LIT = 11, JOULES = 6;
+let now = ask({ run: 0 }), overlay = false, seed = 5;
+const uneven = () => (1 + 0.06 * ((seed = (seed * 48271) % 2147483647) / 2147483647 - 0.5)) / 60;
+const picture = (keys = [], deeds = []) => {
+  for (const k of keys) reins.press(k);
+  const move = reins.move(uneven(), now, down, false, deeds.length > 0), was = now;
+  now = ask(move, 'run' in move ? [...deeds, ...(move.run ? [AIM] : [])] : [], overlay);
+  for (const until = performance.now() + 8; performance.now() < until && e.idle(););
+  const lit = now.data ? new Float32Array(now.data).slice(now.ends[LIT - 1], now.ends[LIT]) : [];
+  let joules = 0;
+  for (let i = JOULES; i < lit.length; i += 9) joules += lit[i];
+  return { move, joules, steps: now.tick - was.tick };
+};
+const pictures = (n, keys) => { let joules = 0; for (let i = 0; i < n; i++) joules += picture(i ? [] : keys).joules; return joules; };
+const wind = (key, n) => { down.add(key); const j = pictures(n); down.delete(key); return j + pictures(30); };
+
+for (const [name, key] of [['full', 'Digit1'], ['half', 'Digit2'], ['quarter', 'Digit3']]) {
+  picture(['Digit1'], [[4, 0]]);
+  pictures(150);
+  pictures(20, [key]);
+  const start = now.tick;
+  let shown = 0;
+  for (let i = 0; i < 172; i++) shown += picture([], i % 12 === 3 && i < 160 ? [[3, 0, 1], [3, 0, 0]] : []).joules;
+  let back = wind('ArrowLeft', 176);
+  for (let i = 0; i < 400 && now.tick > start; i++) back += picture(i % 4 ? [] : ['Comma']).joules;
+  if (now.tick > start) fail(`stepping back at ${name} speed stops at ${now.tick}`);
+  const on = wind('ArrowRight', 260);
+  console.log(`${name} speed: flashes of ${shown.toFixed(1)} J, wound back ${back.toFixed(1)}, wound on ${on.toFixed(1)}`);
+  if (!shown || Math.abs(back - shown) > 0.02 * shown || Math.abs(on - shown) > 0.02 * shown) fail(`flashes are lost or doubled at ${name} speed`);
+  if (now.tick !== now.head) fail('winding on does not reach the present');
+  overlay = true;
+  pictures(40);
+  if (!now.overlay) fail('no overlay after winding on to the present');
+  overlay = false;
+  picture(['Space']);
+}
+
+// The overlay turned on while time rests shows the same moment, and steps from there still lead to the present.
+pictures(60, ['Digit1']);
+picture(['Space']);
+for (const [key, n] of [['Digit1', 7], ['Digit1', 40], ['Digit2', 33], ['Digit4', 9], ['Digit6', 20]]) {
+  picture([key]);
+  wind('ArrowLeft', n);
+  const tick = now.tick;
+  overlay = true;
+  let waits = 0;
+  while (!now.overlay && waits < 100) { pictures(1); waits++; }
+  if (now.tick !== tick || !now.overlay) fail(`the overlay moves time from ${tick} to ${now.tick}, or never comes`);
+  overlay = false;
+  pictures(3);
+  overlay = true;
+  for (let i = 0; i < 3; i++) { const was = now.tick; let k = 0; picture(['Comma']); while (now.tick === was && k++ < 60) picture(); if (now.tick >= was) fail(`a step back with the overlay stays at ${was}`); }
+  overlay = false;
+}
+picture(['Digit1']);
+overlay = true;
+let presses = 0;
+while (reins.held && now.tick <= film.at(-1).tick + 1e6 && presses++ < 400) { const { move } = picture(['Period']); pictures(10); if ('run' in move && move.run) break; }
+if (presses > 200) fail(`stepping on with the overlay stops at ${now.tick}, the present is ${now.head}`);
+overlay = false;
+pictures(3);
+// Something done while a step key is held is done.
+down.add('Comma');
+pictures(40);
+for (let i = 0; i < 20; i++) if ('look' in picture([], [[3, 0, 1]]).move) fail('a click was lost to a step');
+down.clear();
 console.log(faults ? `${faults} faults` : 'no faults');
 process.exit(faults ? 1 : 0);

@@ -4,6 +4,7 @@ import { loadTexture } from './art';
 import { STRIDE, type FrameInput, type RoomSpec } from './frame';
 import type { TexturePress } from './press';
 import type { SunShadow } from './sun';
+import holdChunk from './glsl/hold.glsl?raw';
 import lightChunk from './glsl/light.glsl?raw';
 import probesChunk from './glsl/probes.glsl?raw';
 import mediumChunk from './glsl/airmedium.glsl?raw';
@@ -46,7 +47,7 @@ export class Glass {
     this.mesh = new THREE.Mesh(this.geometry, new THREE.RawShaderMaterial({
       name: 'pane', ...common, uniforms: { ...light, ...tex, ...flash, ...probes, ...this.own, ...this.film }, side: THREE.FrontSide,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      vertexShader: glsl(paneVs), fragmentShader: glsl('#define PANE_LIGHT', lightChunk, dustPhase, probesChunk, glassChunk, '#define CULLET', culletChunk, diceChunk, ...(build.outside ? [skyChunk] : []), paneFs),
+      vertexShader: glsl(paneVs), fragmentShader: glsl('#define PANE_LIGHT', lightChunk, dustPhase, probesChunk, holdChunk, glassChunk, '#define CULLET', culletChunk, diceChunk, ...(build.outside ? [skyChunk] : []), paneFs),
     }));
     this.sunMesh = new THREE.Mesh(this.geometry, new THREE.RawShaderMaterial({
       name: 'pane-sun', ...common, defines: { SUN_MAP: '' }, uniforms: { ...light, ...sun.casterUniforms, ...this.film, uSunGlass: u(null) }, side: THREE.FrontSide,

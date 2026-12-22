@@ -25,5 +25,5 @@ void main() {
     float off = length(cross(v, axis)), pixel = length(fwidth(v)), size = max(DOT, 0.7 * pixel);
     L += vec3(9.0, 0.20, 0.10) * step(0.0, dot(v, axis)) * smoothstep(size + 0.6 * pixel, size - 0.6 * pixel, off);
   }
-  o = vec4(L, saturate(max(F.r, max(F.g, F.b)) + 0.03));
+  o = vec4(eased(L, 1.0, 3.6), saturate(max(F.r, max(F.g, F.b)) + 0.03));
 }

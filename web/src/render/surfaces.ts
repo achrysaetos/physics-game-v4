@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { glsl, u, type Uniforms } from './gl';
+import holdChunk from './glsl/hold.glsl?raw';
 import marksChunk from './glsl/marks.glsl?raw';
 import surfaceVs from './glsl/surface.vert.glsl?raw';
 import surfaceFs from './glsl/surface.frag.glsl?raw';
@@ -52,6 +53,8 @@ export interface Surface {
   detail?: { map: THREE.Texture; repeat: readonly [number, number]; strength: number };
   morph?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
   /** Blend targets of clothes: eight weights for the left half, eight for the right; normals follow positions in the texture. */
+  /** Metres that it is drawn nearer to the eye than it is, for clothes worn over others. */
+  over?: number;
   /** Its place in the textures of `Drapery`. */
   soft?: { row: number; on: THREE.IUniform<number>; crease: THREE.Texture; tiles: readonly [number, number] };
   folds?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
@@ -129,9 +132,9 @@ export class SurfaceFactory {
     if (placement.kind === 'static') { defines.STATIC = ''; defines.MARKS_WORLD = ''; }
     if (placement.kind === 'instanced') { defines.INSTANCED = ''; if (placement.marks) defines.MARKS_BODY = ''; }
     if (placement.kind === 'slotted') { defines.INSTANCED = ''; defines.SLOTTED = ''; }
-    if (placement.kind === 'skinned') { defines.SKINNED = ''; if (s.morph) defines.MORPH = ''; if (s.folds) defines.FOLDS = ''; if (s.soft) defines.SOFT = ''; }
+    if (placement.kind === 'skinned') { defines.SKINNED = ''; if (s.morph) defines.MORPH = ''; if (s.folds) defines.FOLDS = ''; if (s.soft) defines.SOFT = ''; if (s.over) defines.OVER = ''; }
     const vertexOnly = { ...defines };
-    if (placement.kind === 'slotted' && placement.object !== Kind.Prop) defines.WALLED = '';
+    if (placement.kind === 'slotted' || placement.kind === 'instanced' && placement.object === Kind.Prop) defines.WALLED = '';
     if (s.normalMap && has('uv')) defines.NORMALMAP = '';
     if (s.orm) { defines.ORM = ''; if (s.ormAo) defines.ORM_AO = ''; }
     if (s.lightMap && has('uv1')) defines.LIGHTMAP = '';
@@ -156,6 +159,7 @@ export class SurfaceFactory {
       uIndex: u(placement.kind === 'static' ? placement.id ?? 0 : 0), ...this.blood,
       ...s.looks?.uniforms,
       ...(s.folds ? { uFolds: u(s.folds.texture), uFoldRows: u(s.folds.rows), uFoldWeight: s.folds.weights } : {}),
+      ...(s.over ? { uOver: u(s.over) } : {}),
       ...(s.soft ? { uSoftRow: u(s.soft.row), uSoftOn: s.soft.on, uCrease: u(s.soft.crease), uCreaseScale: u(new THREE.Vector2(...s.soft.tiles)) } : {}),
       uMorph: u(s.morph?.texture ?? null), uMorphRows: u(s.morph?.rows ?? 0), uMorphWeight: s.morph?.weights ?? u([0, 0, 0, 0, 0, 0, 0, 0]),
       ...(s.cutPlane ? { uCut: s.cutPlane, uCutWith: s.cutPlane } : s.cut ? { uCut: this.cutPlanes[s.cut], uCutWith: this.cutPlanes[s.cutWith ?? s.cut] } : {}),
@@ -190,7 +194,7 @@ export function clearFilm(geometry: THREE.BufferGeometry, person: number, light:
   const mesh = new THREE.Mesh(geometry, new THREE.RawShaderMaterial({
     name: 'clear', glslVersion: THREE.GLSL3, defines: { SKINNED: '' }, uniforms: { ...light, uPerson: u(person), uKind: u(0), uIndex: u(0) }, side: THREE.DoubleSide,
     depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-    vertexShader: glsl(surfaceVs), fragmentShader: glsl(lightChunk, probesChunk, clearFs),
+    vertexShader: glsl(surfaceVs), fragmentShader: glsl(lightChunk, probesChunk, holdChunk, clearFs),
   }));
   mesh.matrixAutoUpdate = mesh.frustumCulled = false;
   return mesh;

@@ -7,7 +7,7 @@ uniform ivec2 uOrigin;
 uniform float uStep, uInflow; // s, mL
 const float H = 2.0 * PATCH_HALF / float(PATCH_TEXELS);
 const float HOLDS = 0.4;     // mm of blood in the weave: jersey takes up about twice its weight
-const float STAYS = 0.33;    // share below which it no longer creeps on
+const float STAYS = 0.14;    // share below which it no longer creeps on
 const float CREEP = 1.2e-4;  // m2/s when soaked
 ivec2 tile(ivec2 c) { return uOrigin + clamp(c, ivec2(0), ivec2(PATCH_TEXELS - 1)); }
 void main() {
@@ -29,8 +29,9 @@ void main() {
   float wander = (vnoise(place * 55.0) - 0.5) * 1.5;
   fall = mat2(cos(wander), sin(wander), -sin(wander), cos(wander)) * fall;
 
-  float uneven = 0.45 + 1.1 * vnoise(place * 130.0), grain = vnoise(place * vec3(210.0, 90.0, 1.0) + 5.0);
-  float hold = cloth ? 0.10 + 0.22 * grain : 0.05 + 0.16 * grain;
+  // Folds and seams a few centimetres apart let it through or hold it up.
+  float lobes = vnoise(place * vec3(31.0, 24.0, 1.0) + 11.0), uneven = (0.2 + 2.8 * lobes * lobes) * (0.5 + 1.0 * vnoise(place * 130.0)), grain = vnoise(place * vec3(210.0, 90.0, 1.0) + 5.0);
+  float hold = cloth ? 0.30 + 0.45 * grain : 0.05 + 0.16 * grain;
   float mine = max(soak - STAYS, 0.0) / (1.0 - STAYS);
   float creep = 0.0, sink = 0.0, run = 0.0, level = 0.0;
   const ivec2 TO[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
@@ -45,12 +46,13 @@ void main() {
     if (both) {
       float theirs = max(ns.r - STAYS, 0.0) / (1.0 - STAYS);
       float knit = k < 2 ? 0.9 : 1.1;
-      creep += min(CREEP * knit * uneven * 0.5 * (mine + theirs) * uStep / (H * H), 0.15) * (ns.r - soak);
+      // The last of it wicks on thinly past the wet front.
+      creep += min(CREEP * knit * uneven * (0.5 * (mine + theirs) + 0.10) * uStep / (H * H), 0.15) * (ns.r - soak);
       float drip = 0.006 * uStep / H;
       sink += min(drip * max(-along, 0.0), 0.2) * theirs * theirs * (1.0 - soak) - min(drip * max(along, 0.0), 0.2) * mine * mine * (1.0 - ns.r);
     }
     // A film of 0.3 mm of blood runs 8 cm in a second down a wall.
-    float a = max(film - hold, 0.0), b = max(ns.g - hold, 0.0), speed = 0.87 * uStep / H;
+    float a = max(film - hold, 0.0), b = max(ns.g - hold, 0.0), speed = (both ? 0.25 : 0.87) * uStep / H;
     run += b * min(speed * ns.g * ns.g * max(-along, 0.0), 0.24) - a * min(speed * film * film * max(along, 0.0), 0.24);
     level += 0.14 * smoothstep(0.02, both ? 0.12 : 0.35, max(film, ns.g)) * (ns.g - film);
   }

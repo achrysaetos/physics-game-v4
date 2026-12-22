@@ -1,6 +1,6 @@
 //! Practice inside a learned model of the body. The real simulator teaches the model what one control step does; the model
 //! then gives exact slopes from muscle commands to where the body ends up, which trial and error in the simulator cannot.
-use super::follow::{aimed, arm, fidget, jolt, Aims, Gym, Lesson, AIM, CALM, LEAD, COSTS, CROUCH, DOTS, HIP, OBS, reach, ROW, STATE};
+use super::follow::{aimed, arm, one, fidget, jolt, Aims, Gym, Lesson, AIM, CALM, LEAD, COSTS, CROUCH, DOTS, HIP, OBS, reach, ROW, STATE};
 use super::{JOINTS, SEGS};
 use super::nn::*;
 use super::simd::*;
@@ -547,7 +547,7 @@ fn axes(t: &mut Tape, cl: &Clips) -> Axes { Axes { rest: t.vals(&cl.rest), inv: 
 fn up(t: &mut Tape, rows: &[&[f32]; L]) -> X {
     let mut o = [[0f32; ASK]; L];
     for (o, r) in o.iter_mut().zip(rows) {
-        let mut w = track::Wish { vel: [0.0; 2], heading: 0.0, crouch: 0.0, anchor: [0.0; 2], busy: false, wall: [0.0, 0.0, NEAR], down: true, held: [26, 27].map(|i| r[STILL.start + i] as f64) };
+        let mut w = track::Wish { vel: [0.0; 2], heading: 0.0, crouch: 0.0, anchor: [0.0; 2], busy: 0.0, wall: [0.0, 0.0, NEAR], down: true, held: [26, 27].map(|i| r[STILL.start + i] as f64) };
         w.on_floor(true, crate::math::V3::ZERO, 0.0);
         track::asked(&w, crate::math::V3::ZERO, 0.0, &mut o[..]);
     }
@@ -648,7 +648,7 @@ pub fn unrest(past: &Past) -> [f32; 2] {
     let mut o = [(0.0, 1e-9); 2];
     for t in past.oldest().max(1)..past.i { for e in (0..past.n).step_by(4) {
         let x = past.at(t, e);
-        if plight(x) == 0 && x[WISH] == 0.0 && x[WISH + 1] == 0.0 && x[PUSH].iter().all(|p| *p == 0.0) && (x[VEL.start].powi(2) + x[VEL.start + 2].powi(2)) < 0.02 && x[BUSY] != 1.0 {
+        if plight(x) == 0 && x[WISH] == 0.0 && x[WISH + 1] == 0.0 && x[PUSH].iter().all(|p| *p == 0.0) && (x[VEL.start].powi(2) + x[VEL.start + 2].powi(2)) < 0.02 && matches!(x[BUSY], 0.0 | 2.0) {
             let k = (x[BUSY] > 1.5) as usize;
             o[k].0 += x[W.start + 1].powi(2); o[k].1 += 1.0;
         }
@@ -657,7 +657,7 @@ pub fn unrest(past: &Past) -> [f32; 2] {
 }
 
 /// Whether a real body is doing something the clips also show.
-fn plain(x: &[f32]) -> bool { plight(x) == 0 && x[WISH + 3] == 0.0 && x[BUSY] < 0.5 && x[PUSH].iter().all(|p| *p == 0.0) }
+fn plain(x: &[f32]) -> bool { plight(x) == 0 && x[WISH + 3] == 0.0 && x[BUSY] == 0.0 && x[PUSH].iter().all(|p| *p == 0.0) }
 
 /// 0 for a body on its feet, 1 for one falling, 2 for one lying.
 fn plight(x: &[f32]) -> usize {
@@ -681,7 +681,7 @@ impl Hold {
             let b = rows[l][BUSY];
             aim[l].copy_from_slice(&rows[l][AIMS..AIMS + AIM]);
             aim[l][5] = 0.0;
-            for (i, &j) in cl.joint.iter().enumerate() { if if b > 1.5 { aimed(j) || j < 3 } else { b > 0.5 && arm(j) } { base[i].set(l, rows[l][HELD + i]); } }
+            for (i, &j) in cl.joint.iter().enumerate() { if taken(b, j) || (b > 1.5 && j < 3) { base[i].set(l, rows[l][HELD + i]); } }
             if b > 1.5 { o.aiming = true; if !cl.aims.rows.is_empty() && r.f() < 0.4 { next[l] = Some(((r.next() % span as u64) as usize, (r.next() % cl.aims.rows.len() as u64) as usize)); } }
         }
         for h in 0..span {
@@ -705,7 +705,7 @@ impl Hold {
             let (mut at, mut way) = ([F::ZERO; 2], [F::ZERO; 4]);
             for l in 0..L {
                 let (b, a) = (rows[l][BUSY], &aim[l]);
-                if b > 0.5 && b < 1.5 { for (i, &j) in cl.joint.iter().enumerate() { if arm(j) { on[i].set(l, 0.0); } } }
+                if b < 1.5 { for (i, &j) in cl.joint.iter().enumerate() { if taken(b, j) { on[i].set(l, 0.0); } } }
                 if b < 1.5 { continue; }
                 for (i, &j) in cl.joint.iter().enumerate() { if aimed(j) { on[i].set(l, 0.0); let k = cl.aims.slope(i, a[0], a[1], a[2]); y[i].set(l, k[0]); p[i].set(l, k[1]); } }
                 let hard = 1.0 + 3.0 * a[2];
@@ -777,10 +777,12 @@ fn twitches(t: &mut Tape, cl: &Clips, r: &mut Rng, span: usize, rate: f64) -> Ve
 }
 
 /// Parts of falling short of what was asked, and their weights.
-pub const ASKED: [(&str, f32); 27] = [("speed", 1.0), ("spin", 0.4), ("face", 0.5), ("high", 1.0), ("lean", 0.8), ("tip", 0.8), ("feet", 0.5), ("look", 0.4), ("base", 0.4), ("calm", 0.25), ("sole", 1.0), ("pose", 0.8), ("hold", 0.15), ("gait", 1.2), ("clear", 1.0), ("slip", 2.5), ("hit", 0.1), ("effort", 0.06), ("power", 0.06), ("brace", 0.08), ("rate", 0.3), ("back", 0.2),
+pub const ASKED: [(&str, f32); 28] = [("speed", 1.0), ("spin", 0.4), ("face", 0.5), ("high", 1.0), ("lean", 0.8), ("tip", 0.8), ("feet", 0.5), ("look", 0.4), ("base", 0.4), ("calm", 0.25), ("sole", 1.0), ("pose", 0.8), ("hold", 0.15), ("gait", 1.2), ("clear", 1.0), ("toes", 0.7), ("slip", 2.5), ("hit", 0.1), ("effort", 0.06), ("power", 0.06), ("brace", 0.08), ("rate", 0.3), ("back", 0.2),
     ("head", 1.5), ("trunk", 0.5), ("knock", 0.5), ("hands", 0.4), ("rest", 0.6)];
+/// Heel to ball, m.
+const FOOT: f32 = 0.2;
 /// How many of those are about standing.
-const UPRIGHT: usize = 15;
+const UPRIGHT: usize = 16;
 
 /// How far each axis may be from the neutral stance before a person who stands about looks odd, rad, and how much that shows:
 /// in the spine, the legs, neck and twist of the spine, and the arms.
@@ -803,8 +805,11 @@ fn stance(cl: &Clips) -> (Vec<f32>, [Vec<f32>; 4]) {
     (loose, w)
 }
 
+/// Whether somebody else moves joint `j`, as the gym's rows say.
+fn taken(b: f32, j: usize) -> bool { if b > 1.5 { aimed(j) } else if b > 0.5 { arm(j) } else { b < 0.0 && one(j, (-1.0 - b) as usize) } }
+
 /// What sixteen bodies are asked to do, changing at most once in a dream.
-struct Task { plain: Vec<X>, wall: X, near: X, gap: X, down: X, held: X, low: Vec<bool>, vel: Vec<X>, face: Vec<X>, crouch: Vec<X>, spot: Vec<X>, still: Vec<X>, tall: Vec<X>, slack: Vec<X>, bow: Vec<X>, busy: X, free: X, idle: X, spin: [usize; 3], loose: Vec<f32>, spine: X, legs: X, neck: X, arms: X, high: Vec<X>, gun: X, now: [Way; L], to: [Way; L], at: [[f64; 2]; L], when: [usize; L], player: [bool; L], sunk: [f64; L], able: [bool; L], sound: [bool; L], laden: [bool; L], sure: [f32; L], leg: [f32; L], guide: [Option<usize>; L], gait: Vec<[X; 4]>, limbs: [X; 3] }
+struct Task { plain: Vec<X>, wall: X, near: X, gap: X, down: X, held: X, low: Vec<bool>, vel: Vec<X>, face: Vec<X>, crouch: Vec<X>, spot: Vec<X>, still: Vec<X>, tall: Vec<X>, slack: Vec<X>, bow: Vec<X>, busy: X, free: X, spin: [usize; 3], loose: Vec<f32>, spine: X, legs: X, neck: X, arms: X, high: Vec<X>, gun: X, now: [Way; L], to: [Way; L], at: [[f64; 2]; L], when: [usize; L], player: [bool; L], sunk: [f64; L], able: [bool; L], sound: [bool; L], laden: [bool; L], sure: [f32; L], leg: [f32; L], guide: [Option<usize>; L], gait: Vec<[X; 4]>, limbs: [X; 3] }
 
 impl Task {
     fn of(t: &mut Tape, cl: &Clips, r: &mut Rng, rows: &[&[f32]; L], span: usize) -> Self {
@@ -814,7 +819,9 @@ impl Task {
         let f = |k: usize| { let mut o = F::ZERO; for l in 0..L { o.set(l, rows[l][k]); } o };
         let (loose, w) = stance(cl);
         let [spine, legs, neck, arms] = w.map(|w| t.vals(&w));
-        Task { now: std::array::from_fn(|l| way(&rows[l][WISH..])), to: std::array::from_fn(|l| way(&rows[l][TO..])), at: std::array::from_fn(|l| [rows[l][WISH + 4] as f64, rows[l][WISH + 5] as f64]), when, player, sunk: std::array::from_fn(|l| sink(rows[l][STILL.start + 24] as f64)), able: std::array::from_fn(|l| plight(rows[l]) == 0 && rows[l][BUSY] < 0.5), sound: std::array::from_fn(|l| plight(rows[l]) == 0), laden: std::array::from_fn(|l| rows[l][BUSY] > 0.5), sure: [0.0; L], leg: std::array::from_fn(|l| rows[l][LEG]), guide: [None; L], gait: vec![], limbs: limbs(cl).map(|w| t.vals(&w)), loose, spine, legs, neck, arms, high: vec![], gun: t.put(&[{ let mut b = F::ZERO; for l in 0..L { b.set(l, (rows[l][BUSY] > 1.5) as u32 as f32); } b }]), spin: [0, 1, 2].map(|j| cl.place[j][2].unwrap()), plain: vec![], wall: t.put(&[f(WALL), F::ZERO, f(WALL + 1)]), near: t.all(NEAR as f32, 1), gap: t.put(&[f(WALL + 2)]), down: t.put(&[f(DOWN)]), held: t.put(&[f(STILL.start + 26), f(STILL.start + 27)]), low: (0..L).map(|l| rows[l][DOWN] > 0.5).collect(), vel: vec![], face: vec![], crouch: vec![], spot: vec![], still: vec![], tall: vec![], slack: vec![], bow: vec![], busy: t.put(&[f(BUSY).min(F::ONE)]), idle: t.put(&[F::ONE - f(BUSY).min(F::ONE)]), free: t.put(&[{ let mut b = F::ZERO; for l in 0..L { b.set(l, (rows[l][BUSY] < 1.5) as u32 as f32); } b }]) }
+        // What somebody else moves need not look like anything.
+        let limbs = limbs(cl).map(|w| { let x: Vec<F> = (0..A).map(|i| { let mut x = F::ZERO; for l in 0..L { x.set(l, if taken(rows[l][BUSY], cl.joint[i]) && arm(cl.joint[i]) { 0.0 } else { w[i] }); } x }).collect(); t.put(&x) });
+        Task { now: std::array::from_fn(|l| way(&rows[l][WISH..])), to: std::array::from_fn(|l| way(&rows[l][TO..])), at: std::array::from_fn(|l| [rows[l][WISH + 4] as f64, rows[l][WISH + 5] as f64]), when, player, sunk: std::array::from_fn(|l| sink(rows[l][STILL.start + 24] as f64)), able: std::array::from_fn(|l| plight(rows[l]) == 0 && rows[l][BUSY] < 0.5), sound: std::array::from_fn(|l| plight(rows[l]) == 0), laden: std::array::from_fn(|l| rows[l][BUSY] != 0.0), sure: [0.0; L], leg: std::array::from_fn(|l| rows[l][LEG]), guide: [None; L], gait: vec![], limbs, loose, spine, legs, neck, arms, high: vec![], gun: t.put(&[{ let mut b = F::ZERO; for l in 0..L { b.set(l, (rows[l][BUSY] > 1.5) as u32 as f32); } b }]), spin: [0, 1, 2].map(|j| cl.place[j][2].unwrap()), plain: vec![], wall: t.put(&[f(WALL), F::ZERO, f(WALL + 1)]), near: t.all(NEAR as f32, 1), gap: t.put(&[f(WALL + 2)]), down: t.put(&[f(DOWN)]), held: t.put(&[f(STILL.start + 26), f(STILL.start + 27)]), low: (0..L).map(|l| rows[l][DOWN] > 0.5).collect(), vel: vec![], face: vec![], crouch: vec![], spot: vec![], still: vec![], tall: vec![], slack: vec![], bow: vec![], busy: t.put(&[{ let mut b = F::ZERO; for l in 0..L { b.set(l, match rows[l][BUSY] { x if x < 0.0 => 0.5, x => x.min(1.0) }); } b }]), free: t.put(&[{ let mut b = F::ZERO; for l in 0..L { b.set(l, (rows[l][BUSY] < 1.5) as u32 as f32); } b }]) }
     }
 
     /// Where a person would be `LEADS` steps from now who does as is asked, seen from the present body: across, ahead, turned.
@@ -1077,12 +1084,24 @@ impl Task {
         let feet = far(t, d, 0.05);
         let feet = t.mean(feet);
         let (trunk, arms) = (t.scale(trunk, 0.3), t.scale(arms, 0.4));
-        let (trunk, arms) = (t.mul(trunk, self.free), t.mul(arms, self.idle));
+        let (trunk, arms) = (t.mul(trunk, self.free), arms);
         let x = [feet, y, trunk, arms].into_iter().fold(legs, |a, b| t.add(a, b));
         let k = t.line(at_rest, -0.5, 0.5);
         let k = t.mul(k, sure);
         p.push(t.mul(x, k));
         p.push(clash(t, m));
+        // Feet point where the hips do, the toes a little outwards, and nobody stands about with twisted legs.
+        let mut x = zero;
+        for (heel, out) in [(0, -0.1), (6, 0.1)] {
+            let (a, b) = (t.add(m.dots.at(3 * heel, 3), m.dots.at(3 * heel + 3, 3)), t.add(m.dots.at(3 * heel + 6, 3), m.dots.at(3 * heel + 9, 3)));
+            let d = t.sub(b, a);
+            let y = t.line(d.at(0, 1), 0.5 / FOOT, out);
+            let y = band(t, y, 0.12);
+            let y = t.soft(y, 1.0 / 0.25);
+            x = t.add(x, y);
+        }
+        let k = t.line(at_rest, 0.35, 0.15);
+        p.push(t.mul(x, k));
         p.push(t.clip(cost.at(0, 1), &[0.0], &[9.0]));
         let y = t.line(cost.at(1, 1), 1.0, -2.0);
         p.push(t.clip(y, &[0.0], &[5.0]));
@@ -1143,7 +1162,7 @@ impl Task {
         let a = t.clip(a, &[0.0], &[6.0]);
         p.push(t.mul(a, lost));
         for i in 0..UPRIGHT { p[i] = t.mul(p[i], hope); }
-        p[21] = t.mul(p[21], hope);
+        p[22] = t.mul(p[22], hope);
         let mut all = t.all(0.0, 1);
         for (i, x) in p.iter().enumerate() { let y = t.clip(*x, &[-1.0], &[20.0]); let y = t.scale(y, ASKED[i].1); all = t.add(all, y); }
         parts.extend(p);

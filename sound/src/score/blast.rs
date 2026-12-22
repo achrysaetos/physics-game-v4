@@ -4,7 +4,7 @@ use crate::beam::LOBES;
 use crate::dsp::*;
 use crate::engine::{port, Engine};
 use crate::room::*;
-use crate::space::Bore;
+use crate::space::{Bore, Track};
 use crate::voices::*;
 
 /// One direction's share of a blast, pascal at one metre and milliseconds: a push that falls
@@ -66,6 +66,13 @@ const GUNS: [Gun; 3] = [
     },
 ];
 
+/// Peak and length of a bullet's shock one metre off its line (Whitham), Pa and s. Three AR-15 shots
+/// recorded 0.85 and 1.62 m off the line carry a quarter more push than the formula, in the same time.
+fn whitham(m: f32, g: &Gun) -> (f32, f32) {
+    let (b, slim) = ((m * m - 1.0).max(0.02), g.bullet_len.powf(0.25));
+    (1.25 * 0.53 * 101_325.0 * b.powf(0.125) * g.calibre / slim, 1.82 * m * g.calibre / (344.0 * b.powf(0.375) * slim))
+}
+
 impl Engine {
     pub(super) fn muzzle(&mut self, t: f64, at: V3, dir: V3, p: [f32; 4], rng: &mut Rng) {
         let gun = (p[0].max(0.0) as usize).min(2);
@@ -107,21 +114,22 @@ impl Engine {
                 let when = t + (src / v) as f64;
                 self.crack_from_muzzle.retain(|c| c.0 > self.now - 0.1);
                 self.crack_from_muzzle.push((when + (len(sub(me, from)) / 344.0) as f64, from));
-                self.snap(when, from, off, v, g, rng);
+            }
+            // A shock that hardly outruns the bullet has not formed by the end of a room.
+            let formed = ((m - 1.1) / 0.2).clamp(0.0, 1.0);
+            if formed > 0.0 {
+                let (p, wave) = whitham(m, g);
+                let e = self.track(Track { from: at, dir: axis, v, len: far, wave });
+                let p = p * formed * self.loud(BLAST) * rng.spread(0.05);
+                self.add_shock(Shock { e, t0: t, p, wave: Wave::Crack { t: wave * rng.range(0.94, 1.06) } });
             }
         }
     }
 
-    /// Ballistic shock (Whitham): short N-wave from the point on the path the listener hears.
+    /// Ballistic shock of a bullet that comes from elsewhere: short N-wave from the point it is nearest.
     fn snap(&mut self, t: f64, from: V3, off: f32, v: f32, g: &Gun, rng: &mut Rng) {
-        let m = v / 344.0;
-        let b = m * m - 1.0;
-        if b <= 0.02 {
-            return;
-        }
-        let lq = g.bullet_len.powf(0.25);
-        let p = 0.53 * 101_325.0 * b.powf(0.125) * g.calibre / (off.powf(0.75) * lq);
-        let dur = 1.82 * m * off.powf(0.25) * g.calibre / (344.0 * b.powf(0.375) * lq);
+        let (p, wave) = whitham(v / 344.0, g);
+        let (p, dur) = (p * off.powf(-0.75), wave * off.powf(0.25));
         let r = len(sub(self.me.pos, from)).max(0.2);
         let pa = p * r * 0.8;
         let k = self.loud(pa);

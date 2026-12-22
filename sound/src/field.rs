@@ -21,6 +21,10 @@ const SMEAR: usize = 1 << 13;
 const GROUPS: usize = NODES / 4;
 /// How far apart in path the parts of one patch lie, against its side.
 const SPREAD: f32 = 1.3;
+/// Share of the lowest band that both ears hear alike.
+const ALIKE: f32 = 0.8;
+/// How much later one ear may hear a patch than the other, s of what is heard.
+const WIDE: f32 = 0.004;
 type Row = [f32; NODES];
 type Strip = [f32; MAX_BLOCK];
 
@@ -52,13 +56,13 @@ pub struct Field {
     pub inbox: Box<[Strip; NODES]>,
     /// What joins the diffuse sound in this block, by gate and band.
     pub late: [[Strip; 4]; GATES],
-    lines: Vec<Vec<f32>>,
+    lines: Vec<Ring>,
     smear: Vec<Vec<f32>>,
     late_ring: Vec<Vec<f32>>,
     /// Length of each line, when it takes from `late`, and the spread of a patch, at full speed.
     tau: [f64; NODES],
     join: [[f64; NODES]; GATES],
-    apart: [f64; NODES],
+    apart: [[f64; NODES]; 2],
     /// Share of those lengths in use: slowed far enough, they would outgrow the rings.
     short: f64,
     was_short: f64,
@@ -89,12 +93,12 @@ impl Field {
             hop: 0.01,
             inbox: Box::new([[0.0; MAX_BLOCK]; NODES]),
             late: [[[0.0; MAX_BLOCK]; 4]; GATES],
-            lines: (0..NODES).map(|_| ring(LINE)).collect(),
-            smear: (0..NODES).map(|_| ring(SMEAR)).collect(),
+            lines: (0..NODES).map(|_| Ring::new(LINE)).collect(),
+            smear: (0..2 * NODES).map(|_| ring(SMEAR)).collect(),
             late_ring: (0..GATES).map(|_| ring(LINE)).collect(),
             tau: [0.03; NODES],
             join: [[0.0; NODES]; GATES],
-            apart: [0.0; NODES],
+            apart: [[0.0; NODES]; 2],
             short: 1.0,
             was_short: 1.0,
             keep: [[0.0; NODES]; 4],
@@ -137,17 +141,21 @@ impl Field {
                 let u = (k + rng.uni() as f64) / NODES as f64 * mean;
                 join[i] = if u < a { u } else { b - ((b - a).powi(2) - 2.0 * (b - a) * (u - a)).max(0.0).sqrt() };
             }
-            let part = [0.0, 0.05, 0.35, 0.65][i / GROUPS] + 0.3 * rng.uni() as f64;
-            self.apart[i] = if i < GROUPS { 0.0 } else { part * (SPREAD * self.patches[i].area.sqrt() / C) as f64 };
+            // Coarse parts for the first return, finer ones for what goes round.
+            let member = i / GROUPS;
+            let part = member as f64 * 0.3 - 0.25 + 0.3 * rng.uni() as f64;
+            let whole = (SPREAD * self.patches[i].area.sqrt() / C) as f64;
+            for (apart, share) in self.apart.iter_mut().zip([0.8, 0.27]) {
+                apart[i] = if member == 0 { 0.0 } else { part * share * whole };
+            }
         }
         self.scale = 0.0;
         self.left = 0;
     }
 
     pub fn clear(&mut self) {
-        for r in self.lines.iter_mut().chain(&mut self.smear).chain(&mut self.late_ring) {
-            r.fill(0.0);
-        }
+        self.lines.iter_mut().for_each(Ring::clear);
+        self.smear.iter_mut().chain(&mut self.late_ring).for_each(|r| r.fill(0.0));
         self.lp = [[0.0; NODES]; 6];
         self.lp_in = [[0.0; NODES]; 3];
         self.lp_late = [Split::default(); GATES];
@@ -183,7 +191,7 @@ impl Field {
         let longest = self.tau.iter().fold(0.0, |a: f64, x| a.max(*x));
         self.short = ((LINE - 4 * MAX_BLOCK) as f64 * dt / longest).min(1.0);
         // The spread of the patches is part of the way round.
-        let extra = self.spread_scale(dt) * self.apart.iter().sum::<f64>() / NODES as f64;
+        let extra = self.spread_scale(dt) * self.apart.iter().flatten().sum::<f64>() / NODES as f64;
         let round = self.short * self.tau.iter().sum::<f64>() / NODES as f64 + extra;
         let edges = bends(s.scale);
         self.edge = edges.map(|f| pole(f, 1.0 / s.sr));
@@ -220,7 +228,7 @@ impl Field {
 
     /// Slowed far enough, the spread of the patches would outgrow its rings.
     fn spread_scale(&self, dt: f64) -> f64 {
-        let most = self.apart.iter().fold(1e-9, |a: f64, x| a.max(*x));
+        let most = self.apart.iter().flatten().fold(1e-9, |a: f64, x| a.max(*x));
         ((SMEAR - 4 * MAX_BLOCK) as f64 * dt / most).min(1.0)
     }
 
@@ -228,6 +236,10 @@ impl Field {
     fn steer(&mut self, s: &Now) {
         let area = s.room.surface / NODES as f32;
         let cap = (LINE - 8 * MAX_BLOCK) as f64 * (s.scale / s.sr) as f64;
+        for (i, ear) in self.ears.iter_mut().enumerate() {
+            let late = WIDE * s.sr * ((i as u32).reverse_bits() >> 28) as f32 / 15.0;
+            ear.wide = if i < 16 { [late, 0.0] } else { [0.0, late] };
+        }
         let far = self.patches.iter().map(|p| len(sub(p.c, s.me.pos))).fold(0.0, f32::max) as f64 / C as f64;
         let fold = (cap / far).min(1.0);
         let (mut sum, mut whole) = (0.0, 0.0);
@@ -240,7 +252,8 @@ impl Field {
             whole += self.seen[i];
             let open = s.room.obstruct(s.me.pos, add(p.c, mul(p.n, 0.05)), &self.bands.f, s.mats, None);
             let g = (self.seen[i] / (std::f32::consts::PI * area)).sqrt();
-            let g = [0, 1, 2, 3].map(|k| g * open[k] * (-self.bands.air[k] * r).exp());
+            let mut g = [0, 1, 2, 3].map(|k| g * open[k] * (-self.bands.air[k] * r).exp());
+            g[0] *= (1.0 - ALIKE).sqrt();
             self.ears[i].aim(s, (r / C) as f64 * fold, unit(to, s.me.fwd), [g; 2], s.snap);
         }
         self.reach = sum / whole.max(1e-3);
@@ -261,7 +274,8 @@ impl Field {
         if self.quiet > (0.2 / b.dt) as u64 {
             // Nothing left to hear: run on with silence until the rings hold nothing else.
             let zero = [0.0; MAX_BLOCK];
-            for r in self.lines.iter_mut().chain(&mut self.late_ring) {
+            self.lines.iter_mut().for_each(|r| r.write(at, &zero[..n]));
+            for r in self.late_ring.iter_mut() {
                 store(r, LINE, at, &zero[..n]);
             }
             for r in self.smear.iter_mut() {
@@ -283,7 +297,7 @@ impl Field {
         let mut x = [[0.0f32; MAX_BLOCK]; NODES];
         let mut tap = [0.0f32; MAX_BLOCK];
         for i in 0..NODES {
-            read(&self.lines[i], LINE, b, map, ((self.tau[i] * was).max(least), (self.tau[i] * now).max(least)), &mut x[i][..n]);
+            read(&self.lines[i].x, LINE, b, map, ((self.tau[i] * was).max(least), (self.tau[i] * now).max(least)), &mut x[i][..n]);
             for q in 0..GATES {
                 read(&self.late_ring[q], LINE, b, map, (self.join[q][i] * was, self.join[q][i] * now), &mut tap[..n]);
                 let g = self.join_gain[q][i];
@@ -292,6 +306,10 @@ impl Field {
                 }
             }
         }
+        // What has been round once is spread twice, what comes straight from a wall only once.
+        let spread = self.spread_scale(b.dt);
+        let (once, again) = self.smear.split_at_mut(NODES);
+        smear(&mut x, &self.apart[1].map(|a| a * spread), again, b, map);
         let mut v = [[0.0f32; NODES]; MAX_BLOCK];
         turn(&x, &mut v, n);
         let mut w = [[0.0f32; NODES]; MAX_BLOCK];
@@ -328,24 +346,21 @@ impl Field {
         }
         (self.lp, self.lp_in) = (lp, li);
         back(&v, &mut x, n);
-        quads(&mut x, n);
-        let spread = self.spread_scale(b.dt);
-        for i in 0..NODES {
-            store(&mut self.smear[i], SMEAR, at, &x[i][..n]);
-            if self.apart[i] > 0.0 {
-                let d = self.apart[i] * spread;
-                read(&self.smear[i], SMEAR, b, map, (d, d), &mut x[i][..n]);
-            }
-        }
-        quads(&mut x, n);
+        smear(&mut x, &self.apart[0].map(|a| a * spread), once, b, map);
         let mut top = 0.0f32;
         for i in 0..NODES {
             top = top.max(loud(&x[i][..n]));
-            store(&mut self.lines[i], LINE, at, &x[i][..n]);
+            self.lines[i].write(at, &x[i][..n]);
         }
         self.quiet = if top.max(peak) > 1e-8 { 0 } else { self.quiet + n as u64 };
+        // Deep tones reach both ears alike from all of a patch, the rest from other parts of it to each.
+        let mut deep = [0.0; MAX_BLOCK];
         for i in 0..NODES {
-            self.ears[i].hear(&self.lines[i], LINE, b, map, mix, ears);
+            self.ears[i].centre(&self.lines[i], b, map, &mut deep[..n]);
+            self.ears[i].hear(&self.lines[i], b, map, mix, ears);
+        }
+        for ear in ears.iter_mut() {
+            ear[0].iter_mut().zip(&deep).for_each(|(o, x)| *o += x * (ALIKE / (1.0 - ALIKE)).sqrt());
         }
         self.inbox.iter_mut().for_each(|x| x[..n].fill(0.0));
         self.late.iter_mut().flatten().for_each(|x| x[..n].fill(0.0));
@@ -463,6 +478,16 @@ fn hadamard(v: &mut Row) {
         h /= 2;
     }
     v.iter_mut().for_each(|x| *x *= 0.176_776_7);
+}
+
+/// Spreads each signal over four times, without loss or colour: mixed in fours, held apart, mixed again.
+fn smear(x: &mut [Strip; NODES], apart: &[f64; NODES], rings: &mut [Vec<f32>], b: &Block, map: &TimeMap) {
+    quads(x, b.n);
+    for i in GROUPS..NODES {
+        store(&mut rings[i], SMEAR, map.w as usize, &x[i][..b.n]);
+        read(&rings[i], SMEAR, b, map, (apart[i], apart[i]), &mut x[i][..b.n]);
+    }
+    quads(x, b.n);
 }
 
 /// Mixes each patch with the three others of its group, without loss.

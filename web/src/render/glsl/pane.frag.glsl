@@ -79,5 +79,5 @@ void main() {
 #else
   if (front > 0.5 && zs >= 1.0) { L += outside(v) * (1.0 - hide); hide = 1.0; }
 #endif
-  o = vec4(L, hide);
+  o = vec4(eased(L, hide, 3.6), hide);
 }

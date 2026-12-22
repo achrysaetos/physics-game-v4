@@ -22,18 +22,24 @@ const held = async (key, s) => { await keyboard.down(key); await wait(s); await 
 await step('00-card', () => page.goto(`${url ?? `http://127.0.0.1:${port}/`}?longest=0.25${scale === 'auto' ? '' : `&scale=${scale}`}`));
 await step('01-open', async () => { await page.click('#card button', { timeout: 400000 }); await wait(2.5); });
 const steps = [
-  ['aim', async () => { await mouse.move(560, 300); await wait(4); }],
+  ['aim', async () => { await mouse.move(560, 300); await wait(3); }],
   ['walk', () => held('KeyW', 4)],
   ['turn-back', () => held('KeyS', 4)],
   ['crouch', () => held('KeyC', 3)],
-  ['fire', async () => { await mouse.down(); await wait(0.6); await mouse.up(); await wait(1); }],
-  ['fire-slow', async () => { for (let i = 0; i < 3; i++) await keyboard.press('Period'); await mouse.down(); await wait(3); await mouse.up(); }],
+  ['fire', async () => { await mouse.down(); await wait(0.1); await mouse.up(); await wait(1); }],
+  ['fire-slow', async () => { await keyboard.press('Digit4'); await mouse.down(); await wait(0.1); await mouse.up(); await wait(3); }],
   ['forces', async () => { await keyboard.press('KeyO'); await wait(1.5); }],
-  ['back', async () => { await keyboard.press('KeyO'); await held('ArrowLeft', 3); }],
-  ['reload', async () => { await keyboard.press('Space'); for (let i = 0; i < 3; i++) await keyboard.press('Comma'); await keyboard.press('KeyR'); await wait(6); }],
+  ['back', () => held('ArrowLeft', 3)],
+  ['step', async () => { await keyboard.press('KeyO'); for (let i = 0; i < 4; i++) { await keyboard.press('Comma'); await wait(0.5); } }],
+  ['again', async () => { await keyboard.press('Digit1'); await keyboard.press('Space'); await wait(4); }],
+  ['pull', async () => { await keyboard.down('KeyF'); await mouse.down(); await mouse.move(480, 380, { steps: 12 }); await wait(2); await mouse.up(); await keyboard.up('KeyF'); }],
+  ['push', () => held('KeyV', 0.5)],
+  ['turn', async () => { await mouse.down({ button: 'right' }); await mouse.move(700, 340, { steps: 10 }); await mouse.up({ button: 'right' }); await wait(1); }],
+  ['reload', async () => { await keyboard.press('KeyR'); await wait(6); }],
   ['drop', async () => { await keyboard.press('KeyG'); await wait(4); }],
   ['reset', async () => { await keyboard.press('KeyN'); await wait(6); }],
-  ['close', async () => { await mouse.wheel(0, -900); await wait(3); }],
+  ['close', async () => { await mouse.move(480, 300); for (let i = 0; i < 4; i++) await mouse.wheel(0, -300); await wait(3); }],
+  ['far', async () => { for (let i = 0; i < 12; i++) await mouse.wheel(0, 300); await wait(3); }],
 ];
 for (const [i, [name, act]] of steps.entries()) await step(`${String(i + 2).padStart(2, '0')}-${name}`, act);
 await browser.close(); await server.close();

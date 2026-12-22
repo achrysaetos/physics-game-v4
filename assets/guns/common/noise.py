@@ -33,12 +33,18 @@ def value(p, seed=0):
     return lo * (1 - fx) + hi * fx
 
 
-def fbm(p, octaves=4, seed=0):
-    """Sum of octaves, mean 0.5, almost all of it between 0.25 and 0.75."""
+def held(size, grain):
+    """How much of a pattern whose features are `size` wide a texture with texels of `grain` can hold, 0..1.
+    What is finer than a texel turns into broken dashes and specks, so it has to fade to its mean instead."""
+    return step(1.0, 2.0, size / np.maximum(grain, 1e-9))
+
+
+def fbm(p, octaves=4, seed=0, grain=0.0):
+    """Sum of octaves, mean 0.5, almost all of it between 0.25 and 0.75. `grain` is the size of a texel in the units of `p`."""
     p = np.asarray(p, np.float32) @ _TURN
     out, amp, total = 0.0, 1.0, 0.0
     for o in range(octaves):
-        out = out + amp * value(p, seed + o)
+        out = out + amp * (0.5 + held(2.03 ** -o, grain) * (value(p, seed + o) - 0.5))
         total += amp
         amp *= 0.55
         p = (p @ _TURN) * 2.03 + 17.3
@@ -71,10 +77,10 @@ def frame_of(along):
     return a, u.astype(np.float32), np.cross(a, u).astype(np.float32)
 
 
-def hairlines(p, n, along, seed, spacing=1.2, length=26.0, slope=0.06, keep=0.7, width=0.05, bend=0.0, finest=np.inf):
+def hairlines(p, n, along, seed, spacing=1.2, length=26.0, slope=0.06, keep=0.7, width=0.05, bend=0.0, grain=0.0):
     """Scratches laid one by one on a surface with normals `n`, roughly along a direction: 0 clean, 1 in a
-    scratch. Lanes are `spacing` mm apart and `keep` of their places stay empty. A scratch finer than half of one of
-    `finest` lines to a mm is drawn that wide and fainter, or it falls apart into dashes."""
+    scratch. Lanes are `spacing` mm apart and `keep` of their places stay empty. One finer than a texel is
+    drawn a texel wide and as much fainter."""
     a, u, v = frame_of(along)
     dice = _cube(seed).ravel()
     s, side = p @ a, np.abs(n @ u) < np.abs(n @ v)
@@ -90,23 +96,20 @@ def hairlines(p, n, along, seed, spacing=1.2, length=26.0, slope=0.06, keep=0.7,
         half = 0.5 * length * (0.15 + 0.85 * roll(1, cell) ** 2)
         x = t - (cell + 0.5 + 0.3 * (roll(2, cell) - 0.5)) * period
         y = c - (lane + roll(3, cell)) * spacing - 2 * slope * (roll(4, cell) - 0.5) * x - bend * (roll(5, cell) - 0.5) * x * x
-        true = width * (0.6 + 0.8 * roll(6, cell))
-        w = np.maximum(true, 0.6 / finest)
-        line = true / w * (1 - step(0.35 * w, w, np.abs(y))) * (1 - step(0.5, 1.0, np.abs(x) / half)) * (0.3 + 0.7 * roll(7, cell))
+        w = width * (0.6 + 0.8 * roll(6, cell))
+        fine, w = w, np.maximum(w, 0.9 * grain)
+        line = fine / w * (1 - step(0.35 * w, w, np.abs(y))) * (1 - step(0.5, 1.0, np.abs(x) / half)) * (0.3 + 0.7 * roll(7, cell))
         out = np.maximum(out, np.where(roll(8, cell) > keep, line, 0))
     return out
 
 
-def streaks(p, along, seed, across=1.5, length=40.0, finest=np.inf):
-    """Uneven rubbing along a direction, 0..1, finer and finer bands, `across` to a mm at first and `finest` at last.
-    Bands finer than two texels turn into slanting stripes and patches of dashes."""
+def streaks(p, along, seed, across=1.5, length=40.0, grain=0.0):
+    """Uneven rubbing along a direction, 0..1, finer and finer bands, `across` of the broadest to a mm."""
     a, u, v = frame_of(along)
     out, amp, total = 0.0, 1.0, 0.0
     for o in range(4):
-        if o and across * 2.1 ** o > finest:
-            break
         q = np.column_stack([p @ a / length * 1.3 ** o, p @ u * across * 2.1 ** o, p @ v * across * 2.1 ** o])
-        out = out + amp * value(q + 7.7 * o, seed + o)
+        out = out + amp * (0.5 + held(1 / (across * 2.1 ** o), grain) * (value(q + 7.7 * o, seed + o) - 0.5))
         total += amp
         amp *= 0.62
     return out / total
