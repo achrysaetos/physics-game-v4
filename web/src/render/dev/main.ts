@@ -1,13 +1,13 @@
 import { createRenderer, type CameraState, type DebugView, type RenderOptions, type ScarView, type ShardDef } from '../index';
 import { gunMoment, gunView } from './guns';
-import { fixture, mockFrame, mockOverlay, model, placed, scene, views, world } from './mock';
+import { fixture, mockFrame, mockOverlay, model, near, placed, scene, views, world } from './mock';
 
 interface Shot { name: string; png: string }
 declare global { interface Window { shoot: (query: string) => Promise<Shot[]> } }
 
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const renderer = createRenderer(canvas, new URLSearchParams(location.search).get('assets') ?? './assets/', { compress: new URLSearchParams(location.search).has('press'), rehearse: new URLSearchParams(location.search).has('rehearse') });
-const camera = (name: string): CameraState => gunView(name, innerWidth / innerHeight) ?? placed(name) ?? views[name] ?? views.wide!;
+const camera = (name: string): CameraState => gunView(name, innerWidth / innerHeight) ?? placed(name) ?? (name.includes(',') ? near(name) : views[name]) ?? views.wide!;
 
 /** Reads what `tools/damage` wrote: every array in the JSON is [byte offset, length] in the .bin beside it. */
 async function load<T>(name: string): Promise<T[]> {
