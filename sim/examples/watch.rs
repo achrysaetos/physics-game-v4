@@ -13,7 +13,7 @@ fn main() {
     let mut b = [0u8; 16];
     std::io::Read::read_exact(&mut f, &mut b).unwrap();
     let world = World::load(&mut f);
-    let mind = Net::load(&mut f, 3e7);
+    let mind = Mind::load(&mut f);
     let mats: Vec<sim::body::Material> = serde_json::from_str(include_str!("../../spec/materials.json")).unwrap();
     let (secs, push): (f64, f64) = (a[4].parse().unwrap(), a[5].parse().unwrap());
     let steps = (secs * 50.0) as usize;
@@ -23,6 +23,7 @@ fn main() {
         let w: Vec<f32> = clips.iter().map(|c| (c.name == *n) as u32 as f32).collect();
         let mut g = Gym::new(16, 1, 1000.0, 5, &clips, &w, &mats);
         g.task = Task { push, vary: 0.0, hurt: 0.0, load: 0.0, effort: 1.0, hop: 0.0 };
+        g.free = mind.free();
         let mut d = Worker::new(1, 2, 1, 2, &world, &mind);
         let (mut o, mut p, mut r, mut dn, mut l, mut i, mut act, mut s) = (vec![0f32; 16 * OBS], vec![0f32; 16 * PRI], vec![0f32; 16], vec![0u8; 16], vec![0f32; 16 * PRI], vec![0f32; 16 * INFO], vec![0f32; 16 * OUT], vec![0f32; 16 * STATE]);
         g.observe(&mut o, &mut p);

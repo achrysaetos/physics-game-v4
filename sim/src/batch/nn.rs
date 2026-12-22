@@ -269,7 +269,7 @@ impl Net {
 
     pub fn nudge(&mut self, j: usize, d: f32) { self.l.last_mut().unwrap().b[j] += d; }
 
-    pub fn size(g: &[Grad]) -> f32 {
+    pub fn size(g: &[&Grad]) -> f32 {
         let mut s = 0f64;
         for i in 0..g[0].w.len() {
             for j in (0..g[0].w[i].len()).step_by(16) { let mut x = F::ZERO; for k in g { x += load(&k.w[i][j..]); } s += (x * x).sum() as f64; }
@@ -279,7 +279,7 @@ impl Net {
     }
 
     /// One Adam step on the sum of the threads' slopes, shortened to `most`. Returns their size before that.
-    pub fn learn(&mut self, g: &[Grad], lr: f32, most: f32) -> f32 {
+    pub fn learn(&mut self, g: &[&Grad], lr: f32, most: f32) -> f32 {
         let n = Net::size(g);
         if !n.is_finite() { return n; }
         let k = (most / n.max(1e-12)).min(1.0);
