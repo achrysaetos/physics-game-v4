@@ -11,4 +11,5 @@ pub mod objects;
 pub mod room;
 pub mod score;
 pub mod space;
+pub mod things;
 pub mod voices;
