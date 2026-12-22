@@ -97,7 +97,7 @@ export class Game {
       for (let k = 0; k < wounds.length; k += STRIDE.wounds + 1) if (wounds[k] === i) mine.push(...wounds.subarray(k + 1, k + 1 + STRIDE.wounds));
       const nodes = soft[node++]!, from = node;
       node += nodes * 4;
-      return { soft: soft.subarray(from, node), bones: bones.subarray(i * 154, i * 154 + 154), fingers: fingers.subarray(i * 30, i * 30 + 30), face: face.subarray(i * mien, i * mien + mien), wounds: new Float32Array(mine) };
+      return { soft: soft.subarray(from, node), bones: bones.subarray(i * 154, i * 154 + 154), fingers: fingers.subarray(i * 40, i * 40 + 40), face: face.subarray(i * mien, i * mien + mien), wounds: new Float32Array(mine) };
     });
     // A magazine on the floor counts as a gun of which nothing else is there, so the list of guns grows with them.
     const held: Float32Array[] = [];

@@ -383,6 +383,33 @@ impl Gun {
         }
     }
 
+    /// The forefinger along the front of a held magazine finds the foot of the grip and leads the top to the mouth. Hand
+    /// and gun push on each other, never more than a finger can.
+    pub fn feel(&self, w: &mut World, i: usize) {
+        let mag = w.mags[i].body;
+        let Some(m) = self.mech.well().filter(|_| !self.mech.has_magazine()) else { return };
+        let at = self.pose(w);
+        let rel = at.inv_mul(&Pose::from_parts(w.origin(mag), w.kin[mag as usize].q));
+        let off = rel.translation - m.origin;
+        let deep = off.dot(m.axis) - m.well_length;
+        let side = off - m.axis * off.dot(m.axis);
+        let near = ((0.05 - side.length()) / 0.02).clamp(0.0, 1.0) * ((0.07 - deep) / 0.02).clamp(0.0, 1.0);
+        if near <= 0.0 || deep < -0.03 { return; }
+        let x = w.origin(mag);
+        let back = at.rotation.conjugate();
+        let slip = back * (w.point_vel(mag, x) - w.point_vel(self.body, x));
+        let slip = slip - m.axis * slip.dot(m.axis);
+        let push = (side * -1500.0 - slip * 60.0).clamp_length_max(25.0) * near;
+        let spin = back * (w.kin[mag as usize].w - w.kin[self.body as usize].w);
+        let turn = (qlog(rel.rotation) * -10.0 - spin * 0.4).clamp_length_max(1.2) * near;
+        let h = w.rates.h;
+        let (j, l) = (at.rotation * push * h, at.rotation * turn * h);
+        w.impulse_at(mag, x, j);
+        w.impulse_at(self.body, x, -j);
+        w.twist(mag, l);
+        w.twist(self.body, -l);
+    }
+
     pub fn guide(&mut self, w: &mut World, i: usize) -> bool {
         let body = w.mags[i].body;
         let Some(m) = self.mech.well().filter(|_| self.mech.kind() == w.mags[i].mag.kind()).cloned() else { return false };
