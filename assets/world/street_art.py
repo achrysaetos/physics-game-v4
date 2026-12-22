@@ -234,12 +234,13 @@ def nodes(groups):
     return out, names
 
 
-def write(groups, uv1, path):
+def write(groups, uv1, path, tex='tex/'):
     import export
     out, names = nodes(groups); G = export.Glb(); saved = dict(export.LOOKS); export.LOOKS.clear(); export.LOOKS.update({n: {**LOOKS[n], 'color': (1, 1, 1)} for n in names.values()}); at = {id(g): k for k, g in groups.items()}
     for (cut, name, q), ps in sorted(out.items()):
         o = np.cumsum([0] + [len(u) for _, u, _, _ in ps]); d = {f: np.concatenate([g[f][u] for g, u, _, _ in ps]) for f in ('P', 'N', 'UV')}; d['C'] = np.concatenate([C[u] for _, u, _, C in ps]); d['T'] = np.concatenate([t + a for (_, _, t, _), a in zip(ps, o)]); u1 = np.concatenate([uv1[at[id(g)]][u] for g, u, _, _ in ps]); l = LOOKS[name]
         G.node(f'{cut}__{name}__{q}', [G.primitive(d, name, u1)], dict(cut=cut, look=name, mat=l['mat'], core=l['core']))
+    for i in G.j['images']: i['uri'] = tex + i['uri'][4:]
     G.write(path); export.LOOKS.clear(); export.LOOKS.update(saved); return G
 
 

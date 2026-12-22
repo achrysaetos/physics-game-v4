@@ -1,14 +1,14 @@
-"""What is seen past the built street: plain houses that carry a picture of themselves with its light in it, and the sky. far.py [spp] [--sky]
+"""What is seen past the built street: plain houses that carry a picture of themselves with its light in it. far.py [spp]; the sky is sky.py's.
 
 Twelve house fronts are built like the near ones, stood where they belong, photographed square on and laid out on one picture. Then every
-house down the street is a block with one of the fronts on it. Both pictures hold the fourth root of radiance / 12 in the units of the sky
+house down the street is a block with one of the fronts on it. The picture holds the fourth root of radiance / 12 in the units of the sky
 scan, as web/public/assets/sky/street.webp does.
 """
 import json, math, os, sys
 import bpy
 import numpy as np
 from PIL import Image
-import site_plan as SP, scene as SC, street
+import site_plan as SP, scene as SC, street, sky
 from site_plan import FOOT, ROAD, KX, FKX, FAR, FX, SN, PASS, END, SIDE_END, HALF, AXIS, OVER, Face, along
 from mesh import Mesh
 from meshlib import norm
@@ -46,7 +46,7 @@ def build_scene(R):
     from street_art import LOOKS, Dirt, turned, mouldings, OUT as S, WALLS, Art
     import pickle, concept
     m = Art(R, LOOKS, Dirt(R), turned, stained=lambda l: (.05, .15) if l in WALLS else None); mouldings(m); m.rest(); far = m.flush().merged(); near = pickle.load(open('/tmp/world/street.pkl', 'rb'))[0]
-    bpy.ops.wm.read_factory_settings(use_empty=True); SC.world(); SC.sun(); mats = {}
+    bpy.ops.wm.read_factory_settings(use_empty=True); sky.light(); SC.sun(); mats = {}
     for nm, g in (('far', far), ('near', near)):
         for (cut, look), d in g.items():
             l = LOOKS[look]
@@ -122,15 +122,8 @@ def patches(A, at):
     return A
 
 
-def sky():
-    sys.path.insert(0, os.path.join(SP.SHOP.REPO, 'web', 'tools')); src = open(os.path.join(SP.SHOP.REPO, 'web', 'tools', 'street.py')).read().split('\na = read_hdr')[0]; ns = {}; exec(src, ns)
-    a = ns['read_hdr']('/tmp/dl/street/hdri/urban_street_04_8k.hdr'); L = a @ np.array([.2126, .7152, .0722], np.float32); a *= np.minimum(1, 12 / np.maximum(L, 1e-6))[..., None]; h, w = a.shape[:2]; a = np.roll(a, -round(ns['SUN_AZ'] / 360 * w), 1); lo, hi = -6.0, 16.5
-    y = (90 - np.linspace(hi, lo, 513)[:-1] - (hi - lo) / 1024) / 180 * h - .5; i = np.floor(y).astype(int); f = (y - i)[:, None, None]; b = a[i] * (1 - f) + a[i + 1] * f; Image.fromarray(code(b)).save(f'{OUT}/sky.webp', quality=90, method=6); print('sky', os.path.getsize(f'{OUT}/sky.webp') // 1024, 'KB'); return [lo, hi]
-
-
 if __name__ == '__main__':
-    os.makedirs(OUT, exist_ok=True); p = f'{OUT}/far.json'; j = json.load(open(p)) if os.path.exists(p) else {}; j['coding'] = 'fourth root of radiance / 12, as sky/street.webp; the sun azimuth in the middle of the sky'
-    if '--sky' in sys.argv: j['sky'] = dict(file='sky.webp', elevation=sky()); json.dump(j, open(p, 'w'), indent=1); sys.exit()
+    os.makedirs(OUT, exist_ok=True); p = f'{OUT}/far.json'; j = json.load(open(p)) if os.path.exists(p) else {}
     spp = int(next((a for a in sys.argv[1:] if a.isdigit()), 32)); R, D = models(); build_scene(R); A, at, used = shoot(D, spp); print('rows used', used); A = patches(A / KNIT, at); Image.fromarray(code(A)).save(f'{OUT}/houses.webp', quality=88, method=6); P, N, UV, T = houses(D, at, A); np.savez('/tmp/world/far.npz', P=P, N=N, UV=UV, T=T)
     import export; G = export.Glb(); G.j['images'].append({'uri': 'houses.webp', 'mimeType': 'image/webp'}); G.j['textures'].append({'sampler': 0, 'source': 0}); G.j['materials'].append(dict(name='far', pbrMetallicRoughness=dict(baseColorTexture={'index': 0}, metallicFactor=0))); G.mat['far'] = 0
     G.node('far', [G.primitive(dict(P=P, N=N, UV=UV, T=T, C=np.ones((len(P), 4))), 'far')]); G.write(f'{OUT}/far.glb'); j['houses'] = 'far.glb'; json.dump(j, open(p, 'w'), indent=1)
