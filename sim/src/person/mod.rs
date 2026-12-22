@@ -3,6 +3,9 @@ pub mod anatomy;
 pub mod balance;
 pub mod def;
 pub mod mind;
+pub mod hands;
+pub mod limb;
+pub mod shooter;
 pub mod harm;
 pub mod policy;
 pub mod sense;
@@ -39,6 +42,15 @@ pub struct Muscle {
     /// Extra voluntary target that replaces the policy's for this joint (aiming, reaching, guarding), with weight.
     pub over: V3,
     pub over_w: V3,
+    /// Added to the target whoever set it.
+    pub bias: V3,
+    /// Torque ordered outright, for loads and movements that are known in advance, and the same after activation lag.
+    pub push: V3,
+    push_lag: V3,
+    /// Stiffening by pulling with both sides at once, 1 at ordinary tone.
+    pub stiff: V3,
+    /// Stretch reflex relative to ordinary.
+    pub quick: f64,
     /// Share of strength left: 1 healthy, 0 destroyed. Kept per direction so a cut extensor still flexes.
     pub cap_neg: V3,
     pub cap_pos: V3,
@@ -55,6 +67,14 @@ pub struct Command {
     pub crouch: f64,
     /// Ground point to stay over when `vel` is zero.
     pub anchor: [f64; 2],
+}
+
+impl Muscle {
+    /// Skip the activation lag: the muscle has been doing this for a while.
+    pub fn settle(&mut self) {
+        self.lag = self.want + (self.over - self.want) * self.over_w + self.bias;
+        self.push_lag = self.push;
+    }
 }
 
 #[derive(Clone)]
@@ -96,6 +116,7 @@ pub struct Person {
     past: Vec<[V3; JOINTS]>,
     past_i: usize,
     pub external: bool,
+    pub shooter: Option<Box<shooter::Shooter>>,
     pub harm: harm::Harm,
 }
 
@@ -138,7 +159,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
         let q = size * sex(s);
         muscles.push(Muscle {
             kp: arr(sp.kp) * size, kd: arr(sp.kd) * size, tneg: arr(sp.tneg) * q, tpos: arr(sp.tpos) * q, vmax: sp.vmax, dry: sp.dry * size,
-            want: V3::ZERO, lag: V3::ZERO, over: V3::ZERO, over_w: V3::ZERO,
+            want: V3::ZERO, lag: V3::ZERO, over: V3::ZERO, over_w: V3::ZERO, bias: V3::ZERO, push: V3::ZERO, push_lag: V3::ZERO, stiff: V3::ONE, quick: 1.0,
             cap_neg: V3::ONE, cap_pos: V3::ONE, tired_neg: V3::ZERO, tired_pos: V3::ZERO,
         });
         for k in 0..3 { if sp.act[k] { act.push((s - 1, k)); } }
@@ -157,7 +178,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
         harm: harm::Harm::new(&def, id), sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
         cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
         tone: 1.0, vigor: 1.0, brace: [1.0; 4], brace_lag: [1.0; 4], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
-        action: vec![], policy: None, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false,
+        action: vec![], policy: None, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None,
     };
     p.build = Some(Arc::new(p.build(w)));
     p.action = vec![0.0; p.act.len() + 3];
@@ -251,6 +272,16 @@ impl Person {
             .map(|(s, h)| (w.origin(self.seg[s]) + w.kin[self.seg[s] as usize].q * (arr(*h) - self.def.joint(s))).y).fold(f64::INFINITY, f64::min)
     }
 
+    /// Bends of each finger's joints, thumb to little, left hand then right.
+    pub fn fingers(&self) -> [[hands::Bend; 5]; 2] { self.shooter.as_ref().map_or([hands::LAX; 2], |s| s.bends()) }
+
+    /// Lids, jaw, grimace, gaze yaw, gaze pitch, pallor.
+    pub fn face(&self) -> [f64; 6] {
+        let mut f = self.harm.face();
+        if let Some(s) = &self.shooter { (f[3], f[4]) = s.gaze(); }
+        f
+    }
+
     pub fn joint_pos(&self, w: &World, s: usize) -> V3 { w.origin(self.seg[s]) }
 
     pub fn com(&self, w: &World) -> (V3, V3) {
@@ -280,12 +311,16 @@ impl Person {
                 self.action = a;
             } else if self.balance.on { self.act_on(&vec![0.0; self.act.len() + 3]); }
         }
+        if let Some(mut s) = self.shooter.take() {
+            s.update(self, w);
+            self.shooter = Some(s);
+        }
         self.suffer(w);
         if w.tick % ms == 0 { self.activate(w, h * ms as f64); }
     }
 
     /// The learned controller: feel at 60 Hz, decide at 30.
-    fn live(&mut self, w: &World) {
+    fn live(&mut self, w: &mut World) {
         let sense = ((1.0 / mind::SENSE_HZ / w.rates.h).round() as u64).max(1);
         let think = sense * (mind::SENSE_HZ / mind::THINK_HZ).round() as u64;
         let t = w.tick + self.id as u64 * 7 % 10 * (think / 10);
@@ -294,21 +329,49 @@ impl Person {
         let n = self.load_n.max(1) as f64;
         for s in 0..SEGS { self.load[s] = self.load_acc[s] / n / self.weight; self.load_acc[s] = 0.0; }
         self.load_n = 0;
+        // Arms that aim or reload answer to someone else, and their grip is not a touch the balance should feel.
+        for (i, from) in [5, 9].into_iter().enumerate() {
+            let taken = (from..from + 4).any(|j| self.muscles[j].over_w.max_element() > 0.5);
+            self.drives.arm_taken[i] = taken as u8 as f64;
+            if taken { self.load[from + 4] = 0.0; }
+        }
+        self.balance.floor = self.balance.feel_floor(self, w);
         let snap = self.snap(w);
         self.mind.feel(mind::frame(&build, &snap));
         if t % think != 0 { return; }
         self.drives.vel = self.cmd.vel;
         self.drives.heading = self.cmd.heading;
         self.drives.crouch = self.cmd.crouch;
+        self.drives.wall = self.wall(w);
         let mut o = [0f32; mind::OBS];
         self.mind.observe(&build, &snap, &self.drives, &|j| (self.muscles[j].cap_neg + self.muscles[j].cap_pos).element_sum() / 6.0, self.vigor, self.tone, &|j, k| self.muscles[j].lag[k], &mut o);
         for x in o.iter_mut() { *x = x.clamp(-10.0, 10.0); }
         let mut a = std::mem::take(&mut self.action);
         if let Some(p) = &self.policy { p.eval(&o, &mut a); }
         for (i, x) in a.iter().enumerate() { self.mind.last[i] = x.clamp(-3.0, 3.0); }
-        for (i, &(j, k)) in build.act.iter().enumerate() { self.muscles[j].want[k] = mind::target(&build, &a, i); }
+        for (i, &(j, k)) in build.act.iter().enumerate() {
+            let m = &mut self.muscles[j];
+            m.want[k] = mind::target(&build, &a, i);
+            if m.over_w[k] > 0.5 { self.mind.last[i] = (((m.over[k] - build.rest_c[i]) / build.scale[i]) as f32).clamp(-3.0, 3.0); }
+        }
         for (i, g) in [(0, 0), (1, 3), (2, 1), (3, 2)] { self.brace[g] = mind::brace(&a, i); }
         self.action = a;
+    }
+
+    /// Direction to the nearest wall within reach and the room left between it and the pelvis.
+    fn wall(&self, w: &mut World) -> [f64; 3] {
+        let from = w.origin(self.seg[0]) + v3(0.0, 0.1, 0.0);
+        let mut best = [0.0, 0.0, 1.2];
+        for i in 0..8 {
+            let a = i as f64 * PI / 4.0;
+            let Some(hit) = w.ray(from, v3(sin(a), 0.0, cos(a)), 1.7, |w, c| w.colliders[c as usize].body != 0) else { continue };
+            let n = v3(hit.normal.x, 0.0, hit.normal.z);
+            if n.length() < 0.9 { continue; }
+            let n = n.normalize();
+            let gap = -n.dot(v3(sin(a), 0.0, cos(a)) * hit.t);
+            if gap > 0.0 && gap < best[2] { best = [-n.x, -n.z, gap]; }
+        }
+        best
     }
 
     pub fn build(&self, w: &World) -> mind::Build {
@@ -390,12 +453,13 @@ impl Person {
             let j = &mut w.joints[self.joint[i] as usize];
             let m = &mut self.muscles[i];
             now[i] = j.cdot;
-            let want = m.want + (m.over - m.want) * m.over_w;
+            let want = m.want + (m.over - m.want) * m.over_w + m.bias;
+            m.push_lag += (m.push - m.push_lag) * k_lag;
             m.lag += (want - m.lag) * k_lag;
             let s = i + 1;
             let b = if s >= 18 { self.brace_lag[3] } else if s >= 14 { self.brace_lag[0] } else if s <= 5 { self.brace_lag[1] } else { self.brace_lag[2] };
             let live = self.tone * self.vigor;
-            let reflex = (old[i] * self.reflex_gain * self.tone).clamp(V3::splat(-0.2), V3::splat(0.2));
+            let reflex = (old[i] * self.reflex_gain * m.quick * self.tone).clamp(V3::splat(-0.2), V3::splat(0.2));
             j.target = m.lag - reflex;
             for k in 0..3 {
                 let v = j.cdot[k] / m.vmax;
@@ -405,7 +469,9 @@ impl Person {
                 j.tpos[k] = (m.tpos[k] * live * cp * hill(v)).max(m.dry);
                 j.tneg[k] = (m.tneg[k] * live * cn * hill(-v)).max(m.dry);
                 let share = 0.5 * (cn + cp);
+                let b = b * m.stiff[k];
                 j.kp[k] = m.kp[k] * b * self.tone * share;
+                if j.kp[k] > 0.0 { j.target[k] += m.push_lag[k] * self.tone * share / j.kp[k]; }
                 j.kd[k] = m.kd[k] * b.sqrt() * self.tone * share + m.dry * 400.0 * (1.0 - self.tone * share);
                 let t = j.tau[k];
                 let use_n = (-t).max(0.0) / m.tneg[k].max(1e-3);

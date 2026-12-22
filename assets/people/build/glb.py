@@ -9,23 +9,28 @@ class Glb:
         self.images, self.textures, self.materials, self.meshes, self.nodes = [], [], [], [], []
         self._img = {}
 
-    def view(self, data, target=None):
+    def view(self, data, target=None, stride=None):
         while len(self.bin) % 4:
             self.bin.append(0)
         v = dict(buffer=0, byteOffset=len(self.bin), byteLength=len(data))
         if target:
             v["target"] = target
+        if stride:
+            v["byteStride"] = stride
         self.bin += data
         self.views.append(v)
         return len(self.views) - 1
 
     def accessor(self, a, kind, target=34962, norm=False, bounds=False):
+        """A fourth column on a VEC3 is padding."""
+        n = dict(SCALAR=1, VEC2=2, VEC3=3, VEC4=4, MAT4=16)[kind]
+        padded = a.ndim == 2 and a.shape[1] > n
         ct = {np.float32: 5126, np.uint32: 5125, np.uint16: 5123, np.uint8: 5121, np.int16: 5122, np.int8: 5120}[a.dtype.type]
-        d = dict(bufferView=self.view(np.ascontiguousarray(a).tobytes(), target), componentType=ct, count=len(a), type=kind)
+        d = dict(bufferView=self.view(np.ascontiguousarray(a).tobytes(), target, a.shape[1] * a.itemsize if padded else None), componentType=ct, count=len(a), type=kind)
         if norm:
             d["normalized"] = True
         if bounds:
-            d["min"], d["max"] = np.atleast_1d(a.min(0)).tolist(), np.atleast_1d(a.max(0)).tolist()
+            d["min"], d["max"] = np.atleast_1d(a.min(0)).tolist()[:n], np.atleast_1d(a.max(0)).tolist()[:n]
         self.acc.append(d)
         return len(self.acc) - 1
 
@@ -56,7 +61,7 @@ class Glb:
         self.materials.append(m)
         return len(self.materials) - 1
 
-    def mesh(self, name, material, v, n, uv, t, joints, weights, tangent=None, morph=None):
+    def mesh(self, name, material, v, n, uv, t, joints, weights, tangent=None, morph=None, fold=None, drive=None):
         f = lambda a: np.asarray(a, np.float32)
         at = dict(POSITION=self.accessor(f(v), "VEC3", bounds=True), NORMAL=self.accessor(f(n), "VEC3"), TEXCOORD_0=self.accessor(f(uv), "VEC2"),
                   JOINTS_0=self.accessor(joints.astype(np.uint8), "VEC4"),
@@ -70,6 +75,11 @@ class Glb:
             pr["targets"] = [dict(POSITION=self.accessor(f(d), "VEC3", bounds=True)) for d in morph.values()]
             m["weights"] = [0.0] * len(morph)
             m["extras"] = dict(targetNames=list(morph))
+        if fold:
+            pr["targets"] = [dict(POSITION=self.accessor(packed(p / FOLD_REACH, np.int16), "VEC3", norm=True, bounds=True), NORMAL=self.accessor(packed(q / 2, np.int8), "VEC3", norm=True))
+                             for p, q in fold.values()]
+            m["weights"] = [0.0] * len(fold)
+            m["extras"] = dict(targetNames=[f"fold_{k}" for k in fold], drive=drive | dict(reach_m=FOLD_REACH))
         self.meshes.append(m)
         self.nodes.append(dict(name=name, mesh=len(self.meshes) - 1, skin=0))
 
@@ -93,14 +103,23 @@ class Glb:
                  samplers=[dict(magFilter=9729, minFilter=9987, wrapS=10497, wrapT=10497)],
                  skins=[dict(joints=[base + i for i in range(len(joint_names))], skeleton=root[0], inverseBindMatrices=self.accessor(ib.reshape(-1, 16), "MAT4", None))],
                  accessors=self.acc, bufferViews=self.views, buffers=[dict(byteLength=len(self.bin))])
-        for a in g["accessors"]:
-            a.pop("target", None)
+        if any("byteStride" in v for v in self.views):
+            g["extensionsUsed"] = g["extensionsRequired"] = ["KHR_mesh_quantization"]
         j = json.dumps(g, separators=(",", ":")).encode()
         j += b" " * (-len(j) % 4)
         while len(self.bin) % 4:
             self.bin.append(0)
         body = struct.pack("<II", len(j), 0x4E4F534A) + j + struct.pack("<II", len(self.bin), 0x004E4942) + bytes(self.bin)
         open(path, "wb").write(struct.pack("<III", 0x46546C67, 2, 12 + len(body)) + body)
+
+
+FOLD_REACH = 0.25
+
+
+def packed(a, kind):
+    """Signed normalised integers padded to four, the stride glTF asks for."""
+    q = np.round(np.clip(a, -1, 1) * np.iinfo(kind).max).astype(kind)
+    return np.concatenate([q, np.zeros((len(q), 1), kind)], 1)
 
 
 def quantise(w):

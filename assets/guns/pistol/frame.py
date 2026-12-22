@@ -3,8 +3,8 @@ import math
 
 import dims as d
 import numpy as np
-from slide import hull
-from kit import Solid, box, engrave, lathe, outline, prism, rod, stack
+import sdf
+from kit import Solid, box, engrave, hull, lathe, outline, prism, rod, stack
 
 HALF = 12.9
 DECK = -13.25
@@ -52,17 +52,30 @@ def back(k):
     return BACK - r + math.sqrt(r * r - (web + r - k) ** 2)
 
 
-def grip_block():
-    ks = [2.0, 18, 24, 30, 33.2, 33.6, 34.0, 34.3, 34.5, 34.6] + [34.6 + 13 * (1 - math.cos(a * math.pi / 28)) for a in range(1, 15)] + [52, 60, END - 0.9, END]
-    rings = []
-    for k in ks:
-        half = CORE + (HALF - CORE) * smooth((46 - k) / 18)
-        e = back(k)
-        in_ = 0.9 if k == END else 0.0
-        r = 9.5 + 2.2 * smooth((BACK - e) / 12)
-        ring = section(half - in_, e + in_, FRONT - in_, r - in_, 8.5 - in_, 10)
-        rings.append(np.column_stack([np.array(ring), np.full(len(ring), k)]))
-    return leaned(stack(rings)) & box(-20, 20, -140, DECK, -120, 20)
+def outer():
+    """Forged outside of the frame: one silhouette, a width at every point of it, and round edges."""
+    g = sdf.Plane((-96, 106), (-136, -4), 0.4)
+    z, y = g.z, g.y
+    o = d.mag.origin
+    dz, dy = z - o[2], y - o[1]
+    e, k = d.ACROSS[0] * dz + d.ACROSS[1] * dy, d.DOWN[0] * dz + d.DOWN[1] * dy
+    ks = [2, 20] + list(np.linspace(30, 48, 37)) + list(np.linspace(50, END + 12, 26))
+    lean = lambda q: d.along(q[1], q[0])
+    straps = [lean((back(q) - 1.3 * math.exp(-((q - 74) / 17) ** 2), q)) for q in ks] + [lean((FRONT + 1.1 * float(sdf.smooth((q - 97) / 16)), q)) for q in np.linspace(END + 12, 24, 42)]
+    grip = sdf.polygon(straps, z, y)
+    upper = sdf.polygon(outline([(-61.5, -6), (-61.5, -30, 3), (-30, -41, 6), (-9, -35.2, 4), (25, -35.2, 14), (50, -25.6, 30), (NOSE, -25.6, 4.5), (NOSE, -6)], 16), z, y)
+    guard = sdf.polygon(outline([(-26, -40), (-21.5, -52.5, 4), (-4, -63.2, 20), (46.2, -63.2, 14.5), (49.4, -22, 0), (-14, -22)], 24), z, y)
+    hole = sdf.polygon(outline([(-9.4, -35.4, 3.5), (-9.0, -60.0, 14), (43.0, -60.0, 11.6), (45.2, -29.2, 5.5), (26, -35.4, 12)], 24), z, y)
+    shape = np.maximum(sdf.join(sdf.join(upper, guard, 3.0), grip, 4.5), -hole)
+    post = sdf.smooth((z - 24) / 16)
+    column = 4.9 + 8.0 * sdf.smooth((y + 62) / 22)
+    front = 4.9 + 8.0 * sdf.smooth((y + 33.5) / 8.5)
+    out = sdf.smooth((e - FRONT + 2.0) / 8.0)
+    half = (CORE + (HALF - CORE) * sdf.smooth((46 - k) / 18)) * (1 - out) + (column * (1 - post) + front * post) * out
+    low = 1 - sdf.smooth((y + 36) / 6)
+    edge = (8.8 + 2.4 * sdf.smooth((BACK - e) / 12)) * (1 - out) + (1.9 * low + (1.2 + 1.6 * post) * (1 - low)) * out
+    s = g.slab(shape, half, edge)
+    return s - [box(-20, 20, DECK, 40, -120, 120), leaned(prism("z", [(-40, -60), (40, -60), (40, 80), (-40, 80)], END, END + 40))]
 
 
 def strut_sweep(half, lo, hi):
@@ -78,15 +91,7 @@ def strut_sweep(half, lo, hi):
 
 
 def frame():
-    side = [(-45, DECK, 0), (-45, -40, 0), (-24, -40, 0), (-20.4, -54.5, 5), (-5, -63.4, 17), (2, -63.4, 0), (2, -35.0, 0), (26, -35.0, 9), (46, -28.6, 12), (54, -25.6, 8), (NOSE, -25.6, 2.5), (NOSE, DECK, 0)]
-    w = [(HALF, DECK, 0.3), (HALF, -23.6, 2.2), (11.3, -45, 16), (5.6, -60, 12), (5.6, -62.3, 0), (4.5, -63.4, 0)]
-    front = outline(w + [(-x, y, r) for x, y, r in w[::-1]], 8)
-    body = prism("x", outline(side, 10), -HALF, HALF) & prism("z", front, -70, 110)
-    guard_out = outline([(-22, -40), (-19.4, -52.5, 5), (-5, -63.4, 17), (45.4, -63.4, 13), (48.2, -24, 0), (-14, -24)], 12)
-    guard = prism("x", guard_out, -5.6, 5.6, 1.1)
-    hole = outline([(-9.2, -35.2, 3), (-9.2, -60.0, 15), (42.2, -60.0, 11), (44.3, -29.6, 5), (27, -35.2, 9)], 12)
-    s = body + [grip_block(), guard]
-    s = s - prism("x", hole, -20, 20)
+    s = outer()
     s = s - prism("x", outline([(-61.2, 9), (-61.2, -15.5, 1.5), (-65.5, -21.6, 10), (-95, -26.6), (-95, 9)], 8), -20, 20)
 
     # Rails the slide runs on.
@@ -139,15 +144,7 @@ def frame():
     for x in (1, -1):
         cuts.append(prism("z", outline([(x * 14, -18.4), (x * 14, -22.0), (x * 11.2, -20.9, 0.3), (x * 11.2, -19.5, 0.3)][::x], 2), 58, 104))
     cuts.append(prism("x", outline([(72, -27), (72, -23.6, 0.5), (77.2, -23.6, 0.5), (77.2, -27)], 3), -20, 20))
-    # Grip lines on the straps.
-    for i in range(-5, 6):
-        x = 1.45 * i
-        for e, up in ((FRONT, 1), (BACK, -1)):
-            drop = 0.0 if abs(x) < 3.2 else (8.5 if up > 0 else 9.5) - math.sqrt((8.5 if up > 0 else 9.5) ** 2 - (abs(x) - (CORE - (8.5 if up > 0 else 9.5))) ** 2) if abs(x) > CORE - (8.5 if up > 0 else 9.5) else 0.0
-            y = e - up * drop
-            g = prism("z", [(x - 0.42, y + up * 0.2), (x, y - up * 0.42), (x + 0.42, y + up * 0.2)][::up], 46, 106)
-            cuts.append(leaned(g))
-    cuts.append(engrave("K 20417", 3.7, 0.16, (-HALF, -16.0, 47), (0, 0, 1), (0, 1, 0)))
+    cuts.append(engrave("K 20417", 4.2, 0.16, (-HALF, -16.0, 47), (0, 0, 1), (0, 1, 0)))
     cuts.append(box(7.0, 12, -15, -5, d.stop.catch_z - 0.4, d.stop.catch_z + 5.8))
     s = s - cuts
     return s.paint("frame")

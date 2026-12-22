@@ -70,6 +70,8 @@ try {
     execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', path.join(out, 'silent.mp4'), '-i', path.join(out, 'sound.wav'), '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k', '-shortest', '-movflags', '+faststart', path.join(out, 'film.mp4')]);
     fs.rmSync(path.join(out, 'silent.mp4'));
   }
+  const sim = notes.slice(1).reduce((a, n) => a + n.sim, 0), span = times.at(-1) - times[0], worst = Math.max(...notes.slice(1).map((n, i) => n.sim / 1000 / (times[i + 1] - times[i])));
+  console.log(`simulation ran at ${(sim / 1000 / span).toFixed(2)} s a second, ${worst.toFixed(2)} at worst`);
   console.log(`${clock()} s  ${fs.readdirSync(out).map((f) => path.join(out, f)).join('  ')}`);
 } catch (e) { console.error(`FAILED ${String(e).slice(0, 2500)}`); code = 1; }
 await browser.close();

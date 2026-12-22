@@ -103,7 +103,26 @@ export class DataTex {
   upload(): void { this.texture.needsUpdate = true; }
 }
 
-/** Black-body colour in linear Rec.709, scaled to luminance 1, seen by a camera balanced for `white`. */
+const XYZ_TO_RGB = new THREE.Matrix3(3.2406, -1.5372, -0.4986, -0.9689, 1.8758, 0.0415, 0.0557, -0.204, 1.057);
+const BRADFORD = new THREE.Matrix3(0.8951, 0.2664, -0.1614, -0.7502, 1.7135, 0.0367, 0.0389, -0.0685, 1.0296);
+/** CIE daylight of a correlated colour temperature, 4000 K up, as XYZ with Y = 1. */
+function daylight(t: number): THREE.Vector3 {
+  const x = t <= 7000 ? -4.607e9 / t ** 3 + 2.9678e6 / t ** 2 + 99.11 / t + 0.244063 : -2.0064e9 / t ** 3 + 1.9018e6 / t ** 2 + 247.48 / t + 0.23704;
+  const y = -3 * x * x + 2.87 * x - 0.275;
+  return new THREE.Vector3(x / y, 1, (1 - x - y) / y);
+}
+/** Linear Rec. 709 colour of daylight, luminance 1. The sun low in the sky follows this line, not a black body's. */
+export function daylightRGB(kelvin: number): THREE.Color {
+  const c = daylight(kelvin).applyMatrix3(XYZ_TO_RGB);
+  return new THREE.Color(c.x, c.y, c.z);
+}
+/** What a camera balanced for daylight of this temperature does to linear Rec. 709. */
+export function whiteBalance(kelvin: number): THREE.Matrix3 {
+  const from = daylight(kelvin).applyMatrix3(BRADFORD), to = daylight(6504).applyMatrix3(BRADFORD);
+  const gain = new THREE.Matrix3(to.x / from.x, 0, 0, 0, to.y / from.y, 0, 0, 0, to.z / from.z);
+  return XYZ_TO_RGB.clone().multiply(BRADFORD.clone().invert()).multiply(gain).multiply(BRADFORD).multiply(XYZ_TO_RGB.clone().invert());
+}
+
 /** Linear Rec. 709 colour of a glowing body, luminance 1. */
 export function kelvinRGB(kelvin: number): THREE.Color {
   const c = blackbody(kelvin);

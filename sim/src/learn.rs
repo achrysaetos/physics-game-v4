@@ -144,8 +144,8 @@ const UNHURT: Injury = Injury { at: 1e9, cap: [1.0; JOINTS], tone: 1.0, over: 1.
 
 /// Someone else moving the arms: aiming, lowering, reloading, as far as legs and trunk can tell.
 #[derive(Clone, Copy)]
-struct Script { from: [f32; ACT], to: [f32; ACT], start: f64, over: f64, next: f64, shots: u32, next_shot: f64, kick: f64 }
-const SCRIPT0: Script = Script { from: [0.0; ACT], to: [0.0; ACT], start: 0.0, over: 0.3, next: 0.0, shots: 0, next_shot: 1e9, kick: 0.0 };
+struct Script { firm: f64, twist: f64, from: [f32; ACT], to: [f32; ACT], start: f64, over: f64, next: f64, shots: u32, next_shot: f64, kick: f64 }
+const SCRIPT0: Script = Script { firm: 1.0, twist: 0.0, from: [0.0; ACT], to: [0.0; ACT], start: 0.0, over: 0.3, next: 0.0, shots: 0, next_shot: 1e9, kick: 0.0 };
 
 /// Where a person would like the hands or the whole body to go because of a drive.
 #[derive(Clone, Copy, Default)]
@@ -265,6 +265,7 @@ impl Env {
             let m = r.range(0.7, 4.2);
             if r.f() < 0.75 { self.d.arm_taken = [1.0; 2]; let q = r.range(0.2, 0.6); self.d.carried = [m * q, m * (1.0 - q)]; } else { let i = (r.f() < 0.7) as usize; self.d.arm_taken[i] = 1.0; self.d.carried[i] = m.min(1.6); }
             self.script.kick = m.min(2.0) * r.range(1.0, 4.0);
+            self.script.firm = r.range(1.0, 2.8);
         } else if r.f() < k.load { for i in 0..2 { if r.f() < 0.7 { self.d.carried[i] = r.range(0.3, 4.0); } } }
         for (i, h) in [HAND_L, HAND_R].into_iter().enumerate() { if self.d.carried[i] > 0.0 { b.add_mass(l, h, self.d.carried[i] as f32); } }
         let yaw = r.range(-PI, PI);
@@ -436,16 +437,17 @@ impl Env {
                 let wide = r.f() < 0.25;
                 let even = r.f() < 0.6;
                 for (i, &(j, x)) in body.build.act.iter().enumerate() {
-                    if !(5..13).contains(&j) { continue; }
+                    if !(3..13).contains(&j) { continue; }
                     let (lo, hi) = (body.shape.lo[j][x] as f64, body.shape.hi[j][x] as f64);
                     let rest = body.build.rest_c[i];
                     let want = if wide { r.range(lo + 0.15 * (hi - lo), hi - 0.15 * (hi - lo)) } else {
-                        rest + match ((j - 5) % 4, x) { (0, _) => r.range(-0.15, 0.2), (1, 0) => r.range(0.4, 1.5), (1, 1) => r.range(-0.4, 0.3), (1, _) => r.range(-0.7, 0.7), (2, 0) => r.range(-0.1, 1.2), (2, _) => r.range(-0.8, 0.8), _ => r.range(-0.3, 0.3) }
+                        rest + if j < 5 { r.range(-0.25, 0.25) } else { match ((j - 5) % 4, x) { (0, _) => r.range(-0.15, 0.2), (1, 0) => r.range(0.4, 1.5), (1, 1) => r.range(-0.4, 0.3), (1, _) => r.range(-0.7, 0.7), (2, 0) => r.range(-0.1, 1.2), (2, _) => r.range(-0.8, 0.8), _ => r.range(-0.3, 0.3) } }
                     };
                     c.to[i] = ((want.clamp(lo, hi) - rest) / body.build.scale[i]).clamp(-3.0, 3.0) as f32;
                     if even && j >= 9 { c.to[i] = c.to[body.build.act.iter().position(|&y| y == (j - 4, x)).unwrap()]; }
                 }
                 c.start = t;
+                c.twist = r.range(-0.6, 0.6);
                 c.over = r.range(0.15, 0.8);
                 c.next = t + c.over + r.range(0.3, 4.0);
                 if r.f() < 0.5 { c.shots = 1 + (r.next() % 6) as u32; c.next_shot = t + c.over + r.range(0.0, 0.6); }
@@ -453,8 +455,8 @@ impl Env {
             let g = ((t - c.start) / c.over).min(1.0);
             let g = (g * g * (3.0 - 2.0 * g)) as f32;
             for (i, &(j, _)) in body.build.act.iter().enumerate() {
-                let arm = match j { 5..=8 => 0, 9..=12 => 1, _ => continue };
-                if self.d.arm_taken[arm] > 0.0 { a[i] = c.from[i] + (c.to[i] - c.from[i]) * g; }
+                let mine = match j { 3 | 4 => true, 5..=8 => self.d.arm_taken[0] > 0.0, 9..=12 => self.d.arm_taken[1] > 0.0, _ => false };
+                if mine { a[i] = c.from[i] + (c.to[i] - c.from[i]) * g; }
             }
             a[ACT + 3] = 0.8;
             if c.shots > 0 && t > c.next_shot {
@@ -580,8 +582,13 @@ impl Pod {
             let build = &bodies[e.body].build;
             e.mind.last.copy_from_slice(a);
             for x in e.mind.last.iter_mut() { *x = x.clamp(-3.0, 3.0); }
-            for (i, &(j, x)) in build.act.iter().enumerate() { b.want[j].at_mut(x).set(l, target(build, a, i) as f32); }
-            for (i, g) in [(0, 0), (1, 3), (2, 1), (3, 2)] { b.brace[g].set(l, brace(a, i) as f32); }
+            let taken = e.d.arm_taken != [0.0; 2];
+            for (i, &(j, x)) in build.act.iter().enumerate() {
+                // Whoever aims also twists the spine, on top of what balance asks of it.
+                let more = if taken && j < 3 && x == 2 { e.script.twist * [0.16, 0.24, 0.34][j] } else { 0.0 };
+                b.want[j].at_mut(x).set(l, (target(build, a, i) + more) as f32);
+            }
+            for (i, g) in [(0, 0), (1, 3), (2, 1), (3, 2)] { b.brace[g].set(l, (brace(a, i) * if taken && i == 2 { e.script.firm } else { 1.0 }) as f32); }
             if e.t > e.next_cmd { e.command(k); }
             if e.t > e.next_push && k.push > 0.0 { e.shove(k, build.mass); }
         }

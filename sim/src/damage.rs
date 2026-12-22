@@ -204,13 +204,16 @@ impl Damage {
             let Some(list) = self.holes.get(&c) else { return true };
             let col = &w.colliders[c as usize];
             let (x, q) = if col.body == 0 { (V3::ZERO, Q::IDENTITY) } else { (w.origin(col.body), w.kin[col.body as usize].q) };
-            let p = q.inverse() * (o + d * t - x);
+            // Only what stays inside the hole all the way passes; the rest meets its edge.
+            let through = w.ray_out(c, o + d * (t + 1e-6), d).map_or(0.0, |e| e.0);
             !list.iter().any(|&i| {
                 let s = &self.scars[i as usize];
-                let l = s.scar.frame.to_local(p);
                 let g = s.scar.frame.dir_to_local(s.scar.dir);
                 let skew = g.truncate() / (-g.z).max(0.15);
-                failure::geom::poly_contains(&s.geometry.open, l.truncate() - skew * -l.z)
+                (0..=4).all(|k| {
+                    let l = s.scar.frame.to_local(q.inverse() * (o + d * (t + through * k as f64 / 4.0) - x));
+                    failure::geom::poly_contains(&s.geometry.open, l.truncate() - skew * -l.z)
+                })
             })
         });
         let mut best = hit.map(|r| Meeting { t: r.t, normal: r.normal, what: match self.panes.iter().position(|p| p.collider == r.collider) { Some(i) => Met::Glass(i), None => Met::Solid(r.collider) } });

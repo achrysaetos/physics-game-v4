@@ -5,8 +5,7 @@ import dims as d
 import numpy as np
 from barrel import coil
 from frame import leaned
-from kit import Solid, arc, box, inset, lathe, lift, outline, prism, rod, stack, tidy, tube_along
-from slide import hull
+from kit import Solid, arc, box, hull, inset, lathe, lift, outline, prism, rod, stack, tidy, tube_along
 
 
 def hammer():

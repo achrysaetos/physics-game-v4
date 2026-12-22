@@ -158,3 +158,18 @@ fn blood_drips_and_pools() {
     println!("lost {:.0} ml, flow {:.0}, {} marks, largest {:.3} m, openings {:?}", g.lost, g.flow, w.damage.marks.len(), w.damage.marks.iter().map(|m| m.size).fold(0.0, f64::max), g.openings.iter().map(|o| (o.radius, o.lost, o.flow)).collect::<Vec<_>>());
     assert!(!w.damage.marks.is_empty());
 }
+
+#[test]
+fn a_wall_of_layers_stops_a_bullet_and_throws_little_back() {
+    let mut w = shop();
+    w.fire(&muzzle(v3(3.0, 0.7, -0.5), v3(6.0, 0.38, -0.67)));
+    let mut back = 0.0f64;
+    for _ in 0..600 {
+        w.step();
+        for f in w.damage.flying.iter().filter(|f| f.b.pos.x < 5.9 && f.b.vel.x < 0.0) { back = back.max(f.b.vel.length()); }
+    }
+    let hits: Vec<_> = w.events.iter().filter(|e| e.kind == 6).map(|e| (e.mb, e.n.x, e.p)).collect();
+    println!("fastest back {back:.0} m/s, {hits:?}");
+    assert!(hits.iter().take(2).all(|h| h.1 < -0.99), "both layers were met square to their face");
+    assert!(back < 60.0);
+}

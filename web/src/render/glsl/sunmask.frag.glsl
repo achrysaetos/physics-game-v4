@@ -1,0 +1,36 @@
+// How much of the sun's disc each pixel sees, before its noise is filtered away.
+layout(location = 0) out vec4 oSun;       // visibility, width of the soft edge in pixels / 16
+uniform sampler2D gAlbedo, gNormal;
+float contactShadow(vec3 p, vec3 n, float jitter) {
+  // The last few centimetres that the shadow map's bias loses.
+  float dist = 0.045, nv = max(dot(n, normalize(uCam - p)), 0.08);
+  float px = length(uCam - p) * 2.0 * uProjInfo.y * uRes.w;
+  float slack = 0.0006 + px * sqrt(1.0 - nv * nv) / nv;   // depth the face itself gains across a pixel
+  if (slack > 0.02) return 1.0;
+  vec4 a = uViewProj * vec4(p + n * 0.0015, 1.0), b = uViewProj * vec4(p + n * 0.0015 + uSunDir * dist, 1.0);
+  vec3 A = a.xyz / a.w, B = b.xyz / b.w;
+  for (int i = 0; i < 8; i++) {
+    vec3 c = mix(A, B, (float(i) + jitter) / 8.0);
+    float z = textureLod(gDepth, c.xy * 0.5 + 0.5, 0.0).r;
+    float gap = linearDepth(c.z * 0.5 + 0.5) - linearDepth(z);
+    if (gap > slack && gap < 0.03) return 0.0;
+  }
+  return 1.0;
+}
+
+void main() {
+  ivec2 px = ivec2(gl_FragCoord.xy);
+  float depth = texelFetch(gDepth, px, 0).r;
+  oSun = vec4(0.0);
+  if (depth >= 1.0) return;
+  int cls = int(texelFetch(gAlbedo, px, 0).a * 255.0 + 0.5);
+  vec3 p = worldAt(vUv, depth), n = octDecode(texelFetch(gNormal, px, 0).xy);
+  float nl = dot(n, uSunDir);
+  bool wraps = cls == CLASS_SKIN || cls == CLASS_HAIR;
+  if (nl <= 0.0 && !(wraps && nl > -0.4)) return;
+  vec3 face = faceNormal(p, depth, n);
+  vec2 s = sunSoft(p, wraps ? normalize(n + uSunDir) : face, gl_FragCoord.xy, 16);
+  if (s.x > 0.0) s.x *= contactShadow(p, face, ign(gl_FragCoord.xy, uFrame));
+  float perM = uRes.y / (2.0 * uProjInfo.y * dot(p - uCam, uCamFwd));
+  oSun = vec4(s.x, saturate(max(s.y, 0.003) * perM / 16.0), 0.0, 1.0);
+}

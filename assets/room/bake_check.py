@@ -17,6 +17,7 @@ def from_map(mats):
     """Adds the light map to every material as emitted light."""
     i = bpy.data.images.load(f'{BK.OUT}/lightmap.exr'); i.colorspace_settings.name = 'Non-Color'
     for m in mats.values():
+        m.cycles.emission_sampling = 'NONE'      # else Cycles lights the room with the map once more
         t = m.node_tree; b = next(n for n in t.nodes if n.type == 'BSDF_DIFFUSE'); out = next(n for n in t.nodes if n.type == 'OUTPUT_MATERIAL'); N = SC.Nodes.__new__(SC.Nodes); N.t = t; e = N('ShaderNodeEmission', N.vec('MULTIPLY', b.inputs[0].links[0].from_socket, N('ShaderNodeTexImage', N('ShaderNodeUVMap', uv_map='UV1'), image=i, extension='EXTEND')), 1 / math.pi); t.links.new(N('ShaderNodeAddShader', b.outputs[0], e), out.inputs[0])
 
 

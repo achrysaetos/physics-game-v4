@@ -15,7 +15,7 @@ def fresh():
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-def studio(size=(900, 580), samples=8, threads=2):
+def studio(size=(900, 580), samples=8, threads=4):
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
     sc.cycles.device = "CPU"

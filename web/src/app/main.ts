@@ -106,7 +106,7 @@ async function play(): Promise<void> {
         const face = goal && Math.hypot(goal[0] - chest[0], goal[2] - chest[2]) > 0.35 ? Math.atan2(goal[0] - chest[0], goal[2] - chest[2]) : heading(now, ME);
         const slow = v * (1 - 0.45 * crouch);
         deeds.unshift([DO.walk, ME, moving ? (Math.sin(a) * u - Math.cos(a) * r) * slow : 0, moving ? (Math.cos(a) * u + Math.sin(a) * r) * slow : 0, face, crouch]);
-        if (goal && !hand) deeds.unshift([DO.aim, ME, ...goal]);
+        if (goal) deeds.unshift([DO.aim, ME, ...goal, tool || hand ? 0 : 1]);
         if (hand) {
           const d = ray(view, hands.x, hands.y, canvas);
           deeds.push([DO.haul, ...(view.position.map((p, k) => p + d[k]! * hand!.depth) as [number, number, number])]);
