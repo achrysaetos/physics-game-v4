@@ -10,7 +10,8 @@ py=/opt/bl/bin/python
 out=$root/web/public/assets/guns
 export PYTHONPATH=$here/common:$here/$gun
 mkdir -p "$work" "$out"
-(cd "$root/sim/crates/gunmech" && cargo build --release --quiet --example poses && for s in cycle last; do ./target/release/examples/poses "$gun" $s "$work/$s.json" 1; done)
+scenes=$($py -c 'import parts; print(*sorted({s for s, _ in parts.SEEN} | {"cycle", "last"}))' | tail -1)
+(cd "$root/sim/crates/gunmech" && cargo build --release --quiet --example poses && for s in $scenes; do ./target/release/examples/poses "$gun" $s "$work/$s.json" 1; done)
 job() {
   mkdir -p "$work/$1"
   $py "$here/common/build.py" "$1" "$2" "$work/$1"

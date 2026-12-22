@@ -9,7 +9,7 @@ use crate::flight::{Block, Mover, Tumble};
 use crate::magazine::{hull, pair};
 use crate::shot;
 use crate::spec::Cartridge;
-use crate::walls::{Ball, Presses, Ride, Walls};
+use crate::walls::{Ball, Line, Presses, Ride, Walls};
 use glam::{DVec2, DVec3};
 
 /// Contacts of a shell in this gun, after those of `spot`.
@@ -41,6 +41,48 @@ impl Floor {
     }
 }
 
+/// The walls a shell meets on its way, each in the axes of the part that carries it.
+pub(super) struct Shape {
+    /// Floor of the tube, and in front of the loading port the bevel that leads up to it.
+    lead: Line<3>,
+    /// Roof of the tube, front wall of the receiver, floor of the chamber. The first two of them by themselves.
+    front: Line<4>,
+    step: Line<2>,
+    /// From the roof of the chamber back along the receiver's, and the last of these by itself.
+    over: Line<4>,
+    ceiling: Line<1>,
+    face: Line<2>,
+    block: Line<2>,
+    /// Two prongs of the trigger group stop a shell that comes back out of the tube, flat on its head.
+    post: Line<2>,
+    /// The lifter, bevelled in front, so that a rim that comes low out of the tube rides up on it.
+    above: Line<3>,
+    under: Line<1>,
+}
+
+impl Shape {
+    pub fn new(s: &super::ShotgunSpec) -> Shape {
+        let (ch, t, lf, bolt) = (&s.chamber, &s.tube, &s.lifter, &s.bolt);
+        let (hi, lo) = (t.y + t.r, t.y - t.r);
+        let sole = s.loading.floor - 0.002;
+        let front = [p2(t.z_end, hi), p2(t.mouth_z, hi), p2(ch.funnel_z, -ch.r_funnel), p2(ch.mouth_z, -ch.r_mouth), p2(ch.z_end, -ch.r_front)];
+        let over = [p2(ch.z_end, ch.r_front), p2(ch.mouth_z, ch.r_mouth), p2(ch.funnel_z, ch.r_funnel), p2(ch.funnel_z - 0.001, ch.roof), p2(-0.19, ch.roof)];
+        let on = |z: f64, y: f64| p2(z, y) - zy(lf.pivot);
+        Shape {
+            lead: Line::new(&[p2(0.06, sole), p2(t.mouth_z - 0.005, sole), p2(t.mouth_z, lo), p2(t.z_end, lo)]),
+            front: Line::new(&front),
+            step: Line::new(&front[..3]),
+            over: Line::new(&over),
+            ceiling: Line::new(&over[3..]),
+            face: Line::new(&[p2(0.0, bolt.top), p2(0.0, bolt.belly), p2(bolt.z_rear, bolt.belly)]),
+            block: Line::new(&[p2(s.carrier.z_front, bolt.belly), p2(s.carrier.z_front, s.carrier.belly), p2(s.carrier.z_rear, s.carrier.belly)]),
+            post: Line::new(&[p2(s.loading.z_rear - 0.003, s.loading.post), p2(s.loading.z_rear, s.loading.post), p2(s.loading.z_rear, s.loading.floor)]),
+            above: Line::new(&[on(lf.rear, lf.trough), on(lf.front - 0.006, lf.trough), on(lf.front, lf.trough - 0.0016), on(lf.front, lf.under)]),
+            under: Line::new(&[on(lf.front, lf.under), on(lf.rear, lf.under)]),
+        }
+    }
+}
+
 impl Shotgun {
     fn floor(&self) -> Floor {
         let l = &self.spec.lifter;
@@ -50,7 +92,7 @@ impl Shotgun {
     pub(super) fn feeding(&mut self) {
         let s = self.spec.clone();
         let ck = &s.cartridge;
-        let (ch, t, lf, bolt) = (&s.chamber, &s.tube, &s.lifter, &s.bolt);
+        let (ch, t, lf) = (&s.chamber, &s.tube, &s.lifter);
         let (b, bv) = self.k.get(D::Bolt);
         let b_inv = self.k.inv(D::Bolt);
         let (c, cv) = self.k.get(D::Carrier);
@@ -58,35 +100,18 @@ impl Shotgun {
         let (th, thv) = self.k.get(D::Lifter);
         let th_inv = self.k.inv(D::Lifter);
 
-        let (hi, lo) = (t.y + t.r, t.y - t.r);
-        // Floor of the tube, and in front of the loading port the bevel that leads up to it.
-        let sole = s.loading.floor - 0.002;
-        let lead = [p2(0.06, sole), p2(t.mouth_z - 0.005, sole), p2(t.mouth_z, lo), p2(t.z_end, lo)];
-        // Roof of the tube, front wall of the receiver, floor of the chamber.
-        let front = [p2(t.z_end, hi), p2(t.mouth_z, hi), p2(ch.funnel_z, -ch.r_funnel), p2(ch.mouth_z, -ch.r_mouth), p2(ch.z_end, -ch.r_front)];
-        let mouth = Walls { origin: DVec2::ZERO, axis: DVec2::X, lines: &[&lead, &front], ride: Ride::FIXED, mu: 0.13 };
-        let wall = Walls { lines: &[&lead, &front[..3]], ..mouth };
-        let over = [p2(ch.z_end, ch.r_front), p2(ch.mouth_z, ch.r_mouth), p2(ch.funnel_z, ch.r_funnel), p2(ch.funnel_z - 0.001, ch.roof), p2(-0.19, ch.roof)];
-        let roof = Walls { lines: &[&over], ..mouth };
-        let ceiling = Walls { lines: &[&over[3..]], ..mouth };
-
-        let face = [p2(0.0, bolt.top), p2(0.0, bolt.belly), p2(bolt.z_rear, bolt.belly)];
-        let breech = Walls { origin: p2(b, 0.0), axis: DVec2::X, lines: &[&face], ride: Ride::slides(bv, b_inv), mu: 0.13 };
-        let block = [p2(s.carrier.z_front, bolt.belly), p2(s.carrier.z_front, s.carrier.belly), p2(s.carrier.z_rear, s.carrier.belly)];
-        let carrier = Walls { origin: p2(c, 0.0), axis: DVec2::X, lines: &[&block], ride: Ride::slides(cv, c_inv), mu: 0.13 };
-
-        // Two prongs of the trigger group stop a shell that comes back out of the tube, flat on its head.
-        let post = [p2(s.loading.z_rear - 0.003, s.loading.post), p2(s.loading.z_rear, s.loading.post), p2(s.loading.z_rear, s.loading.floor)];
-        let post = Walls { lines: &[&post], ..mouth };
-
+        let shape = &*self.shape;
+        let mouth = Walls { origin: DVec2::ZERO, axis: DVec2::X, lines: &[shape.lead.all(), shape.front.all()], ride: Ride::FIXED, mu: 0.13 };
+        let wall = Walls { lines: &[shape.lead.all(), shape.step.all()], ..mouth };
+        let roof = Walls { lines: &[shape.over.all()], ..mouth };
+        let ceiling = Walls { lines: &[shape.ceiling.all()], ..mouth };
+        let post = Walls { lines: &[shape.post.all()], ..mouth };
+        let breech = Walls { origin: p2(b, 0.0), axis: DVec2::X, lines: &[shape.face.all()], ride: Ride::slides(bv, b_inv), mu: 0.13 };
+        let carrier = Walls { origin: p2(c, 0.0), axis: DVec2::X, lines: &[shape.block.all()], ride: Ride::slides(cv, c_inv), mu: 0.13 };
         let pivot = zy(lf.pivot);
-        let on = |z: f64, y: f64| p2(z, y) - pivot;
-        // Bevelled in front, so that a rim that comes low out of the tube rides up on it.
-        let above = [on(lf.rear, lf.trough), on(lf.front - 0.006, lf.trough), on(lf.front, lf.trough - 0.0016), on(lf.front, lf.under)];
-        let under = [on(lf.front, lf.under), on(lf.rear, lf.under)];
         let turns = Ride { v: thv, inv: th_inv, along: DVec2::ZERO, turn: 1.0, about: pivot };
-        let trough = Walls { origin: pivot, axis: turn(th), lines: &[&above], ride: turns, mu: 0.12 };
-        let belly = Walls { lines: &[&under], ..trough };
+        let trough = Walls { origin: pivot, axis: turn(th), lines: &[shape.above.all()], ride: turns, mu: 0.12 };
+        let belly = Walls { lines: &[shape.under.all()], ..trough };
 
         let mut carts = [self.top, self.loose[0], self.loose[1], self.loose[2], self.loose[3]];
         let (mut on_bolt, mut on_carrier, mut on_lifter) = (0.0, 0.0, 0.0);
@@ -105,15 +130,15 @@ impl Shotgun {
             wall.balls(c, rims.into_iter(), &mut p);
             let mut q = Presses::new();
             mouth.balls(c, lips.into_iter(), &mut q);
-            mouth.brink(60, c, front[1], 1.0, long, 0.004, side, &mut q);
-            mouth.edge(61, c, front[2], -1.0, long, side, &mut q);
-            mouth.edge(62, c, front[3], -1.0, long, side, &mut q);
-            mouth.brink(63, c, lead[2], -1.0, long, 0.004, side, &mut q);
-            mouth.flat(56, c, front[1], long, ck.mouth_r - LIP, &mut q);
-            mouth.flat(57, c, front[2], long, ck.mouth_r - LIP, &mut q);
-            mouth.flat(58, c, lead[1], long, ck.mouth_r - LIP, &mut q);
-            mouth.flat(59, c, lead[2], long, ck.mouth_r - LIP, &mut q);
-            let where_ = |p: DVec2| if p.y > hi + 0.002 { Hit::ShellChamber } else { Hit::ShellTube };
+            mouth.brink(60, c, shape.front.corner(1), 1.0, long, 0.004, side, &mut q);
+            mouth.edge(61, c, shape.front.corner(2), -1.0, long, side, &mut q);
+            mouth.edge(62, c, shape.front.corner(3), -1.0, long, side, &mut q);
+            mouth.brink(63, c, shape.lead.corner(2), -1.0, long, 0.004, side, &mut q);
+            mouth.flat(56, c, shape.front.corner(1), long, ck.mouth_r - LIP, &mut q);
+            mouth.flat(57, c, shape.front.corner(2), long, ck.mouth_r - LIP, &mut q);
+            mouth.flat(58, c, shape.lead.corner(1), long, ck.mouth_r - LIP, &mut q);
+            mouth.flat(59, c, shape.lead.corner(2), long, ck.mouth_r - LIP, &mut q);
+            let where_ = |p: DVec2| if p.y > t.y + t.r + 0.002 { Hit::ShellChamber } else { Hit::ShellTube };
             wall.press(hits, TUBE, c, &p, where_);
             mouth.press(hits, spot::BARREL, c, &q, where_);
             let mut p = Presses::new();
@@ -125,7 +150,7 @@ impl Shotgun {
             if c.rail == Rail::Under {
                 let mut p = Presses::new();
                 belly.balls(c, all(), &mut p);
-                belly.edge(60, c, under[0], 1.0, long, side, &mut p);
+                belly.edge(60, c, shape.under.corner(0), 1.0, long, side, &mut p);
                 on_lifter += belly.press(hits, LIFTER, c, &p, |_| Hit::ShellLifter);
                 continue;
             }
@@ -135,8 +160,8 @@ impl Shotgun {
             ceiling.press(hits, ROOF, c, &p, |_| Hit::ShellLifter);
             let mut p = Presses::new();
             roof.balls(c, lips.into_iter(), &mut p);
-            roof.edge(61, c, over[1], 1.0, long, side, &mut p);
-            roof.edge(62, c, over[2], 1.0, long, side, &mut p);
+            roof.edge(61, c, shape.over.corner(1), 1.0, long, side, &mut p);
+            roof.edge(62, c, shape.over.corner(2), 1.0, long, side, &mut p);
             // The rim comes to rest on its ledge at the mouth of the chamber.
             let seat = c.at(ck.rim_t, 0.0);
             if seat.y.abs() < 0.0015 {
@@ -152,7 +177,7 @@ impl Shotgun {
 
             let mut p = Presses::new();
             trough.balls(c, all(), &mut p);
-            trough.edge(60, c, above[1], -1.0, long, side, &mut p);
+            trough.edge(60, c, shape.above.corner(1), -1.0, long, side, &mut p);
             on_lifter += trough.press(hits, LIFTER, c, &p, |_| Hit::ShellLifter);
             // It lies between the arms of the latch and the stop, which rub on its sides. A canted gun leans it on one.
             if c.head().x < lf.front - 0.04 {
@@ -173,11 +198,11 @@ impl Shotgun {
             }
             let mut p = Presses::new();
             breech.balls(c, all(), &mut p);
-            breech.edge(60, c, face[1], 1.0, long, side, &mut p);
+            breech.edge(60, c, shape.face.corner(1), 1.0, long, side, &mut p);
             on_bolt += breech.press(hits, spot::BOLT, c, &p, |_| Hit::RimPickup);
             let mut p = Presses::new();
             carrier.balls(c, all(), &mut p);
-            carrier.edge(60, c, block[1], 1.0, long, side, &mut p);
+            carrier.edge(60, c, shape.block.corner(1), 1.0, long, side, &mut p);
             on_carrier += carrier.press(hits, CARRIER, c, &p, |_| Hit::RimPickup);
         }
 

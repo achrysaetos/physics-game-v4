@@ -43,8 +43,9 @@ pub mod id {
 /// While the crack front runs the pane is drawn as one sheet; after that every shard is drawn on its own.
 const CRACKING: f64 = 0.0018;
 
+/// `coarse` leaves out what cannot be seen from afar: the skin of the hands point by point.
 #[derive(Default)]
-pub struct Views { pub of: [Vec<f32>; COUNT] }
+pub struct Views { pub of: [Vec<f32>; COUNT], pub coarse: bool }
 
 fn pose(o: &mut Vec<f32>, x: V3, q: Q) { for v in [x.x, x.y, x.z, q.x, q.y, q.z, q.w] { o.push(v as f32); } }
 fn put(o: &mut Vec<f32>, v: &[f64]) { for x in v { o.push(*x as f32); } }
@@ -83,7 +84,7 @@ impl Views {
             for b in p.seg { let (x, q) = w.shown(b); pose(&mut of[id::BONES], x, q); }
             for finger in p.fingers().iter().flatten() { put(&mut of[id::FINGERS], finger); }
             put(&mut of[id::FACE], &p.face(w.tick, h));
-            match &p.soft { Some(s) => s.show(p, w, &mut of[id::SOFT]), None => of[id::SOFT].push(0.0) }
+            crate::soft::show(p, w, !self.coarse, &mut of[id::SOFT]);
             for o in &p.harm.openings {
                 of[id::WOUNDS].push(p.id as f32);
                 of[id::WOUNDS].push(o.seg as f32);
@@ -210,6 +211,9 @@ fn mesh(o: &mut Vec<f32>, m: &failure::Mesh) {
     for n in &m.nrm { o.extend(n); }
     for l in &m.layer { o.push(*l as f32); }
     o.extend(&m.amount);
+    o.push(m.sky.len() as f32);
+    let byte = |x: f32| ((x * 127.0).round() as i32 + 127) as u32;
+    for s in &m.sky { o.push((byte(s[0]) | byte(s[1]) << 8 | byte(s[2]) << 16) as f32); }
     o.push(m.tri.len() as f32);
     for t in &m.tri { o.extend(t.map(|i| i as f32)); }
 }
@@ -217,25 +221,31 @@ fn mesh(o: &mut Vec<f32>, m: &failure::Mesh) {
 fn frame(o: &mut Vec<f32>, f: &failure::Frame) { for v in [f.o, f.u, f.v, f.n] { vec(o, v); } }
 fn outline(o: &mut Vec<f32>, p: &[parry3d_f64::glamx::DVec2]) { o.push(p.len() as f32); for q in p { put(o, &[q.x, q.y]); } }
 
-/// material, prop or -1, front frame, front cut, 0 or 1 and the back frame and cut, mesh.
+/// material, prop or -1, entry frame, core (seed, radius, pit, lead, powder, ragged, strata), whether the last cut is the far face, cuts, mesh.
 pub fn scar(o: &mut Vec<f32>, s: &Mark3) {
     o.clear();
     put(o, &[s.mat as f64, s.prop as f64]);
     frame(o, &s.scar.frame);
-    outline(o, &s.geometry.cut_front);
-    match &s.scar.back {
-        Some((f, _)) => { o.push(1.0); frame(o, f); outline(o, &s.geometry.cut_back); }
-        None => o.push(0.0),
-    }
+    let c = &s.scar.core;
+    put(o, &[(s.scar.seed & 0xffff) as f64, c.radius, c.pit, c.lead, c.powder, c.ragged, c.strata.len() as f64]);
+    for &(shows, to) in &c.strata { put(o, &[shows as f64, to.min(1.0)]); }
+    put(o, &[s.scar.back.is_some() as u32 as f64, s.geometry.cuts.len() as f64]);
+    for k in &s.geometry.cuts { frame(o, &k.frame); o.push(k.deep as f32); outline(o, &k.outline); }
     mesh(o, &s.geometry.mesh);
 }
 
-/// material, then 0 and a mesh, or 1 and a raft: centre, thickness, die pitch, strike, seed, outline.
+/// material, then 0 and a mesh, or 1 and a raft: centre, thickness, die pitch, strike, seed, outline. A mesh is followed by
+/// 0, or by 1, the prop it broke off or -1, the frame of the hit there, and the piece in that frame.
 pub fn def(o: &mut Vec<f32>, d: &crate::damage::Def) {
     o.clear();
     o.push(d.mat as f32);
     match &d.look {
-        Look::Mesh(m) => { o.push(0.0); mesh(o, m); }
+        Look::Mesh(m) => {
+            o.push(0.0);
+            mesh(o, m);
+            o.push(d.from.is_some() as u32 as f32);
+            if let Some(f) = &d.from { o.push(f.prop as f32); frame(o, &f.face); frame(o, &f.lay); }
+        }
         Look::Raft(s) => {
             o.push(1.0);
             put(o, &[s.centre.x, s.centre.y, s.thick, s.dice.pitch, s.dice.origin.x, s.dice.origin.y, (s.dice.seed & 0xffff) as f64]);

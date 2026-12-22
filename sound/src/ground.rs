@@ -34,6 +34,14 @@ pub const GROUNDS: [Ground; 6] = [
 ];
 
 impl Ground {
+    /// Its share of a sole's knock at frequency `f`, against the shop's floor.
+    pub fn answer(&self, f: f32) -> f32 {
+        let at = ((f / 90.0).ln() / (1900.0f32 / 90.0).ln() * 5.0).max(0.0);
+        match at as usize {
+            i @ 0..=4 => self.body[i] + (self.body[i + 1] - self.body[i]) * at.fract(),
+            _ => self.bright,
+        }
+    }
     pub fn on(&self, m: Mat) -> Mat {
         self.feel.map_or(m, |(e, eta, grain)| Mat { e, eta, grain, ..m })
     }

@@ -33,8 +33,9 @@ fn main() {
         let d: PersonDef = serde_json::from_slice(&read(&format!("spec/people/{id}.json"))).unwrap();
         let i = person::spawn(&mut w, Arc::new(d), v3(p[0], p[1], p[2]), *yaw);
         w.people[i].set_brain(brain.clone());
-        if std::env::var("BARE").is_err() { sim::soft::dress(&mut w, i, &read(&format!("web/public/assets/people/soft/{id}.cage"))); }
+        if std::env::var("BARE").is_err() { for kind in ["cage", "flesh"] { sim::soft::dress(&mut w, i, &read(&format!("web/public/assets/people/soft/{id}.{kind}"))); } }
     }
+    if std::env::var("BARE").is_err() { w.know(0, &read("web/public/assets/guns/pistol.field")); }
     sim::play::arm(&mut w, 0, 15, 0);
     let mut g = Play::new(w);
     let n = (1.0 / 60.0 / g.world.rates.h).round() as u64;

@@ -212,6 +212,34 @@ impl<const N: usize> Bank<N> {
             *o += acc.iter().sum::<f32>();
         }
     }
+    /// Adds what is already ringing to `out`. Modes too high for this rate stay silent.
+    pub fn free(&mut self, out: &mut [f32]) {
+        let loud = |b: &Self, i: usize| b.audible(i) && b.re[i].abs() + b.im[i].abs() > 1e-9;
+        let live = (0..self.used).rev().find(|i| loud(self, *i)).map_or(0, |i| i + 1);
+        let m = live.next_multiple_of(8).min(N);
+        for o in out.iter_mut() {
+            let mut acc = [0.0f32; 8];
+            for c in (0..m).step_by(8) {
+                let re: &mut [f32; 8] = (&mut self.re[c..c + 8]).try_into().unwrap();
+                let im: &mut [f32; 8] = (&mut self.im[c..c + 8]).try_into().unwrap();
+                let pr: &[f32; 8] = (&self.pr[c..c + 8]).try_into().unwrap();
+                let pi: &[f32; 8] = (&self.pi[c..c + 8]).try_into().unwrap();
+                for k in 0..8 {
+                    let a = re[k] * pr[k] - im[k] * pi[k];
+                    im[k] = re[k] * pi[k] + im[k] * pr[k];
+                    re[k] = a;
+                    acc[k] += im[k];
+                }
+            }
+            *o += acc.iter().sum::<f32>();
+        }
+    }
+    /// Pushes every mode at once, each by its own share.
+    pub fn kick(&mut self, j: f32, share: &[f32; N]) {
+        for (re, g) in self.re.iter_mut().zip(share) {
+            *re += j * g;
+        }
+    }
     /// Largest sum of oscillator magnitudes; also flushes denormals.
     pub fn level(&mut self) -> f32 {
         let mut s = 0.0;

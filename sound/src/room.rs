@@ -4,6 +4,7 @@ use crate::dsp::Rng;
 use crate::json::Json;
 use crate::materials::{absorb_at, air_db_per_m, Mat, Materials};
 use crate::objects::Known;
+use crate::things::named;
 
 pub type V3 = [f32; 3];
 pub const C: f32 = 344.0;
@@ -98,6 +99,10 @@ impl Slab {
         let n = self.ax[self.thin_axis()];
         (0..3).max_by(|&a, &b| n[a].abs().total_cmp(&n[b].abs())).unwrap()
     }
+    /// Half its extent along a world axis.
+    fn reach(&self, axis: usize) -> f32 {
+        (0..3).map(|i| self.ax[i][axis].abs() * self.h[i]).sum()
+    }
     pub fn thin_axis(&self) -> usize {
         (0..3).min_by(|&a, &b| self.h[a].total_cmp(&self.h[b])).unwrap()
     }
@@ -134,12 +139,12 @@ pub struct Room {
     pub people: f32,
 }
 
-/// Losses a half-finished shop has that the listed solids do not show: gaps, open joists,
-/// stacked stock, rough edges. Set so the bare unit lands between 0.8 and 1.2 s.
-const CLUTTER: [f32; 7] = [0.015, 0.030, 0.042, 0.048, 0.048, 0.055, 0.065];
+/// What no drawing shows: slits, cables, sockets, edges, dust. The barest real rooms at hand (145 to 250 m3,
+/// 1.9 to 2.5 s) take 0.06 of what falls on them, where the tables give their stone, plaster and glass 0.04.
+const CLUTTER: [f32; 7] = [0.010, 0.015, 0.020, 0.022, 0.022, 0.025, 0.030];
 /// Share of sound each bounce scatters out of the mirror direction for what no drawing shows:
 /// edges, frames, fixings, skirting. Relief that the solids do show comes on top.
-const SCATTER: [f32; 7] = [0.03, 0.05, 0.08, 0.12, 0.17, 0.22, 0.28];
+const SCATTER: [f32; 7] = [0.03, 0.04, 0.05, 0.07, 0.10, 0.14, 0.18];
 const PERSON: [f32; 7] = [0.15, 0.25, 0.50, 0.90, 1.10, 1.10, 1.05];
 
 impl Room {
@@ -415,7 +420,7 @@ fn read_prop(p: &Json, id: usize, mat: &Mat) -> Known {
     }
     let mass = p.get("mass").f32_or(0.1);
     let half = if volume > 0.0 { mul(sub(hi, lo), 0.5) } else { [0.5 * (mass / mat.rho).cbrt(); 3] };
-    Known::weighed(mat, id, mass, half, volume, round)
+    Known { thing: named(p.get("mesh").str()), ..Known::weighed(mat, id, mass, half, volume, round) }
 }
 
 fn read_solid(s: &Json, m: &Materials) -> Option<Slab> {
@@ -463,7 +468,9 @@ impl Face {
         let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
         let out = if i % 2 == 0 { -1.0 } else { 1.0 };
         let plane = if i % 2 == 0 { lo[axis] } else { hi[axis] };
-        let near: Vec<&Slab> = solids.iter().chain(panes).filter(|s| (s.c[axis] - plane) * out < 1.0 + s.h.iter().sum::<f32>()).collect();
+        let near: Vec<&Slab> = solids.iter().chain(panes).filter(|s| ((s.c[axis] - plane) * out - 0.2).abs() < 0.4 + s.reach(axis)).collect();
+        // The slabs that a line along the axis through `p` can meet.
+        let column = |p: V3| near.iter().filter(move |s| (s.c[u] - p[u]).abs() <= s.reach(u) && (s.c[v] - p[v]).abs() <= s.reach(v));
         let mut face = Face { soft: [0.0; 7], panes: Vec::new(), depth: Vec::new() };
         let part = 1.0 / (N * N) as f32;
         let mut rng = Rng::new(i as u64 + 11);
@@ -476,7 +483,7 @@ impl Face {
             let (mut q, mut w) = (p, p);
             q[axis] = plane + out * from;
             w[axis] = plane + out * to;
-            let first = near.iter().filter_map(|s| s.hit(s.local(q), s.local(w)).map(|t| (from + (to - from) * t.0, *s))).min_by(|x, y| x.0.total_cmp(&y.0));
+            let first = column(p).filter_map(|s| s.hit(s.local(q), s.local(w)).map(|t| (from + (to - from) * t.0, *s))).min_by(|x, y| x.0.total_cmp(&y.0));
             let (deep, absorb) = first.map_or((0.0, &bare), |h| (h.0, &m.list[h.1.mat].absorb));
             let glass = first.and_then(|h| h.1.pane);
             match glass.map(|k| (k, face.panes.iter_mut().find(|x| x.0 == k))) {
@@ -489,6 +496,34 @@ impl Face {
                 None => face.depth.push((deep, part)),
             }
         }
+        // Between open joists and studs sound also meets their sides, which are too stout to
+        // give way to the lows as a board does.
+        let mut sides = [0.0f32; 7];
+        for s in &near {
+            let rise = (0..3).max_by(|&a, &b| s.ax[a][axis].abs().total_cmp(&s.ax[b][axis].abs())).unwrap();
+            let deep = (s.c[axis] - plane) * out;
+            if s.pane.is_some() || s.h[rise] < 0.015 || !(0.0..0.5).contains(&deep) {
+                continue;
+            }
+            for k in (0..3).filter(|k| *k != rise) {
+                let along = 3 - rise - k;
+                for (sg, at) in [-1.0f32, 1.0].into_iter().flat_map(|sg| [-0.75f32, -0.25, 0.25, 0.75].map(|at| (sg, at))) {
+                    let mut l = [0.0; 3];
+                    l[k] = sg * (s.h[k] + 0.02);
+                    l[along] = at * s.h[along];
+                    let p = s.world(l);
+                    let mut q = p;
+                    q[axis] = plane - out * 0.12;
+                    let within = [u, v].iter().all(|&w| p[w] > lo[w] && p[w] < hi[w]);
+                    if within && !column(p).any(|o| o.contains(p, 0.0) || o.hit(o.local(q), o.local(p)).is_some()) {
+                        let absorb = &m.list[s.mat].absorb;
+                        (0..7).for_each(|f| sides[f] += s.h[rise] * s.h[along] * if f < 3 { absorb[f].min(absorb[3]) } else { absorb[f] });
+                    }
+                }
+            }
+        }
+        let area = (hi[u] - lo[u]) * (hi[v] - lo[v]);
+        (0..7).for_each(|f| face.soft[f] += sides[f] / (area + sides[f]));
         face
     }
 

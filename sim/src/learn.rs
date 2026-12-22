@@ -591,7 +591,7 @@ impl Env {
         track::known(&self.want, &lag, &s.rest_c, &s.scale, &cap, s.height, s.mass, b.vigor.get(l), b.tone.get(l), &mut obs[FELT..SELF]);
         let a = &self.ask;
         let wall = self.wall.map_or([0.0, 0.0, 9.0], |(n, _)| [n.x, n.z, self.gap()]);
-        let mut wish = Wish { vel: a.vel, heading: a.heading, crouch: a.crouch, anchor: a.spot, busy: self.busy(), wall, down: self.knows, held: if self.script.land { [0.0; 2] } else { self.held } };
+        let mut wish = Wish { vel: a.vel, heading: a.heading, crouch: a.crouch, anchor: a.spot, busy: self.busy() as u8 as f64, wall, down: self.knows, held: if self.script.land { [0.0; 2] } else { self.held } };
         if self.knows {
             if !self.crawling() { wish.vel = [0.0; 2]; }
             wish.on_floor(self.rising(), *root, *yaw);

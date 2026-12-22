@@ -26,5 +26,10 @@ void main() {
 #else
   gl_Position = uViewProj * vec4(vWorld, 1.0);
 #endif
-  if (aState.x > 1.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+#ifdef SUN_MAP
+  bool gone = aState.x > 1.5;
+#else
+  bool gone = aState.x > 1.5 && aInfo.y < 0.5;
+#endif
+  if (gone) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }

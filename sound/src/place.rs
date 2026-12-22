@@ -41,6 +41,14 @@ impl Engine {
         let own = self.room.solid_at(p, mat).map(|(i, s)| (i as i32, s.dims()));
         own.or_else(|| self.outside.as_ref()?.solid_at(p, mat))
     }
+    /// Number of the pane at a contact point.
+    pub(crate) fn pane_at(&self, p: V3, mat: usize) -> Option<usize> {
+        let solids = self.room.solids.len();
+        match self.room.solid_at(p, mat) {
+            Some((i, _)) => i.checked_sub(solids),
+            None => self.outside.as_ref()?.pane_at(p, mat),
+        }
+    }
     pub(crate) fn pane(&self, i: usize) -> Option<&Slab> {
         self.room.panes.get(i).or_else(|| self.outside.as_ref()?.pane(i))
     }
@@ -48,6 +56,10 @@ impl Engine {
         self.room.props.get(i).or_else(|| self.outside.as_ref()?.prop(i - self.room.props.len()))
     }
 
+    /// Whether a point lies beyond the shop's walls, with a place open there.
+    pub(crate) fn abroad(&self, p: V3) -> bool {
+        self.outside.as_ref().is_some_and(|o| o.space_of(&self.room, p) > 0)
+    }
     /// Height of the floor or ground under a point.
     pub(crate) fn floor_under(&self, p: V3) -> f32 {
         self.outside.as_ref().filter(|o| o.space_of(&self.room, p) > 0).map_or(0.0, |o| o.ground(p).0)

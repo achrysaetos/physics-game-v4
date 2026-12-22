@@ -16,7 +16,8 @@ import paneVs from './glsl/pane.vert.glsl?raw';
 import paneFs from './glsl/pane.frag.glsl?raw';
 import paneSunFs from './glsl/panesun.frag.glsl?raw';
 
-const phaseOnly = mediumChunk.slice(mediumChunk.indexOf('// Dust throws'), mediumChunk.indexOf('/** Light a speck'));
+/** Only how dust throws light on, from the haze's chunk. */
+export const dustPhase = mediumChunk.slice(mediumChunk.indexOf('// Dust throws'), mediumChunk.indexOf('/** Light a speck'));
 
 /** Even dust, until the painted film is there. */
 function film(alpha: number): THREE.DataTexture {
@@ -35,7 +36,7 @@ export class Glass {
   private panes: RoomSpec['panes'] = [];
   private order: number[] = [];
   readonly own: Uniforms = { uWestCut: u(10), uStreet: u<THREE.Texture | null>(null) };
-  private readonly film: Uniforms = { uFilmFront: u<THREE.Texture>(film(34)), uFilmInner: u<THREE.Texture>(film(10)) };
+  readonly film: Uniforms = { uFilmFront: u<THREE.Texture>(film(34)), uFilmInner: u<THREE.Texture>(film(10)) };
 
   constructor(light: Uniforms, tex: Uniforms, flash: Uniforms, probes: Uniforms, private readonly sun: SunShadow) {
     const box = new THREE.BoxGeometry(1, 1, 1);
@@ -46,7 +47,7 @@ export class Glass {
     this.mesh = new THREE.Mesh(this.geometry, new THREE.RawShaderMaterial({
       name: 'pane', ...common, uniforms: { ...light, ...tex, ...flash, ...probes, ...this.own, ...this.film }, side: THREE.FrontSide,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      vertexShader: glsl(paneVs), fragmentShader: glsl(lightChunk, phaseOnly, probesChunk, holdChunk, glassChunk, '#define CULLET', culletChunk, diceChunk, ...(build.outside ? [skyChunk] : []), paneFs),
+      vertexShader: glsl(paneVs), fragmentShader: glsl('#define PANE_LIGHT', lightChunk, dustPhase, probesChunk, holdChunk, glassChunk, '#define CULLET', culletChunk, diceChunk, ...(build.outside ? [skyChunk] : []), paneFs),
     }));
     this.sunMesh = new THREE.Mesh(this.geometry, new THREE.RawShaderMaterial({
       name: 'pane-sun', ...common, defines: { SUN_MAP: '' }, uniforms: { ...light, ...sun.casterUniforms, ...this.film, uSunGlass: u(null) }, side: THREE.FrontSide,

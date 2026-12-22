@@ -44,7 +44,7 @@ impl Plan {
             let bb = c.shape.compute_aabb(&w.collider_pose(c));
             let floor = self.y[self.cell((bb.mins + bb.maxs) * 0.5)];
             if bb.mins.y > floor + 1.75 || bb.maxs.y < floor + 0.05 { continue; }
-            // What lies about is stepped over if need be.
+            // What lies about is stepped over if need be, a stack of boards hardly ever.
             let low = bb.maxs.y < floor + 0.22;
             let wide = if low { 0.18 } else { GIRTH + 0.16 };
             let (lo, hi) = (self.cell(bb.mins - v3(wide, 0.0, wide)), self.cell(bb.maxs + v3(wide, 0.0, wide)));
@@ -52,7 +52,7 @@ impl Plan {
                 let p = self.centre(x + self.nx * z);
                 let d = v3((bb.mins.x - p.x).max(p.x - bb.maxs.x).max(0.0), 0.0, (bb.mins.z - p.z).max(p.z - bb.maxs.z).max(0.0));
                 let k = &mut self.ok[x + self.nx * z];
-                if low { if d.length() < wide { *k = k.max(3.0); } }
+                if low { if d.length() < wide { *k = k.max(if b.m > 15.0 { 15.0 } else { 3.0 }); } }
                 else if d.length() < GIRTH { *k = f64::INFINITY; }
                 else if d.length() < wide { *k = k.max(1.8); }
             } }
@@ -137,6 +137,9 @@ pub fn escape(w: &World, at: V3, threat: V3, floor: f64, nerve: f64, others: &[O
     let mut spots = vec![];
     for i in (0..n).filter(|i| (i % nx + i / nx * 2) % if w.out.is_some() { 5 } else { 3 } == 0) {
         if !cost[i].is_finite() { continue; }
+        // Nobody cowers with a stack of boards at the heels.
+        let (x, z) = ((i % nx) as isize, (i / nx) as isize);
+        if (-2..=2).any(|a| (-2..=2).any(|b| { let (u, v) = (x + a, z + b); u >= 0 && v >= 0 && u < nx as isize && v < nz as isize && { let k = ok[u as usize + nx * v as usize]; k >= 3.0 && k.is_finite() } })) { continue; }
         let p = plan.centre(i);
         // A place that somebody has, or is making for, is taken.
         let crowd: f64 = others.iter().map(|o| 3.5 * (1.0 - o.goal.map_or(o.near(p), |g| flat(g - p).length()) / 1.7).max(0.0)).sum();

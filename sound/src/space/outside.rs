@@ -458,6 +458,9 @@ impl Outside {
         // Numbers of their own, clear of the shop's, of its panes at 900 and of the nameless at 1000.
         self.areas.iter().enumerate().find_map(|(k, a)| a.room.solid_at(p, mat).map(|(i, s)| (100_000 * (k as i32 + 1) + i as i32, s.dims())))
     }
+    pub fn pane_at(&self, p: V3, mat: usize) -> Option<usize> {
+        self.areas.iter().find_map(|a| a.room.solid_at(p, mat).and_then(|(i, _)| i.checked_sub(a.room.solids.len())).map(|i| a.first_pane + i))
+    }
     fn owner(&self, pane: usize) -> Option<(usize, usize)> {
         self.areas.iter().enumerate().rev().find(|(_, a)| pane >= a.first_pane).map(|(k, a)| (k, pane - a.first_pane)).filter(|(k, i)| *i < self.areas[*k].room.panes.len())
     }

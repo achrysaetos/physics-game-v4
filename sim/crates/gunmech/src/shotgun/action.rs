@@ -73,8 +73,8 @@ impl Shotgun {
 
         let hm = &s.hammer;
         let face = Face { pivot: hm.pivot, offset: hm.face_offset, length: hm.length, strike_r: hm.strike_r };
-        let on_bolt = sweep(k, &face, D::Hammer, D::Bolt, s.bolt.z_rear + b, s.bolt.belly);
-        let on_carrier = sweep(k, &face, D::Hammer, D::Carrier, s.carrier.z_rear + c, s.carrier.belly);
+        let on_bolt = sweep(k, &face, turn(k.q[D::Hammer.at()]), D::Hammer, D::Bolt, s.bolt.z_rear + b, s.bolt.belly);
+        let on_carrier = sweep(k, &face, turn(k.q[D::Hammer.at()]), D::Hammer, D::Carrier, s.carrier.z_rear + c, s.carrier.belly);
         k.add(D::Bolt, -slip(bv, s.bolt.friction + s.bolt.friction_mu * on_bolt, s.bolt.mass));
         k.add(D::Carrier, -slip(cv, s.bolt.friction_mu * on_carrier, s.carrier.mass));
 
