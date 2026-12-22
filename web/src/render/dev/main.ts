@@ -1,3 +1,7 @@
+import * as THREE from 'three';
+import type { Batch } from '../surfaces';
+import { levelsOf, pickLevel } from '../lod';
+import { TIERS } from '../quality';
 import { createRenderer, type CameraState, type DebugView, type RenderOptions, type ScarView, type ShardDef } from '../index';
 import { gunMoment, gunView } from './guns';
 import { fixture, mockFrame, mockOverlay, model, near, placed, scene, views, world } from './mock';
@@ -6,7 +10,8 @@ interface Shot { name: string; png: string }
 declare global { interface Window { shoot: (query: string) => Promise<Shot[]> } }
 
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
-const renderer = createRenderer(canvas, new URLSearchParams(location.search).get('assets') ?? './assets/', { compress: new URLSearchParams(location.search).has('press'), rehearse: new URLSearchParams(location.search).has('rehearse') });
+const page = new URLSearchParams(location.search);
+const renderer = createRenderer(canvas, page.get('assets') ?? './assets/', { compress: page.has('press'), rehearse: page.has('rehearse'), ...(page.has('budget') ? { budget: Number(page.get('budget')) } : {}) });
 const camera = (name: string): CameraState => gunView(name, innerWidth / innerHeight) ?? placed(name) ?? (name.includes(',') ? near(name) : views[name]) ?? views.wide!;
 
 /** Reads what `tools/damage` wrote: every array in the JSON is [byte offset, length] in the .bin beside it. */
@@ -29,7 +34,9 @@ async function setup(q: URLSearchParams): Promise<RenderOptions> {
   model.pose = q.get('pose');
   model.at = (q.get('at') ?? '4.8,0.1,-90').split(',').map(Number) as [number, number, number];
   fixture.gun = q.has('gun') ? await gunMoment(q.get('gun')!) : null;
-  renderer.resize(innerWidth, innerHeight, Number(q.get('scale') ?? 1));
+  // `tier` holds one level of quality; it counts for `warm` frames only, because a capture is always at its finest.
+  if (q.has('tier')) Object.assign(renderer, { governor: { tier: TIERS[Number(q.get('tier'))], frame() {} } });
+  renderer.resize(innerWidth, innerHeight, Number(q.get('scale') ?? 1), Number(q.get('screen') ?? 1));
   return { ev: Number(q.get('ev') ?? 9.9), haze: Number(q.get('haze') ?? 1), detail: Number(q.get('detail') ?? 1), ...(q.has('debug') ? { debug: q.get('debug') as DebugView } : {}) };
 }
 
@@ -59,7 +66,19 @@ window.shoot = async (query) => {
     if (samples) renderer.capture(frame, camera(name), { ...options, samples });
     if (scene.has('pick')) for (const [x, y] of [[0.5, 0.5], [0.3, 0.6], [0.7, 0.4]] as const) console.log(name, x, y, JSON.stringify(renderer.pick(x * innerWidth, y * innerHeight)));
     shots.push({ name: cams.length ? String(k) : name.replaceAll('/', '~'), png: canvas.toDataURL('image/png') });
+    console.log(`tier ${TIERS.indexOf((renderer as unknown as { governor: { tier: (typeof TIERS)[number] } | null }).governor?.tier ?? TIERS[0]!)}, ${renderer.three.domElement.width}x${renderer.three.domElement.height}`);
     console.log(`${name}: ${((performance.now() - t0) / Math.max(samples, 1)).toFixed(0)} ms a sample, ${renderer.three.info.render.calls} calls, ${renderer.three.info.render.triangles} triangles`);
+    if (q.has('tally')) {
+      // Where the triangles are.
+      const sums = new Map<string, number>();
+      for (const b of (renderer as unknown as { batches: Batch[] }).batches) {
+        const g = b.mesh.geometry, copies = (g as THREE.InstancedBufferGeometry).isInstancedBufferGeometry ? (g as THREE.InstancedBufferGeometry).instanceCount : 1;
+        const tris = (l: { count: number } | null) => ((l?.count ?? g.index?.count ?? 0) / 3) * copies, name = `${b.placement.kind} ${b.mesh.name || g.name}`;
+        if (b.gbuffer) sums.set(`${name} seen`, (sums.get(`${name} seen`) ?? 0) + tris(b.level));
+        if (b.sun) sums.set(`${name} sun`, (sums.get(`${name} sun`) ?? 0) + tris(levelsOf(g) ? pickLevel(levelsOf(g)!, 0.0006) : null));
+      }
+      console.log(name + ' ' + [...sums].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([k, n]) => `${k} ${Math.round(n / 1000)}k`).join(', '));
+    }
     if (renderer.clock.blocking) { console.log(`${name} ` + [...renderer.clock.spent].map(([k, ms]) => `${k} ${ms.toFixed(0)}`).join(', ')); renderer.clock.spent.clear(); }
   }
   return shots;
