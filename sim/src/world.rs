@@ -307,7 +307,7 @@ impl World {
         if self.grid_dirty {
             let items: Vec<(u32, Aabb)> = self.bodies[0].colliders.iter().filter(|&&c| self.colliders[c as usize].alive)
                 .map(|&c| { let col = &self.colliders[c as usize]; (c, col.shape.compute_aabb(&self.collider_pose(col))) }).collect();
-            self.statics = Arc::new(Grid::build(&items));
+            self.statics = Arc::new(Grid::build(&items, self.out.is_some()));
             self.grid_dirty = false;
         }
         if self.sleep_dirty {
@@ -322,7 +322,7 @@ impl World {
                     if col.alive { items.push((c, col.shape.compute_aabb(&self.collider_pose(col)))); }
                 }
             }
-            self.sleepers = Arc::new(Grid::build(&items));
+            self.sleepers = Arc::new(Grid::build(&items, self.out.is_some()));
             self.awake_joints.clear();
             for (i, j) in self.joints.iter().enumerate() {
                 if j.alive && (self.bodies[j.a as usize].awake || self.bodies[j.b as usize].awake) { self.awake_joints.push(i as u32); }
@@ -369,7 +369,7 @@ impl World {
         }
         boxes.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.2.cmp(&q.2)));
         self.tracking = self.busy();
-        if self.tracking { self.movers = Arc::new(Grid::build(&boxes.iter().map(|b| (b.2, b.3)).collect::<Vec<_>>())); }
+        if self.tracking { self.movers = Arc::new(Grid::build(&boxes.iter().map(|b| (b.2, b.3)).collect::<Vec<_>>(), self.out.is_some())); }
         let mut keys: Vec<(u64, u32, u32)> = Vec::with_capacity(boxes.len() * 4);
         let mut add = |w: &World, c: u32, d: u32| {
             let (lo, hi) = if c < d { (c, d) } else { (d, c) };
@@ -711,6 +711,9 @@ impl World {
         let n = if h.normal.dot(d) < 0.0 { -h.normal } else { h.normal };
         Some((h.time_of_impact, n))
     }
+
+    /// The open air and ground, if that is where a point is.
+    pub fn outside(&self, p: V3) -> Option<&Out> { self.out.as_deref().filter(|_| !Out::inside(p)) }
 
     /// Has this fallen off the edge of the world? The shop alone has none.
     pub fn lost(&self, p: V3) -> bool { self.out.as_ref().is_some_and(|o| p.y < o.pit) }
