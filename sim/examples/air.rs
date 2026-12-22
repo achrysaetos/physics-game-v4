@@ -1,7 +1,7 @@
 //! air OUT.png [key=value ...]: what a shot leaves in the air, drawn as the game draws it but on a plain backdrop; a
 //! sheet of pictures in a second or two. scene=muzzle|vent|hit|floor  wall=drywall|concrete|brick|pine|tile|plaster
 //! kind=0..2  at=ms,ms,...  tall=metres  x= y= (middle of the picture, metres from the muzzle or the hit)  n=shots
-//! seed=  cols=  size=WxH  open=ms (how long the shutter is open)
+//! seed=  cols=  size=WxH  open=ms (how long the shutter is open)  back=r,g,b (a plain backdrop)  turn=radians (1.2 looks at the wall)
 use sim::damage::Muzzle;
 use sim::gas;
 use sim::math::*;
@@ -52,8 +52,10 @@ fn main() {
     let mut sheet = vec![0u8; cw * cols * ch * rows * 3];
     let tall = num("tall", 0.3);
     let mid = v3(0.0, from.y + num("y", 0.0), if hit { 0.0 } else { from.z } + num("x", 0.12));
-    let eye = mid - V3::X * (tall * 3.5);
-    let (r, u, f) = (V3::Z, V3::Y, V3::X);
+    let turn = num("turn", 0.0);
+    let (r, u, f) = (v3(-sin(turn), 0.0, cos(turn)), V3::Y, v3(cos(turn), 0.0, sin(turn)));
+    let eye = mid - f * (tall * 3.5);
+    let back: Option<Vec<f64>> = get("back").map(|v| v.split(',').map(|x| x.parse().unwrap()).collect());
     let s = ch as f64 / tall * 3.5 * tall; // pixels per unit of tangent
     if hit { while w.time() < 2.5 / speed { w.step(); if w.damage.flying.is_empty() { shot(&mut w); } if w.gas.clouds.len() > 0 { break; } } } else { w.step(); shot(&mut w); }
     let t0 = w.time();
@@ -86,6 +88,7 @@ fn main() {
             let q = mid + r * ((x as f64 + 0.5 - cw as f64 * 0.5) / s * 3.5 * tall) - u * ((y as f64 + 0.5 - ch as f64 * 0.5) / s * 3.5 * tall);
             if !hit && scene != "vent" && q.z < from.z && q.z > from.z - 0.18 && (q.y - from.y).abs() < 0.012 { c = [0.10, 0.10, 0.11]; }
             if hit && q.z > 0.0 && q.z < thick { c = [0.6, 0.58, 0.52]; }
+            if let Some(b) = &back { c = [b[0], b[1], b[2]]; }
             img[y * cw + x] = c;
         } }
         let splat = |c: &[f32]| -> Option<(f64, f64, f64, [f64; 3], f64)> {

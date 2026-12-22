@@ -368,6 +368,7 @@ impl Job<'_, '_> {
         let fan = self.back_fan(24.0, shell * 0.6, (0.1, 1.2));
         self.chips(fan, Material::Tile, volume, 9, 0.30, 0.7);
         self.crumbs(fan, GrainKind::Crumb, Material::Tile, 34, (0.3e-3, 1.8e-3), 0.0);
+        self.grit(fan, Material::Tile, 0.2 * volume * 2300.0, 60);
         self.dust(self.back_fan(70.0, shell * 0.4, (0.5, 1.2)), Material::Tile, volume * 2300.0 * 0.1, 18, 0.010, 0.4);
     }
 

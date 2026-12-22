@@ -152,6 +152,7 @@ impl Job<'_, '_> {
         }
         let density = mat.props().density;
         self.crumbs(fan, GrainKind::Crumb, mat, 26, (0.4e-3, 2.2e-3), 0.0);
+        self.grit(fan, mat, 0.15 * volume * density, 110);
         // Crushed stone squirts out along the walls of the crater first, in a hollow cone; the rest is pushed out slowly after it.
         let fines = volume * density * match mat { Material::Concrete => 0.04, Material::Brick => 0.05, _ => 0.032 };
         self.dust(self.back_fan(95.0, radius * 0.4, (0.7, 1.2)), mat, fines * 0.55, 18, 0.012, 0.55);
@@ -174,6 +175,7 @@ impl Job<'_, '_> {
             if let Some(fan) = self.exit_fan(38.0, back_radius * 0.6, (0.0, 0.6)) {
                 self.chips(fan, mat, v, chips + 3, 0.40, 0.0);
                 self.crumbs(fan, GrainKind::Crumb, mat, 30, (0.4e-3, 2.6e-3), 0.0);
+                self.grit(fan, mat, 0.15 * v * density, 110);
                 self.dust(fan.at(24.0), mat, v * density * 0.05, 26, 0.018, 0.6);
             }
         } else if self.cx.thick < need && self.cx.thick < 0.06 {

@@ -5,14 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Shop</title>
     <style>
-      html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
-      canvas { display: block; width: 100vw; height: 100vh; opacity: 0; transition: opacity 0.9s ease-out; }
+      html, body { margin: 0; height: 100%; background: #000; overflow: hidden; overscroll-behavior: none; }
+      canvas { display: block; width: 100vw; height: 100vh; touch-action: none; opacity: 0; transition: opacity 0.9s ease-out; }
       canvas.open { opacity: 1; }
-      #card { position: fixed; inset: 0; display: grid; place-content: center; gap: 2.2rem; color: #b9b4aa; background: rgb(0 0 0 / 0.72); font: 400 15px/1.5 ui-sans-serif, system-ui, sans-serif; transition: opacity 0.35s; }
+      #card { position: fixed; inset: 0; display: grid; place-content: center; gap: 1.6rem; color: #b9b4aa; background: rgb(0 0 0 / 0.72); font: 400 15px/1.5 ui-sans-serif, system-ui, sans-serif; transition: opacity 0.35s; }
       #card.away { opacity: 0; pointer-events: none; }
-      #card dl { display: grid; grid-template-columns: auto auto; gap: 0.35rem 1.6rem; margin: 0; }
+      #card dl { display: grid; grid-template-columns: auto auto; gap: 0.3rem 1.6rem; margin: 0; }
       #card dt { color: #f2ede3; text-align: right; }
-      #card dd { margin: 0; }
+      #card dd { margin: 0; max-width: 34rem; }
       #card button { justify-self: center; padding: 0.55rem 1.6rem; color: #f2ede3; background: none; border: 1px solid #6b665d; border-radius: 3px; font: inherit; cursor: pointer; }
       #card button:hover, #card button:focus-visible { border-color: #f2ede3; outline: none; }
       #card button:disabled { color: #6b665d; border-color: #33302b; cursor: default; }
@@ -22,18 +22,21 @@
     <canvas id="view"></canvas>
     <div id="card" class="away">
       <dl>
-        <dt>W A S D</dt><dd>walk, with Shift to hurry and C to crouch</dd>
+        <dt>W A S D</dt><dd>walk; Shift to hurry, C to crouch</dd>
         <dt>Pointer, click</dt><dd>aim at that exact point, fire</dd>
-        <dt>R, G</dt><dd>reload, drop the gun or pick it up</dd>
-        <dt>F and drag</dt><dd>pull a person or a thing by the point under the pointer</dd>
-        <dt>V</dt><dd>shove what is under the pointer</dd>
-        <dt>Right drag, wheel</dt><dd>orbit and tilt, zoom</dd>
-        <dt>Space, full stop</dt><dd>hold time, then go on a step at a time</dd>
+        <dt>R, G</dt><dd>reload or clear a jam; drop the gun or pick the nearest one up</dd>
+        <dt>F and drag</dt><dd>take hold of a person or a thing by the point under the pointer and pull; Shift lifts</dd>
+        <dt>V</dt><dd>push what is under the pointer; the longer you hold it, the harder</dd>
+        <dt>Right drag, or two fingers</dt><dd>turn and tilt the view</dd>
+        <dt>Wheel, or pinch</dt><dd>zoom to the point under the pointer, from the whole room to the ejection port</dd>
+        <dt>Middle drag, or Shift with either</dt><dd>move the view</dd>
+        <dt>Space</dt><dd>hold time, and let it go</dd>
+        <dt>Comma, full stop</dt><dd>one picture back or on while time is held; slower or faster while it runs</dd>
         <dt>1 to 7</dt><dd>full speed down to a hundredth</dd>
-        <dt>Left, right</dt><dd>run the last ten seconds back and forth, from any side</dd>
-        <dt>O, B</dt><dd>show the forces, switch your own small balance help off or on</dd>
+        <dt>Left, right</dt><dd>wind the last ten seconds back and forth, Shift quicker</dd>
+        <dt>O</dt><dd>show the forces</dd>
         <dt>N</dt><dd>reset the room</dd>
-        <dt>H</dt><dd>this list</dd>
+        <dt>H</dt><dd>the list of keys</dd>
       </dl>
       <button disabled>Opening the shop</button>
     </div>

@@ -1,8 +1,6 @@
 use gunmech::rig::{Stroke, Thumb};
 use gunmech::{Mechanism, Round, Shotgun, ShotgunSpec};
-use sim::body::Tag;
-use sim::gun::{self, Touch};
-use sim::joint::Hold;
+use sim::gun::{self, stand::Stand};
 use sim::math::*;
 use sim::person::{self, PersonDef};
 use sim::view::{id, Views};
@@ -22,37 +20,24 @@ fn loaded(shells: usize, seed: u64) -> Shotgun {
     Shotgun::new(Arc::new(ShotgunSpec::new()), seed).with_shells(shells, seed).with_chambered(Round::live(0.3)).with_hammer_cocked()
 }
 
-/// A shoulder and a firing hand that weigh 4 kg, the flesh between them and the gun, and a body behind them.
 fn shouldered(w: &mut World, g: usize) {
-    let b = w.guns[g].body;
-    let at = w.guns[g].pose(w);
-    let grip = v3(0.0, -0.05, -0.24);
-    let hand = w.add_body(4.0, V3::ZERO, M3::from_diagonal(V3::splat(0.05)), at.transform_point(grip), at.rotation, Tag::Prop(0));
-    let mut t = Hold::new(hand, b, V3::ZERO, grip - w.bodies[b as usize].com, Q::IDENTITY);
-    (t.k, t.c, t.ka, t.ca, t.f_max, t.t_max) = (4.5e4, 320.0, 420.0, 9.0, 3000.0, 150.0);
-    w.holds.push(t);
-    let mut t = Hold::new(0, hand, at.transform_point(grip), V3::ZERO, at.rotation);
-    (t.k, t.c, t.ka, t.ca, t.f_max, t.t_max) = (5000.0, 240.0, 420.0, 12.0, 3000.0, 150.0);
-    w.holds.push(t);
+    let s = Stand::new(w, g);
+    w.stands.push(s);
 }
 
-/// The hand on the fore-end: 1.3 kg that an arm of 140 N moves along the bore.
-#[derive(Clone, Copy, Default)]
-struct Pump { z: f64, v: f64 }
-
-impl Pump {
-    fn work(&mut self, w: &mut World, g: usize, want: f64) {
-        let (z, v) = w.guns[g].mech.worked();
-        let pull = (self.z - z) * 4.0e4 + (self.v - v) * 120.0;
-        let arm = (3000.0 * (want - self.z) - 45.0 * self.v).clamp(-140.0, 140.0);
-        self.v += (arm - pull) / 1.3 * DT;
-        self.z += self.v * DT;
-        let at = V3::Z * (z + 0.205) - V3::Y * 0.0312;
-        w.guns[g].touch.slide = Some((V3::Z * pull, at));
-    }
+fn ask(w: &mut World, what: impl FnOnce(&mut Stand, &mut World)) {
+    let mut s = w.stands.pop().unwrap();
+    what(&mut s, w);
+    w.stands.push(s);
 }
 
-/// Squeeze the trigger the way a finger does, until the shot has gone.
+/// One shot, and one pump if there is a hand for it.
+fn shoot(w: &mut World, pump: bool, seconds: f64) {
+    ask(w, |s, w| { s.squeeze(w, 0.06); if pump { s.pump(w, Stroke { start: 0.16, ..Stroke::PRACTISED }, 140.0); } });
+    for _ in 0..(seconds / DT) as usize { w.step(); }
+}
+
+/// Squeeze a trigger that nobody else has a finger on.
 fn squeeze(w: &mut World, g: usize, t: f64) {
     let gun = &mut w.guns[g];
     let tr = gun.mech.trigger();
@@ -61,26 +46,13 @@ fn squeeze(w: &mut World, g: usize, t: f64) {
     gun.touch.finger = if t < 0.06 { (9.0e3 * (0.12 * t - gone) + 9.0 * v.z).clamp(0.0, 90.0) } else { 0.0 };
 }
 
-/// One shot, and one pump if there is a hand for it.
-fn shoot(w: &mut World, g: usize, pump: Option<&mut Pump>, seconds: f64) {
-    let mut pump = pump;
-    for i in 0..(seconds / DT) as usize {
-        let t = i as f64 * DT;
-        squeeze(w, g, t);
-        if let Some(p) = pump.as_deref_mut() { p.work(w, g, Stroke::PRACTISED.want(t - 0.05).min(0.002)); }
-        w.step();
-    }
-    w.guns[g].touch = Touch::default();
-}
-
 #[test]
 fn it_fires_and_a_hand_on_the_fore_end_brings_the_next_shell() {
     let mut w = floor();
     let g = gun::add(&mut w, loaded(5, 1), UP, Q::IDENTITY);
     shouldered(&mut w, g);
-    let mut pump = Pump::default();
     for i in 0..6 {
-        shoot(&mut w, g, Some(&mut pump), Stroke::PRACTISED.seconds() + 0.2);
+        shoot(&mut w, true, Stroke::PRACTISED.seconds() + 0.2);
         let gun = &w.guns[g];
         let s = gun.last.unwrap().at;
         let r = w.rounds.last();
@@ -99,30 +71,13 @@ fn it_fires_and_a_hand_on_the_fore_end_brings_the_next_shell() {
     }
 }
 
-/// A hand brings a live shell up to the port from below, 1.5 mm to the side and a degree or two askew, and lets it in.
-/// Gives its place in `World::rounds` once the gun has it.
-fn bring(w: &mut World, g: usize, thumb: &Thumb) -> Option<usize> {
-    let (head, rot) = thumb.start();
-    let (com, off) = (w.guns[g].mech.cartridge().com_live, qexp(v3(0.01, 0.03, 0.4)));
-    let place = |w: &World, s: f64| { let at = w.guns[g].pose(w); let q = rot * off; (at.transform_point(head + v3(0.0015, s, 0.0)), at.rotation * q) };
-    let (x, q) = place(w, -0.05);
-    let i = gun::add_loose(w, g, Round::live(0.2), x, q);
-    let b = w.rounds[i].body;
-    let turn = w.kin[b as usize].q.conjugate() * q;
-    let mut t = Hold::new(0, b, V3::ZERO, V3::ZERO, Q::IDENTITY);
-    (t.k, t.c, t.ka, t.ca, t.f_max, t.t_max) = (4.0e3, 14.0, 1.5, 0.008, 30.0, 0.3);
-    w.holds.push(t);
-    let h = w.holds.len() - 1;
-    for n in 0..3000 {
-        let (x, q) = place(w, -0.05 + 0.2 * n as f64 * DT);
-        (w.holds[h].la, w.holds[h].q_ab) = (x + q * V3::Z * com, (q * turn.conjugate()).normalize());
+/// A hand brings a live shell up to the port and lets it in.
+fn bring(w: &mut World, g: usize) {
+    ask(w, |s, w| s.feed(w));
+    while w.guns[g].mech.round_in_port().is_none() {
+        assert!(!w.stands[0].fed(), "the port takes it");
         w.step();
-        let mut guns = std::mem::take(&mut w.guns);
-        let took = guns[g].guide_round(w, i);
-        w.guns = guns;
-        if took { return Some(i); }
     }
-    None
 }
 
 #[test]
@@ -130,29 +85,24 @@ fn a_shell_pushed_into_the_port_goes_up_the_tube() {
     let mut w = floor();
     let g = gun::add(&mut w, loaded(2, 1), UP, Q::IDENTITY);
     shouldered(&mut w, g);
-    let thumb = Thumb::new(Arc::new(ShotgunSpec::new()), 0.25, 60.0);
     for _ in 0..9000 { w.step(); }
     let before = w.guns[g].pose(&w);
     for n in 0..2 {
-        let i = bring(&mut w, g, &thumb).expect("the port takes it");
+        bring(&mut w, g);
         let left = w.guns[g].pose(&w).inv_mul(&before);
         println!("taken with the gun {:.2} mm and {:.2} mrad off", left.translation.length() * 1e3, qlog(left.rotation).length() * 1e3);
-        assert!(!w.bodies[w.rounds[i].body as usize].alive && w.guns[g].mech.magazine_count() == 2 + n);
+        assert!(!w.bodies[w.rounds[n].body as usize].alive && w.guns[g].mech.magazine_count() == 2 + n);
         let mut t = 0.0;
-        while let Some(c) = w.guns[g].mech.round_in_port() {
-            let (push, tilt) = thumb.push(&c);
-            (w.guns[g].touch.magazine, w.guns[g].touch.tilt) = (push, tilt);
+        while !w.stands[0].fed() {
             w.step();
             t += DT;
-            assert!(t < 1.0, "stuck at {:?}", c.pos);
+            assert!(t < 1.0, "stuck at {:?}", w.guns[g].mech.round_in_port().map(|c| c.pos));
         }
-        w.guns[g].touch = Touch::default();
         println!("home after {t:.2} s");
         for _ in 0..600 { w.step(); }
         assert_eq!(w.guns[g].mech.magazine_count(), 3 + n);
     }
-    let mut pump = Pump::default();
-    shoot(&mut w, g, Some(&mut pump), Stroke::PRACTISED.seconds() + 0.2);
+    shoot(&mut w, true, Stroke::PRACTISED.seconds() + 0.2);
     assert!(w.guns[g].fired == 1 && w.guns[g].mech.chambered().is_some(), "and the gun still works");
 }
 
@@ -161,8 +111,8 @@ fn a_shell_let_go_in_the_port_falls_out() {
     let mut w = floor();
     let g = gun::add(&mut w, loaded(2, 1), UP, Q::IDENTITY);
     shouldered(&mut w, g);
-    let thumb = Thumb::new(Arc::new(ShotgunSpec::new()), 0.25, 60.0);
-    bring(&mut w, g, &thumb).expect("the port takes it");
+    bring(&mut w, g);
+    ask(&mut w, |s, _| s.let_go());
     let mut fast = 0.0f64;
     for _ in 0..12000 {
         w.step();
@@ -201,7 +151,7 @@ fn nothing_cycles_without_the_hand() {
     let mut w = floor();
     let g = gun::add(&mut w, loaded(5, 1), UP, Q::IDENTITY);
     shouldered(&mut w, g);
-    for _ in 0..3 { shoot(&mut w, g, None, 0.4); }
+    for _ in 0..3 { shoot(&mut w, false, 0.4); }
     assert!(w.guns[g].fired == 1 && w.rounds.is_empty() && w.guns[g].mech.magazine_count() == 5);
     assert!(w.guns[g].mech.chambered().is_some_and(|r| r.spent), "the hull stays where it is");
 }
@@ -296,8 +246,8 @@ fn the_wad_flies_a_little_way_and_drops() {
     shouldered(&mut w, g);
     let mut wad = vec![];
     let mut pellets = vec![];
-    for i in 0..18000 {
-        squeeze(&mut w, g, i as f64 * DT);
+    ask(&mut w, |s, w| s.squeeze(w, 0.06));
+    for _ in 0..18000 {
         w.step();
         if pellets.is_empty() { pellets = w.damage.flying.iter().filter(|f| f.b.kind == failure::Kind::Buck).map(|f| f.b.vel.length()).collect(); }
         let nose = w.guns[g].last.map_or(V3::ZERO, |s| s.at.pos);
@@ -344,12 +294,11 @@ fn the_same_shots_give_the_same_world() {
         let mut w = floor();
         let g = gun::add(&mut w, loaded(3, 1), UP, Q::IDENTITY);
         shouldered(&mut w, g);
-        let mut pump = Pump::default();
         for _ in 0..2 {
-            shoot(&mut w, g, Some(&mut pump), 0.6);
+            shoot(&mut w, true, 0.6);
             if copy { w = w.clone(); }
         }
-        bring(&mut w, g, &Thumb::new(Arc::new(ShotgunSpec::new()), 0.25, 60.0)).expect("the port takes it");
+        bring(&mut w, g);
         for _ in 0..3000 { w.step(); }
         w.hash()
     };

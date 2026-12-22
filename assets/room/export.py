@@ -1,5 +1,5 @@
-"""Writes room.glb and props.glb: plain glTF 2.0 that reads its textures from tex/ beside it."""
-import json, os, struct, sys
+"""Writes room.glb and props.glb: glTF 2.0 that reads its textures from tex/ beside it, its numbers packed with meshopt."""
+import json, os, struct, subprocess, sys
 import numpy as np
 import layout as LY
 from looks import CORES, LOOKS, detail_repeat
@@ -52,6 +52,8 @@ class Glb:
     def write(self, path):
         self.bin += b'\0' * (-len(self.bin) % 4); self.j['buffers'] = [{'byteLength': len(self.bin)}]; js = json.dumps(self.j, separators=(',', ':')).encode(); js += b' ' * (-len(js) % 4)
         with open(path, 'wb') as f: f.write(struct.pack('<III', 0x46546c67, 2, 28 + len(js) + len(self.bin)) + struct.pack('<II', len(js), 0x4e4f534a) + js + struct.pack('<II', len(self.bin), 0x004e4942) + self.bin)
+        # to a fiftieth of a millimetre and a sixteenth of a texel
+        subprocess.run(['node', os.path.join(LY.REPO, 'assets', 'people', 'build', 'pack.mjs'), path, 'POSITION=19', 'TEXCOORD_0=16'], check=True)
         print(os.path.basename(path), f'{os.path.getsize(path) / 1e6:.1f} MB', self.tris, 'triangles', len(self.j['nodes']), 'nodes', len(self.j['materials']), 'materials', flush=True)
 
 
@@ -60,7 +62,7 @@ TINT_MAX = 1.6      # vertex colour is tint / TINT_MAX, the material's baseColor
 
 def room(groups, uv1):
     g = Glb()
-    for (cut, look), d in sorted(groups.items()): m = LOOKS[look]; g.node(f'{cut}__{look}', [g.primitive(d, look, uv1[(cut, look)])], dict(cut=cut, look=look, mat=m['mat'], core=m['core']))
+    for (cut, look), d in sorted(groups.items()): m = LOOKS[look]; g.node(f'{cut}__{look}', [g.primitive(d, look, uv1[(cut, look)])], dict(cut='west' if cut == 'street' else cut, look=look, mat=m['mat'], core=m['core']))
     g.write(os.path.join(OUT, 'room.glb')); return g
 
 

@@ -24,7 +24,7 @@ All under `web/public/assets/room/`.
 
 A node is called `<cut>__<look>`. Its `extras` are:
 
-- `cut`: `west`, `east`, `north`, `south`, `ceiling`, `partition` or `none`. Same value as in the spec.
+- `cut`: `west`, `east`, `north`, `south`, `ceiling`, `partition` or `none`. Same value as in the spec. Nodes named `street__<look>` carry `cut: west`: the strip of footway, kerb and drain cover seen through the front windows. The renderer hides them when a loaded area replaces `pavement`.
 - `look`: the finish, for example `plaster_e`.
 - `mat`: id in `spec/materials.json`.
 - `core`: what a cut through it shows. See [Cut faces](#cut-faces).
@@ -130,7 +130,31 @@ Blender steps run with `/opt/bl/bin/python`, painting with `/opt/tr/bin/python`.
 | Scanned props | `scans.py` | 1 min |
 | Textures | `paint.py`, or `paint.py <name>…` | 15 min |
 | `room.glb`, `props.glb` | `export.py` | 6 s |
-| Light | `bake.py grid map` | 15 min on 4 cores |
+| Light | `bake.py grid map`, or `bake.py map --fast` for a first look at new shapes | 25 min on 4 cores, 2 min |
 | Stills | `scene.py <samples> <width> <camera>…` | 1 to 10 min each |
 
 After a change of layout, run `layout.py`, `check.py`, `export.py` and `bake.py`. The light map belongs to the exact `room.glb` that was exported with it.
+
+What lies flat on the floor and casts no shadow worth having (crumbs, splinters, a cable) is added with weight 0. It then borrows the floor's light, takes no room in the light map, and can change without a new bake.
+
+## Small tools that shapes and paint share
+
+- `layout.py`: `clip` cuts the outline of a board against a neighbour, for a joint that is really cut to fit. `lie` rests a tool on two points of its own shape. What leans or lies must touch, or a slow camera finds the gap.
+- `meshlib.py`: `lathe` finds the outside of a turned part by itself, in whichever order its points come. Pass `inner=True` for the inside of something, such as the bore of a tape roll.
+- `texlib.py`: `scrawl` writes hand lettering stroke by stroke with uneven capitals. A font on a wall reads as print, so use it for pencil and marker.
+- `scans.py`: `british` and `blue_bar` repaint two scans. The committed pictures already have it. They run again only when the scan is made again from its download.
+- `props_art.py`: `EXTRA` adds parts to a scanned prop, such as the cords of the stepladder. The dust sheet is solved once and kept in `/tmp/room/build/drape.npz`. Delete that file after you change what it hangs on.
+
+## Looking at it
+
+`look.py` takes pictures in the game's own renderer through `node tools/shot.mjs --serve <port>`: the whole room, each wall, close-ups, and every material before and after a bullet (`web/takes/breaks.mjs`).
+Judge there, not in the texture files. Two traps:
+
+- `samples=4` leaves bright dashes on thin bright edges. Look again at `samples=16` before you call it a fault.
+- A mark that turns up every metre comes from a `detail_*` map, not from the surface's own picture. Those maps must hold no landmarks. `details()` in `paint.py` scrambles the scans for that reason.
+
+The far plane of the camera ends at the kerb, 7.6 m from the front wall's middle. Behind that the windows show the picture of the street, so geometry further out is never seen in the default room.
+
+The parts that reviewers catch first are joints and edges: a board that stops short of its post, a plaster edge without thickness, tools that stand on nothing. Look along every joint at 20 cm.
+
+A floor or wall reads as fake when its scan carries cloudy patches 5 to 30 cm wide. `Surf.calm` takes them out, `Surf.trowel` and `Surf.roller` put back the marks a hand leaves.

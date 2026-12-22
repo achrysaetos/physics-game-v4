@@ -93,6 +93,16 @@ impl Film {
         } }
     }
 
+    /// An upright box, flat shaded.
+    pub fn slab(&mut self, half: V3, at: V3, col: [f64; 3]) {
+        for axis in 0..3 { for s in [-1.0, 1.0] {
+            let c = |u: f64, v: f64| { let mut p = V3::ZERO; p[axis] = s; p[(axis + 1) % 3] = u * s; p[(axis + 2) % 3] = v; at + p * half };
+            let q = [c(-1.0, -1.0), c(1.0, -1.0), c(1.0, 1.0), c(-1.0, 1.0)];
+            self.tri([q[0], q[1], q[2]], col, true, 0.0);
+            self.tri([q[0], q[2], q[3]], col, true, 0.0);
+        } }
+    }
+
     pub fn arrow(&mut self, a: V3, d: V3, col: [f64; 3]) {
         let b = a + d;
         let side = d.cross(self.look - self.eye).normalize_or_zero() * 0.015;

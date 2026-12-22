@@ -46,6 +46,8 @@ vec2 vogel(int i, int n, float phi) {
   return r * vec2(cos(a), sin(a));
 }
 
+/** Some corners of a model have no direction. One such pixel, not a number, would blacken all that the filters mix it into. */
+vec3 unit(vec3 n, vec3 other) { float l = dot(n, n); return l > 1e-12 ? n * inversesqrt(l) : other; }
 vec2 octEncode(vec3 n) {
   n /= abs(n.x) + abs(n.y) + abs(n.z);
   return n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);

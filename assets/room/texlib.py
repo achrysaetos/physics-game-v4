@@ -1,5 +1,6 @@
 """Numpy tools for painting surfaces in real units out of scans, noise and drawn marks."""
 import functools, glob, math, os
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage as ndi
@@ -56,6 +57,13 @@ def noise(h, w, cell, beta=2.0, seed=0, octaves=6):
     return (out - out.mean()) / (out.std() + 1e-6)
 
 
+def broad(a, sigma):
+    """Gaussian blur for wide sigmas, done on a small copy."""
+    q = max(1, int(sigma / 3)); h, w = a.shape
+    if q == 1: return ndi.gaussian_filter(a, sigma)
+    s = np.asarray(Image.fromarray(a).resize((max(2, w // q), max(2, h // q)), Image.BOX), f32); return np.asarray(Image.fromarray(ndi.gaussian_filter(s, sigma / q, mode='nearest')).resize((w, h), Image.BICUBIC), f32)
+
+
 class Surf:
     """A rectangle of wall or floor, W by H metres, painted at ppm pixels per metre. Origin top left."""
 
@@ -82,28 +90,47 @@ class Surf:
 
     def hexed(self, id, size, seed=0, cell=None, kinds=('diff', 'nor', 'rough'), spin=True):
         """A scan spread without repeats: each hexagon reads its own offset and turn, blended over soft edges."""
-        cell = cell or size * .45; r = np.random.default_rng(seed + 991); X, Y = self.X / cell, self.Y / cell
-        a = X + Y / math.sqrt(3); b = 2 * Y / math.sqrt(3); ia, ib = np.floor(a), np.floor(b); fa, fb = a - ia, b - ib
-        up = fa + fb < 1
-        tri = [(ia + (~up), ib + (~up), np.where(up, 1 - fa - fb, fa + fb - 1)), (ia + 1, ib, np.where(up, fa, 1 - fb)), (ia, ib + 1, np.where(up, fb, 1 - fa))]
-        tab = r.random((64, 64, 3)); ws, outs = 0, [0] * len(kinds)
-        res = self._res(size)
-        base = scan(id, 'diff', res); mean = base.mean((0, 1)); L = lum(base); lo = ndi.gaussian_filter(L, res / 24, mode='wrap')
-        for i, j, w in tri:
-            t = tab[i.astype(int) % 64, j.astype(int) % 64]; an = (t[..., 2] * 2 * math.pi if spin else 0 * t[..., 2]).astype(f32); c, s = np.cos(an), np.sin(an)
-            u = (self.X * c + self.Y * s) / size + t[..., 0]; v = (-self.X * s + self.Y * c) / size + t[..., 1]
-            w = np.clip(w, 0, 1).astype(f32) ** 4; ws = ws + w
-            for q, k in enumerate(kinds):
-                a = bilinear(scan(id, k, res), u.astype(f32), v.astype(f32))
-                if k == 'nor': a = np.stack([a[..., 0] * c + a[..., 1] * s, -a[..., 0] * s + a[..., 1] * c], -1)
-                outs[q] = outs[q] + (a * w[..., None] if a.ndim == 3 else a * w)
-        return [o / (ws[..., None] if o.ndim == 3 else ws) for o in outs]
+        cell = cell or size * .45; tab = np.random.default_rng(seed + 991).random((64, 64, 3)).astype(f32); res = self._res(size); maps = [scan(id, k, res) for k in kinds]; outs = [np.empty((self.h, self.w) + ((2,) if k == 'nor' else m.shape[2:]), f32) for k, m in zip(kinds, maps)]
+
+        def band(y0):
+            s = np.s_[y0:y0 + 256]; X, Y = self.X[s], self.Y[s]; a = X / cell + Y / cell / math.sqrt(3); b = 2 * Y / cell / math.sqrt(3); ia, ib = np.floor(a), np.floor(b); fa, fb = a - ia, b - ib; up = fa + fb < 1; ws, acc = 0, [0] * len(kinds)
+            for i, j, w in ((ia + (~up), ib + (~up), np.where(up, 1 - fa - fb, fa + fb - 1)), (ia + 1, ib, np.where(up, fa, 1 - fb)), (ia, ib + 1, np.where(up, fb, 1 - fa))):
+                t = tab[i.astype(int) % 64, j.astype(int) % 64]; an = t[..., 2] * (2 * math.pi if spin else 0); c, z = np.cos(an), np.sin(an); u = (X * c + Y * z) / size + t[..., 0]; v = (-X * z + Y * c) / size + t[..., 1]; w = np.clip(w, 0, 1).astype(f32) ** 4; ws = ws + w
+                for q, k in enumerate(kinds):
+                    a = bilinear(maps[q], u, v)
+                    if k == 'nor': a = np.stack([a[..., 0] * c + a[..., 1] * z, -a[..., 0] * z + a[..., 1] * c], -1)
+                    acc[q] = acc[q] + (a * w[..., None] if a.ndim == 3 else a * w)
+            for o, q in zip(outs, acc): o[s] = q / (ws[..., None] if q.ndim == 3 else ws)
+        with ThreadPoolExecutor(3) as pool: list(pool.map(band, range(0, self.h, 256)))
+        return outs
 
     def wear(self, id, size, seed, blur=0.0, kind='diff'):
         """A mask source with real structure: a scan's own light and dark, zero mean, unit variance."""
         a = self.hexed(id, size, seed, cell=size * .7, kinds=(kind,))[0]; a = lum(a) if a.ndim == 3 else a
         if blur: a = ndi.gaussian_filter(a, blur * self.ppm)
         return (a - a.mean()) / (a.std() + 1e-6)
+
+    def calm(self, c, k=.7, fine=.012, wide=.45):
+        """Takes out the cloudy middle sizes a scan brings along, between `fine` and `wide` metres, and keeps its grain."""
+        L = lum(c); return c * np.clip((broad(L, wide * self.ppm) + 1e-4) / (broad(L, fine * self.ppm) + 1e-4), .4, 2.5)[..., None] ** k
+
+    def trowel(self, seed, n, size=.28, r0=.5, r1=1.1, lean=.5):
+        """Overlapping fans of a finishing trowel: tone about -1..1 and the fine ridges at each edge of a pass, 0..1."""
+        R = np.random.default_rng(seed); tone, ridge = np.zeros((self.h, self.w), f32), np.zeros((self.h, self.w), f32); half = size / 2
+        for _ in range(n):
+            x, y, r, a, da = R.uniform(-.2, self.W + .2), R.uniform(-.2, self.H + .2), R.uniform(r0, r1), R.normal(0, lean), R.uniform(.25, .62); cx, cy = x - r * math.sin(a), y + r * math.cos(a)
+            x0, x1, y0, y1 = [int(np.clip(v * self.ppm, 0, m)) for v, m in ((x - .75, self.w), (x + .75, self.w), (y - .55, self.h), (y + .55, self.h))]
+            if x1 - x0 < 4 or y1 - y0 < 4: continue
+            s = np.s_[y0:y1, x0:x1]; dx, dy = self.X[s] - cx, self.Y[s] - cy; q = np.hypot(dx, dy); u = (q - r) / half; an = np.arctan2(dx, -dy) - a; an = (an + math.pi) % (2 * math.pi) - math.pi; end = smooth(da, da - .10, np.abs(an)); m = smooth(1.02, .97, np.abs(u)) * end
+            side = R.choice([-1, 1]); g = R.normal(0, .55) + .35 * side * u + .25 * np.sin(an * R.uniform(3, 9) + R.uniform(0, 6)); tone[s] = tone[s] * (1 - .8 * m) + g * .8 * m
+            e = (np.exp(-((u - side) * half / .0016) ** 2) + .4 * np.exp(-((u + side) * half / .0014) ** 2)) * end * R.uniform(.2, 1) * (.6 + .4 * np.sin(an * R.uniform(20, 60))); ridge[s] = np.maximum(ridge[s] * (1 - .75 * m), e)
+        return tone, ridge
+
+    def roller(self, seed, width=.235, lean=0.0):
+        """Vertical strokes of a paint roller: tone about -1..1, laps between strokes 0..1 and the stipple of its pile."""
+        R = np.random.default_rng(seed); x = self.X + lean * self.Y + .006 * self.n(1.2, seed % 97 + 200, oct=2); k = np.floor(x / width).astype(int); f = x / width - k; t = R.normal(0, 1, k.max() + 3)[k]; along = noise(self.h // 8 + 1, k.max() + 3, .5 * self.ppm / 8, 2, seed, 3)
+        along = np.asarray(Image.fromarray(along).resize((k.max() + 3, self.h), Image.BICUBIC), f32)[np.arange(self.h)[:, None], k]; lap = np.exp(-(np.minimum(f, 1 - f) * width / .007) ** 2); pile = noise(self.h, self.w, .007 * self.ppm, .6, seed + 1, 2) if self.ppm * .007 > 1.5 else np.zeros_like(x)
+        return .6 * t + .5 * along, lap, pile
 
     def lay(self, col=None, rgh=None, nor=None, hgt=None, mask=1.0, nor_add=False):
         m = mask if np.ndim(mask) else np.full((self.h, self.w), mask, f32); m3 = m[..., None]
@@ -158,6 +185,30 @@ def font(size, bold=True):
     for p in ('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf'):
         if os.path.exists(p): return ImageFont.truetype(p, size)
     return ImageFont.load_default(size)
+
+
+# capitals as a hand makes them: strokes on a grid 4 wide and 6 tall, y down
+STROKES = {k: [[(int(p[0]), int(p[1])) for p in t.split(',')] for t in v.split()] for k, v in {
+    'A': '06,20,46 14,34', 'B': '00,06 00,30,41,32,03 03,33,44,35,06', 'C': '41,20,02,04,26,45', 'D': '00,06 00,20,42,44,26,06', 'E': '40,00,06,46 03,33', 'F': '40,00,06 03,33', 'G': '41,20,02,04,26,44,24', 'H': '00,06 40,46 03,43',
+    'I': '20,26', 'J': '40,44,26,05', 'K': '00,06 40,03,46', 'L': '00,06,46', 'M': '06,00,23,40,46', 'N': '06,00,46,40', 'O': '20,02,04,26,44,42,20', 'P': '06,00,30,41,32,03', 'Q': '20,02,04,26,44,42,20 24,46', 'R': '06,00,30,41,32,03 23,46',
+    'S': '41,20,01,13,34,45,26,05', 'T': '00,40 20,26', 'U': '00,04,26,44,40', 'V': '00,26,40', 'W': '00,16,22,36,40', 'X': '00,46 40,06', 'Y': '00,23 40,23,26', 'Z': '00,40,06,46',
+    '0': '20,02,04,26,44,42,20', '1': '11,20,26', '2': '01,20,41,42,06,46', '3': '01,20,41,23,44,26,05', '4': '30,04,44 32,36', '5': '40,10,03,33,44,35,06', '6': '30,03,05,26,45,34,04', '7': '00,40,16', '8': '20,01,12,34,45,26,05,14,32,41,20', '9': '42,23,02,11,30,41,36',
+    '/': '40,06', '.': '16,26', '-': '03,33', '+': '03,43 21,25', 'x': '02,36 32,06', 'c': '32,03,05,36', '>': '03,53 31,53,35'}.items()}
+
+
+def scrawl(d, xy, t, h, wd, seed, fill=255, slope=-.04):
+    """Writes t in capitals h pixels tall the way a joiner does with a flat pencil: uneven, leaning, closing no corner neatly. xy is the top left."""
+    r = np.random.default_rng(seed); x, y = xy; u = h / 6
+    for ch in t:
+        if ch == ' ': x += 3.2 * u; continue
+        k, up, w = r.normal(1, .07), r.normal(0, .35) * u, r.normal(.98, .10); lean = .14 + r.normal(0, .05)
+        for st in STROKES[ch]:
+            p = np.array(st, float) + r.normal(0, .17, (len(st), 2)); p[0] += r.normal(0, .12, 2); p[-1] += (p[-1] - p[-2]) * r.uniform(-.03, .10); i = np.linspace(0, len(p) - 1, 9 * len(p)); j = np.minimum(i.astype(int), len(p) - 2); f = i - j
+            q = p[j] * (1 - f)[:, None] + p[j + 1] * f[:, None]
+            if len(p) > 4: q[1:-1] = (q[:-2] + 2 * q[1:-1] + q[2:]) / 4; q[2:-2] = (q[:-4] + q[1:-3] + 2 * q[2:-2] + q[3:-1] + q[4:]) / 6
+            q = np.stack([x + (q[:, 0] * w + (6 - q[:, 1]) * lean) * u * k, y + up + q[:, 1] * u * k + (x - xy[0]) * slope], 1); v = fill * r.uniform(.72, 1)
+            for a, b in zip(q[:-1], q[1:]): d.line([tuple(a), tuple(b)], fill=int(v * r.uniform(.8, 1)), width=max(1, int(wd * r.uniform(.8, 1.15) + .5)))
+        x += (2.4 if ch in 'I1.' else 5.4) * u * w * k + r.normal(.2, .25) * u
 
 
 def wander(x0, y0, x1, y1, amp, n, rng):

@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { DataTex, u, type Uniforms } from './gl';
-import { MARK, PERSON_MARK_BASE, STRIDE, type ScarView } from './frame';
+import { MARK, PERSON_MARK_BASE, STRIDE, type ScarView, type Vec3 } from './frame';
 
-const PER_METRE = 4;
-const MIN = [-6.5, -0.25, -4.25] as const;
-const N = [52, 15, 34] as const;
+/** Cells in which marks are looked up: where they begin, how many, how many to a metre. */
+interface MarkCells { min: Vec3; n: Vec3; perMetre: number }
+const ROOM: MarkCells = { min: [-6.5, -0.25, -4.25], n: [52, 15, 34], perMetre: 4 };
+/** For the places round the shop, whose corner is only known once they are loaded. */
+export const STREET_CELLS: MarkCells = { min: [0, 0, 0], n: [104, 28, 74], perMetre: 2 };
 const MAX_PER_CELL = 255;
 /** The outline of a scar, taken out of the flat face it was made in, and the powder round it. Never in `marks` itself. */
 const CUT = 9;
@@ -30,23 +32,27 @@ function polar(p: Float32Array): number[] | null {
 /** Uploads permanent damage: a world grid for the room, one run per loose body. */
 export class MarkTable {
   private readonly tex = new DataTex(1024, 2);
-  private readonly grid = new Uint32Array(N[0] * N[2] * N[1]);
-  private readonly gridTex = new THREE.DataTexture(this.grid, N[0] * N[2], N[1], THREE.RedIntegerFormat, THREE.UnsignedIntType);
+  private readonly grid: Uint32Array;
+  private readonly gridTex: THREE.DataTexture;
   private last = new Float32Array(0);
   private lastScars: readonly ScarView[] = [];
   private bodyRuns = new Map<number, number>();
   /** Different whenever something that lets light through the room is different. */
   holes = 0;
-  readonly uniforms: Uniforms = {
-    uMarks: u<THREE.Texture>(this.tex.texture), uMarkGrid: u<THREE.Texture>(this.gridTex),
-    uMarkGridInfo: u(new THREE.Vector4(N[0], N[1], N[2], PER_METRE)), uMarkGridMin: u(new THREE.Vector3(...MIN)),
-  };
+  readonly uniforms: Uniforms;
 
-  constructor() {
+  constructor(private readonly cells = ROOM) {
+    const { min, n, perMetre } = cells;
+    this.grid = new Uint32Array(n[0] * n[2] * n[1]);
+    this.gridTex = new THREE.DataTexture(this.grid, n[0] * n[2], n[1], THREE.RedIntegerFormat, THREE.UnsignedIntType);
+    this.uniforms = { uMarks: u<THREE.Texture>(this.tex.texture), uMarkGrid: u<THREE.Texture>(this.gridTex), uMarkGridInfo: u(new THREE.Vector4(...n, perMetre)), uMarkGridMin: u(new THREE.Vector3(...min)) };
     this.gridTex.internalFormat = 'R32UI';
     this.gridTex.minFilter = this.gridTex.magFilter = THREE.NearestFilter;
     this.gridTex.needsUpdate = true;
   }
+
+  /** Moves the cells, before anything has been marked. */
+  place(corner: THREE.Vector3): void { (this.uniforms.uMarkGridMin!.value as THREE.Vector3).copy(corner); this.last = new Float32Array(1); }
 
   /** Where the row of a scar's inside starts, in texels, counted from 1. */
   core(scar: number): number { return scar * CORE + 1; }
@@ -58,6 +64,7 @@ export class MarkTable {
   update(given: Float32Array, scars: readonly ScarView[], drawn: (s: ScarView, cut: number) => Float32Array): void {
     if (given.length === this.last.length && given.every((v, i) => v === this.last[i]) && scars.length === this.lastScars.length && scars.every((v, i) => v === this.lastScars[i])) return;
     this.last = given.slice(); this.lastScars = scars.slice();
+    const { n: N, perMetre: PER_METRE } = this.cells, MIN = (this.uniforms.uMarkGridMin!.value as THREE.Vector3).toArray();
     const S = STRIDE.marks, fixed: number[] = [], entries: Entry[] = [];
     let holes = 0;
     for (const [i, s] of scars.entries()) {

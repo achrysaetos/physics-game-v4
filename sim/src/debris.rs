@@ -30,11 +30,13 @@ pub struct Chip {
     im: f64,
     ii: M3,
     verts: Arc<Vec<V3>>,
-    reach: f64,
+    pub reach: f64,
     /// Colliders close enough to matter, and until when that list is good.
-    near: ArrayVec<u32, 8>,
+    pub near: ArrayVec<u32, 8>,
     fresh: u64,
-    still: f64,
+    pub still: f64,
+    /// For how long it has only crept along something, s.
+    crept: f64,
     /// Lying still on this body, `x` and `q` then being in its space. None while moving.
     pub on: Option<u32>,
     pub alive: bool,
@@ -112,7 +114,7 @@ impl Debris {
         let id = self.chips.len() as u32;
         self.chips.push(Chip {
             def, mat, glass, x: at.0 + at.1 * com, q: at.1, v: v.0 + v.1.cross(at.1 * com), w: v.1, origin: -com, im: 1.0 / m, ii: i.inverse(), verts: Arc::new(verts), reach,
-            near: ArrayVec::new(), fresh: 0, still: 0.0, on: None, alive: true, since: tick,
+            near: ArrayVec::new(), fresh: 0, still: 0.0, crept: 0.0, on: None, alive: true, since: tick,
         });
         self.moving[(id as u64 % EVERY) as usize].push(id);
     }
@@ -160,17 +162,20 @@ impl Debris {
         c.w /= 1.0 + 0.35 * h;
         let low = c.x.y - c.reach;
         let heap = if low < 0.13 { self.litter.at(c.x.x, c.x.z) } else { 0.0 };
-        if !c.near.is_empty() || (heap > 0.0 && low < heap + 0.01) { self.touch(c, id, w, h, heap); }
+        let held = (!c.near.is_empty() || (heap > 0.0 && low < heap + 0.01)) && self.touch(c, id, w, h, heap);
         c.x += c.v * h;
         c.q = integrate_q(c.q, c.w, h);
         if c.x.y < -3.0 || c.x.length_squared() > 2500.0 { c.alive = false; return false; }
         if c.v.length_squared() < 0.0036 && c.w.length_squared() * c.reach * c.reach < 0.006 { c.still += h } else { c.still = 0.0 }
-        if c.still < 0.08 { return true; }
+        // Wedged between two faces, as in the hollow of a wall, it would creep for ever.
+        c.crept = if held && c.v.length_squared() < 0.05 { c.crept + h } else { (c.crept - 4.0 * h).max(0.0) };
+        if c.still < 0.08 && c.crept < 0.8 { return true; }
         self.settle(c, id, w);
         false
     }
 
-    fn touch(&mut self, c: &mut Chip, id: u32, w: &mut World, h: f64, heap: f64) {
+    /// Whether anything held it up.
+    fn touch(&mut self, c: &mut Chip, id: u32, w: &mut World, h: f64, heap: f64) -> bool {
         struct Point { r: V3, n: V3, d: f64, body: u32, mu: f64, k: f64, jn: f64, vn0: f64 }
         let rot = M3::from_quat(c.q);
         let ii = rot * c.ii * rot.transpose();
@@ -179,7 +184,9 @@ impl Debris {
         let mut add = |r: V3, n: V3, d: f64, body: u32, mu: f64, c: &Chip| {
             if pts.is_full() { return; }
             let a = r.cross(n);
-            pts.push(Point { r, n, d, body, mu, k: 1.0 / (c.im + a.dot(ii * a)), jn: 0.0, vn0: 0.0 });
+            // A large piece can weigh more than the foot it lies against, so what it touches gives way too.
+            let other = if body != 0 && w.bodies[body as usize].awake { let k = &w.kin[body as usize]; let a = (c.x + r - k.x).cross(n); k.im + a.dot(k.ii * a) } else { 0.0 };
+            pts.push(Point { r, n, d, body, mu, k: 1.0 / (c.im + a.dot(ii * a) + other), jn: 0.0, vn0: 0.0 });
         };
         for &k in &c.near {
             let col = &w.colliders[k as usize];
@@ -204,7 +211,7 @@ impl Debris {
                 if d < slack && d > -0.05 { add(r, V3::Y, d, 0, 0.7, c); }
             }
         }
-        if pts.is_empty() { return; }
+        if pts.is_empty() { return false; }
         let under = |w: &World, p: &Point, x: V3| if p.body == 0 { V3::ZERO } else { w.point_vel(p.body, x + p.r) };
         for p in pts.iter_mut() { p.vn0 = (c.v + c.w.cross(p.r) - under(w, p, c.x)).dot(p.n); }
         let e = match w.mats[c.mat as usize].hz { x if x > 250.0 => 0.24, _ => 0.1 };
@@ -240,9 +247,10 @@ impl Debris {
         if let Some(p) = hit {
             let m = 1.0 / c.im;
             let other = c.near.iter().map(|&k| &w.colliders[k as usize]).find(|k| k.body == p.body).map_or(c.mat, |k| k.mat);
-            if m * p.vn0 * p.vn0 > 2e-5 { w.events.push(Event::new(IMPACT, w.tick, PIECE_ID + id, p.body, c.mat, other, c.x + p.r, p.n, [p.jn, -p.vn0, m, 0.002])); }
+            if m * p.vn0 * p.vn0 > 2e-5 { w.events.push(Event::new(IMPACT, w.tick, PIECE_ID + id, p.body, c.mat, other, c.x + p.r, p.n, [p.jn, -p.vn0, m, 0.0])); }
             self.landed.push((id, 0.5 * m * p.vn0 * p.vn0));
         }
+        grit > 0.0
     }
 
     fn settle(&mut self, c: &mut Chip, id: u32, w: &World) {
@@ -321,6 +329,7 @@ impl Debris {
                 }
             }
             c.still = 0.0;
+            c.crept = 0.0;
             c.fresh = 0;
             self.moving[(id as u64 % EVERY) as usize].push(id);
         }
@@ -329,7 +338,7 @@ impl Debris {
 
 impl Chip {
     fn hollow() -> Chip {
-        Chip { def: 0, mat: 0, glass: None, x: V3::ZERO, q: Q::IDENTITY, v: V3::ZERO, w: V3::ZERO, origin: V3::ZERO, im: 0.0, ii: M3::ZERO, verts: Arc::new(vec![]), reach: 0.0, near: ArrayVec::new(), fresh: 0, still: 0.0, on: None, alive: false, since: 0 }
+        Chip { def: 0, mat: 0, glass: None, x: V3::ZERO, q: Q::IDENTITY, v: V3::ZERO, w: V3::ZERO, origin: V3::ZERO, im: 0.0, ii: M3::ZERO, verts: Arc::new(vec![]), reach: 0.0, near: ArrayVec::new(), fresh: 0, still: 0.0, crept: 0.0, on: None, alive: false, since: 0 }
     }
     pub fn born(&self) -> u64 { self.since }
 }

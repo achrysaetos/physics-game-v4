@@ -24,7 +24,7 @@ export class View {
     uViewProj: u(this.viewProj), uInvViewProj: u(new THREE.Matrix4()), uViewProjNJ: u(this.viewProjNJ),
     uPrevViewProjNJ: u(this.prevViewProjNJ), uView: u(new THREE.Matrix4()), uRes: u(new THREE.Vector4()),
     uProjInfo: u(new THREE.Vector4()), uCam: u(new THREE.Vector3()), uCamFwd: u(new THREE.Vector3()),
-    uJitter: u(new THREE.Vector2()), uTime: u(0), uExposure: u(1), uFrame: u(0), uEffort: u(new THREE.Vector4(...FINEST.effort)), uRoom: u(new THREE.Vector3()), uStands: u(new THREE.Vector4(100, 100, 100, 100)), uStandsIn: u(new THREE.Vector4(100, 0, 0, 100)),
+    uJitter: u(new THREE.Vector2()), uTime: u(0), uExposure: u(1), uFrame: u(0), uEffort: u(new THREE.Vector4(...FINEST.effort)), uRoom: u(new THREE.Vector3()), uStands: u(new THREE.Vector4(100, 100, 100, 100)), uStandsIn: u(new THREE.Vector4(100, 0, 0, 100)), uPillar: u(new THREE.Vector4(100, 100, 0, 100)),
   };
 
   reset(): void { this.fresh = true; }
@@ -43,7 +43,8 @@ export class View {
     this.fresh = true;
   }
 
-  update(c: CameraState, room: RoomSpec, w: number, h: number, frame: number): void {
+  /** `beyond` is a box round everything outside the shop, where there is any. */
+  update(c: CameraState, room: RoomSpec, w: number, h: number, frame: number, beyond: THREE.Box3 | null = null): void {
     const cam = this.camera, U = this.uniforms;
     const key = JSON.stringify([c, w, h]);
     this.still = key === this.key && !this.fresh;
@@ -60,6 +61,13 @@ export class View {
     for (const x of [-0.6, 0.6]) for (const y of [-0.1, 1.15]) for (const z of [-0.6, 0.6]) {
       const d = new THREE.Vector3(x * room.size[0], y * room.size[1], z * room.size[2]).sub(cam.position).dot(fwd);
       near = Math.min(near, d); far = Math.max(far, d);
+    }
+    // The footway outside the windows, up to its kerb.
+    for (const z of [-0.6, 0.6]) far = Math.max(far, new THREE.Vector3(-0.78 * room.size[0], -0.2, z * room.size[2]).sub(cam.position).dot(fwd));
+    if (beyond) {
+      for (let k = 0; k < 8; k++) far = Math.max(far, new THREE.Vector3(k & 1 ? beyond.min.x : beyond.max.x, k & 2 ? beyond.min.y : beyond.max.y, k & 4 ? beyond.min.z : beyond.max.z).sub(cam.position).dot(fwd));
+      // Nothing nearer than this is ever in the picture, and depth keeps its grain fine enough for the far end of the street.
+      near = 0.25 * reach + 0.5;
     }
     this.near = Math.max(near - 0.5, 0.06); this.far = Math.max(far + 0.5, this.near + 1);
     this.fovY = c.fovY; this.focus = c.focus ?? reach; this.fStop = c.fStop ?? 0;
