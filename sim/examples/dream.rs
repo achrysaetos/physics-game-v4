@@ -82,7 +82,7 @@ mod run {
         let dir = format!("/tmp/train/{run}");
         std::fs::create_dir_all(&dir).unwrap();
         let floor = if mind.kind.obeys() { 0.5 } else { 0.0 };
-        let task = |g: &mut Gym, l: f64| g.task = Task { push: 100.0 * l, vary: 0.3 + 0.7 * l, hurt: 0.15 * l, load: 0.25 * l, effort: 0.3 + 0.7 * l, hop: 0.12, arms: if floor > 0.0 { 0.55 } else { 0.35 * l }, aim: 0.75, jolt: 0.25 * l.max(floor), fell: if floor > 0.0 { 0.3 } else { 0.0 }, fade: 0.6 * floor, wall: 0.6 * floor };
+        let task = |g: &mut Gym, lvl: f64| { let l = lvl.min(1.0); g.task = Task { push: 100.0 * lvl, vary: 0.3 + 0.7 * l, hurt: 0.15 * l, load: 0.25 * l, effort: 0.3 + 0.7 * l, hop: 0.12, arms: if floor > 0.0 { 0.55 } else { 0.35 * l }, aim: 0.75, jolt: 0.25 * l.max(floor), fell: if floor > 0.0 { 0.3 } else { 0.0 }, fade: 0.6 * floor, wall: 0.6 * floor } };
         task(&mut g, lvl);
         let blocks = batch / 16 / threads;
         let mut judge = Judge::new(&g, |n| pick(&PLAIN, n), &mut rng);
@@ -161,7 +161,7 @@ mod run {
                 for (w, g) in desks.iter_mut().zip(g_) { w.gm = g; }
             }
             if !copy && age >= 300 && (!will || it >= start + 150) {
-                let t = each(&mut desks, |_, w| w.dream(&world, &mind, (style > 0.0).then_some((&judge, style)), &past, &cl, span, 100.0 * lvl, 0.25 * lvl.max(floor), share));
+                let t = each(&mut desks, |_, w| w.dream(&world, &mind, (style > 0.0).then_some((&judge, style)), &past, &cl, span, 100.0 * lvl, 0.25 * lvl.clamp(floor, 1.0), share));
                 for x in &t { for (a, b) in sum.iter_mut().zip(x) { *a += b / threads as f64; } }
                 let g_: Vec<Vec<Grad>> = desks.iter_mut().map(|w| std::mem::take(&mut w.gm)).collect();
                 size += mind.learn(&g_, [lr, lr * others]);
@@ -190,7 +190,7 @@ mod run {
                 println!("{line}");
                 writeln!(log, "{line}").unwrap();
                 falls = 0; aim_falls = 0; seen = 0; ends.clear(); mark = [0.0; 2]; spent = [0.0; 3]; err = 0.0; sum.fill(0.0); size = 0.0; n = 0; m = 0; tick = Instant::now();
-                if pm < 2.5 && it - first > 600 { lvl = (lvl + 0.04).min(1.0); } else if pm > 6.0 { lvl = (lvl - 0.01).max(0.0); }
+                if pm < 2.5 && it - first > 600 { lvl = (lvl + 0.04).min(if will { 1.4 } else { 1.0 }); } else if pm > 6.0 { lvl = (lvl - 0.01).max(0.0); }
                 task(&mut g, lvl);
             }
             if it % 500 == 0 {

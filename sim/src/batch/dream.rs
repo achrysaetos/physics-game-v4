@@ -724,7 +724,7 @@ fn twitches(t: &mut Tape, cl: &Clips, r: &mut Rng, span: usize, rate: f64) -> Ve
 }
 
 /// Parts of falling short of what was asked, and their weights.
-pub const ASKED: [(&str, f32); 24] = [("speed", 1.0), ("spin", 0.4), ("face", 0.2), ("high", 1.0), ("lean", 0.8), ("tip", 0.8), ("feet", 0.5), ("look", 0.4), ("base", 0.4), ("calm", 0.25), ("sole", 0.6), ("pose", 0.8), ("slip", 1.5), ("hit", 0.1), ("effort", 0.06), ("power", 0.06), ("brace", 0.08), ("rate", 0.3), ("back", 0.2),
+pub const ASKED: [(&str, f32); 24] = [("speed", 1.0), ("spin", 0.4), ("face", 0.2), ("high", 1.0), ("lean", 0.8), ("tip", 0.8), ("feet", 0.5), ("look", 0.4), ("base", 0.4), ("calm", 0.25), ("sole", 1.0), ("pose", 0.8), ("slip", 1.5), ("hit", 0.1), ("effort", 0.06), ("power", 0.06), ("brace", 0.08), ("rate", 0.3), ("back", 0.2),
     ("head", 1.5), ("trunk", 0.5), ("knock", 0.5), ("hands", 0.4), ("rest", 0.6)];
 /// How many of those are about standing.
 const UPRIGHT: usize = 12;
@@ -827,7 +827,7 @@ impl Task {
         t.turn(d, o.h, -1.0)
     }
 
-    fn miss(&self, t: &mut Tape, ax: &Axes, m: &Body, cost: X, set: &Set, h: usize, a: X, last: Option<X>, parts: &mut Vec<X>) -> X {
+    fn miss(&self, t: &mut Tape, ax: &Axes, hold: &Hold, m: &Body, cost: X, set: &Set, h: usize, a: X, last: Option<X>, parts: &mut Vec<X>) -> X {
         let far = |t: &mut Tape, x: X, k: f32| { let x = t.len3(x); t.soft(x, 1.0 / k) };
         let zero = t.all(0.0, 1);
         let mut p = vec![];
@@ -862,9 +862,11 @@ impl Task {
         let fine = t.scale(fine, 0.3);
         p.push(t.add(y, fine));
         let c = m.geo;
-        let l = t.row(&[c.at(0, 1), zero, c.at(2, 1)]);
+        // Whoever aims high leans back for it.
+        let ahead = hold.tip.into_iter().fold(c.at(2, 1), |x, i| t.sub(x, hold.base[h].at(i, 1)));
+        let l = t.row(&[c.at(0, 1), zero, ahead]);
         let l = t.len3(l);
-        let l = band(t, l, 0.10);
+        let l = band(t, l, 0.08);
         let l = t.sub(l, self.bow[h]);
         let l = t.clip(l, &[0.0], &[2.0]);
         p.push(t.soft(l, 1.0 / 0.12));
@@ -882,7 +884,7 @@ impl Task {
         let r = t.each(r, self.still[h]);
         let r = t.len3(r);
         let r = band(t, r, 0.03);
-        p.push(t.soft(r, 1.0 / 0.1));
+        p.push(t.soft(r, 1.0 / 0.06));
         // Feet of a standing body have no reason to travel, and get there in one quick step rather than in many small ones.
         let mut q = zero;
         for i in [0, 3, 6, 9] { let s = t.row(&[m.skid.at(3 * i, 1), zero, m.skid.at(3 * i + 2, 1)]); let s = t.len3(s); let k = t.line(s, 1.0, 0.25); let s = t.div(s, k); q = t.add(q, s); }
@@ -916,6 +918,7 @@ impl Task {
         p.push(t.mul(up, self.still[h]));
         // Who stands about has a neutral stance and hanging arms.
         let d = t.sub(m.c, ax.rest);
+        let d = t.sub(d, hold.base[h]);
         let lo: Vec<f32> = self.loose.iter().map(|x| -x).collect();
         let b = t.clip(d, &lo, &self.loose);
         let d = t.sub(d, b);
@@ -1358,7 +1361,7 @@ impl Worker {
                 let y = w.read(t, &self.world, h, b);
                 d.y.push(y);
                 let (m, cost) = w.step(t, &d.hist[h + DELAY], y, d.mid[h].0, d.mid[h].1, &d.set);
-                let e = match &d.task { Some(k) => k.miss(t, &d.ax, &m, cost, &d.set, h, d.th[h].0, d.last, &mut d.parts), None => miss(t, &d.ax, &m, cost, &d.f[h + 1], &d.f[h], d.th[h].0, d.last, mind.kind != Kind::Follow, &mut d.parts) };
+                let e = match &d.task { Some(k) => k.miss(t, &d.ax, &d.hold, &m, cost, &d.set, h, d.th[h].0, d.last, &mut d.parts), None => miss(t, &d.ax, &m, cost, &d.f[h + 1], &d.f[h], d.th[h].0, d.last, mind.kind != Kind::Follow, &mut d.parts) };
                 d.all = t.add(d.all, e);
                 let n = d.th[h].1.nudge;
                 let e = if mind.kind.split() { let n = t.mul(n, n); let n = t.sum(n); t.scale(n, 0.5 / (SPREAD * SPREAD)) } else { t.all(0.0, 1) };
