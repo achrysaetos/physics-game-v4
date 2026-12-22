@@ -198,10 +198,16 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, lenses, folds, leaning, cartons, grid: light?.grid ?? null };
 }
 
+const lowest = (p: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): number => { let y = Infinity; for (let v = 0; v < p.count; v++) y = Math.min(y, p.getY(v)); return y; };
+
 /** m a soft armour vest, which only follows the bones, is drawn in front of the sweater under it, which the simulation moves. */
 const VEST_OVER = 0.008;
+/** m trousers are drawn farther away where a loose shirt hangs over them. Moving the shirt instead would swallow the hand that he lays on it. */
+const SUNK = 0.02;
 
 function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], folds: Loaded['folds'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>, drapery: Drapery, hang: Hang | null, creases: THREE.Texture | null): Batch[] {
+  const shirt = hang?.sheets.find((s) => s.over > 0) && meshes(root).find((o) => o.name === 'top');
+  const hem = shirt && lowest((shirt as THREE.Mesh).geometry.getAttribute('position'));
   return meshes(root).flatMap((o) => {
     const m = o as THREE.SkinnedMesh, material = Array.isArray(m.material) ? m.material[0]! : m.material;
     const cls = classify(`${material.name} ${m.name}`), g = m.geometry;
@@ -226,8 +232,9 @@ function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, 
     if (hang && sheet && creases) {
       const { over, ...place } = drapery.add(person, hang, sheet);
       surface.soft = { ...place, crease: creases, tiles: tiles(g, cls === Cls.Skin ? SKIN_TILE : undefined) };
-      surface.over = over;
-    } else if (m.name === 'vest') surface.over = VEST_OVER;
+      if (over) surface.over = [over, -1, 0];
+      if (hem !== undefined && m.name === 'legs') surface.over = [-SUNK, hem - 0.1, hem];
+    } else if (m.name === 'vest') surface.over = [VEST_OVER, -1, 0];
     const drive = m.userData.drive as FoldDrive | undefined;
     if (drive) {
       const weights: number[] = new Array(16).fill(0);

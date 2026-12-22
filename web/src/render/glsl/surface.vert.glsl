@@ -56,7 +56,7 @@ uniform float uFoldWeight[16];
 uniform int uFoldRows;
 #endif
 #ifdef OVER
-uniform float uOver;
+uniform vec3 uOver;        // m that it is drawn nearer to the eye, and between which heights at rest that sets in
 #endif
 #ifdef SOFT
 uniform sampler2D uSoft, uSoftTurn, uSoftWas;    // where the simulated cloth or flesh has carried every vertex, in rest space
@@ -223,7 +223,7 @@ void main() {
   gl_Position = uViewProj * vec4(world, 1.0);
   #ifdef OVER
   // Cloth stays in front of what it is worn over, also where their coarse cages let the two meet.
-  vec4 nearer = uViewProj * vec4(world + normalize(uCam - world) * uOver, 1.0);
+  vec4 nearer = uViewProj * vec4(world + normalize(uCam - world) * uOver.x * smoothstep(uOver.y, uOver.z, position.y), 1.0);
   gl_Position.z = nearer.z / nearer.w * gl_Position.w;
   #endif
 #endif

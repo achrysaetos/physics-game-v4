@@ -66,11 +66,14 @@ impl Soft {
     }
 }
 
-/// The rest shape hangs from the shoulders under its own weight. The tension that carries it goes when the weight does, but never pushes.
-fn lean(p: &Person, w: &World) -> F3 {
+/// The rest shape hangs from the shoulders under its own weight. The tension that carries it goes when the weight does, but never pushes:
+/// in someone who falls, or whose speed grows by `gain` m/s2, cloth has no more weight than he has.
+fn lean(p: &Person, w: &World, gain: F3) -> F3 {
     let up = |s: usize| w.kin[p.seg[s] as usize].q * V3::Y;
-    let trunk = (up(PELVIS) + up(CHEST)).normalize_or(V3::Y);
-    F3::from(w.gravity - trunk * w.gravity.dot(trunk).min(0.0))
+    let trunk = F3::from((up(PELVIS) + up(CHEST)).normalize_or(V3::Y));
+    let g = F3::from(w.gravity);
+    let carried = (-g.dot(trunk)).max(0.0);
+    g + trunk * (carried + gain.dot(trunk)).clamp(0.0, carried)
 }
 
 thread_local! { static DESK: std::cell::RefCell<Desk> = Default::default(); }
@@ -144,9 +147,8 @@ impl Soft {
             self.mean[s] += (v - self.mean[s]) * (span / 0.05) as f32;
             stir = stir.max((v - self.mean[s]).square());
         }
-        let lean = lean(p, w);
         if self.asleep {
-            if stir < STIR * STIR && (lean - self.lean).square() < TILT * TILT { return; }
+            if stir < STIR * STIR && (lean(p, w, F3::ZERO) - self.lean).square() < TILT * TILT { return; }
             let bones = Skeleton::of(&self.joints, p, w, self.cage.fingers);
             let cage = self.cage.clone();
             for (l, s) in Arc::make_mut(&mut self.layers).iter_mut().zip(&cage.sheets) {
@@ -160,6 +162,8 @@ impl Soft {
         let dt = passed as f64 * h;
         if passed < EASY && dt < self.due as f64 && astray.sqrt() * (dt as f32) < ASTRAY { return; }
         self.shake(p, &now, dt as f32);
+        let gain = [PELVIS, CHEST].iter().fold(F3::ZERO, |a, &s| a + (now[s][0] - self.before[s][0]) * (0.5 / dt as f32));
+        let lean = lean(p, w, gain);
         self.before = now;
         self.idle = if stir < 0.25 * STIR * STIR { self.idle + dt } else { 0.0 };
         let bones = Skeleton::of(&self.joints, p, w, self.cage.fingers);
