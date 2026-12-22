@@ -171,3 +171,39 @@ impl Pump {
         rig.touch.slide = Some((DVec3::Z * pull, self.grab + DVec3::Z * q));
     }
 }
+
+/// One pump of the arm, in seconds and metres.
+#[derive(Clone, Copy, Debug)]
+pub struct Stroke {
+    /// When the arm starts to pull.
+    pub start: f64,
+    pub back: f64,
+    pub dwell: f64,
+    pub forward: f64,
+    /// How far back the hand aims. Past the end of the travel it bears on the stop.
+    pub depth: f64,
+}
+
+impl Stroke {
+    /// A shooter who has done it before.
+    pub const PRACTISED: Stroke = Stroke { start: 0.11, back: 0.12, dwell: 0.03, forward: 0.13, depth: 0.106 };
+
+    pub fn seconds(&self) -> f64 {
+        self.start + self.back + self.dwell + self.forward
+    }
+
+    /// Where the hand wants the fore-end at `t`.
+    pub fn want(&self, t: f64) -> f64 {
+        let ease = |u: f64| {
+            let u = u.clamp(0.0, 1.0);
+            u * u * (3.0 - 2.0 * u)
+        };
+        let home = 0.012;
+        let t = t - self.start;
+        if t < self.back + self.dwell {
+            home - (home + self.depth) * ease(t / self.back)
+        } else {
+            -self.depth + (home + self.depth) * ease((t - self.back - self.dwell) / self.forward)
+        }
+    }
+}

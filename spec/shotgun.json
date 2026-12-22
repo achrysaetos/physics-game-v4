@@ -10,7 +10,7 @@
   },
   "bolt": {
     "mass": 0.198, "com": [0, 0.0005, -0.05], "z_rear": -0.1, "top": 0.012, "belly": -0.012, "half_width": 0.0117, "home": 0.0001,
-    "friction": 1.2, "friction_mu": 0.1
+    "friction": 1.2, "friction_mu": 0.1, "undercut": 0.6
   },
   "lock": {
     "mass": 0.040, "z": -0.036, "drop": 0.0034, "bite": 0.003, "gap": 5e-05, "free": 0.0009, "start": 0.0016, "end": 0.0063, "stop": 0.007,
@@ -25,26 +25,26 @@
   },
   "tube": {
     "y": -0.0312, "r": 0.01175, "r_out": 0.0129, "mouth_z": -0.0065, "z_end": 0.418, "capacity": 6, "spring0": 12.0, "rate": 85.0, "spring_mass": 0.036,
-    "follower_mass": 0.017, "follower_length": 0.023, "follower_z": -0.0048, "solid": 0.045, "friction": 0.35
+    "follower_mass": 0.017, "follower_length": 0.023, "follower_z": -0.0085, "solid": 0.045, "friction": 0.35
   },
   "latch": {
-    "mass": 0.0055, "z": -0.0082, "x_free": 0.0094, "half_width": 0.0036, "thick": 0.0011, "bevel": 0.0024, "open": 0.0025, "max": 0.0032,
+    "mass": 0.0055, "z": -0.0112, "x_free": 0.0094, "half_width": 0.0036, "thick": 0.0011, "bevel": 0.0024, "open": 0.0025, "max": 0.0032,
     "spring0": 7.0, "rate": 2600.0, "shut_at": 0.066, "open_at": 0.072, "pivot": [0.0138, -0.0312, -0.098]
   },
   "stop": {
-    "mass": 0.0055, "z": -0.005, "x_free": -0.0094, "half_width": 0.0036, "thick": 0.0009, "bevel": 0.0009, "open": 0.0025, "max": 0.0032,
+    "mass": 0.0055, "z": -0.0080, "x_free": -0.0094, "half_width": 0.0036, "thick": 0.0009, "bevel": 0.0009, "open": 0.0025, "max": 0.0032,
     "spring0": 7.0, "rate": 2600.0, "shut_at": 0.06, "open_at": 0.054, "pivot": [-0.0138, -0.0312, -0.098]
   },
   "lifter": {
     "mass": 0.047, "inertia": 0.00036, "pivot": [0, -0.03, -0.15], "com": [0, -0.041, -0.07], "trough": -0.0436, "under": -0.0454, "front": -0.012,
-    "rear": -0.0702, "lip": -0.0362, "up": 0.2253, "max": 0.2285, "torque0": 0.36, "rate": 0.5, "friction": 0.012
+    "rear": -0.0732, "up": 0.2253, "max": 0.2285, "torque0": 0.36, "rate": 0.5, "friction": 0.012
   },
   "dog": {
     "mass": 0.004, "inertia": 3.0e-07, "pivot": [-0.0135, -0.0068, -0.1262], "length": 0.014, "lean": 0.0858, "tip_r": 0.001, "max": 1.15, "torque0": 0.012,
     "rate": 0.012, "friction": 0.0008, "mu": 0.12
   },
   "rail": {
-    "x": -0.0133, "foot": -0.0288, "top": -0.0418, "tail": -0.0925, "end": -0.0965, "low": -0.0218, "high": -0.0162
+    "x": -0.0133, "foot": -0.0318, "top": -0.0448, "tail": -0.0925, "end": -0.0965, "low": -0.0218, "high": -0.0162
   },
   "hammer": {
     "mass": 0.046, "com_r": 0.0265, "inertia": 4.3e-05, "pivot": [0, -0.042, -0.0945], "face_offset": 0.0055, "length": 0.0475,
@@ -76,13 +76,13 @@
     "hook_z": 0.00215, "hook_len": 0.0018, "bevel": 0.0014, "spring0": 26.0, "rate": 9000.0, "max": 0.0022
   },
   "ejector": {
-    "tip": [0.0098, 0.0005, -0.0755], "r": 0.0016
+    "tip": [0.0088, -0.0055, -0.0690], "r": 0.0016, "mass": 0.0025, "travel": 0.0065, "spring0": 2.6, "rate": 700.0, "friction": 0.2
   },
   "port": {
-    "z_rear": -0.079, "z_front": -0.0035, "y_low": -0.0112, "y_high": 0.0126, "x_in": -0.0148, "x_out": -0.0172
+    "z_rear": -0.0885, "z_front": -0.0035, "y_low": -0.0142, "y_high": 0.0150, "x_in": -0.0148, "x_out": -0.0172, "x_left": 0.0122
   },
   "loading": {
-    "z_rear": -0.0815, "half_width": 0.0125, "floor": -0.0455
+    "z_rear": -0.0732, "post": -0.015, "half_width": 0.0125, "floor": -0.0455
   },
   "cartridge": {
     "bullet_mass": 0.0340, "case_mass": 0.0085, "powder_mass": 0.0021, "length": 0.058, "case_length": 0.0695, "rim_r": 0.01115,
@@ -91,8 +91,8 @@
     "primer_r": 0.0031, "com_live": 0.0345, "com_case": 0.017, "it_live": 1.2e-05, "ia_live": 2.0e-06, "it_case": 3.4e-06, "ia_case": 6.5e-07
   },
   "ballistics": {
-    "area": 0.000269, "chamber_volume": 3.6e-06, "force": 1000000.0, "gamma": 1.24, "covolume": 0.001, "burn_time": 0.0011,
-    "burn_ref": 60000000.0, "burn_exp": 0.7, "progress": 0.6, "start_pressure": 6000000.0, "engrave_force": 260.0, "bore_friction": 120.0,
+    "area": 0.000269, "chamber_volume": 3.6e-06, "force": 1000000.0, "gamma": 1.24, "covolume": 0.001, "burn_time": 0.0016,
+    "burn_ref": 60000000.0, "burn_exp": 0.7, "progress": 3, "start_pressure": 6000000.0, "engrave_force": 260.0, "bore_friction": 120.0,
     "heat_loss": 0.12, "variation": 0.006, "ignition_delay": 0.00035, "gas_exit_speed": 1150.0, "gas_temperature": 1500.0,
     "primer_force": 560, "primer_energy": 0.11, "primer_depth": 0.0005
   },

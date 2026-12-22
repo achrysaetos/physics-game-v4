@@ -79,7 +79,7 @@ impl Shotgun {
         k.add(D::Carrier, -slip(cv, s.bolt.friction_mu * on_carrier, s.carrier.mass));
 
         self.firing_pin();
-        self.latches();
+        self.latch_springs();
     }
 
     /// A pin through the bolt. The block's shoulder keeps it back until the bolt is locked.
@@ -270,7 +270,7 @@ impl Shotgun {
     }
 
     /// Springs of the shell latch and the shell stop, and the cams on the bars that push them aside.
-    fn latches(&mut self) {
+    fn latch_springs(&mut self) {
         let s = self.spec.clone();
         let k = &mut self.k;
         let (f, fv) = k.get(D::Forend);
@@ -316,7 +316,8 @@ impl Shotgun {
                 self.sides.held[i] = Some(c.tag);
             }
             if self.sides.held[i] == Some(c.tag) {
-                c.contact(&mut self.k.hits, spot, Hit::ShellLatch, zy(at), DVec2::X, -ahead, DVec2::ZERO, 0.0, 0.15);
+                let p = zy(at) - DVec2::Y * c.leading_edge(l.half_width);
+                c.contact(&mut self.k.hits, spot, Hit::ShellLatch, p, DVec2::X, front - c.at(0.0, -c.leading_edge(l.half_width)).x, DVec2::ZERO, 0.0, 0.15);
                 continue;
             }
             if ahead >= 0.0 || rim <= 0.0 {

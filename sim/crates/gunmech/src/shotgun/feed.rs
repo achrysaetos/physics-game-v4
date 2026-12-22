@@ -19,6 +19,8 @@ const LIFTER: u32 = 1408;
 const CARRIER: u32 = 1536;
 pub(super) const LATCH: u32 = 1600;
 const BUTT: u32 = 1616;
+const POST: u32 = 1632;
+const SILL: u32 = 1696;
 
 /// Rounding of a rim and of a mouth.
 const EDGE: f64 = 3.0e-4;
@@ -71,10 +73,15 @@ impl Shotgun {
         let block = [p2(s.carrier.z_front, bolt.belly), p2(s.carrier.z_front, s.carrier.belly), p2(s.carrier.z_rear, s.carrier.belly)];
         let carrier = Walls { origin: p2(c, 0.0), axis: DVec2::X, lines: &[&block], ride: Ride::slides(cv, c_inv), mu: 0.13 };
 
+        // Two prongs of the trigger group stop a shell that comes back out of the tube, flat on its head.
+        let post = [p2(s.loading.z_rear - 0.003, s.loading.post), p2(s.loading.z_rear, s.loading.post), p2(s.loading.z_rear, s.loading.floor)];
+        let post = Walls { lines: &[&post], ..mouth };
+
         let pivot = zy(lf.pivot);
         let on = |z: f64, y: f64| p2(z, y) - pivot;
-        let above = [on(lf.rear - 0.002, lf.lip), on(lf.rear, lf.lip), on(lf.rear, lf.trough), on(lf.front, lf.trough), on(lf.front, lf.under)];
-        let under = [on(lf.front, lf.under), on(s.loading.z_rear, lf.under)];
+        // Bevelled in front, so that a rim that comes low out of the tube rides up on it.
+        let above = [on(lf.rear, lf.trough), on(lf.front - 0.006, lf.trough), on(lf.front, lf.trough - 0.0016), on(lf.front, lf.under)];
+        let under = [on(lf.front, lf.under), on(lf.rear, lf.under)];
         let turns = Ride { v: thv, inv: th_inv, along: DVec2::ZERO, turn: 1.0, about: pivot };
         let trough = Walls { origin: pivot, axis: turn(th), lines: &[&above], ride: turns, mu: 0.12 };
         let belly = Walls { lines: &[&under], ..trough };
@@ -102,6 +109,10 @@ impl Shotgun {
             let where_ = |p: DVec2| if p.y > hi + 0.002 { Hit::ShellChamber } else { Hit::ShellTube };
             wall.press(hits, TUBE, c, &p, where_);
             mouth.press(hits, spot::BARREL, c, &q, where_);
+            let mut p = Presses::new();
+            post.balls(c, all(), &mut p);
+            post.edge(60, c, p2(s.loading.z_rear, s.loading.post), -1.0, long, side, &mut p);
+            post.press(hits, POST, c, &p, |_| Hit::ShellLifter);
 
             if c.rail == Rail::Under {
                 let mut p = Presses::new();
@@ -133,7 +144,7 @@ impl Shotgun {
 
             let mut p = Presses::new();
             trough.balls(c, all(), &mut p);
-            trough.edge(60, c, above[3], -1.0, long, side, &mut p);
+            trough.edge(60, c, above[1], -1.0, long, side, &mut p);
             on_lifter += trough.press(hits, LIFTER, c, &p, |_| Hit::ShellLifter);
 
             if c.head().x > b + 0.03 {
@@ -180,19 +191,43 @@ impl Shotgun {
             }
         }
 
-        // The ejector ends the plane part of a shell's life.
-        let tip = s.ejector.tip;
+        self.kick(&mut carts);
+        // Once its mouth is clear of the barrel and of the front of the port, what the ejector pushes swings out of the plane.
+        let clear = ch.mouth_z.min(s.port.z_front) - 1.0e-4;
         for c in carts[1..].iter_mut().flatten().filter(|c| c.fly.is_none()) {
-            let h = c.head();
-            let face = h.x + (tip.y - h.y) * -c.a.y;
-            let leaving = c.hook == Hook::Under && face < tip.z && (h.x - b).abs() < 0.003;
-            if leaving || c.a.x < 0.77 {
+            let mouth = c.at(c.len(ck), 0.0).x;
+            let kicked = self.sides.kick == Some(c.tag) && c.hook == Hook::Under && c.head().x < s.ejector.tip.z + self.k.q[D::Ejector as usize];
+            if mouth < clear && c.rail == Rail::Front && (kicked || c.a.x < 0.77) {
                 c.take_off();
             }
         }
         self.top = carts[0];
         self.loose = [carts[1], carts[2], carts[3], carts[4]];
         self.line_up();
+    }
+
+    /// The ejector's blade and spring, and the head of a shell that is still guided by the chamber.
+    fn kick(&mut self, carts: &mut [Option<Cart>]) {
+        let e = &self.spec.ejector.clone();
+        let k = &mut self.k;
+        let (q, v) = k.get(D::Ejector);
+        let tip = e.tip + DVec3::Z * q;
+        k.add(D::Ejector, e.spring0 - e.rate * q - slip(v, e.friction, e.mass));
+        k.stop(Hit::EjectorStop, q, (D::Ejector, -1.0), tip);
+        k.stop(Hit::EjectorStop, -e.travel - q, (D::Ejector, 1.0), tip);
+        let inv = k.inv(D::Ejector);
+        for c in carts.iter_mut().flatten().filter(|c| c.fly.is_none() && c.rail == Rail::Front) {
+            let head = c.head();
+            let level = (head.y - tip.y).abs() < 0.0085;
+            if level && head.x > e.tip.z + 2.0e-4 {
+                self.sides.kick = Some(c.tag);
+            } else if self.sides.kick == Some(c.tag) && level {
+                let p = p2(tip.z, tip.y);
+                let deep = tip.z - head.x - (tip.y - head.y) * -c.a.y;
+                let f = c.contact(&mut k.hits, spot::EJECTOR, Hit::CaseEjector, p, DVec2::X, deep, p2(v, 0.0), inv, 0.1);
+                k.add(D::Ejector, -f.x);
+            }
+        }
     }
 
     pub(super) fn shoot(&mut self, inp: &Inputs, out: &mut Output) {
@@ -223,8 +258,9 @@ impl Shotgun {
         let (ck, port, bolt, ch, lf) = (&s.cartridge, &s.port, &s.bolt, &s.chamber, &s.lifter);
         const BOLT: usize = 1;
         const CARRIER: usize = 2;
+        const EJECTOR: usize = 3;
         let mover = |d: D| Mover { z: self.k.q[d as usize], v: self.k.v[d as usize], inv: self.k.inv(d), load: 0.0 };
-        let on = [Mover::default(), mover(D::Bolt), mover(D::Carrier)];
+        let on = [Mover::default(), mover(D::Bolt), mover(D::Carrier), mover(D::Ejector)];
         let (b, c) = (on[BOLT].z, on[CARRIER].z);
         let floor = self.floor();
         // What lies on the lifter raises the floor for what tumbles above it.
@@ -236,7 +272,9 @@ impl Shotgun {
             floor.at(z).max(shell)
         };
         let v = DVec3::new;
-        let (inside, outside, wide) = (port.x_in, port.x_out, -port.x_in);
+        // The rounded edges of the port, finer than the points along a hull.
+        let (r, x) = (0.5 * (port.x_in - port.x_out), 0.5 * (port.x_in + port.x_out));
+        let (inside, outside, wide) = (port.x_in, port.x_out, s.port.x_left);
         let deep = s.loading.floor;
         let stair = |n: usize| -> Block {
             let z = lf.rear + n as f64 * step;
@@ -246,33 +284,48 @@ impl Shotgun {
             // Receiver: left wall, roof, right wall under, over, before and behind the port.
             (v(wide, deep, -0.2), v(0.03, 0.03, 0.02), 0),
             (v(-0.03, ch.roof, -0.2), v(0.03, 0.03, 0.02), 0),
-            (v(outside, deep, -0.2), v(inside, port.y_low, 0.02), 0),
-            (v(outside, port.y_high, -0.2), v(inside, 0.03, 0.02), 0),
-            (v(outside, deep, port.z_front), v(inside, 0.03, 0.02), 0),
-            (v(outside, deep, -0.2), v(inside, 0.03, port.z_rear), 0),
+            (v(outside, deep, -0.2), v(inside, port.y_low - r, 0.02), 0),
+            (v(outside, port.y_high + r, -0.2), v(inside, 0.03, 0.02), 0),
+            (v(outside, deep, port.z_front + r), v(inside, 0.03, 0.02), 0),
+            (v(outside, deep, -0.2), v(inside, 0.03, port.z_rear - r), 0),
             // End of the barrel and mouth of the tube, shut to what tumbles, and the trigger group behind the lifter.
             (v(-0.02, -ch.r_funnel, ch.mouth_z), v(0.02, 0.02, 0.1), 0),
             (v(-0.02, deep, s.tube.mouth_z), v(0.02, -ch.r_funnel, 0.1), 0),
             (v(-0.02, deep, -0.2), v(0.02, s.carrier.belly - 0.012, s.loading.z_rear), 0),
+            (v(-0.02, deep, s.loading.z_rear - 0.003), v(0.02, s.loading.post, s.loading.z_rear), 0),
             (v(-bolt.half_width, bolt.belly, b + bolt.z_rear), v(bolt.half_width, bolt.top, b), BOLT),
             (v(-bolt.half_width, s.carrier.belly, c + s.carrier.z_rear), v(bolt.half_width, bolt.belly, c + s.carrier.z_front), CARRIER),
             stair(0),
             stair(1),
             stair(2),
-            (v(-0.0125, floor.at(lf.rear) - 0.006, lf.rear - 0.004), v(0.0125, floor.at(lf.rear) + lf.lip - lf.trough, lf.rear), 0),
         ];
         let c = self.loose[i].unwrap();
         let len = c.len(ck);
         let rings = [0.0004, len / 3.0, len * 2.0 / 3.0, len];
         let mut t = Tumble::new(c, on, &mut self.k.hits, &mut self.k.ext);
-        t.ejector(ck, s.ejector.tip, 0, 0.004);
-        let claw = t.claw(ck, &s.extractor, self.k.q[D::Extractor as usize], BOLT);
+        if self.sides.kick == Some(c.tag) {
+            t.ejector(ck, s.ejector.tip + DVec3::Z * on[EJECTOR].z, EJECTOR, 0.004);
+        }
+        let claw = t.claw(ck, &s.extractor, self.k.q[D::Extractor as usize], BOLT, s.bolt.undercut);
+        let corner = |y: f64, z: f64| v(x, if y > 0.0 { port.y_high + r } else { port.y_low - r }, if z > 0.0 { port.z_front + r } else { port.z_rear - r });
+        for (i, (a, b)) in [((-1.0, -1.0), (-1.0, 1.0)), ((-1.0, 1.0), (1.0, 1.0)), ((1.0, 1.0), (1.0, -1.0)), ((1.0, -1.0), (-1.0, -1.0))].into_iter().enumerate() {
+            t.edge(ck, SILL + i as u32, Hit::CasePort, corner(a.0, a.1), corner(b.0, b.1), r, 0.2);
+        }
         t.blocks(ck, rings, &blocks, |p| p.x > outside && p.x < wide + 0.004 && p.y < ch.roof + 0.004);
         let (c, on) = t.done();
         self.loose[i] = Some(c);
         self.k.add(D::Extractor, claw);
         self.k.add(D::Bolt, on[BOLT].load);
         self.k.add(D::Carrier, on[CARRIER].load);
+        self.k.add(D::Ejector, on[EJECTOR].load);
+    }
+}
+
+impl Cart {
+    /// Flat faces that lean touch at an edge: how far above the axis the mouth of a shell leads, at most `r`.
+    /// Its head leads as far below.
+    pub(super) fn leading_edge(&self, r: f64) -> f64 {
+        r * (-self.a.y / 0.02).clamp(-1.0, 1.0)
     }
 }
 

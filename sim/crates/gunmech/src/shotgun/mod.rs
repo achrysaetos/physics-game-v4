@@ -32,6 +32,8 @@ pub(crate) enum D {
     Pin,
     /// Claw outward positive.
     Extractor,
+    /// Blade along the left wall, pushed rearward negative.
+    Ejector,
     /// Front up positive, 0 down.
     Lifter,
     /// On the lifter, 0 against its stop, folded rearward positive.
@@ -55,7 +57,7 @@ pub(crate) enum D {
     /// Its rear face, forward positive.
     Follower,
 }
-const PARTS: usize = 17;
+const PARTS: usize = 18;
 /// Shells ahead of the first one in the tube follow the parts, nearest first.
 const N: usize = PARTS + tube::MAX;
 
@@ -78,6 +80,8 @@ struct Sides {
     bar: Side,
     /// Tag of the shell whose head stands before the latch, and before the stop.
     held: [Option<u8>; 2],
+    /// Tag of the shell whose head has been in front of the ejector.
+    kick: Option<u8>,
 }
 
 #[derive(Clone)]
@@ -101,8 +105,8 @@ pub struct Shotgun {
 impl Shotgun {
     /// Parts in the order of `parts` in the spec.
     pub const PARTS: &'static [Part] = &[
-        Part::Barrel, Part::Forend, Part::Carrier, Part::Bolt, Part::LockBlock, Part::FiringPin, Part::Extractor, Part::Lifter,
-        Part::LifterDog, Part::ShellLatch, Part::ShellStop, Part::Hammer, Part::Sear, Part::Trigger, Part::Disconnector, Part::ActionLock,
+        Part::Barrel, Part::Forend, Part::Carrier, Part::Bolt, Part::LockBlock, Part::FiringPin, Part::Extractor, Part::Ejector,
+        Part::Lifter, Part::LifterDog, Part::ShellLatch, Part::ShellStop, Part::Hammer, Part::Sear, Part::Trigger, Part::Disconnector, Part::ActionLock,
         Part::Safety, Part::Follower, Part::MagSpring,
     ];
 
@@ -119,7 +123,7 @@ impl Shotgun {
         k.q[D::Follower.at()] = s.tube.follower_z;
         let mut gun = Shotgun {
             k,
-            sides: Sides { full: Side::Past, tab: Side::Past, lugs: Side::Behind, bar: Side::Past, held: [None; 2] },
+            sides: Sides { full: Side::Past, tab: Side::Past, lugs: Side::Behind, bar: Side::Past, held: [None; 2], kick: None },
             sear_grip: 0.0,
             lock_grip: 0.0,
             tube_grip: 0.0,
@@ -253,6 +257,11 @@ impl Shotgun {
         self.k.q[D::Block.at()]
     }
 
+    /// How far the shell latch and the shell stop stand aside.
+    pub fn latches(&self) -> [f64; 2] {
+        [D::Latch, D::Stop].map(|d| self.k.q[d.at()])
+    }
+
     pub fn lifter(&self) -> (f64, f64) {
         self.k.get(D::Lifter)
     }
@@ -352,6 +361,7 @@ impl Shotgun {
                 let e = &s.extractor;
                 (e.pivot + DVec3::Z * bolt, DQuat::from_rotation_y(-q(D::Extractor) / (e.hook_z - e.pivot.z)))
             }
+            Part::Ejector => (s.ejector.tip + DVec3::Z * q(D::Ejector), DQuat::IDENTITY),
             Part::Lifter => (s.lifter.pivot, up(q(D::Lifter))),
             Part::LifterDog => (at_x(s.dog.pivot.x, self.dog_pivot(q(D::Lifter))), up(q(D::Lifter) - q(D::Dog))),
             Part::ShellLatch => arm(&s.latch, q(D::Latch)),
@@ -414,6 +424,7 @@ impl Works<N> for Shotgun {
         slide(D::Bolt, s.bolt.mass + s.extractor.mass + s.lock.mass, z, zy(s.bolt.com) + z * b);
         slide(D::Block, s.lock.mass, y, p2(s.lock.z + b, q[D::Block.at()]));
         slide(D::Pin, s.firing_pin.mass, z, z * (q[D::Pin.at()] - 0.5 * s.firing_pin.length));
+        slide(D::Ejector, s.ejector.mass, z, zy(s.ejector.tip) + z * (q[D::Ejector.at()] - 0.02));
         slide(D::Disc, s.disconnector.mass, -y, p2(s.trigger.pivot.z + 0.01, s.trigger.pivot.y + s.trigger.bar_r));
         slide(D::ActionLock, s.action_lock.mass, y, p2(s.action_lock.z, s.action_lock.pivot.y));
         let t = &s.tube;
@@ -508,6 +519,7 @@ impl Works<N> for Shotgun {
         acc.add(s.bolt.mass + s.extractor.mass, s.bolt.com + on_axis(b), bar(s.bolt.mass, 0.1, 0.011));
         acc.add(s.lock.mass, DVec3::new(0.0, q(D::Block), s.lock.z + b), small(s.lock.mass, 0.008));
         acc.add(s.firing_pin.mass, on_axis(q(D::Pin) - 0.5 * s.firing_pin.length), bar(s.firing_pin.mass, s.firing_pin.length, 0.002));
+        acc.add(s.ejector.mass, s.ejector.tip + on_axis(q(D::Ejector) - 0.02), small(s.ejector.mass, 0.012));
         let lifted = zy(s.lifter.pivot) + turn(q(D::Lifter)).rotate(zy(s.lifter.com) - zy(s.lifter.pivot));
         acc.add(s.lifter.mass, at_x(0.0, lifted), bar(s.lifter.mass, 0.1, 0.01));
         acc.add(s.dog.mass, at_x(s.dog.pivot.x, self.dog_pivot(q(D::Lifter))), small(s.dog.mass, 0.005));
@@ -550,7 +562,9 @@ impl Works<N> for Shotgun {
             }
             let Some(f) = &c.fly else { continue };
             let p = f.pos;
-            if p.x < s.port.x_out - reach || p.x > -s.port.x_out + reach || p.y > 0.03 + reach || p.y < floor - reach {
+            let ends = [-c.com, c.len(&s.cartridge) - c.com].map(|t| (p + f.rot * DVec3::Z * t).x + s.cartridge.rim_r);
+            let beside = ends.into_iter().all(|x| x < s.port.x_out);
+            if beside || p.x < s.port.x_out - reach || p.x > -s.port.x_out + reach || p.y > 0.03 + reach || p.y < floor - reach {
                 out.rounds.push(c.leave(inp));
                 *slot = None;
             }
@@ -576,8 +590,9 @@ impl Shotgun {
     /// Every coordinate, for traces.
     #[doc(hidden)]
     pub fn trace(&self) -> String {
-        format!("sear {:.4} trig {:.4} disc {:.5} alock {:.5} safe {:.4} latch {:.5} stop {:.5} dog {:.3} pin {:.5} car {:.5} tab {:?} full {:?}",
-            self.k.q[D::Sear.at()], self.k.q[D::Trigger.at()], self.k.q[D::Disc.at()], self.k.q[D::ActionLock.at()], self.k.q[D::Safety.at()],
+        let hull = self.loose.iter().flatten().find(|c| c.round.spent).map(|c| { let (p, q) = c.pose(); (p * 1e3, (q * DVec3::Z).x.asin().to_degrees(), c.hook, c.fly.is_some(), self.sides.kick) });
+        format!("ej {:.5} hull {hull:.1?} ext {:.5} sear {:.4} trig {:.4} disc {:.5} alock {:.5} safe {:.4} latch {:.5} stop {:.5} dog {:.3} pin {:.5} car {:.5} tab {:?} full {:?}",
+            self.k.q[D::Ejector.at()], self.k.q[D::Extractor.at()], self.k.q[D::Sear.at()], self.k.q[D::Trigger.at()], self.k.q[D::Disc.at()], self.k.q[D::ActionLock.at()], self.k.q[D::Safety.at()],
             self.k.q[D::Latch.at()], self.k.q[D::Stop.at()], self.k.q[D::Dog.at()], self.k.q[D::Pin.at()], self.k.q[D::Carrier.at()], self.sides.tab, self.sides.full)
     }
 }

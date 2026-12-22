@@ -58,8 +58,8 @@ impl Shotgun {
         let ahead = if self.n > 0 { PARTS } else { D::Follower.at() };
         let (z, v, inv) = (k.q[ahead], k.v[ahead], k.inv(ahead));
         for c in self.top.iter_mut().chain(self.loose.iter_mut().flatten()).filter(|c| c.fly.is_none()) {
-            let p = c.at(c.len(ck), 0.0);
-            if p.x > t.mouth_z - 0.004 && (p.y - t.y).abs() < 0.006 {
+            let p = c.at(c.len(ck), c.leading_edge(ck.mouth_r));
+            if p.x > t.mouth_z - 0.004 && (p.y - t.y).abs() < 0.006 + ck.mouth_r {
                 let push = c.contact(&mut k.hits, spot::FOLLOWER, Hit::ShellTube, p, -DVec2::X, p.x - z, p2(v, 0.0), inv, 0.1);
                 k.tau[ahead] -= push.x;
             }

@@ -95,9 +95,9 @@ hits! {
     ActionFree = "action_unlock", ActionLock, 3.0e7, 0.1, 0.1;
     ShellLatch = "shell_latch", ShellLatch, 3.0e6, 0.15, 0.1;
     LatchSnap = "shell_latch_snap", ShellLatch, 1.0e7, 0.2, 0.1;
-    ShellTube = "shell_tube", Magazine, 6.0e5, 0.25, 0.25;
-    ShellLifter = "shell_lifter", Lifter, 8.0e5, 0.2, 0.2;
-    ShellChamber = "shell_chamber", Barrel, 8.0e5, 0.2, 0.25;
+    ShellTube = "shell_tube", Magazine, 6.0e5, 0.06, 0.25;
+    ShellLifter = "shell_lifter", Lifter, 8.0e5, 0.04, 0.2;
+    ShellChamber = "shell_chamber", Barrel, 8.0e5, 0.06, 0.25;
     LifterUp = "lifter_up", Lifter, 2.0e7, 0.15, 0.1;
     LifterDown = "lifter_down", Lifter, 2.0e7, 0.2, 0.1;
     LifterDog = "lifter_dog", LifterDog, 1.0e7, 0.15, 0.15;
