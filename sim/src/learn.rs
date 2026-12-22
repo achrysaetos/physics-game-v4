@@ -226,6 +226,8 @@ struct Env {
     guide: Option<(usize, V3, Q, f64)>,
     near: f64,
     knows: bool,
+    idling: f64,
+    slack: f64,
     air: [f64; 2],
     harm: Injury,
     script: Script,
@@ -261,7 +263,7 @@ impl Env {
         let now = Snap { o: [V3::ZERO; SEGS], pelvis: Q::IDENTITY, chest: Q::IDENTITY, head: Q::IDENTITY, v: V3::ZERO, w: V3::ZERO, com: V3::ZERO, com_v: V3::ZERO, c: [0.0; ACTS], cdot: [0.0; ACTS], load: [0.0; SEGS], floor: 0.0, leg: 1.0 };
         Env {
             rng: Rng::new(seed), body: 0, ask: Ask::default(), taken: [false; 2], held: [0.0; 2], now, felt: vec![], want: [0.0; ACTS], past: [STILL0; KEEP], ago: 0, t: 0.0, end: 0.0, lvl: 0.0, next_cmd: 0.0, next_push: 0.0, shoves: vec![],
-            since_push: 9.0, since_cmd: 0.0, drift: V3::ZERO, a1: [0.0; OUT], a2: [0.0; OUT], mu: 0.7, noise: 0.0, fallen: false, down: 0.0, rise: NEVER, crawl: NEVER, fell: false, aid: [1.0; 2], went: 0.0, guide: None, near: 0.0, knows: false, air: [0.0; 2], harm: UNHURT, script: SCRIPT0, wall: None, jolts: vec![], idle: 0.0, met: [false; SEGS], pace: [0.0; SEGS], sum: [0.0; INFO],
+            since_push: 9.0, since_cmd: 0.0, drift: V3::ZERO, a1: [0.0; OUT], a2: [0.0; OUT], mu: 0.7, noise: 0.0, fallen: false, down: 0.0, rise: NEVER, crawl: NEVER, fell: false, aid: [1.0; 2], went: 0.0, guide: None, near: 0.0, knows: false, idling: 0.0, slack: 0.0, air: [0.0; 2], harm: UNHURT, script: SCRIPT0, wall: None, jolts: vec![], idle: 0.0, met: [false; SEGS], pace: [0.0; SEGS], sum: [0.0; INFO],
         }
     }
 
@@ -359,6 +361,7 @@ impl Env {
         self.since_push = 9.0;
         self.fallen = low_start;
         self.knows = low_start;
+        (self.idling, self.slack) = (0.0, 0.0);
         self.fell = floor_start;
         self.went = 0.0;
         self.down = 0.0;
@@ -540,6 +543,7 @@ impl Env {
             if match j { 3 | 4 => busy && !c.land, 5..=8 => self.taken[0], 9..=12 => self.taken[1], _ => false } { w = c.from[i] + (c.to[i] - c.from[i]) * g; }
             // Whoever aims also twists the spine, and stiffens it about its middle rather than about what balance asks.
             if busy && j < 3 { w /= c.firm as f32; if x == 2 { w += (c.twist * [0.16, 0.24, 0.34][j]) as f32; } }
+            w = track::slacken(w, self.slack, self.now.c[i], body.rest_c[i]);
             for q in &self.jolts { w += (q.bend[j][x] * q.now(self.t)) as f32; }
             self.want[i] = w;
         }
@@ -666,7 +670,7 @@ impl Pod {
             e.life(b, l, body);
             e.orders(a, body);
             for (i, &(j, x)) in body.act.iter().enumerate() { b.want[j].at_mut(x).set(l, e.want[i]); }
-            for (i, g) in [0, 1, 2, 0].into_iter().enumerate() { b.brace[i].set(l, track::brace(a[ACTS + g]) * if i == 2 && e.busy() { e.script.firm as f32 } else { 1.0 }); }
+            for (i, g) in [0, 1, 2, 0].into_iter().enumerate() { let k = e.slack as f32; b.brace[i].set(l, track::brace(a[ACTS + g]) * if i == 2 && e.busy() { e.script.firm as f32 } else { 1.0 } * (1.0 - k) + 0.5 * k); }
             if e.t > e.next_cmd && !e.fallen { e.command(k); }
             if e.t > e.next_push && k.push > 0.0 && !e.fallen { e.shove(k, body.mass as f64); }
         }
@@ -772,6 +776,8 @@ impl Pod {
                 e.end = e.end.max(e.t + 4.0);
             }
             e.knows = track::floored(e.knows, h);
+            e.idling = if e.knows && !e.rising() && !e.crawling() { e.idling + BEAT } else { 0.0 };
+            e.slack = track::let_go(e.slack, e.idling, s.com_v.length());
             let mut urge = 0.0;
             // Weak legs near a wall: back or side against it, chest up, sliding rather than dropping.
             if let (Some((n, d)), true) = (e.wall, legs < 0.6) { let c = d - s.o[CHEST].dot(n); urge += 0.6 * exp(-pow((c - 0.16).max(0.0) / 0.2, 2.0)) * r_up / 0.8; }
@@ -829,7 +835,7 @@ impl Pod {
             if dropped { e.settle(legs, b.tone.get(l) as f64, k); }
             let broken = b.broken(l) || !r.is_finite();
             if broken { r = -2.0; }
-            let end = broken || lost || e.idle > 1.2 || (e.fallen && (k.play_falls < 0.5 || e.down > if e.rise < NEVER { e.rise + 7.0 } else if e.crawl < NEVER { e.crawl + 6.0 } else { 3.5 }));
+            let end = broken || lost || e.idle > 1.2 || (e.fallen && (k.play_falls < 0.5 || e.down > if e.rise < NEVER { e.rise + 7.0 } else if e.crawl < NEVER { e.crawl + 6.0 } else if e.slack > 0.95 { 0.0 } else { 3.5 }));
             let cut = !end && e.t > e.end;
             let flag = |x: bool| x as u8 as f64;
             for (i, x) in [r, r_vel, r_head, r_h, r_up, slip, effort, power, rate, jerk, bang, steps, lifted, foot_v, over, flag(calm), away, 0.0, h, 1.0, flag(going), if going { r_vel } else { 0.0 }, if going { along } else { 0.0 }, flag(e.fallen), flag(blow[HEAD] > 0.0), blow[HEAD], flag(starts), flag(up), flag(e.crawling()), if e.crawling() { e.drift.dot(v) / speed.max(0.01) } else { 0.0 }, flag(starts) * e.aid[0], flag(e.crawling()) * e.aid[1], flag(e.guide.is_some()), if e.guide.is_some() { e.near } else { 0.0 }].into_iter().enumerate() { if !broken { e.sum[i] += x as f32; } }
