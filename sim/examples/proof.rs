@@ -1,5 +1,5 @@
 //! proof POLICY OUT [part ...]: puts all five people through the balance tests in the game's own world, films
-//! them and prints what was measured. Parts: shoves, quiet, life, falls, hurt, walls. Films show one person; WHO=p02 picks who.
+//! them and prints what was measured. Parts: shoves, quiet, life, falls, floor, hurt, walls. Films show one person; WHO=p02 picks who.
 use sim::film::*;
 use sim::math::*;
 use sim::person::{self, *};
@@ -35,7 +35,7 @@ struct Scene { name: String, who: String, secs: f64, cues: Vec<(f64, Cue)>, from
     wall: Option<(f64, f64)> }
 
 #[derive(Default, Clone, Debug)]
-struct Out { sway: f64, slip: f64, react: f64, steps: u32, fell: f64, head: f64, moved: f64, knee: f64, shake: f64, speed: V3, path: f64, off: f64, lying: f64, hip: f64 }
+struct Out { sway: f64, slip: f64, react: f64, steps: u32, fell: f64, head: f64, moved: f64, knee: f64, shake: f64, speed: V3, path: f64, off: f64, lying: f64, hip: f64, up: f64 }
 
 fn run(pol: &Option<Brain>, s: &Scene, film: bool) -> (Out, Vec<Vec<u8>>) {
     let def: PersonDef = serde_json::from_slice(&std::fs::read(format!("{}/../spec/people/{}.json", env!("CARGO_MANIFEST_DIR"), s.who)).unwrap()).unwrap();
@@ -119,6 +119,7 @@ fn run(pol: &Option<Brain>, s: &Scene, film: bool) -> (Out, Vec<Vec<u8>>) {
             o.moved = v3(c.x - x0.x, 0.0, c.z - x0.z).length();
         }
         if o.fell == 0.0 && w.origin(p.seg[0]).y < 0.48 * p.leg * (1.0 - 0.4 * p.cmd.crouch) { o.fell = if t > first { t - first } else { t }; }
+        if o.fell > 0.0 && t > first + o.fell + 0.5 { if w.origin(p.seg[0]).y > 0.8 * p.leg { if o.up == 0.0 { o.up = t - first - o.fell; } } else { o.up = 0.0; } }
         for q in w.active.iter().map(|&q| &w.pairs[q as usize]) {
             if q.a != 0 || !q.touching { continue; }
             let k = &w.kin[q.b as usize];
@@ -212,9 +213,9 @@ fn main() {
         show(&format!("{}/quiet", a[2]), &r.into_iter().map(|x| x.1).collect::<Vec<_>>(), 3, 8);
     }
     let table = |name: &str, l: Vec<Scene>, cols: usize, stills: usize| {
-        println!("{:>16} | who | path m | ahead m/s | left m/s | heading off | steps | slip mm | fell s | head m/s | end m/s", name);
+        println!("{:>16} | who | path m | ahead m/s | left m/s | heading off | steps | slip mm | fell s | head m/s | end m/s | up after s", name);
         let r = all(&pol, &l, |s| s.who == star);
-        for (s, (o, _)) in l.iter().zip(&r) { println!("{:>16} | {} | {:>6.2} | {:>9.2} | {:>8.2} | {:>11.2} | {:>5} | {:>7.0} | {:>6.2} | {:>8.1} | {:.2}", s.name, s.who, o.path, o.speed.z, o.speed.x, o.off, o.steps, mm(o.slip), o.fell, o.head, o.lying); }
+        for (s, (o, _)) in l.iter().zip(&r) { println!("{:>16} | {} | {:>6.2} | {:>9.2} | {:>8.2} | {:>11.2} | {:>5} | {:>7.0} | {:>6.2} | {:>8.1} | {:>7.2} | {:.1}", s.name, s.who, o.path, o.speed.z, o.speed.x, o.off, o.steps, mm(o.slip), o.fell, o.head, o.lying, o.up); }
         show(&format!("{}/{name}", a[2]), &r.into_iter().map(|x| x.1).filter(|x| !x.is_empty()).collect::<Vec<_>>(), cols, stills);
     };
     let each = |f: &dyn Fn(&str) -> Vec<Scene>| people.iter().flat_map(|who| f(who)).collect::<Vec<_>>();
@@ -233,12 +234,22 @@ fn main() {
     }
     if part("falls") {
         table("falls", each(&|who| vec![
-            scene("front 250", who, 7.0, 2.7, vec![(3.0, Shove(0.0, 250.0, 0.2, CHEST))]),
-            scene("back 250", who, 7.0, 2.7, vec![(3.0, Shove(PI, 250.0, 0.2, CHEST))]),
-            scene("left 250", who, 7.0, 2.7, vec![(3.0, Shove(PI / 2.0, 250.0, 0.2, CHEST))]),
-            scene("tripped", who, 7.0, 2.7, vec![(1.0, Walk(1.3, 0.0)), (3.0, Shove(0.0, 70.0, 0.2, FOOT_L)), (3.1, Shove(0.0, 70.0, 0.2, FOOT_R)), (3.3, Walk(0.0, 0.0))]),
-            scene("legs swept", who, 7.0, 2.7, vec![(3.0, Shove(PI / 2.0, 110.0, 0.12, 15)), (3.0, Shove(PI / 2.0, 110.0, 0.12, 19)), (3.0, Shove(-PI / 2.0, 90.0, 0.12, CHEST))]),
-            scene("hip check", who, 7.0, 2.7, vec![(3.0, Shove(-2.2, 230.0, 0.2, PELVIS))]),
+            scene("front 250", who, 7.0, 2.7, vec![(3.0, Shove(0.0, 250.0, 0.2, CHEST)), (3.6, Crouch(1.0))]),
+            scene("back 250", who, 7.0, 2.7, vec![(3.0, Shove(PI, 250.0, 0.2, CHEST)), (3.6, Crouch(1.0))]),
+            scene("left 250", who, 7.0, 2.7, vec![(3.0, Shove(PI / 2.0, 250.0, 0.2, CHEST)), (3.6, Crouch(1.0))]),
+            scene("tripped", who, 7.0, 2.7, vec![(1.0, Walk(1.3, 0.0)), (3.0, Shove(0.0, 70.0, 0.2, FOOT_L)), (3.1, Shove(0.0, 70.0, 0.2, FOOT_R)), (3.3, Walk(0.0, 0.0)), (3.6, Crouch(1.0))]),
+            scene("legs swept", who, 7.0, 2.7, vec![(3.0, Shove(PI / 2.0, 110.0, 0.12, 15)), (3.0, Shove(PI / 2.0, 110.0, 0.12, 19)), (3.0, Shove(-PI / 2.0, 90.0, 0.12, CHEST)), (3.6, Crouch(1.0))]),
+            scene("hip check", who, 7.0, 2.7, vec![(3.0, Shove(-2.2, 230.0, 0.2, PELVIS)), (3.6, Crouch(1.0))]),
+        ]), 3, 12);
+    }
+    if part("floor") {
+        table("floor", each(&|who| vec![
+            scene("front, gets up", who, 11.0, 0.7, vec![(1.0, Shove(0.0, 220.0, 0.2, CHEST))]),
+            scene("back, gets up", who, 11.0, 0.7, vec![(1.0, Shove(PI, 220.0, 0.2, CHEST))]),
+            scene("left, gets up", who, 11.0, 0.7, vec![(1.0, Shove(PI / 2.0, 220.0, 0.2, CHEST))]),
+            scene("crawls", who, 11.0, 0.7, vec![(1.0, Shove(PI, 220.0, 0.2, CHEST)), (1.6, Crouch(1.0)), (3.0, Walk(0.4, 0.0))]),
+            scene("legs go, crawls", who, 11.0, 0.7, vec![(1.0, Weaken(13..21, 0.1)), (3.0, Walk(0.35, 0.0))]),
+            scene("left leg, crawls", who, 11.0, 0.7, vec![(1.0, Weaken(LEFT_LEG, 0.0)), (3.0, Walk(0.35, 0.0))]),
         ]), 3, 12);
     }
     if part("hurt") {

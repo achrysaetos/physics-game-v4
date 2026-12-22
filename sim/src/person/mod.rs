@@ -125,6 +125,9 @@ pub struct Person {
     pub action: Vec<f32>,
     pub policy: Option<Arc<Policy>>,
     pub life: Option<Box<track::Life>>,
+    /// Walls seen last in eight directions, as planes, and which to look for next.
+    walls: Vec<Option<(V3, f64)>>,
+    wall_turn: usize,
     pub balance: balance::Balance,
     pub mind: mind::Mind,
     pub drives: mind::Drives,
@@ -197,7 +200,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
         harm: harm::Harm::new(&def, id), sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
         cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
         tone: 1.0, vigor: 1.0, brace: [1.0; 4], brace_lag: [1.0; 4], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
-        action: vec![], policy: None, life: None, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None, instinct: None,
+        action: vec![], policy: None, life: None, walls: vec![], wall_turn: 0, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None, instinct: None,
     };
     p.instinct = Some(Box::new(instinct::Instinct::new(&p, w)));
     p.build = Some(Arc::new(p.build(w)));
@@ -334,7 +337,8 @@ impl Person {
         let mut life = self.life.take();
         if life.as_mut().is_some_and(|l| !l.rests(self)) {
             let l = life.as_mut().unwrap();
-            if (w.tick + self.id as u64 * 7 % 10 * (brain / 10)) % brain == 0 {
+            // No order reaches the muscles of someone who is out.
+            if self.tone > 0.0 && (w.tick + self.id as u64 * 7 % 10 * (brain / 10)) % brain == 0 {
                 let n = self.load_n.max(1) as f64;
                 for s in 0..SEGS { self.load[s] = self.load_acc[s] / n / self.weight; self.load_acc[s] = 0.0; }
                 self.load_n = 0;
@@ -405,17 +409,23 @@ impl Person {
         self.action = a;
     }
 
-    /// Direction to the nearest wall within reach and the room left between it and the pelvis.
-    fn wall(&self, w: &mut World) -> [f64; 3] {
+    /// Direction to the nearest wall within reach and the room left between it and the pelvis. The eyes go round:
+    /// two of eight directions at a time, and what was seen before stays where it was.
+    fn wall(&mut self, w: &mut World) -> [f64; 3] {
         let from = w.origin(self.seg[0]) + v3(0.0, 0.1, 0.0);
-        let mut best = [0.0, 0.0, 1.2];
-        for i in 0..8 {
+        let first = self.wall_turn;
+        self.wall_turn = (first + 1) % 4;
+        for i in if self.walls.is_empty() { self.walls = vec![None; 8]; vec![0, 1, 2, 3, 4, 5, 6, 7] } else { vec![first, first + 4] } {
             let a = i as f64 * PI / 4.0;
-            let Some(hit) = w.ray(from, v3(sin(a), 0.0, cos(a)), 1.7, |w, c| w.colliders[c as usize].body != 0) else { continue };
-            let n = v3(hit.normal.x, 0.0, hit.normal.z);
-            if n.length() < 0.9 { continue; }
-            let n = n.normalize();
-            let gap = -n.dot(v3(sin(a), 0.0, cos(a)) * hit.t);
+            let d = v3(sin(a), 0.0, cos(a));
+            self.walls[i] = w.ray(from, d, 1.7, |w, c| w.colliders[c as usize].body != 0).and_then(|hit| {
+                let n = v3(hit.normal.x, 0.0, hit.normal.z);
+                (n.length() >= 0.9).then(|| { let n = n.normalize(); (n, n.dot(from + d * hit.t)) })
+            });
+        }
+        let mut best = [0.0, 0.0, 1.2];
+        for (n, at) in self.walls.iter().flatten() {
+            let gap = n.dot(from) - at;
             if gap > 0.0 && gap < best[2] { best = [-n.x, -n.z, gap]; }
         }
         best

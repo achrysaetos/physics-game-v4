@@ -2,14 +2,14 @@
 
 use super::tube::column;
 use super::{Carbine, D, PARTS};
-use crate::cart::{at_x, p2, slip, Cart, Hook};
+use crate::cart::{at_x, p2, slip, spot, Cart, Hook};
 use crate::core::{Coord, Inputs, Output};
 use crate::events::Hit;
-use crate::feed::Claw;
-use crate::flight::{Block, Mover, Tumble, SPOKES};
-use crate::magazine::{hull, lips, pair, side};
+use crate::feed::{Claw, SOLID};
+use crate::flight::{Block, Mover, Tumble, Well, SPOKES};
+use crate::magazine::{hull, lips, pair, ribs, side};
 use crate::shot;
-use crate::walls::{Ball, Presses, Ride, Walls};
+use crate::walls::{throat, Ball, Presses, Ride, Walls};
 use glam::{DVec2, DVec3};
 
 impl Carbine {
@@ -41,6 +41,7 @@ impl Carbine {
         k.add(f, -spring - rub);
         k.add(m, spring + rub);
         k.between(Hit::Follower, -squeeze, (D::Follower, 1.0), (D::Mag, -1.0), centre);
+        k.between(Hit::Follower, squeeze - g.spring_travel - SOLID, (D::Follower, -1.0), (D::Mag, 1.0), centre);
         if self.n > 0 {
             k.between(Hit::RoundRattle, k.q[last - 1] - k.q[f], (D::Follower, 1.0), (last - 1, -1.0), centre);
         }
@@ -60,22 +61,19 @@ impl Carbine {
             } else {
                 // The follower's top under the last round.
                 let line = s.place(k.q[f] - deep).head - DVec2::Y * (deep + ck.body_r);
-                for t in [0.0008, 0.034] {
+                for (i, t) in [(0, 0.0008), (1, 0.034)] {
                     let p = top.at(t, -side(ck, top, t));
-                    let push = top.contact(&mut k.hits, Hit::RoundRattle, p, DVec2::Y, line.y - p.y, -DVec2::Y * k.v[f], 1.0 / k.d[f], 0.14);
+                    let push = top.contact(&mut k.hits, spot::FOLLOWER + i, Hit::RoundRattle, p, DVec2::Y, line.y - p.y, -DVec2::Y * k.v[f], 1.0 / k.d[f], 0.14);
                     k.tau[f] += push.y;
                 }
             }
             // Lips above it, walls behind, before and beside it.
             on_mag += lips(ck, g.lip_front, &self.col, &mut k.hits, top, home, vm, inv);
             let heel = top.at(0.0, ck.rim_r - 0.001);
-            let push = top.contact(&mut k.hits, Hit::RoundRattle, heel, DVec2::X, self.col.rear - heel.x, vm, 0.0, 0.14);
+            let push = top.contact(&mut k.hits, spot::REAR, Hit::RoundRattle, heel, DVec2::X, self.col.rear - heel.x, vm, 0.0, 0.14);
             on_mag -= push.dot(-DVec2::Y);
-            if home.y - top.head().y > g.front_wall_drop && !top.round.spent {
-                let p = top.at(ck.nose_z, 0.0) + DVec2::X * ck.nose_r;
-                let push = top.contact(&mut k.hits, Hit::RoundRattle, p, -DVec2::X, p.x - self.col.front, vm, 0.0, 0.14);
-                on_mag -= push.dot(-DVec2::Y);
-            }
+            ribs(&mut k.hits, top, DVec2::X, home.y - top.head().y, g.front_wall_drop);
+            throat(&mut k.hits, top, ck, &self.col, deep);
             let wall = slip((top.v - vm).dot(-DVec2::Y), 0.015 * top.lat, top.m);
             top.f += DVec2::Y * wall;
             k.tau[m] += on_mag + wall;
@@ -103,6 +101,7 @@ impl Carbine {
         self.top = (self.n > 0).then(|| {
             let mut next = below(s, &self.below[0], self.k.q[PARTS], self.k.v[PARTS], deep, other * s.magazine.half_width);
             next.side = other;
+            self.k.welcome(&mut next);
             next
         });
         if self.n > 0 {
@@ -158,9 +157,9 @@ impl Carbine {
             let lugs = [-0.5, 0.5].map(|h| (EDGE, h * (bolt.lug_r + r) - c.head().y, EDGE)).into_iter().filter(|l| l.1.abs() < ck.rim_r - 2.0 * EDGE);
             head.balls(c, rims.iter().chain(&backs).chain(tip).copied().chain(lugs), &mut all);
             if c.head().x < b + lip {
-                head.edge(c, face[7], 1.0, long, side, &mut all);
+                head.edge(60, c, face[7], 1.0, long, side, &mut all);
             }
-            on_bolt += head.press(hits, c, &all, |_| Hit::RimPickup);
+            on_bolt += head.press(hits, spot::BOLT, c, &all, |_| Hit::RimPickup);
 
             if c.at(long, 0.0).x > ch.ramp_z0 - 0.002 {
                 let mut all = Presses::new();
@@ -169,13 +168,13 @@ impl Carbine {
                     (ck.case_length, ck.mouth_r, 0.0), (ck.case_length, -ck.mouth_r, 0.0), (ck.shoulder_z, ck.shoulder_r, 0.0), (ck.shoulder_z, -ck.shoulder_r, 0.0),
                 ];
                 barrel.balls(c, ogive.iter().chain(&case).copied(), &mut all);
-                barrel.edge(c, floor[2], -1.0, ck.shoulder_z, side, &mut all);
-                barrel.edge(c, roof[3], 1.0, ck.shoulder_z, side, &mut all);
+                barrel.edge(61, c, floor[2], -1.0, ck.shoulder_z, side, &mut all);
+                barrel.edge(62, c, roof[3], 1.0, ck.shoulder_z, side, &mut all);
                 let shoulder = c.at(ck.shoulder_z, 0.0);
                 if shoulder.y.abs() < 0.0012 {
-                    all.add(shoulder, -DVec2::X, shoulder.x - ck.shoulder_z - ch.seat);
+                    all.add(63, shoulder, -DVec2::X, shoulder.x - ck.shoulder_z - ch.seat);
                 }
-                barrel.press(hits, c, &all, |p| if p.x > ch.face_z { Hit::ChamberSeat } else { Hit::FeedRamp });
+                barrel.press(hits, spot::BARREL, c, &all, |p| if p.x > ch.face_z { Hit::ChamberSeat } else { Hit::FeedRamp });
                 // While there is pressure the case is blown out against the chamber wall.
                 if let (Some(shot), true) = (&self.shot, shoulder.x > ch.face_z) {
                     let p = shoulder - DVec2::X * 0.018;
@@ -199,11 +198,13 @@ impl Carbine {
         let e_inv = self.k.inv(D::Ejector);
         let hits = &mut self.k.hits;
         let mut on_plunger = 0.0;
+        let sunk = if self.mag { self.k.q[D::Mag.at()] } else { 0.0 };
         for c in self.loose.iter_mut().flatten().filter(|c| c.fly.is_none()) {
             claw.press(hits, c);
+            throat(hits, c, ck, &self.col, sunk);
             let h = c.head();
             if (h.y - s.ejector.y).abs() < 0.8 * ck.rim_r && h.x > b - 0.001 {
-                let f = c.contact(hits, Hit::CaseEjector, p2(h.x, s.ejector.y), DVec2::X, e - h.x, p2(ev, 0.0), e_inv, 0.1);
+                let f = c.contact(hits, spot::EJECTOR, Hit::CaseEjector, p2(h.x, s.ejector.y), DVec2::X, e - h.x, p2(ev, 0.0), e_inv, 0.1);
                 on_plunger -= f.x;
             }
             // It rides over the next round, or over the bare follower.
@@ -212,10 +213,10 @@ impl Carbine {
             } else if self.mag && h.x < ch.ext_z {
                 let (f, m) = (D::Follower.at(), D::Mag.at());
                 let line = s.magazine.top_y - self.k.q[f];
-                for t in [0.0008, 0.034] {
+                for (i, t) in [(0, 0.0008), (1, 0.034)] {
                     let p = c.at(t, -side(ck, c, t));
                     if p.x < s.magazine.head_z + 0.05 && self.k.q[m] < 0.02 {
-                        let push = c.contact(hits, Hit::RoundRattle, p, DVec2::Y, line - ck.body_r - p.y, -DVec2::Y * self.k.v[f], 1.0 / self.k.d[f], 0.14);
+                        let push = c.contact(hits, spot::FOLLOWER + i, Hit::RoundRattle, p, DVec2::Y, line - ck.body_r - p.y, -DVec2::Y * self.k.v[f], 1.0 / self.k.d[f], 0.14);
                         self.k.tau[f] += push.y;
                     }
                 }
@@ -250,7 +251,7 @@ impl Carbine {
         for c in self.loose.iter_mut().flatten().filter(|c| c.fly.is_none()) {
             let front = c.at(c.len(ck), 0.0).x;
             let swings = c.hook == Hook::Under && front < ch.face_z;
-            let adrift = c.hook == Hook::Free && !self.mag && c.head().y < -0.016;
+            let adrift = c.hook == Hook::Free && (!self.mag && c.head().y < -0.016 || c.strays(s.magazine.top_y - 0.012));
             if swings || adrift {
                 c.take_off();
             }
@@ -297,7 +298,7 @@ impl Carbine {
             None => -0.2,
         };
         let ext = ch.cavity_r;
-        let blocks: [Block; 13] = [
+        let blocks: [Block; 14] = [
             // Receiver: left wall, roof, right wall under, over, before and behind the port, deflector.
             (v(wide, -0.03, -0.2), v(0.02, 0.02, 0.01), 0),
             (v(-0.02, wide, -0.2), v(0.02, 0.02, 0.01), 0),
@@ -306,7 +307,8 @@ impl Carbine {
             (v(outside, -0.03, port.z_front), v(inside, 0.02, 0.02), 0),
             (v(outside, -0.03, -0.2), v(inside, 0.02, port.z_rear), 0),
             (v(port.deflector_x, -0.012, port.deflector_z - 0.014), v(outside, 0.012, port.deflector_z), 0),
-            // Barrel extension round its opening.
+            // End of the barrel, shut to a round that tumbles, and its extension round the opening.
+            (v(-0.02, -0.03, ch.face_z), v(0.02, 0.02, 0.1), 0),
             (v(-0.02, -0.03, ch.ext_z), v(-ext, 0.02, 0.05), 0),
             (v(ext, -0.03, ch.ext_z), v(0.02, 0.02, 0.05), 0),
             (v(-0.02, ext, ch.ext_z), v(0.02, 0.02, 0.05), 0),
@@ -321,8 +323,9 @@ impl Carbine {
         t.ejector(ck, v(s.ejector.x, s.ejector.y, on[PLUNGER].z), PLUNGER, 0.0035);
         let claw = t.claw(ck, &s.extractor, self.k.q[D::Extractor.at()], BOLT);
         // Face, recess and lip of the bolt, which is cut away where the extractor sits.
-        for (x, y) in SPOKES {
+        for (i, (x, y)) in SPOKES.into_iter().enumerate() {
             for at in [0.0, len] {
+                let id = spot::RECESS + 2 * i as u32 + (at > 0.0) as u32;
                 let p = t.head + t.axis * at + (t.rot.x_axis * x + t.rot.y_axis * y) * if at == 0.0 { ck.rim_r } else { ck.mouth_r };
                 let z = p.z - b;
                 let rho = p.x.hypot(p.y);
@@ -332,15 +335,28 @@ impl Carbine {
                 let (side, front) = (rho - bolt.recess_r, bolt.lip - z);
                 let cut = p.x < 0.0 && (p.y - s.extractor.y).abs() < 1.3 * s.extractor.half_width;
                 if side <= 0.0 || cut {
-                    t.press(Hit::RimPickup, BOLT, p, DVec3::Z, -z, 0.12);
+                    t.press(id, Hit::RimPickup, BOLT, p, DVec3::Z, -z, 0.12);
                 } else if side < front {
-                    t.press(Hit::RoundRattle, BOLT, p, -DVec3::new(p.x, p.y, 0.0) / rho, side, 0.12);
+                    t.press(id + 16, Hit::RoundRattle, BOLT, p, -DVec3::new(p.x, p.y, 0.0) / rho, side, 0.12);
                 } else {
-                    t.press(Hit::RimPickup, BOLT, p, DVec3::Z, front, 0.12);
+                    t.press(id, Hit::RimPickup, BOLT, p, DVec3::Z, front, 0.12);
                 }
             }
         }
         t.blocks(ck, rings, &blocks, |p| p.x > port.deflector_x && p.x < wide + 0.003 && p.y < wide + 0.003 && !(p.z < b + bolt.lip && p.x.hypot(p.y) < bolt.lug_r));
+        // Past the lips it falls into the magazine, or through the empty well.
+        let g = &s.magazine;
+        let sunk = if self.mag { self.k.q[D::Mag.at()] } else { 0.0 };
+        t.well(ck, rings, &Well {
+            down: -DVec2::Y,
+            across: DVec2::X,
+            top: g.front_wall_drop + sunk - g.top_y,
+            brim: g.front_wall_drop + sunk - g.top_y,
+            floor: if self.mag { -floor } else { 0.3 },
+            half: g.half_width + ck.body_r + 0.0004,
+            rear: self.col.rear,
+            front: self.col.front,
+        });
         let (c, on) = t.done();
         self.loose[i] = Some(c);
         self.k.add(D::Extractor, claw);

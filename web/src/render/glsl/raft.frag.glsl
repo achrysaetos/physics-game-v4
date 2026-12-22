@@ -54,29 +54,13 @@ void main() {
     t = next; c = to; s = diceSite(d, c, id); n = vec3(-normalize(side), 0.0);
   }
   if (!found) discard;
-  vec3 hit = at + dir * t, w = vWorld + toWorld(dir) * t, v = normalize(w - uCam);
+  vec3 hit = at + dir * t, w = vWorld + toWorld(dir) * t;
   float zs = texelFetch(gDepth, ivec2(gl_FragCoord.xy), 0).r;
-  if (zs < 1.0 && linearDepth(zs) < dot(w - uCam, uCamFwd) - 0.0015) discard;
+  float behind = (zs < 1.0 ? linearDepth(zs) : 1e4) - dot(w - uCam, uCamFwd);
+  if (behind < -0.0015) discard;
 
-  bool edge = abs(n.z) < 0.5;
   float px = length(w - uCam) * uProjInfo.y * 2.0 * uRes.w;
-  float joint = diceJoint(d, c, hit.xy + vBox.xy);
-  // Each die has slipped and tipped a little, so each catches the light its own way.
-  vec3 lean = vec3((id.yz - 0.5) * 0.16, 0.0);
-  vec3 nl = normalize(edge ? n + vec3(0.0, 0.0, (id.x - 0.5) * 0.5) : n + lean), nw = toWorld(nl);
-  float nv = saturate(-dot(v, nw)), F = 0.04 + 0.96 * pow(1.0 - nv, 5.0);
-  float sun = sunHard(w + nw * 0.002);
-  vec3 r = reflect(v, nw), inside = refract(v, nw, 0.66);
-  float crack = (1.0 - smoothstep(0.0, 0.0003 + px, joint)) * (edge ? 0.3 : 0.85);
-  crack = mix(crack, 0.45, saturate(px / d.pitch * 1.4 - 0.4));
-  vec3 sky = giIrradiance(uGi, w, nw) / PI;
-  if (uFlashOn > 0.0) sky += giIrradiance(uFlashGi, w, nw) / PI;
-  // Light rattles between the walls of a die and leaves in odd directions: a few sharp glints, the rest a pale green glow.
-  vec3 odd = normalize(r + (id - 0.5) * 1.2);
-  vec3 glint = uSunE * sun * (pow(saturate(dot(r, uSunDir)), 260.0) * 14.0 + pow(saturate(dot(odd, uSunDir)), 90.0) * 1.1 + pow(saturate(dot(refract(v, nw, 0.72), uSunDir)), 24.0) * 0.10);
-  vec3 glow = probeRadiance(w, inside, 0.15) * vec3(0.66, 0.84, 0.76) * (edge ? 0.62 : 0.40) + sky * vec3(0.26, 0.31, 0.29);
-  vec3 white = sky * 0.55 + uSunE * sun * 0.09 + probeRadiance(w, odd, 0.3) * 0.3;
-  vec3 L = probeRadiance(w, r, 0.06) * F + mix(glow, white, crack * 0.75) + glint;
-  o = vec4(L, mix(edge ? 0.86 : 0.62, 0.96, crack));
+  vec4 turn = vec4(-vQuat.xyz, vQuat.w), g = diceLight(d, c, vec3(hit.xy + vBox.xy, hit.z), dir, n, h, turn, w, sunHard(w + toWorld(n) * 0.002), px, 1.0 - smoothstep(0.02, 0.06, behind));
+  o = vec4(g.rgb, 1.0 - g.a);
 }
 #endif

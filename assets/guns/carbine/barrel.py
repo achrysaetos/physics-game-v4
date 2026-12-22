@@ -11,7 +11,7 @@ TIP = B.length + B.device
 
 
 def barrel():
-    s = lathe("z", [(C.ext_z, RING - 0.5), (C.ext_z + 0.5, RING), (5.5, RING), (5.5, 15.2), (9.5, 15.2), (9.5, 12.4), (12, 11.8), (64, 11.8), (72, 9.3), (258, 9.3), (263, B.r_muzzle), (B.length - 14, B.r_muzzle), (B.length - 14, 7.2), (B.length, 7.2)], n=96)
+    s = lathe("z", [(C.ext_z, RING - 0.5), (C.ext_z + 0.5, RING), (5.5, RING), (5.5, 14.2), (9.5, 14.2), (9.5, 12.4), (12, 11.8), (64, 11.8), (72, 9.3), (258, 9.3), (263, B.r_muzzle), (B.length - 14, B.r_muzzle), (B.length - 14, 7.2), (B.length, 7.2)], n=96)
     s = s + gas_block()
     cuts = [rifled(C.z_end - 0.5, B.length + 1)]
     cuts.append(lathe("z", [(C.ext_z - 1, C.cavity_r), (C.face_z, C.cavity_r), (C.face_z + 0.02, C.r_mouth + 1.3), (C.face_z + 1.3, C.r_mouth), (C.shoulder_z0, C.r_shoulder), (C.shoulder_z1, C.r_neck), (C.z_end, C.r_neck), (C.z_end + 1.2, 2.84)], n=80))
@@ -40,7 +40,7 @@ def wedge(a, r0, r1, half):
 
 def gas_block():
     y = G.y
-    side = outline(hull([(12.6 * math.cos(a), 12.6 * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 48)] + [(8.7 * math.cos(a), y + 8.7 * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 40)]))
+    side = outline(hull([(12.6 * math.cos(a), 12.6 * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 48)] + [(8.0 * math.cos(a), y + 8.0 * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 40)]))
     s = prism("z", side, 219.0, 256.0, 0.8)
     s = s + lathe("z", [(255, 7.2), (262, 7.2), (263, 6.2)], (0, y), 6)
     cuts = [rod("z", (0, y), 6.08, 210, 246, n=56)]

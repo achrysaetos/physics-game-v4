@@ -1,10 +1,11 @@
 //! The magazine: a staggered column of cartridges on a spring, narrowing to one
 //! round under the feed lips. Its own axes match the gun's when it is seated.
 
-use crate::cart::{p2, pitch, radius, slip, turn, zy, Cart, Rail, Round};
+use crate::cart::{at_x, p2, pitch, radius, slip, spot, turn, zy, Cart, Rail, Round};
 use crate::core::shifted;
 use crate::events::{Hit, Hits};
 use crate::spec::{Cartridge, MagazineSpec, Spec};
+use crate::walls::throat;
 use glam::{DMat3, DQuat, DVec2, DVec3};
 
 pub(crate) const MAX: usize = 17;
@@ -32,6 +33,8 @@ pub(crate) struct Column {
     pub lip: DVec2,
     pub rear: f64,
     pub front: f64,
+    /// Top edge of the front wall, which a nose clears on its way out.
+    pub brim: DVec2,
 }
 
 impl Column {
@@ -55,6 +58,7 @@ impl Column {
             lip,
             rear: (lip + n * r).dot(across) - m.rear_gap,
             front: (lip + a * ck.nose_z).dot(across) + ck.nose_r + m.front_gap,
+            brim: lip + a * ck.nose_z + across * (ck.nose_r + m.front_gap) + down * m.front_wall_drop,
         }
     }
 
@@ -199,7 +203,7 @@ pub(crate) fn pair(c: &Cartridge, hits: &mut Hits, lo: &mut Cart, up: &mut Cart,
         let q = p + n * (0.5 * dn);
         let v = up.vel_at(q) - lo.vel_at(q);
         let meff = 1.0 / (up.minv(q, n) + lo.minv(q, n));
-        let press = hits.press_shared(Hit::RoundRattle, pen, -v.dot(n) * tilt, meff, DVec3::new(0.0, q.y, q.x));
+        let press = hits.press_shared(up.key(spot::NEIGHBOUR + i as u32), Hit::RoundRattle, pen, -v.dot(n) * tilt, v.dot(up.a).abs().max(v.dot(n).abs()), meff, DVec3::new(0.0, q.y, q.x));
         let f = n * (press * tilt) - up.a * slip(v.dot(up.a), 0.14 * press, meff);
         up.push(q, f);
         lo.push(q, -f);
@@ -279,10 +283,10 @@ impl Magazine {
             let vf = col.down * tube.follower_v;
             let inv = col.n.dot(col.down).powi(2) * tube.follower_inv;
             let c = &mut self.rounds[0];
-            for t in [0.0008, 0.0172] {
+            for (i, t) in [(0, 0.0008), (1, 0.0172)] {
                 let p = c.at(t, -side(&s.cartridge, c, t));
                 let pen = (line - p).dot(col.n);
-                let f = c.contact(hits, Hit::RoundRattle, p, col.n, pen, vf, inv, 0.14);
+                let f = c.contact(hits, spot::FOLLOWER + i, Hit::RoundRattle, p, col.n, pen, vf, inv, 0.14);
                 load.follower -= f.dot(col.down);
             }
         }
@@ -291,14 +295,17 @@ impl Magazine {
             load.mag -= pair(&s.cartridge, hits, &mut a[i - 1], &mut b[0], col.down, (slopes[i - 1], slopes[i]));
         }
         let inv = tube.inv;
-        for c in &mut self.rounds[..n] {
+        for (i, c) in self.rounds[..n].iter_mut().enumerate() {
             let top = c.at(0.0, s.cartridge.rim_r);
-            let f = c.contact(hits, Hit::RoundRattle, top, col.across, col.rear - top.dot(col.across), vm, 0.0, 0.14);
+            let f = c.contact(hits, spot::REAR, Hit::RoundRattle, top, col.across, col.rear - top.dot(col.across), vm, 0.0, 0.14);
             load.mag -= f.dot(col.down);
             let depth = (c.head() - home).dot(col.down);
-            if depth > sm.front_wall_drop && !c.round.spent {
+            ribs(hits, c, col.a, if i + 1 == n { depth } else { 1.0 }, sm.front_wall_drop);
+            if i + 1 == n {
+                throat(hits, c, &s.cartridge, col, tube.at);
+            } else if depth > sm.front_wall_drop && !c.round.spent {
                 let p = c.at(s.cartridge.nose_z, 0.0) + col.across * s.cartridge.nose_r;
-                let f = c.contact(hits, Hit::RoundRattle, p, -col.across, p.dot(col.across) - col.front, vm, 0.0, 0.14);
+                let f = c.contact(hits, spot::FRONT, Hit::RoundRattle, p, -col.across, p.dot(col.across) - col.front, vm, 0.0, 0.14);
                 load.mag -= f.dot(col.down);
             }
             // Rounds roll along the side walls more than they slide.
@@ -321,6 +328,16 @@ impl Magazine {
     }
 }
 
+/// The ribs of the tube keep a round lengthwise. Near the mouth, above `drop`, it has room to tip.
+pub(crate) fn ribs(hits: &mut Hits, c: &mut Cart, along: DVec2, depth: f64, drop: f64) {
+    const ARM: f64 = 0.012;
+    let tip = libm::atan2(along.perp_dot(c.a), along.dot(c.a));
+    let room = 0.12 + 0.7 * (1.0 - (depth - drop) / 0.006).clamp(0.0, 1.0);
+    let way = tip.signum();
+    let n = hits.press_shared(c.key(spot::RIBS), Hit::RoundRattle, (tip.abs() - room) * ARM, way * c.w * ARM, 0.0, c.it / (ARM * ARM), at_x(c.x, c.c));
+    c.t -= way * n * ARM;
+}
+
 /// Feed lips over the top round. Returns their load along the tube.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lips(ck: &Cartridge, front: f64, col: &Column, hits: &mut Hits, c: &mut Cart, home: DVec2, vm: DVec2, inv: f64) -> f64 {
@@ -332,10 +349,10 @@ pub(crate) fn lips(ck: &Cartridge, front: f64, col: &Column, hits: &mut Hits, c:
     if t1 <= t0 {
         return 0.0;
     }
-    for t in [t0, t1] {
+    for (i, t) in [(0, t0), (1, t1)] {
         let p = c.at(t, hull(ck, c.round.spent, t));
         let pen = (p - roof).dot(col.n);
-        let f = c.contact(hits, Hit::RoundRattle, p, -col.n, pen, vm, inv, 0.14);
+        let f = c.contact(hits, spot::LIPS + i, Hit::RoundRattle, p, -col.n, pen, vm, inv, 0.14);
         load -= f.dot(col.down);
     }
     load

@@ -32,7 +32,8 @@ fn look(w: &World, s: Source) -> (V3, V3, f64) {
             let (head, q) = r.head(w);
             let heat = r.heat(w.time());
             let on = w.bodies[r.body as usize].alive as u8 as f64;
-            (head + q * V3::Z * 0.0185, w.kin[r.body as usize].v, on * ((heat - 0.08) / 0.9).clamp(0.0, 1.0))
+            let mouth = head + q * V3::Z * 0.0185;
+            (mouth, w.point_vel(r.body, mouth), on * ((heat - 0.08) / 0.9).clamp(0.0, 1.0))
         }
         Source::Muzzle(i) => {
             let g = &w.guns[i as usize];
@@ -66,8 +67,8 @@ pub fn step(w: &mut World) {
     all.retain_mut(|x| {
         let (at, v, much) = look(w, x.from);
         if much > 0.05 {
-            // The same smoke let go along a longer way is thinner.
-            let thick = 0.55 * much * 0.22 / (0.22 + v.length());
+            // The same smoke let go along a longer way is thinner, and the wake of a case in flight stirs it into nothing.
+            let thick = 0.55 * much * libm::pow(0.22 / (0.22 + v.length()), 1.7);
             let way = at - x.was;
             let n = (way.length() / (1.2 * FINE)).ceil().clamp(1.0, 12.0);
             let radius = FINE.max(0.8 * way.length() / n);
