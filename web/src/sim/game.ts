@@ -104,8 +104,8 @@ export class Game {
     const frame: FrameInput = {
       time: r.tick * this.step, dt: Math.max(0, r.passed) * this.step, paused: r.passed === 0, world: this.world, bodies: view('bodies'), people,
       guns: held,
-      rounds: view('rounds'), bullets: view('bullets'), shards: view('shards'), marks: view('marks'), scars: this.scarList, grains: view('grains'), light: view('light'), events: view('events'),
-      air: haze.length ? { ...AIR, density: Uint8Array.from(haze, (h) => Math.min(255, h * 127.5)) } : null, panes: view('panes'),
+      rounds: view('rounds'), bullets: view('bullets'), shards: view('shards'), marks: view('marks'), scars: this.scarList, grains: view('grains'), light: view('light'), clouds: view('clouds'), glow: view('glow'), events: view('events'),
+      air: haze.length ? { ...AIR, density: haze } : null, panes: view('panes'),
     };
     return { frame, tick: r.tick, head: r.head, oldest: r.oldest, passed: r.passed, ids: view('ids'), overlay: r.overlay, cost: r.cost };
   }

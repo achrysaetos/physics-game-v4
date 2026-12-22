@@ -31,7 +31,7 @@ Metres, kilograms, seconds, newtons, radians, kelvin. Right-handed, **Y up**. gl
 | `sim/src/person/` | body and balance | anatomy, muscles, senses, controller, injuries |
 | `sim/src/gun/` | guns | mechanisms |
 | `sim/src/ballistics/`, `sim/src/fracture/` | ballistics | bullets, material failure |
-| `sim/src/air/` | air | dust, smoke, blast flow |
+| `sim/src/gas.rs`, `sim/src/air.rs`, `sim/src/specks.rs` | air | smoke, dust and flame as small clouds; the room's own air and haze; crumbs that fly and settle |
 | `spec/materials.json` | lead | material table, ids are the array index |
 | `spec/room.json` + `assets/room/` | room | layout and art, baked light |
 | `spec/pistol.json` + `assets/guns/` | guns | part masses, travels, springs, geometry |
@@ -85,9 +85,11 @@ Each segment's joint connects it to its parent at the segment's proximal joint c
 | `bullets` | 8 | `px,py,pz, vx,vy,vz, caliber, deform` in flight |
 | `shards` | 8 | `def, pose` pieces broken off things; `shardDefs[def]` has material and mesh |
 | `marks` | 14 | `kind, body(-1 static), px,py,pz, nx,ny,nz, tx,ty,tz, size, depth, seed` what lies on a surface for good: 6 a blood drop or pool, 7 a blood smear. `size` is a radius, `depth` the thickness of the film. Broken material is geometry, in `scars` |
-| `grains` | 8 | `px,py,pz, size, opacity, kind, heat, seed` dust, smoke, spall, splinters small enough to be particles |
-| `light` | 8 per flash | `px,py,pz, dx,dy,dz, energy_J, temperature_K` light emitted since the last frame |
-| `air` | grid | coarse 3D density of dust and smoke over the room, `nx,ny,nz` cells, one byte each |
+| `grains` | 8 | `px,py,pz, size, opacity, kind, heat, seed` spall, splinters and crumbs small enough to be particles |
+| `clouds` | 11 | `px,py,pz, xx,yy,zz,xy,xz,yz, area, of` one small cloud of smoke or dust: middle, variances of a Gaussian (m²), how much light it stops (m²), and what it is: -1 smoke, otherwise the material the dust came from |
+| `glow` | 11 | `px,py,pz, xx,yy,zz,xy,xz,yz, energy_J, temperature_K` one small piece of hot gas or an ember along its way, and the light it gave since the last frame |
+| `light` | 9 per flash | `px,py,pz, dx,dy,dz, energy_J, temperature_K, spread_m` all the glow of one shot since the last frame as one lamp, to light the room by |
+| `air` | grid | coarse 3D density of dust and smoke over the room, `nx,ny,nz` cells, one float each, extinction per metre |
 | `events` | 16 | see below, everything since the last poll |
 
 ## Events
