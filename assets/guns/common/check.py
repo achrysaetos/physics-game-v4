@@ -10,7 +10,7 @@ import numpy as np
 import parts
 from mathutils import Matrix, Quaternion, Vector
 
-SKIP = {"recoil_spring", "mag_spring"}
+SKIP = set(parts.SQUEEZED) | {"glass"}
 
 
 def posed(s, p):
@@ -41,15 +41,13 @@ def main():
     for n in parts.NODES:
         if n in SKIP:
             continue
-        body = parts.node(n)
-        solid[n] = body[:1] if n in ("strut",) else body
-    solid["frame"] = solid["frame"][:1]
+        solid[n] = [s for s in parts.node(n) if not s.open_edges() and "spring" not in {kit.SLOTS[m] for m in s.m}]
     cart = {0: cartridge.live(), 1: cartridge.empty()}
-    hull = {k: kit.lathe("z", [(z, r) for z, r in cartridge.case_outside()] + (cartridge.bullet_profile(19.2) if k == 0 else []), n=48) for k in cart}
+    hull = {k: kit.lathe("z", [(z, r) for z, r in cartridge.case_outside()] + (cartridge.bullet_profile(cartridge.A.case_length + 0.05) if k == 0 else []), n=48) for k in cart}
     worst = {}
     for f in frames:
         now = [(n, posed(s, f["parts"].get(n) or (0, 0, 0, 0, 0, 0, 1))) for n, ss in solid.items() if n == "frame" or f["parts"].get(n) for s in ss]
-        now += [(f"round{i}", posed(hull[c], p)) for i, (c, p) in enumerate(f["rounds"][:4])]
+        now += [(f"round{i}", posed(hull[c & 1], p)) for i, (c, p) in enumerate(f["rounds"][:4])]
         for i, (a, sa) in enumerate(now):
             for b, sb in now[i + 1:]:
                 if a == b or apart(sa, sb):

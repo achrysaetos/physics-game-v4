@@ -4,7 +4,7 @@ import math
 import dims as d
 import numpy as np
 import sdf
-from kit import Solid, box, engrave, hull, lathe, outline, prism, rod, stack
+from kit import Solid, box, engrave, hull, lathe, outline, prism, rod, section, stack
 
 HALF = 12.9
 DECK = -13.25
@@ -23,10 +23,6 @@ def leaned(s):
         return np.column_stack([v[:, 0], o[1] + d.DOWN[1] * k + d.ACROSS[1] * e, o[2] + d.DOWN[0] * k + d.ACROSS[0] * e])
 
     return s.mapped(f)
-
-
-def section(half, e0, e1, r0, r1, seg=8):
-    return outline([(half, e0, r0), (half, e1, r1), (-half, e1, r1), (-half, e0, r0)], seg)
 
 
 def well(grow=0.35):

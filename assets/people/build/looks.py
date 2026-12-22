@@ -22,9 +22,9 @@ LOOKS = {
     ),
     # olive canvas overshirt worn loose, black T-shirt and jeans
     "shooter": dict(
-        skin=dict(photo=CAUC_YOUNG, paint=dict(tone=(.335, .200, .128), beard=.95, hair=(.016, .012, .010), dirt=.35, age=.25, seed=21)),
+        skin=dict(photo=CAUC_YOUNG, paint=dict(tone=(.335, .200, .128), beard=1.1, hair=(.016, .012, .010), dirt=.35, age=.25, seed=21)),
         eyes=dict(colour=(.070, .040, .020), inner=(.10, .055, .022), seed=8),
-        hair=dict(style="crop", colour=(.017, .013, .011), grey=0, seed=23, beard=dict(length=.0050, count=2600, width=.0036)),
+        hair=dict(style="crop", colour=(.017, .013, .011), grey=0, seed=23),
         under=dict(colour=(.022, .022, .024)),
         belt=False,
         leather=dict(dirt=.25, leather=(.030, .026, .023), lace=(.020, .019, .018), belt=(.018, .016, .015), thread=(.05, .045, .04)),
@@ -33,7 +33,7 @@ LOOKS = {
         top=dict(drape=dict(fabric="twill", collar=dict(leaf=.048, point=.074), split=.085, ease=.135, tucked=False, length=.735, seed=11,
                             sleeve=dict(bicep=.43, elbow=.375, wrist=.300, cuff=.225, cuff_h=.066, extra=.014)),
                  sew=dict(pockets=("l", "r")), material="cloth_shirt", extras=dict(sheen=.15), detail=("canvas", .25, .8), button=(.035, .03, .022),
-                 paint=lambda c, i: C.shirting(c, i, dye=(.066, .064, .036), thread=(.13, .125, .075), asset="rough_linen", tile_m=.25, wear=.55, dirt=.40, seed=14)),
+                 paint=lambda c, i: C.shirting(c, i, dye=(.052, .051, .029), thread=(.085, .082, .050), asset="rough_linen", tile_m=.25, wear=.45, dirt=.25, seed=14)),
     ),
     # charcoal sweatshirt over mid-blue jeans, hair pulled back into a knot
     "p02": dict(
@@ -54,13 +54,12 @@ LOOKS = {
         skin=dict(photo=ASIAN, paint=dict(tone=(.400, .245, .160), beard=.70, hair=(.030, .024, .020), dirt=.45, age=.6, seed=41)),
         eyes=dict(colour=(.060, .034, .016), inner=(.080, .045, .020), seed=6, bloodshot=.6),
         hair=dict(style="thin", colour=(.028, .023, .019), grey=.22, seed=41, tune=dict(recede=.75), brows=dict(count=240, thick=.9)),
-        under=dict(colour=(.42, .42, .41)),
         belt=False,
         leather=dict(leather=(.105, .062, .034), lace=(.055, .045, .035), belt=(.030, .020, .012)),
         legs=dict(drape=dict(fabric="twill", length_extra=-.012, hem=.46, knee=.47, thigh_ease=.050, hip_ease=.050, seed=6), material="cloth_jeans", extras=dict(sheen=.2), detail=("canvas", .25, .7),
                   paint=lambda c, i: C.denim(c, i, dark=(.125, .092, .055), light=(.245, .195, .130), thread=(.24, .19, .12), wear=.35, dirt=.6, asset="rough_linen", tile_m=.25, twill=.3, whisker=.10, seed=32)),
         top=dict(drape=dict(fabric="shirting", collar={}, split=.070, ease=.150, tucked=False, length=.770, seed=13,
-                            sleeve=dict(bicep=.455, elbow=.385, wrist=.300, cuff=.232, cuff_h=.062, extra=.014)),
+                            sleeve=dict(bicep=.455, elbow=.395, wrist=.330, cuff=.258, cuff_h=.062, extra=.014)),
                  sew=dict(pockets=("l", "r")), material="cloth_shirt", extras=dict(sheen=.22), detail=("denim", .30, .5), button=(.50, .48, .44),
                  paint=lambda c, i: C.shirting(c, i, dye=(.105, .150, .205), thread=(.40, .38, .34), wear=.6, dirt=.45, seed=24)),
     ),
@@ -82,9 +81,9 @@ LOOKS = {
     "p05": dict(
         skin=dict(photo=CAUC_OLD, paint=dict(tone=(.440, .262, .182), beard=.9, hair=(.20, .19, .18), dirt=.35, age=.95, seed=61, freckle=.8, scalp_dark=.75)),
         eyes=dict(colour=(.120, .150, .170), inner=(.150, .130, .080), seed=9, bloodshot=.7),
-        hair=dict(style="swept", colour=(.070, .058, .048), grey=.72, seed=61, beard=dict(length=.0120, count=2300), brows=dict(count=260, thick=1.1, length=.0105)),
+        hair=dict(style="short", colour=(.095, .083, .073), grey=.72, seed=61, tune=dict(top=.025, front=.029, lift=(12, 10)), beard=dict(length=.0120, count=2300), brows=dict(count=260, thick=1.1, length=.0105)),
         belt=False,
-        leather=dict(leather=(.120, .060, .026), lace=(.090, .060, .035), belt=(.060, .032, .016)),
+        leather=dict(dirt=.35, leather=(.120, .060, .026), lace=(.090, .060, .035), belt=(.060, .032, .016)),
         legs=dict(drape=dict(fabric="twill", length_extra=-.012, hem=.43, knee=.44, thigh_ease=.042, hip_ease=.040, seed=4), material="cloth_jeans", extras=dict(sheen=.22), detail=("canvas", .25, .7),
                   paint=lambda c, i: C.denim(c, i, dark=(.052, .034, .022), light=(.130, .092, .062), thread=(.10, .07, .045), wear=.40, dirt=.45, asset="rough_linen", tile_m=.25, twill=.3, whisker=.10, seed=52)),
         top=dict(make="sweater", drape=dict(fabric="fleece", ease=.160, tucked=False, length=.680, neck=(.080, .074, .020), rib=(.060, .96), seed=17,

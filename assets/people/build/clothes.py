@@ -19,25 +19,24 @@ def pack(groups, margin=.010):
     order = sorted(range(len(groups)), key=lambda i: -size[i][1])
 
     def fit(w):
-        shelves, at, y = [], {}, margin / 2          # [y, height, x used]
+        shelves, at, y = [], {}, margin / 2          # [y, height, x used, right end]
         for i in order:
             gw, gh = size[i]
             if gw + margin / 2 > w:
                 return None
             best = None
             for s in shelves:
-                if s[2] + gw <= w and gh <= s[1] + 1e-9 and (best is None or s[1] < best[1]):
+                if s[2] + gw <= s[3] + 1e-9 and gh <= s[1] + 1e-9 and (best is None or s[1] < best[1]):
                     best = s
             if best is None:
-                best = [y, gh, margin / 2]
+                best = [y, gh, margin / 2, w]
                 shelves.append(best)
                 y += gh
             at[i] = (best[2], best[0])
             best[2] += gw
             # narrow leftovers under a short piece can hold small ones
             if best[1] - gh > .03:
-                shelves.append([best[0] + gh, best[1] - gh, at[i][0]])
-                shelves[-1].append(at[i][0] + gw)
+                shelves.append([best[0] + gh, best[1] - gh, at[i][0], at[i][0] + gw])
         return (at, y) if y <= w else None
     lo, hi = .1, 4.0
     for _ in range(40):
@@ -169,7 +168,7 @@ def shirt(form, d, button=(.42, .38, .32), pockets=("l",), placket=True, cuff_li
         xy = S.outline_patch(sg * .098 * k, -.175 * k, .118 * k, .135 * k, .018)
         u, v = np.meshgrid(np.linspace(-1, 1, xy.shape[1]), np.linspace(0, 1, xy.shape[0]))
         base[f"front_{s}"].covered.append(S.ring_of(xy))
-        groups.append([S.patch(f"pocket_{s}", "pocket", fr, xy, .0011 + .0020 * (1 - u**2) * smooth(v, 0, .3) * (1 - .6 * v), f"front_{s}", (5, 5))])
+        groups.append([S.patch(f"pocket_{s}", "pocket", fr, xy, .0018 + .0018 * (1 - u**2) * smooth(v, 0, .3) * (1 - .6 * v), f"front_{s}", (5, 5))])
         p, n = fr(np.array([[sg * .098 * k, -.186 * k], [sg * .098 * k, -.17 * k]]))
         groups.append([disc(f"button_p{s}", "button", p[0] + n[0] * .0042, n[0], unit(p[1] - p[0]), .0055, .0022, f"front_{s}")])
     if "collar" in d:

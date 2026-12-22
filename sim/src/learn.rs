@@ -1,23 +1,25 @@
-//! Thousands of people learning to stay on their feet, sixteen to a solver. Rewards, resets and the motion
-//! prior's view of a body live here; the senses are `person::mind`, the same code the game runs. Native, AVX-512.
-use crate::batch::{self, simd::L, Batch, Pose, Shape};
+//! Finishing school of the balance controller: what a body does in long contact with floor and walls, hurt, limp or
+//! shoved, practised in the solver itself, sixteen people at a time. Rewards, resets and the motion prior's view of a
+//! body live here; the senses are `person::track`, the same code the game runs. Native, AVX-512.
+use crate::batch::{self, follow::{self, CROUCH, HIP}, simd::L, Batch, Pose, Shape};
 use crate::body::Material;
 use crate::math::*;
-use crate::person::{self, mind::*, *};
-use crate::world::World;
-use std::sync::Arc;
+use crate::person::{track::{self, Snap, *}, *};
 
-/// Sampled poses the motion prior judges together: this many decisions ago.
-pub const AGO: [usize; 4] = [6, 3, 1, 0];
-const KEEP: usize = 7;
+/// Sampled poses the motion prior judges together: this many beats ago.
+pub const AGO: [usize; 4] = [10, 5, 2, 0];
+const KEEP: usize = 11;
+/// Pelvis height over leg length below which there is no saving it.
+const DOWN: f64 = 0.45;
 /// Coordinates of hands and forearm roll are left out: the captures are poor there.
 const STILL: usize = 65;
 pub const STYLE: usize = AGO.len() * STILL + 3;
 /// Where a style row says that it ought to be calm.
 pub const CALM: usize = STYLE - 3;
+pub const OBS: usize = SELF + ASK;
 pub const EXTRA: usize = 48;
-pub const PRIV: usize = OBS + FRAME + EXTRA;
-/// Places in the diary of a life: how many decisions it had, and what it did while asked to walk or while down.
+pub const PRIV: usize = OBS + FELT + EXTRA;
+/// Places in the diary of a life: how many beats it had, and what it did while asked to walk or while down.
 pub const COUNT: usize = 19;
 pub const GOING: usize = 20;
 pub const INFO: usize = GOING + 6;
@@ -28,21 +30,23 @@ macro_rules! knobs { ($($k:ident),*) => {
     pub struct Task { $(pub $k: f64),* }
     impl Task { pub fn set(&mut self, name: &str, x: f64) { match name { $(stringify!($k) => self.$k = x,)* _ => panic!("no knob called {name}") } } }
 } }
-knobs!(push, speed, turn, crouch, hurt, vary, play_falls, load, still, effort, clip_start, smooth, slip, calm, care, arms, wall, limp, drives, down, jolt, run, guide, lead);
+knobs!(push, speed, turn, crouch, hurt, vary, play_falls, load, still, effort, clip_start, smooth, slip, calm, care, arms, wall, limp, down, jolt, run, crawl);
 
 /// A pose as the motion prior sees it.
 #[derive(Clone)]
-pub struct Still { o: [V3; SEGS], q: Q, c: [V3; JOINTS] }
-const STILL0: Still = Still { o: [V3::ZERO; SEGS], q: Q::IDENTITY, c: [V3::ZERO; JOINTS] };
+pub struct Still { o: [V3; SEGS], q: Q, c: [f32; ACTS] }
+const STILL0: Still = Still { o: [V3::ZERO; SEGS], q: Q::IDENTITY, c: [0.0; ACTS] };
 
-fn judged(act: &[(usize, usize)]) -> Vec<(usize, usize)> { act.iter().copied().filter(|&(j, k)| !matches!(j + 1, HAND_L | HAND_R) && !(matches!(j + 1, 8 | 12) && k == 2)).collect() }
+/// Which of the active axes the prior looks at.
+fn judged(act: &[(usize, usize)]) -> Vec<usize> { (0..ACTS).filter(|&i| { let (j, k) = act[i]; !matches!(j + 1, HAND_L | HAND_R) && !(matches!(j + 1, 8 | 12) && k == 2) }).collect() }
+fn arm_axis(act: &[(usize, usize)], i: usize) -> bool { follow::arm(act[i].0) }
 
 /// Whether each number of the prior's view belongs to an arm.
-fn style_arms(seen: &[(usize, usize)]) -> Vec<bool> {
+fn style_arms(act: &[(usize, usize)], seen: &[usize]) -> Vec<bool> {
     let mut m = vec![];
     for _ in AGO {
         m.extend([false; 9]);
-        m.extend(seen.iter().map(|&(j, _)| (5..13).contains(&j)));
+        m.extend(seen.iter().map(|&i| arm_axis(act, i)));
         for hand in [false, false, true, true, false] { m.extend([hand; 3]); }
     }
     m.extend([false; 3]);
@@ -51,7 +55,7 @@ fn style_arms(seen: &[(usize, usize)]) -> Vec<bool> {
 
 /// Four poses seen from where the last one stands and faces, then whether it should be calm, how tall, and whether
 /// the arms are busy with something the examples know nothing about, which hides them.
-fn style(p: [&Still; 4], leg: f64, seen: &[(usize, usize)], calm: bool, tall: f64, busy: bool, out: &mut [f32]) {
+fn style(p: [&Still; 4], leg: f64, act: &[(usize, usize)], seen: &[usize], calm: bool, tall: f64, busy: bool, out: &mut [f32]) {
     let now = p[3];
     let turn = rot_y(-yaw_of(now.q));
     let base = v3(now.o[0].x, 0.0, now.o[0].z);
@@ -60,7 +64,7 @@ fn style(p: [&Still; 4], leg: f64, seen: &[(usize, usize)], calm: bool, tall: f6
     let mut put = |x: f64| { out[n] = x as f32; n += 1; };
     for s in p {
         for v in [turn * (s.o[0] - base) * l, turn * (s.q * V3::Y), turn * (s.q * V3::Z)] { for x in v.to_array() { put(x); } }
-        for &(j, k) in seen { put(if busy && (5..13).contains(&j) { 0.0 } else { s.c[j][k] }); }
+        for &i in seen { put(if busy && arm_axis(act, i) { 0.0 } else { s.c[i] as f64 }); }
         for i in [FOOT_L, FOOT_R, HAND_L, HAND_R, HEAD] { for x in (turn * (s.o[i] - base) * l).to_array() { put(if busy && matches!(i, HAND_L | HAND_R) { 0.0 } else { x }); } }
     }
     put(if calm { 1.0 } else { 0.0 });
@@ -68,27 +72,20 @@ fn style(p: [&Still; 4], leg: f64, seen: &[(usize, usize)], calm: bool, tall: f6
     put(if busy { 1.0 } else { 0.0 });
 }
 
-fn style_mirror(seen: &[(usize, usize)]) -> Vec<(usize, f32)> {
-    let twin = |s: usize| match s { 6..=9 | 14..=17 => s + 4, 10..=13 | 18..=21 => s - 4, _ => s };
+fn style_mirror(act: &[(usize, usize)], seen: &[usize]) -> Vec<(usize, f32)> {
+    let joints = track::mirror_axes(act);
     let mut m = vec![];
     for f in 0..AGO.len() {
         let b = f * STILL;
-        let vec = |m: &mut Vec<(usize, f32)>, at: usize| for i in 0..3 { m.push((b + at + i, if i == 0 { -1.0 } else { 1.0 })); };
-        for k in 0..3 { vec(&mut m, 3 * k); }
-        for &(j, k) in seen {
-            let t = twin(j + 1);
-            m.push((b + 9 + seen.iter().position(|&x| x == (t - 1, k)).unwrap(), if t == j + 1 && k > 0 { -1.0 } else { 1.0 }));
-        }
-        let at = 9 + seen.len();
-        for i in [1, 0, 3, 2, 4] { vec(&mut m, at + 3 * i); }
+        for v in 0..3 { for (i, s) in [-1.0, 1.0, 1.0].into_iter().enumerate() { m.push((b + 3 * v + i, s)); } }
+        for &i in seen { let (t, s) = joints[i]; m.push((b + 9 + seen.iter().position(|&x| x == t).unwrap(), s)); }
+        for k in [1, 0, 3, 2, 4] { for (i, s) in [-1.0, 1.0, 1.0].into_iter().enumerate() { m.push((b + 9 + seen.len() + 3 * k + i, s)); } }
     }
-    m.push((AGO.len() * STILL, 1.0));
-    m.push((AGO.len() * STILL + 1, 1.0));
-    m.push((AGO.len() * STILL + 2, 1.0));
+    for i in 0..3 { m.push((AGO.len() * STILL + i, 1.0)); }
     m
 }
 
-/// Recorded motion at 60 Hz. Used to start episodes mid-movement and as the prior's examples.
+/// Recorded motion, a frame for every beat. Used to start episodes mid-movement and as the prior's examples.
 #[derive(Default)]
 pub struct Clips {
     /// Pelvis position and rotation, joint coordinates.
@@ -98,10 +95,6 @@ pub struct Clips {
     tall: Vec<f64>,
     /// Frames an episode may start from and the prior may learn from, by kind of clip: 0 upright life, 1 floor and falls.
     pub usable: [Vec<u32>; 2],
-    /// Upright frames where the person is on the way somewhere.
-    going: Vec<u32>,
-    /// One past the last frame of the clip each frame belongs to.
-    end: Vec<u32>,
     leg: f64,
 }
 
@@ -114,54 +107,28 @@ impl Clips {
             let mut k = [[0f32; 3]; JOINTS];
             for j in 0..JOINTS { for a in 0..3 { k[j][a] = f[7 + 3 * j + a]; } }
             let p = Pose::of(shape, o, q, &k);
-            c.still.push(Still { o: p.o, q, c: k.map(|x| v3(x[0] as f64, x[1] as f64, x[2] as f64)) });
+            c.still.push(Still { o: p.o, q, c: std::array::from_fn(|i| k[shape.act[i].0][shape.act[i].1]) });
             c.pose.push((o, q, k));
         }
         let mut at = 0usize;
         for (n, k) in len.iter().zip(kind) {
             let n = *n as usize;
             for i in at..at + n {
-                c.end.push((at + n) as u32);
-                let (a, b) = (i.saturating_sub(24).max(at), (i + 24).min(at + n - 1));
+                let (a, b) = (i.saturating_sub(20).max(at), (i + 20).min(at + n - 1));
                 let far = |s: usize| { let d = c.still[a].o[s] - c.still[b].o[s]; let e = c.still[i].o[s] - c.still[b].o[s]; d.length().max(e.length()) };
                 c.calm.push(far(FOOT_L) < 0.025 && far(FOOT_R) < 0.025 && far(0) < 0.10);
                 c.tall.push((a..=b).map(|x| c.still[x].o[0].y).sum::<f64>() / (b - a + 1) as f64 / c.leg);
-                if i >= at + 14 && i + 4 < at + n {
-                    c.usable[*k as usize].push(i as u32);
-                    let e = c.still[i + 4].o[0] - c.still[i - 14].o[0];
-                    if *k == 0 && v3(e.x, 0.0, e.z).length() > 0.3 * 0.25 { c.going.push(i as u32); }
-                }
+                if i >= at + 12 && i + 4 < at + n { c.usable[*k as usize].push(i as u32); }
             }
             at += n;
         }
         c
     }
 
-    /// How much a body moves like frame `i`, 0 to 1, whichever way either faces.
-    fn like(&self, i: usize, s: &Snap, act: &[(usize, usize)], leg: f64) -> f64 {
-        let r = &self.still[i];
-        let (a, b) = (rot_y(-yaw_of(s.q[0])), rot_y(-yaw_of(r.q)));
-        let mut e = 0.0;
-        for &(j, k) in act { e += (s.c[j][k] - r.c[j][k]).powi(2) * match j { 13.. => 1.0, 0..=4 => 0.6, 8 | 12 => 0.0, _ => 0.25 }; }
-        let mut f = 0.0;
-        for i in [FOOT_L, FOOT_R] { f += (a * (s.o[i] - s.o[0]) / leg - b * (r.o[i] - r.o[0]) / self.leg).length_squared(); }
-        let t = (s.o[0].y / leg - r.o[0].y / self.leg).powi(2) * 8.0 + (a * (s.q[0] * V3::Y) - b * (r.q * V3::Y)).length_squared() * 2.0;
-        0.45 * exp(-1.5 * e) + 0.4 * exp(-12.0 * f) + 0.15 * exp(-t)
-    }
-
-    /// Velocity over the ground around frame `i`.
-    fn vel(&self, i: usize) -> V3 {
-        let (a, b) = (i - 8, (i + 12).min(self.end[i] as usize - 1));
-        let e = self.still[b].o[0] - self.still[a].o[0];
-        v3(e.x, 0.0, e.z) * (60.0 / (b - a) as f64)
-    }
-
-    fn style(&self, i: usize, seen: &[(usize, usize)], out: &mut [f32]) {
-        style(AGO.map(|a| &self.still[i - 2 * a]), self.leg, seen, self.calm[i], self.tall[i], false, out);
+    fn style(&self, i: usize, act: &[(usize, usize)], seen: &[usize], out: &mut [f32]) {
+        style(AGO.map(|a| &self.still[i - a]), self.leg, act, seen, self.calm[i], self.tall[i], false, out);
     }
 }
-
-pub struct Body { shape: Shape, build: Build }
 
 struct Shove { left: f64, force: V3, seg: usize, at: V3 }
 
@@ -170,10 +137,10 @@ struct Shove { left: f64, force: V3, seg: usize, at: V3 }
 struct Injury { at: f64, cap: [f32; JOINTS], tone: f64, over: f64 }
 const UNHURT: Injury = Injury { at: 1e9, cap: [1.0; JOINTS], tone: 1.0, over: 1.0 };
 
-/// Someone else moving the arms: aiming, lowering, reloading, as far as legs and trunk can tell.
+/// Someone else moving the arms: aiming, lowering, reloading, reaching for the floor.
 #[derive(Clone, Copy)]
-struct Script { firm: f64, twist: f64, from: [f32; ACT], to: [f32; ACT], start: f64, over: f64, next: f64, shots: u32, next_shot: f64, kick: f64 }
-const SCRIPT0: Script = Script { firm: 1.0, twist: 0.0, from: [0.0; ACT], to: [0.0; ACT], start: 0.0, over: 0.3, next: 0.0, shots: 0, next_shot: 1e9, kick: 0.0 };
+struct Script { firm: f64, twist: f64, from: [f32; ACTS], to: [f32; ACTS], start: f64, over: f64, next: f64, shots: u32, next_shot: f64, kick: f64, land: bool }
+const SCRIPT0: Script = Script { firm: 1.0, twist: 0.0, from: [0.0; ACTS], to: [0.0; ACTS], start: 0.0, over: 0.3, next: 0.0, shots: 0, next_shot: 1e9, kick: 0.0, land: false };
 
 /// A flinch as `person::instinct` makes them: a quick bend added to every joint's target, and what stays of it.
 #[derive(Clone, Copy)]
@@ -203,16 +170,21 @@ impl Jolt {
     }
 }
 
-/// Where a person would like the hands or the whole body to go because of a drive.
+/// What is asked of a body, as the game's `Command`.
 #[derive(Clone, Copy, Default)]
-struct Urge { from: f64, until: f64, seg: usize, at: V3, hand: usize, held: bool }
+struct Ask { vel: [f64; 2], heading: f64, crouch: f64, spot: [f64; 2] }
 
 struct Env {
     rng: Rng,
     body: usize,
-    mind: Mind,
-    d: Drives,
-    snap: Snap,
+    ask: Ask,
+    /// Arms someone else is moving, and what the hands hold, kg.
+    taken: [bool; 2],
+    held: [f64; 2],
+    now: Snap,
+    /// The last few senses with where they were felt, newest last.
+    felt: Vec<([f32; FELT], V3, f64)>,
+    want: [f32; ACTS],
     past: [Still; KEEP],
     ago: usize,
     t: f64,
@@ -224,42 +196,26 @@ struct Env {
     since_push: f64,
     since_cmd: f64,
     drift: V3,
-    a1: [f32; ORDERS],
-    a2: [f32; ORDERS],
+    a1: [f32; OUT],
+    a2: [f32; OUT],
     mu: f64,
     noise: f64,
+    /// Down once, until the end; how long; and as the body itself knows it.
     fallen: bool,
     down: f64,
+    knows: bool,
     air: [f64; 2],
     harm: Injury,
     script: Script,
     /// Direction towards a wall in world x, z, and the plane's distance from the origin along it.
     wall: Option<(V3, f64)>,
-    guard: Urge,
-    dread: Urge,
-    grab: Urge,
     jolts: Vec<Jolt>,
-    jolted: bool,
     /// How long an order to walk or turn has gone unheeded, s.
     idle: f64,
-    /// Clip frame this body is being led along, and the turn from the clip's floor to this one.
-    guide: Option<(usize, f64)>,
-    /// Segments that touched something at the last sample, and how fast each was going.
+    /// Segments that touched something at the last beat, and how fast each was going.
     met: [bool; SEGS],
     pace: [f64; SEGS],
     sum: [f32; INFO],
-}
-
-impl Env {
-    /// Strength left in the legs, 0 to 1, counting tone: what standing has to work with.
-    fn legs(&self, b: &Batch, l: usize) -> f64 {
-        let side = |r: std::ops::Range<usize>| r.clone().map(|j| b.cap[j].get(l) as f64).fold(1.0, f64::min);
-        (0.5 * (side(13..16) + side(17..20)) * b.tone.get(l) as f64).clamp(0.0, 1.0)
-    }
-    fn hurt(&self) -> bool { self.t > self.harm.at }
-    fn busy(&self) -> bool { self.d.arm_taken != [0.0; 2] || self.d.guard_w > 0.0 || self.d.grab_w > 0.0 || self.d.fear > 0.3 }
-    /// Room between the pelvis and the wall's surface.
-    fn gap(&self) -> f64 { self.wall.map_or(9.0, |(n, d)| d - self.snap.o[0].dot(n)) }
 }
 
 /// Sixteen people in one solver.
@@ -267,103 +223,84 @@ pub struct Pod { b: Box<Batch>, env: Vec<Env> }
 
 pub struct School {
     pods: Vec<Pod>,
-    bodies: Vec<Body>,
+    bodies: Vec<Shape>,
     clips: Clips,
-    seen: Vec<(usize, usize)>,
+    seen: Vec<usize>,
     pub task: Task,
     ticks: usize,
 }
 
-fn cast(rng: &mut Rng, mats: &[Material], n: usize) -> Vec<Body> {
-    let mut defs = vec![];
-    for i in 1..=5 { defs.push(serde_json::from_slice::<PersonDef>(&std::fs::read(format!("{}/../spec/people/p0{i}.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap()); }
-    (0..n).map(|i| {
-        let d = &defs[i % 5];
-        // The five of the game as they are, then relatives of theirs.
-        let def = if i < 5 { d.clone() } else { let (len, bmi) = (rng.range(0.93, 1.06), rng.range(0.88, 1.15)); d.scaled(len, bmi.sqrt(), d.mass * len * len * bmi) };
-        let mut w = World::new(mats.to_vec());
-        let c = w.mat("concrete");
-        w.add_static_box(v3(3.0, 0.1, 3.0), v3(0.0, -0.1, 0.0), Q::IDENTITY, c);
-        person::spawn(&mut w, Arc::new(def), V3::ZERO, 0.0);
-        Body { shape: Shape::of(&w, 0), build: w.people[0].build(&w) }
-    }).collect()
-}
-
 fn d3(v: [f32; 3]) -> V3 { v3(v[0] as f64, v[1] as f64, v[2] as f64) }
 fn f3(v: V3) -> [f32; 3] { [v.x as f32, v.y as f32, v.z as f32] }
-
-fn snap(b: &Batch, l: usize, s: &Shape, out: &mut Snap, steps: f64) {
-    for i in 0..SEGS {
-        let q = b.q[i].get(l);
-        out.com[i] = d3(b.x[i].get(l));
-        out.q[i] = Q::from_xyzw(q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64);
-        out.o[i] = out.com[i] - out.q[i] * d3(s.com[i]);
-        out.v[i] = d3(b.v[i].get(l));
-        out.w[i] = d3(b.w[i].get(l));
-        out.load[i] = b.sums.load[i].get(l) as f64 / steps;
-    }
-    for j in 0..JOINTS { out.c[j] = d3(b.c[j].get(l)); out.cdot[j] = d3(b.cdot[j].get(l)); }
-}
-
-const SNAP0: Snap = Snap { o: [V3::ZERO; SEGS], com: [V3::ZERO; SEGS], q: [Q::IDENTITY; SEGS], v: [V3::ZERO; SEGS], w: [V3::ZERO; SEGS], c: [V3::ZERO; JOINTS], cdot: [V3::ZERO; JOINTS], load: [0.0; SEGS], floor: 0.0 };
+fn turned(b: &Batch, l: usize, s: usize) -> Q { let q = b.q[s].get(l); Q::from_xyzw(q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64) }
 
 impl Env {
     fn new(seed: u64) -> Self {
+        let now = Snap { o: [V3::ZERO; SEGS], pelvis: Q::IDENTITY, chest: Q::IDENTITY, head: Q::IDENTITY, v: V3::ZERO, w: V3::ZERO, com: V3::ZERO, com_v: V3::ZERO, c: [0.0; ACTS], cdot: [0.0; ACTS], load: [0.0; SEGS], floor: 0.0, leg: 1.0 };
         Env {
-            rng: Rng::new(seed), body: 0, mind: Mind::new(DELAY), d: Drives::default(), snap: SNAP0, past: [STILL0; KEEP], ago: 0, t: 0.0, end: 0.0, lvl: 0.0, next_cmd: 0.0, next_push: 0.0, shoves: vec![],
-            since_push: 9.0, since_cmd: 0.0, drift: V3::ZERO, a1: [0.0; ORDERS], a2: [0.0; ORDERS], mu: 0.7, noise: 0.0, fallen: false, down: 0.0, air: [0.0; 2], harm: UNHURT, script: SCRIPT0, wall: None, guard: Urge::default(), dread: Urge::default(), grab: Urge::default(), jolts: vec![], jolted: false, idle: 0.0, guide: None, met: [false; SEGS], pace: [0.0; SEGS], sum: [0.0; INFO],
+            rng: Rng::new(seed), body: 0, ask: Ask::default(), taken: [false; 2], held: [0.0; 2], now, felt: vec![], want: [0.0; ACTS], past: [STILL0; KEEP], ago: 0, t: 0.0, end: 0.0, lvl: 0.0, next_cmd: 0.0, next_push: 0.0, shoves: vec![],
+            since_push: 9.0, since_cmd: 0.0, drift: V3::ZERO, a1: [0.0; OUT], a2: [0.0; OUT], mu: 0.7, noise: 0.0, fallen: false, down: 0.0, knows: false, air: [0.0; 2], harm: UNHURT, script: SCRIPT0, wall: None, jolts: vec![], idle: 0.0, met: [false; SEGS], pace: [0.0; SEGS], sum: [0.0; INFO],
         }
     }
 
-    fn reset(&mut self, b: &mut Batch, l: usize, bodies: &[Body], clips: &Clips, k: &Task) {
+    /// Strength left in the legs, 0 to 1, counting tone: what standing has to work with.
+    fn legs(&self, b: &Batch, l: usize) -> f64 {
+        let side = |r: std::ops::Range<usize>| r.clone().map(|j| b.cap[j].get(l) as f64).fold(1.0, f64::min);
+        (0.5 * (side(13..16) + side(17..20)) * b.tone.get(l) as f64).clamp(0.0, 1.0)
+    }
+    fn hurt(&self) -> bool { self.t > self.harm.at }
+    fn whole(&self) -> bool { !self.hurt() || (self.harm.tone == 1.0 && self.harm.cap.iter().all(|c| *c > 0.6)) }
+    fn busy(&self) -> bool { self.taken != [false; 2] }
+    /// Room between the pelvis and the wall's surface.
+    fn gap(&self) -> f64 { self.wall.map_or(9.0, |(n, d)| d - self.now.o[0].dot(n)) }
+
+    fn reset(&mut self, b: &mut Batch, l: usize, bodies: &[Shape], clips: &Clips, k: &Task) {
         let r = &mut self.rng;
-        self.body = if r.f() < 0.5 { (r.next() % 5) as usize } else { (r.next() % bodies.len() as u64) as usize };
-        let Body { shape, build } = &bodies[self.body];
-        self.mu = 0.72 * r.range(1.0 - 0.35 * k.vary, 1.0 + 0.2 * k.vary);
+        self.body = (r.next() % bodies.len() as u64) as usize;
+        let shape = &bodies[self.body];
+        let leg = shape.leg as f64;
+        self.mu = 0.78 * r.range(1.0 - 0.35 * k.vary, 1.0 + 0.2 * k.vary);
         let mu = self.mu as f32;
-        b.load(l, shape, [mu, mu * 0.75, mu * 0.8]);
+        b.load(l, shape, [mu, mu * 0.8, mu * 0.8]);
         b.vigor.set(l, (1.0 + k.vary * r.range(-0.25, 0.2)) as f32);
-        self.d = Drives::default();
+        self.taken = [false; 2];
+        self.held = [0.0; 2];
         self.script = SCRIPT0;
         if r.f() < k.arms {
             // A weapon: in both hands, or in one while the other arm stays the person's own.
             let m = r.range(0.7, 4.2);
-            if r.f() < 0.75 { self.d.arm_taken = [1.0; 2]; let q = r.range(0.2, 0.6); self.d.carried = [m * q, m * (1.0 - q)]; } else { let i = (r.f() < 0.7) as usize; self.d.arm_taken[i] = 1.0; self.d.carried[i] = m.min(1.6); }
+            if r.f() < 0.75 { self.taken = [true; 2]; let q = r.range(0.2, 0.6); self.held = [m * q, m * (1.0 - q)]; } else { let i = (r.f() < 0.7) as usize; self.taken[i] = true; self.held[i] = m.min(1.6); }
             self.script.kick = m.min(2.0) * r.range(1.0, 4.0);
-            self.script.firm = r.range(1.0, 2.8);
-        } else if r.f() < k.load { for i in 0..2 { if r.f() < 0.7 { self.d.carried[i] = r.range(0.3, 4.0); } } }
-        for (i, h) in [HAND_L, HAND_R].into_iter().enumerate() { if self.d.carried[i] > 0.0 { b.add_mass(l, h, self.d.carried[i] as f32); } }
+            self.script.firm = r.range(1.0, 3.2);
+        } else if r.f() < k.load { for i in 0..2 { if r.f() < 0.7 { self.held[i] = r.range(0.3, 4.0); } } }
+        for (i, h) in [HAND_L, HAND_R].into_iter().enumerate() { if self.held[i] > 0.0 { b.add_mass(l, h, self.held[i] as f32); } }
         let yaw = r.range(-PI, PI);
         let mut walking = None;
-        self.guide = None;
         let floor_start = k.play_falls > 0.5 && r.f() < k.down && !clips.usable[1].is_empty();
         if (r.f() < k.clip_start || floor_start) && !clips.usable[0].is_empty() {
             let set = &clips.usable[floor_start as usize];
-            let led = !floor_start && r.f() < k.guide;
-            let set = if led && r.f() < 0.75 { &clips.going } else { set };
             let i = set[(r.next() % set.len() as u64) as usize] as usize;
-            if led { self.guide = Some((i, yaw)); }
             let ((oa, qa, ca), (ob, qb, cb)) = (&clips.pose[i], &clips.pose[i + 1]);
             let turn = rot_y(yaw);
-            let place = |o: V3, q: Q, c: &[[f32; 3]; JOINTS]| { let e = o - v3(oa.x, 0.0, oa.z); Pose::of(shape, turn * e * (build.leg / clips.leg), (turn * q).normalize(), c) };
+            let place = |o: V3, q: Q, c: &[[f32; 3]; JOINTS]| { let e = o - v3(oa.x, 0.0, oa.z); Pose::of(shape, turn * e * (leg / clips.leg), (turn * q).normalize(), c) };
             let (mut now, mut next) = (place(*oa, *qa, ca), place(*ob, *qb, cb));
             let low = lowest(&now, shape, floor_start) - 0.001;
             now.lift(-low);
             next.lift(-low);
-            b.place(l, shape, &now, &next, 1.0 / 60.0);
-            let e = clips.pose[i + 4].0 - clips.pose[i - 14].0;
-            let v = turn * v3(e.x, 0.0, e.z) * (60.0 / 18.0) * (build.leg / clips.leg);
+            b.place(l, shape, &now, &next, BEAT as f32);
+            let e = clips.pose[i + 4].0 - clips.pose[i - 11].0;
+            let v = turn * v3(e.x, 0.0, e.z) * (leg / clips.leg / (15.0 * BEAT));
             if v.length() > 0.25 { walking = Some(v); }
         } else {
             let mut c = [[0f32; 3]; JOINTS];
-            for (i, &(j, a)) in build.act.iter().enumerate() { c[j][a] = (build.rest_c[i] + build.scale[i] * 0.10 * r.normal()) as f32; }
-            let mut p = Pose::of(shape, v3(0.0, build.leg, 0.0), rot_y(yaw), &c);
+            for (i, &(j, a)) in shape.act.iter().enumerate() { c[j][a] = shape.rest_c[i] + shape.scale[i] * 0.10 * r.normal() as f32; }
+            let mut p = Pose::of(shape, v3(0.0, leg, 0.0), rot_y(yaw), &c);
             let low = p.sole(shape);
             p.lift(-low);
             let v = v3(r.normal(), 0.0, r.normal()) * 0.08;
             let mut n = p.clone();
-            for o in n.o.iter_mut() { *o += v / 60.0; }
-            b.place(l, shape, &p, &n, 1.0 / 60.0);
+            for o in n.o.iter_mut() { *o += v * BEAT; }
+            b.place(l, shape, &p, &n, BEAT as f32);
         }
         b.tone.set(l, 1.0);
         self.wall = None;
@@ -371,31 +308,33 @@ impl Env {
         if r.f() < k.wall {
             let a = r.range(-PI, PI);
             let n = v3(sin(a), 0.0, cos(a));
-            let reach = (0..SEGS).flat_map(|i| shape.hull[i].iter().map(move |h| (i, h))).map(|(i, h)| (d3(b.x[i].get(l)) + { let q = b.q[i].get(l); Q::from_xyzw(q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64) } * d3(*h)).dot(n)).fold(-9.0, f64::max);
+            let reach = (0..SEGS).flat_map(|i| shape.hull[i].iter().map(move |h| (i, h))).map(|(i, h)| (d3(b.x[i].get(l)) + turned(b, l, i) * d3(*h)).dot(n)).fold(-9.0, f64::max);
             let d = reach + 0.01 + r.f() * r.f() * 1.2;
             b.set_plane(l, 1, f3(-n), -d as f32);
             self.wall = Some((n, d));
         }
-        self.mind = Mind::new((DELAY as i64 + if r.f() < 0.5 { 0 } else if r.f() < 0.5 { 1 } else { -1 }) as usize);
         self.noise = 0.02 * k.vary;
-        snap(b, l, shape, &mut self.snap, 1.0);
-        for i in [FOOT_L, FOOT_R] { self.snap.load[i] = 0.5; }
-        self.mind.feel(frame(build, &self.snap));
-        // Orders that would hold the starting pose.
-        for (i, &(j, a)) in build.act.iter().enumerate() { self.a1[i] = ((self.snap.c[j][a] - build.rest_c[i]) / build.scale[i]).clamp(-3.0, 3.0) as f32; }
-        for i in 0..4 { self.a1[ACT + i] = 0.0; }
+        self.now = follow::snap(b, l, shape);
+        for i in [FOOT_L, FOOT_R] { self.now.load[i] = 0.5; }
+        self.felt.clear();
+        self.sense();
+        self.want = self.now.c;
+        for i in 0..ACTS { self.a1[i] = ((self.now.c[i] - shape.rest_c[i]) / shape.scale[i]).clamp(-4.0, 4.0); }
+        self.a1[ACTS..].fill(0.0);
         self.a2 = self.a1;
-        self.mind.last = self.a1.to_vec();
         self.ago = 0;
         self.t = 0.0;
-        self.end = r.range(8.0, 14.0);
+        self.end = r_end(&mut self.rng);
+        let r = &mut self.rng;
         self.next_push = r.range(0.6, 3.0);
         self.shoves.clear();
         self.since_push = 9.0;
         self.fallen = floor_start;
+        self.knows = floor_start;
         self.down = 0.0;
         self.air = [0.0; 2];
         self.met = [true; SEGS];
+        self.pace = [0.0; SEGS];
         self.sum = [0.0; INFO];
         self.harm = UNHURT;
         if r.f() < k.hurt {
@@ -415,60 +354,44 @@ impl Env {
             self.harm.tone = if r.f() < 0.8 { 0.0 } else { r.range(0.1, 0.6) };
         }
         self.jolts.clear();
-        self.jolted = false;
         self.idle = 0.0;
         if r.f() < k.jolt { for _ in 0..1 + r.next() % 3 { let at = r.range(0.3, 9.0); self.jolts.push(Jolt::any(r, at)); } }
-        self.guard = Urge { until: -1.0, ..Default::default() };
-        self.dread = self.guard;
-        self.grab = self.guard;
-        if r.f() < k.drives {
-            let from = if self.harm.at < 9.0 { self.harm.at + 0.15 } else { r.range(0.3, 4.0) };
-            let until = from + r.range(2.0, 8.0);
-            match r.next() % 4 {
-                0 | 1 => {
-                    // A place on the front, sides or back that the other hand can reach.
-                    let seg = [0, 1, 2, 3, 3, 4, 5, 6, 7, 10, 11, 14, 18][(r.next() % 13) as usize];
-                    let h = d3(shape.hull[seg][(r.next() % shape.hull[seg].len() as u64) as usize]);
-                    let hand = match seg { 6..=9 => 1, 10..=13 => 0, 14 => 0, 18 => 1, _ => (h.x < 0.0) as usize };
-                    self.guard = Urge { from, until, seg, at: h, hand, held: false };
-                }
-                2 => { let a = r.range(-PI, PI); self.dread = Urge { from, until, at: v3(sin(a), r.range(0.3, 1.0), cos(a)), ..Default::default() }; }
-                _ => { let a = r.range(-1.9, 1.9) + yaw; self.grab = Urge { from, until, at: v3(sin(a), 0.0, cos(a)) * r.range(0.25, 0.75) + v3(0.0, r.range(0.55, 1.5), 0.0), ..Default::default() }; }
-            }
-        }
-        self.drift = ground(build, &self.snap).vel;
+        self.drift = v3(self.now.com_v.x, 0.0, self.now.com_v.z);
+        self.ask = Ask { heading: yaw_of(self.now.pelvis), spot: [self.now.o[0].x + 0.35 * self.drift.x, self.now.o[0].z + 0.35 * self.drift.z], ..Ask::default() };
         self.command(k);
         self.script.next = 0.0;
-        self.script.to[..].copy_from_slice(&self.a1[..ACT]);
+        self.script.to = self.want;
         if let Some(v) = walking {
             let r = &mut self.rng;
-            if r.f() < 0.6 { self.d.vel = [v.x, v.z]; self.d.heading = yaw_of(self.snap.q[0]); self.d.crouch = 0.0; self.next_cmd = r.range(1.5, 5.0); }
+            if r.f() < 0.6 { self.ask = Ask { vel: [v.x, v.z], heading: yaw_of(self.now.pelvis), crouch: 0.0, ..self.ask }; self.next_cmd = r.range(1.5, 5.0); }
         }
         // What came before the start does not count against calm.
         self.since_cmd = 1.0;
     }
 
     fn command(&mut self, k: &Task) {
-        let lame = self.hurt();
+        let lame = self.hurt() && !self.whole();
+        let was = self.ask.vel;
         let r = &mut self.rng;
-        let yaw = yaw_of(self.snap.q[0]);
+        let yaw = yaw_of(self.now.pelvis);
         if r.f() < k.still.max(if lame { 0.75 } else { 0.0 }) {
-            self.d.vel = [0.0; 2];
-            if self.t == 0.0 { self.d.heading = yaw; } else if r.f() < 0.35 { self.d.heading += k.turn * r.range(-1.6, 1.6); }
+            self.ask.vel = [0.0; 2];
+            if was != [0.0; 2] { self.ask.spot = [self.now.o[0].x + 0.35 * self.drift.x, self.now.o[0].z + 0.35 * self.drift.z]; }
+            if self.t > 0.0 && r.f() < 0.35 { self.ask.heading += k.turn * r.range(-1.6, 1.6); }
         } else {
-            let a = if r.f() < 0.55 { r.range(-0.4, 0.4) } else { r.range(-PI, PI) };
+            let a = if r.f() < 0.6 { r.range(-0.4, 0.4) } else { r.range(-PI, PI) };
             let back = 1.0 - 0.45 * (1.0 - cos(a)) * 0.5;
-            let s = if r.f() < k.run { r.range(1.3, 2.6) } else { k.speed * r.range(0.2, 1.0) } * back;
-            self.d.heading = yaw + k.turn * r.range(-1.3, 1.3) * if r.f() < 0.5 { 0.2 } else { 1.0 };
-            let g = self.d.heading + a;
-            self.d.vel = [s * sin(g), s * cos(g)];
+            let s = if r.f() < k.run { r.range(1.5, 2.6) } else { k.speed * r.range(0.2, 1.0) } * back;
+            self.ask.heading = yaw + k.turn * r.range(-1.3, 1.3) * if r.f() < 0.5 { 0.2 } else { 1.0 };
+            let g = self.ask.heading + a;
+            self.ask.vel = [s * sin(g), s * cos(g)];
         }
-        self.d.crouch = if r.f() < 0.2 { k.crouch * r.f() } else { 0.0 };
+        self.ask.crouch = if r.f() < 0.2 { k.crouch * r.f() } else { 0.0 };
         if let Some((n, d)) = self.wall {
             // Nobody means to walk into a wall.
-            let v = v3(self.d.vel[0], 0.0, self.d.vel[1]);
+            let v = v3(self.ask.vel[0], 0.0, self.ask.vel[1]);
             let toward = v.dot(n);
-            if toward > 0.0 && d - self.snap.o[0].dot(n) < 0.5 + 2.0 * toward { let v = v - n * toward; self.d.vel = [v.x, v.z]; }
+            if toward > 0.0 && d - self.now.o[0].dot(n) < 0.5 + 2.0 * toward { let v = v - n * toward; self.ask.vel = if v.length() > 0.05 { [v.x, v.z] } else { [0.0; 2] }; }
         }
         self.next_cmd = self.t + r.range(2.0, 7.0);
         self.since_cmd = 0.0;
@@ -489,13 +412,12 @@ impl Env {
         if j * share > 6.0 { self.since_push = 0.0; }
     }
 
-    /// Injuries, borrowed arms, recoil and drives as they stand now. Returns the orders that really go out.
-    fn life(&mut self, b: &mut Batch, l: usize, body: &Body, a: &[f32]) -> [f32; ORDERS] {
-        let mut a: [f32; ORDERS] = a.try_into().unwrap();
-        let (t, dt) = (self.t, 1.0 / THINK_HZ);
+    /// Injuries, recoil and what someone else wants of the arms, as they stand now.
+    fn life(&mut self, b: &mut Batch, l: usize, body: &Shape) {
+        let t = self.t;
         if t > self.harm.at {
             let h = self.harm;
-            if t - dt <= h.at {
+            if t - BEAT <= h.at {
                 for j in 0..JOINTS { b.cap[j].set(l, h.cap[j]); }
                 self.next_cmd = self.next_cmd.min(t + self.rng.range(0.2, 1.2));
                 if self.rng.f() < 0.8 { let at = t + self.rng.range(0.05, 0.12); self.jolts.push(Jolt::any(&mut self.rng, at)); }
@@ -504,68 +426,76 @@ impl Env {
             }
             if h.tone < 1.0 { b.tone.set(l, (1.0 + (h.tone - 1.0) * ((t - h.at) / h.over).min(1.0)) as f32); }
         }
-        if self.d.arm_taken != [0.0; 2] {
-            let r = &mut self.rng;
-            let c = &mut self.script;
-            if t >= c.next {
-                c.from = std::array::from_fn(|i| self.a1[i]);
-                let wide = r.f() < 0.25;
-                let even = r.f() < 0.6;
-                for (i, &(j, x)) in body.build.act.iter().enumerate() {
-                    if !(3..13).contains(&j) { continue; }
-                    let (lo, hi) = (body.shape.lo[j][x] as f64, body.shape.hi[j][x] as f64);
-                    let rest = body.build.rest_c[i];
-                    let want = if wide { r.range(lo + 0.15 * (hi - lo), hi - 0.15 * (hi - lo)) } else {
-                        rest + if j < 5 { r.range(-0.25, 0.25) } else { match ((j - 5) % 4, x) { (0, _) => r.range(-0.15, 0.2), (1, 0) => r.range(0.4, 1.5), (1, 1) => r.range(-0.4, 0.3), (1, _) => r.range(-0.7, 0.7), (2, 0) => r.range(-0.1, 1.2), (2, _) => r.range(-0.8, 0.8), _ => r.range(-0.3, 0.3) } }
-                    };
-                    c.to[i] = ((want.clamp(lo, hi) - rest) / body.build.scale[i]).clamp(-3.0, 3.0) as f32;
-                    if even && j >= 9 { c.to[i] = c.to[body.build.act.iter().position(|&y| y == (j - 4, x)).unwrap()]; }
+        let (lo, hi) = (|j: usize, x: usize| body.lo[j][x] as f64, |j: usize, x: usize| body.hi[j][x] as f64);
+        // In a fall the hands go for the floor by themselves, as `person::instinct` sees to in the game.
+        let v = self.now.com_v;
+        if !self.busy() && !self.fallen && !self.script.land && self.now.o[0].y < 0.8 * self.now.leg && v.length() > 0.7 {
+            self.script.land = true;
+            if self.rng.f() < 0.7 {
+                let r = &mut self.rng;
+                let way = rot_y(-yaw_of(self.now.pelvis)) * v;
+                let (ahead, side) = (way.z / v.length(), way.x / v.length());
+                self.taken = [true; 2];
+                self.script = Script { from: self.want, to: self.want, start: t, over: r.range(0.15, 0.3), next: 1e9, land: true, ..SCRIPT0 };
+                for (i, &(j, x)) in body.act.iter().enumerate() {
+                    if !follow::arm(j) { continue; }
+                    // Left is +x; the arm on the side of the fall goes out sideways.
+                    let out = if j < 9 { side } else { -side }.max(0.0);
+                    let want = match ((j - 5) % 4, x) { (0, 0) => 0.1, (1, 0) => if ahead > -0.3 { 1.1 } else { -0.7 }, (1, 1) => -0.2 - 0.7 * out, (1, _) => 0.0, (2, 0) => 0.35, (3, 0) => -0.6, _ => 0.0 } + 0.1 * r.normal();
+                    self.script.to[i] = want.clamp(lo(j, x), hi(j, x)) as f32;
                 }
-                c.start = t;
-                c.twist = r.range(-0.6, 0.6);
-                c.over = r.range(0.15, 0.8);
-                c.next = t + c.over + r.range(0.3, 4.0);
-                if r.f() < 0.5 { c.shots = 1 + (r.next() % 6) as u32; c.next_shot = t + c.over + r.range(0.0, 0.6); }
-            }
-            let g = ((t - c.start) / c.over).min(1.0);
-            let g = (g * g * (3.0 - 2.0 * g)) as f32;
-            for (i, &(j, _)) in body.build.act.iter().enumerate() {
-                let mine = match j { 3 | 4 => true, 5..=8 => self.d.arm_taken[0] > 0.0, 9..=12 => self.d.arm_taken[1] > 0.0, _ => false };
-                if mine { a[i] = c.from[i] + (c.to[i] - c.from[i]) * g; }
-            }
-            a[ACT + 3] = 0.8;
-            if c.shots > 0 && t > c.next_shot {
-                // Recoil pushes back along the forearm and up.
-                c.shots -= 1;
-                c.next_shot = t + if r.f() < 0.4 { r.range(0.07, 0.15) } else { r.range(0.2, 0.9) };
-                for i in 0..2 { if self.d.arm_taken[i] > 0.0 {
-                    let (h, e) = ([HAND_L, HAND_R][i], [8, 12][i]);
-                    let back = (self.snap.o[e] - self.snap.o[h]).normalize_or_zero();
-                    let share = if self.d.arm_taken == [1.0; 2] { 0.5 } else { 1.0 };
-                    self.shoves.push(Shove { left: 0.012, force: (back + v3(0.0, r.range(0.0, 0.4), 0.0)) * (c.kick * share * r.range(0.8, 1.2) / 0.012), seg: h, at: V3::ZERO });
-                } }
             }
         }
-        let on = |u: &Urge| t > u.from && t < u.until;
-        self.d.guard_w = if on(&self.guard) { 1.0 } else { 0.0 };
-        self.d.fear = if on(&self.dread) { self.dread.at.y } else { 0.0 };
-        self.d.threat = [self.dread.at.x, self.dread.at.z];
-        self.d.grab_w = if on(&self.grab) { 1.0 } else { 0.0 };
-        self.d.grab = self.grab.at;
-        if self.d.grab_w == 0.0 { self.d.holding = [0.0; 2]; self.grab.held = false; }
-        else if !self.grab.held {
-            for (i, h) in [HAND_L, HAND_R].into_iter().enumerate() {
-                if !self.grab.held && self.d.arm_taken[i] == 0.0 && self.d.carried[i] == 0.0 && (self.snap.com[h] - self.grab.at).length() < 0.07 { self.grab.held = true; self.grab.hand = i; self.d.holding[i] = 1.0; }
+        if !self.busy() || self.script.land { return; }
+        let r = &mut self.rng;
+        let c = &mut self.script;
+        if t >= c.next {
+            c.from = self.want;
+            // Often the arms are held straight out, sights at the eye.
+            let (kind, even) = (r.f(), r.f() < 0.6);
+            let (wide, aim) = (kind < 0.2, kind > 0.55);
+            for (i, &(j, x)) in body.act.iter().enumerate() {
+                if !(3..13).contains(&j) { continue; }
+                let (lo, hi, rest) = (lo(j, x), hi(j, x), body.rest_c[i] as f64);
+                let want = if aim && j >= 5 { 0.08 * r.normal() + match ((j - 5) % 4, x) { (0, _) => 0.05, (1, 0) => 1.45, (1, 1) => 0.25, (2, 0) => 0.12, _ => 0.0 } } else if wide && j >= 5 { r.range(lo + 0.15 * (hi - lo), hi - 0.15 * (hi - lo)) } else {
+                    rest + if j < 5 { r.range(-0.25, 0.25) } else { match ((j - 5) % 4, x) { (0, _) => r.range(-0.15, 0.2), (1, 0) => r.range(0.4, 1.5), (1, 1) => r.range(-0.4, 0.3), (1, _) => r.range(-0.7, 0.7), (2, 0) => r.range(-0.1, 1.2), (2, _) => r.range(-0.8, 0.8), _ => r.range(-0.3, 0.3) } }
+                };
+                c.to[i] = want.clamp(lo, hi) as f32;
+                if even && j >= 9 { c.to[i] = c.to[body.act.iter().position(|&y| y == (j - 4, x)).unwrap()]; }
             }
+            c.start = t;
+            c.twist = r.range(-0.6, 0.6);
+            c.over = r.range(0.15, 0.8);
+            c.next = t + c.over + r.range(0.3, 4.0);
+            if r.f() < 0.5 { c.shots = 1 + (r.next() % 6) as u32; c.next_shot = t + c.over + r.range(0.0, 0.6); }
         }
-        a
+        if c.shots > 0 && t > c.next_shot {
+            // Recoil pushes back along the forearm and up.
+            c.shots -= 1;
+            c.next_shot = t + if r.f() < 0.4 { r.range(0.07, 0.15) } else { r.range(0.2, 0.9) };
+            for i in 0..2 { if self.taken[i] {
+                let (h, e) = ([HAND_L, HAND_R][i], [8, 12][i]);
+                let back = (self.now.o[e] - self.now.o[h]).normalize_or_zero();
+                let share = if self.taken == [true; 2] { 0.5 } else { 1.0 };
+                self.shoves.push(Shove { left: 0.012, force: (back + v3(0.0, r.range(0.0, 0.4), 0.0)) * (c.kick * share * r.range(0.8, 1.2) / 0.012), seg: h, at: V3::ZERO });
+            } }
+        }
     }
 
-    /// Room between a hand and what the drives want it on, in metres.
-    fn reach(&self, u: &Urge) -> f64 {
-        let hand = |i: usize| self.snap.com[[HAND_L, HAND_R][i]];
-        if u.seg == usize::MAX { return 0.0; }
-        (hand(u.hand) - self.d.guard).length()
+    /// What the muscles are told for one beat: the controller's orders, whoever has the arms, and flinches.
+    fn orders(&mut self, a: &[f32], body: &Shape) {
+        let g = ((self.t - self.script.start) / self.script.over).clamp(0.0, 1.0);
+        let g = (g * g * (3.0 - 2.0 * g)) as f32;
+        let busy = self.busy();
+        for (i, &(j, x)) in body.act.iter().enumerate() {
+            let mut w = (body.rest_c[i] + body.scale[i] * a[i].clamp(-4.0, 4.0)).clamp(body.lo[j][x] - 0.4, body.hi[j][x] + 0.4);
+            let c = &self.script;
+            if match j { 3 | 4 => busy && !c.land, 5..=8 => self.taken[0], 9..=12 => self.taken[1], _ => false } { w = c.from[i] + (c.to[i] - c.from[i]) * g; }
+            // Whoever aims also twists the spine, and stiffens it about its middle rather than about what balance asks.
+            if busy && j < 3 { w /= c.firm as f32; if x == 2 { w += (c.twist * [0.16, 0.24, 0.34][j]) as f32; } }
+            for q in &self.jolts { w += (q.bend[j][x] * q.now(self.t)) as f32; }
+            self.want[i] = w;
+        }
     }
 
     /// Runs the outside forces of the next `dt` seconds into the solver.
@@ -574,56 +504,61 @@ impl Env {
         for s in &mut self.shoves {
             if s.left <= -dt { continue; }
             let f = s.force * (s.left / dt).clamp(0.0, 1.0);
-            let q = b.q[s.seg].get(l);
-            let at = Q::from_xyzw(q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64) * s.at;
+            let at = turned(b, l, s.seg) * s.at;
             b.force[s.seg].set(l, f3(f + d3(b.force[s.seg].get(l))));
             b.torque[s.seg].set(l, f3(at.cross(f) + d3(b.torque[s.seg].get(l))));
             s.left -= dt;
             any = true;
         }
         self.shoves.retain(|s| s.left > -2.0 * dt);
-        if self.grab.held {
-            // A hand closed round something gives way like flesh and lets go when it is pulled too hard.
-            let h = [HAND_L, HAND_R][self.grab.hand];
-            let f = (self.grab.at - d3(b.x[h].get(l))) * 2500.0 - d3(b.v[h].get(l)) * 60.0;
-            let m = f.length();
-            if m > 900.0 { self.grab.held = false; self.grab.until = self.t; self.d.holding = [0.0; 2]; } else { let had = b.force[h].get(l); b.force[h].set(l, f3(f * (500.0 / m).min(1.0) + d3(had))); any = true; }
-        }
         any
     }
 
-    fn observe(&mut self, b: &Batch, l: usize, bodies: &[Body], obs: &mut [f32], pri: &mut [f32]) {
-        let build = &bodies[self.body].build;
-        if self.guard.until > 0.0 { let u = &self.guard; self.d.guard = self.snap.com[u.seg] + self.snap.q[u.seg] * u.at; }
-        self.d.wall = match self.wall { Some((n, _)) if self.gap() < 1.2 => [n.x, n.z, self.gap()], _ => [0.0; 3] };
-        self.mind.observe(build, &self.snap, &self.d, &|j| b.cap[j].get(l) as f64, b.vigor.get(l) as f64, b.tone.get(l) as f64, &|j, k| b.lag[j].at(k).get(l) as f64, &mut obs[..OBS]);
+    /// Files away what the body feels now; it will know of it a few beats later.
+    fn sense(&mut self) {
+        let mut o = [0f32; FELT];
+        let yaw = track::feel(&self.now, &mut o);
+        let x = (o, self.now.o[0], yaw);
+        if self.felt.is_empty() { self.felt = vec![x; DELAY]; } else { self.felt.remove(0); }
+        self.felt.push(x);
+    }
+
+    fn observe(&mut self, b: &Batch, l: usize, bodies: &[Shape], obs: &mut [f32], pri: &mut [f32]) {
+        let s = &bodies[self.body];
+        let (felt, root, yaw) = &self.felt[0];
+        obs[..FELT].copy_from_slice(felt);
+        let lag: [f32; ACTS] = std::array::from_fn(|i| b.lag[s.act[i].0].at(s.act[i].1).get(l));
+        let cap: [f32; JOINTS] = std::array::from_fn(|j| b.cap[j].get(l));
+        track::known(&self.want, &lag, &s.rest_c, &s.scale, &cap, s.height, s.mass, b.vigor.get(l), b.tone.get(l), &mut obs[FELT..SELF]);
+        let a = &self.ask;
+        let wall = self.wall.map_or([0.0, 0.0, 9.0], |(n, _)| [n.x, n.z, self.gap()]);
+        track::asked(&Wish { vel: a.vel, heading: a.heading, crouch: a.crouch, anchor: a.spot, busy: self.busy(), wall, down: self.knows, held: if self.script.land { [0.0; 2] } else { self.held } }, *root, *yaw, &mut obs[SELF..]);
+        for x in obs.iter_mut() { *x = x.clamp(-10.0, 10.0); }
         pri[..OBS].copy_from_slice(obs);
-        pri[OBS..OBS + FRAME].copy_from_slice(self.mind.frames.last().unwrap());
+        pri[OBS..OBS + FELT].copy_from_slice(&self.felt[DELAY].0);
         if self.noise > 0.0 {
             let mut z = self.rng.next();
-            for x in obs[..FRAME + 46].iter_mut() { z = z.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F); *x += ((z >> 40) as f32 / 8388608.0 - 1.0) * self.noise as f32; }
+            for x in obs[..FELT].iter_mut() { z = z.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F); *x += ((z >> 40) as f32 / 8388608.0 - 1.0) * self.noise as f32; }
         }
-        for x in obs.iter_mut() { *x = x.clamp(-10.0, 10.0); }
-        let g = ground(build, &self.snap);
-        let e = &mut pri[OBS + FRAME..];
+        let back = rot_y(-yaw_of(self.now.pelvis));
+        let e = &mut pri[OBS + FELT..];
         e.fill(0.0);
         let mut n = 0;
         let mut put = |x: f64| { e[n] = x.clamp(-10.0, 10.0) as f32; n += 1; };
         let mut f = V3::ZERO;
         let mut left = 0.0f64;
         for s in &self.shoves { if s.left > 0.0 { f += s.force; left = left.max(s.left); } }
-        for x in (g.turn * f / (build.mass * 9.81)).to_array() { put(x * 2.0); }
+        for x in (back * f / (s.mass as f64 * 9.81)).to_array() { put(x * 2.0); }
         put(left);
         put(self.mu);
-        put(self.mind.delay as f64 - DELAY as f64);
         put(self.since_push.min(3.0) * 0.5);
         put(self.since_cmd.min(3.0) * 0.5);
         put((self.end - self.t).min(3.0) * 0.5);
         put(self.fallen as u8 as f64);
         put(self.down);
         put((self.lvl - 0.5) * 2.0);
-        for x in (g.turn * self.drift).to_array() { put(x); }
-        for s in [FOOT_L, FOOT_R, TOES_L, TOES_R] { let v = g.turn * (self.snap.v[s]); for x in v.to_array() { put(x); } put(self.snap.com[s].y * 5.0); }
+        for x in (back * self.drift).to_array() { put(x); }
+        for i in [FOOT_L, FOOT_R, TOES_L, TOES_R] { for x in (back * d3(b.v[i].get(l))).to_array() { put(x); } put(b.x[i].get(l)[1] as f64 * 5.0); }
         put(self.air[0]);
         put(self.air[1]);
         put((self.next_push - self.t).clamp(-1.0, 3.0));
@@ -631,13 +566,16 @@ impl Env {
         put(self.legs(b, l));
         put(self.hurt() as u8 as f64);
         put(self.gap().min(1.5));
-        put((self.script.next_shot - self.t).clamp(-0.5, 1.0) * self.d.arm_taken[1]);
+        put((self.script.next_shot - self.t).clamp(-0.5, 1.0) * self.taken[1] as u8 as f64);
         put(self.script.kick * 0.2);
-        for u in [&self.guard, &self.dread, &self.grab] { put((u.until - self.t).clamp(-1.0, 3.0)); }
-        put(self.mu * 0.75);
+        put(self.held[0]);
+        put(self.held[1]);
+        put(self.idle);
         debug_assert!(n <= EXTRA);
     }
 }
+
+fn r_end(r: &mut Rng) -> f64 { r.range(8.0, 14.0) }
 
 fn lowest(p: &Pose, s: &Shape, all: bool) -> f64 {
     let mut low = p.sole(s);
@@ -654,187 +592,146 @@ impl Pod {
         }
     }
 
+    /// One beat. `ok` bits: 1 the prior may judge it, 2 a shove was just felt, 4 the old teacher knows better.
     #[allow(clippy::too_many_arguments)]
     pub fn step(&mut self, school: &School, act: &[f32], obs: &mut [f32], pri: &mut [f32], rew: &mut [f32], done: &mut [u8], sty: &mut [f32], ok: &mut [u8], last: &mut [f32], info: &mut [f32]) {
         let School { bodies, clips, seen, task: k, ticks, .. } = school;
-        let ticks = *ticks;
         let b = &mut self.b;
-        let dt = 1.0 / THINK_HZ;
-        let mut sent = [[0f32; ORDERS]; L];
         for (l, e) in self.env.iter_mut().enumerate() {
-            let a = &e.life(b, l, &bodies[e.body], &act[l * ORDERS..(l + 1) * ORDERS]);
-            sent[l] = *a;
-            let build = &bodies[e.body].build;
-            e.mind.last.copy_from_slice(a);
-            for x in e.mind.last.iter_mut() { *x = x.clamp(-3.0, 3.0); }
-            let taken = e.d.arm_taken != [0.0; 2];
-            for (i, &(j, x)) in build.act.iter().enumerate() {
-                // Whoever aims also twists the spine, on top of what balance asks of it.
-                let more = if taken && j < 3 && x == 2 { e.script.twist * [0.16, 0.24, 0.34][j] } else { 0.0 };
-                b.want[j].at_mut(x).set(l, (target(build, a, i) + more) as f32);
-            }
-            for (i, g) in [(0, 0), (1, 3), (2, 1), (3, 2)] { b.brace[g].set(l, (brace(a, i) * if taken && i == 2 { e.script.firm } else { 1.0 }) as f32); }
-            if e.t > e.next_cmd { e.command(k); }
-            if e.t > e.next_push && k.push > 0.0 { e.shove(k, build.mass); }
+            let (a, body) = (&act[l * OUT..(l + 1) * OUT], &bodies[e.body]);
+            e.life(b, l, body);
+            e.orders(a, body);
+            for (i, &(j, x)) in body.act.iter().enumerate() { b.want[j].at_mut(x).set(l, e.want[i]); }
+            for (i, g) in [0, 1, 2, 0].into_iter().enumerate() { b.brace[i].set(l, track::brace(a[ACTS + g]) * if i == 2 && e.busy() { e.script.firm as f32 } else { 1.0 }); }
+            if e.t > e.next_cmd && !(e.fallen && k.crawl == 0.0) { e.command(k); }
+            if e.t > e.next_push && k.push > 0.0 { e.shove(k, body.mass as f64); }
         }
-        let mut slip = [0f64; L];
-        let mut hit = [[0f64; SEGS]; L];
-        let mut blow = [[0f64; SEGS]; L];
-        let (mut effort, mut power) = ([0f64; L], [0f64; L]);
-        let mut load = [[0f64; SEGS]; L];
-        let mut floor = [[0f64; SEGS]; L];
-        let want: [[[f32; 3]; JOINTS]; L] = std::array::from_fn(|l| std::array::from_fn(|j| b.want[j].get(l)));
-        for half in 0..2 {
-            b.clear_sums();
-            let mut any = false;
+        b.clear_sums();
+        const PARTS: usize = 2;
+        for _ in 0..PARTS {
             for s in 0..SEGS { b.force[s] = batch::simd::V::ZERO; b.torque[s] = batch::simd::V::ZERO; }
-            for (l, e) in self.env.iter_mut().enumerate() {
-                any |= e.forces(b, l, 1.0 / SENSE_HZ);
-                if e.jolts.is_empty() { continue; }
-                let mut add = [[0.0; 3]; JOINTS];
-                for x in &e.jolts { let g = x.now(e.t + half as f64 / SENSE_HZ); for j in 0..JOINTS { for a in 0..3 { add[j][a] += x.bend[j][a] * g; } } }
-                for j in 0..JOINTS { if add[j] != [0.0; 3] || e.jolted { b.want[j].set(l, std::array::from_fn(|a| want[l][j][a] + add[j][a] as f32)); } }
-                e.jolted = true;
-            }
+            let mut any = false;
+            for (l, e) in self.env.iter_mut().enumerate() { any |= e.forces(b, l, BEAT / PARTS as f64); }
             b.push(any);
-            for _ in 0..ticks { b.step(); }
-            let n = ticks as f64;
-            for (l, e) in self.env.iter_mut().enumerate() {
-                let body = &bodies[e.body];
-                snap(b, l, &body.shape, &mut e.snap, n);
-                for s in 0..SEGS { floor[l][s] += b.sums.floor[s].get(l) as f64 / n * 0.5; }
-                // The grip on a weapon is not a touch the balance needs to know about.
-                for (i, h) in [HAND_L, HAND_R].into_iter().enumerate() { if e.d.arm_taken[i] > 0.0 { e.snap.load[h] = 0.0; } }
-                e.mind.feel(frame(&body.build, &e.snap));
-                for s in [FOOT_L, TOES_L, FOOT_R, TOES_R] { slip[l] += b.sums.slip[s].get(l) as f64 / n * 0.5; }
-                for s in 0..SEGS {
-                    let met = b.sums.peak[s].get(l) > 0.03;
-                    if met && !e.met[s] { blow[l][s] = blow[l][s].max(e.pace[s]); }
-                    e.met[s] = met;
-                    e.pace[s] = e.snap.v[s].length();
-                }
-                for s in 0..SEGS { hit[l][s] = hit[l][s].max(b.sums.peak[s].get(l) as f64); load[l][s] += e.snap.load[s] * 0.5; }
-                effort[l] += b.sums.effort.get(l) as f64 / n * 0.5;
-                power[l] += b.sums.power.get(l) as f64 / n * 0.5;
-            }
+            for _ in 0..ticks / PARTS { b.step(); }
         }
+        let n = b.sums.steps as f64;
         for l in 0..self.env.len() {
             let e = &mut self.env[l];
             let body = &bodies[e.body];
-            let (build, s) = (&body.build, &e.snap);
-            let a = &sent[l];
-            e.t += dt;
-            e.since_push += dt;
-            e.since_cmd += dt;
+            let a: [f32; OUT] = act[l * OUT..(l + 1) * OUT].try_into().unwrap();
+            e.now = follow::snap(b, l, body);
+            // The grip on a weapon is not a touch the balance needs to know about.
+            for (i, h) in [HAND_L, HAND_R].into_iter().enumerate() { if e.taken[i] && !e.script.land { e.now.load[h] = 0.0; } }
+            e.sense();
+            let of = |x: &[batch::simd::F; SEGS], s: usize| x[s].get(l) as f64;
+            let mut blow = [0f64; SEGS];
+            for s in 0..SEGS {
+                let met = of(&b.sums.peak, s) > 0.03;
+                if met && !e.met[s] { blow[s] = e.pace[s]; }
+                e.met[s] = met;
+                e.pace[s] = d3(b.v[s].get(l)).length();
+            }
+            let slip = [FOOT_L, TOES_L, FOOT_R, TOES_R].iter().map(|&s| of(&b.sums.slip, s)).sum::<f64>() / n;
+            let (effort, power) = (b.sums.effort.get(l) as f64 / n, b.sums.power.get(l) as f64 / n);
+            let s = &e.now;
+            e.t += BEAT;
+            e.since_push += BEAT;
+            e.since_cmd += BEAT;
             for i in 0..KEEP - 1 { e.past.swap(i, i + 1); }
-            e.past[KEEP - 1] = Still { o: s.o, q: s.q[0], c: s.c };
+            e.past[KEEP - 1] = Still { o: s.o, q: s.pelvis, c: s.c };
             e.ago += 1;
-            let g = ground(build, s);
-            e.drift += (g.vel - e.drift) * (dt / 0.25);
-            let h = s.o[0].y / build.leg;
-            let up = |i: usize| (s.q[i] * V3::Y).y;
-            let speed = v3(e.d.vel[0], 0.0, e.d.vel[1]).length();
+            e.drift += (v3(s.com_v.x, 0.0, s.com_v.z) - e.drift) * (BEAT / 0.25);
+            let yaw = yaw_of(s.pelvis);
+            let h = s.o[0].y / s.leg;
+            let v = v3(e.ask.vel[0], 0.0, e.ask.vel[1]);
+            let speed = v.length();
             let still = speed < 0.05;
-            let eh = 1.0 - cos(e.d.heading - g.yaw);
-            let ev = v3(e.drift.x - e.d.vel[0], 0.0, e.drift.z - e.d.vel[1]).length();
-            let tall = 1.0 - 0.36 * e.d.crouch;
-            let load = &load[l];
-            let low = 1.0 - 0.6 * e.d.crouch;
+            let eh = 1.0 - cos(e.ask.heading - yaw);
+            let ey = sin(e.ask.heading - yaw).atan2(cos(e.ask.heading - yaw));
+            let ev = (e.drift - v).length();
+            let tall = HIP * (1.0 - CROUCH * e.ask.crouch);
+            let low = 1.0 - 0.6 * e.ask.crouch;
+            let along = if still { 1.0 } else { e.drift.dot(v) / (speed * speed) };
             let mut r_vel = exp(-pow(ev / (0.13 + 0.25 * speed), 2.0));
             // The bell curve alone is flat for someone standing still who ought to be walking.
-            if !still { r_vel = 0.6 * r_vel + 0.4 * ((e.drift.x * e.d.vel[0] + e.drift.z * e.d.vel[1]) / (speed * speed)).clamp(-0.5, 1.0); }
-            let r_head = exp(-4.0 * eh);
+            if !still { r_vel = 0.6 * r_vel + 0.4 * along.clamp(-0.5, 1.0); }
+            let spin = s.w.y - (2.5 * ey).clamp(-2.2, 2.2);
+            let r_head = 0.5 * exp(-4.0 * eh) + 0.5 * exp(-0.7 * spin * spin);
             let r_h = exp(-pow((h - tall) / 0.07, 2.0));
-            let r_up = 0.5 * exp(-5.0 * (1.0 - up(CHEST)) * low) + 0.5 * exp(-6.0 * (1.0 - up(HEAD)) * low);
+            let r_up = 0.5 * exp(-5.0 * (1.0 - (s.chest * V3::Y).y) * low) + 0.5 * exp(-6.0 * (1.0 - (s.head * V3::Y).y) * low);
             let (mut rate, mut jerk) = (0.0, 0.0);
-            for i in 0..ORDERS { rate += ((a[i] - e.a1[i]) as f64).powi(2); jerk += ((a[i] - 2.0 * e.a1[i] + e.a2[i]) as f64).powi(2); }
+            for i in 0..OUT { rate += ((a[i] - e.a1[i]) as f64).powi(2); jerk += ((a[i] - 2.0 * e.a1[i] + e.a2[i]) as f64).powi(2); }
             e.a2 = e.a1;
-            e.a1.copy_from_slice(a);
-            let feet = [load[FOOT_L] + load[TOES_L], load[FOOT_R] + load[TOES_R]];
+            e.a1 = a;
+            let rough = 0.010 * rate.min(60.0) + 0.006 * jerk.min(120.0);
+            let ld = |i: usize| s.load[i] as f64;
+            let feet = [ld(FOOT_L) + ld(TOES_L), ld(FOOT_R) + ld(TOES_R)];
             let legs = e.legs(b, l);
-            let whole = !e.hurt() || (e.harm.tone == 1.0 && e.harm.cap.iter().all(|c| *c > 0.6));
-            let away = -v3(e.d.threat[0], 0.0, e.d.threat[1]).dot(e.drift) * (e.d.fear > 0.0) as u8 as f64;
-            let calm = still && e.since_push > 2.0 && e.since_cmd > 1.5 && eh < 0.03 && !e.fallen && legs > 0.8 && e.d.fear == 0.0 && e.d.grab_w == 0.0;
+            let whole = e.whole();
+            let calm = still && e.since_push > 2.0 && e.since_cmd > 1.5 && eh < 0.03 && !e.fallen && legs > 0.8;
             let mut steps = 0.0;
             for i in 0..2 {
-                if feet[i] < 0.02 { e.air[i] += dt; } else {
+                if feet[i] < 0.02 { e.air[i] += BEAT; } else {
                     // Lifting a foot costs a little, so a sway is worth trying first. While walking it costs nothing.
-                    if e.air[i] > 0.0 && still && whole && e.d.fear == 0.0 { steps += 1.0; }
+                    if e.air[i] > 0.03 && still && whole { steps += 1.0; }
                     e.air[i] = 0.0;
                 }
             }
             let lifted = if calm { feet.iter().filter(|f| **f < 0.05).count() as f64 } else { 0.0 };
             let lean = if calm { (feet[0] - feet[1]).abs().min(1.0) } else { 0.0 };
-            let foot_v = if calm { s.v[FOOT_L].length().min(1.0) + s.v[FOOT_R].length().min(1.0) } else { 0.0 };
+            let foot_v = if calm { [FOOT_L, FOOT_R].iter().map(|&i| d3(b.v[i].get(l)).length().min(1.0)).sum() } else { 0.0 };
             let mut over = 0.0;
-            for &(j, x) in &build.act { let (c, lo, hi) = (s.c[j][x], body.shape.lo[j][x] as f64, body.shape.hi[j][x] as f64); over += (c - hi + 0.08).max(0.0) + (lo + 0.08 - c).max(0.0); }
-            // Knees and elbows live at one end of their range; that end is not a strain.
-            for j in [14usize, 18, 7, 11] { over -= (body.shape.lo[j][0] as f64 + 0.08 - s.c[j].x).max(0.0); }
-            let bang = hit[l][FOOT_L].max(hit[l][FOOT_R]) + hit[l][TOES_L].max(hit[l][TOES_R]);
-            let trunk = [0usize, 1, 2, 3, 4, 5, 14, 18].iter().any(|&i| floor[l][i] > 0.02);
-            let fell = trunk || h < DOWN;
-            if fell { e.fallen = true; }
-            // Once down, stay down: a crouch deeper than any standing one.
-            if e.fallen && h < DOWN { e.d.crouch = 2.0; }
-            // What the drives are worth: a hand on the wound, distance from what frightens, a hold on something solid.
-            let near = |d: f64| 0.55 * exp(-pow(d / 0.12, 2.0)) + 0.25 * exp(-d / 0.5);
+            for (i, &(j, x)) in body.act.iter().enumerate() {
+                let (c, lo, hi) = (s.c[i] as f64, body.lo[j][x] as f64, body.hi[j][x] as f64);
+                // Knees and elbows live at one end of their range; that end is not a strain.
+                over += (c - hi + 0.08).max(0.0) + if x == 0 && matches!(j, 14 | 18 | 7 | 11) { 0.0 } else { (lo + 0.08 - c).max(0.0) };
+            }
+            let peak = |s: usize| of(&b.sums.peak, s);
+            let bang = peak(FOOT_L).max(peak(FOOT_R)) + peak(TOES_L).max(peak(TOES_R));
+            let trunk = [0usize, 1, 2, 3, 4, 5, 14, 18].iter().any(|&i| of(&b.sums.floor, i) / n > 0.02);
+            if trunk || h < DOWN { e.fallen = true; }
+            e.knows = track::floored(e.knows, h);
             let mut urge = 0.0;
-            if e.d.guard_w > 0.0 && e.d.arm_taken[e.guard.hand] == 0.0 { let g = Urge { hand: e.guard.hand, ..e.guard }; urge += near((e.reach(&g) - 0.05).max(0.0)); }
-            if e.d.grab_w > 0.0 { let d = (0..2).filter(|&i| e.d.arm_taken[i] == 0.0).map(|i| (s.com[[HAND_L, HAND_R][i]] - e.d.grab).length()).fold(2.0, f64::min); urge += if e.grab.held { 1.0 } else { near(d) }; }
             // Weak legs near a wall: back or side against it, chest up, sliding rather than dropping.
             if let (Some((n, d)), true) = (e.wall, legs < 0.6) { let c = d - s.o[CHEST].dot(n); urge += 0.6 * exp(-pow((c - 0.16).max(0.0) / 0.2, 2.0)) * r_up / 0.8; }
-            let mut led = 0.0;
-            if let Some((f, turn)) = e.guide {
-                if e.fallen || e.since_push == 0.0 || f + 20 >= clips.end[f] as usize { e.guide = None; e.next_cmd = e.t; } else {
-                    // Whichever of the next few frames fits best, so nobody is punished for walking slower or faster.
-                    let (f, best) = (1..=3).map(|n| (f + n, clips.like(f + n, s, &build.act, build.leg))).fold((f + 1, 0.0), |a, b| if b.1 > a.1 { b } else { a });
-                    led = best;
-                    e.guide = Some((f, turn));
-                    let v = rot_y(turn) * clips.vel(f) * (build.leg / clips.leg);
-                    e.d.vel = if v.length() > 0.12 { [v.x, v.z] } else { [0.0; 2] };
-                    e.d.heading = yaw_of(rot_y(turn) * clips.still[f + 8].q);
-                    e.d.crouch = ((0.94 - clips.tall[f]) / 0.36).clamp(0.0, 1.0);
-                    e.next_cmd = e.t + 1.0;
-                }
-            }
             // Standing still when asked to walk must not be a safe way to live.
-            let along = if still { 1.0 } else { (e.drift.x * e.d.vel[0] + e.drift.z * e.d.vel[1]) / (speed * speed) };
             let going = !still && !e.fallen && e.since_cmd > 0.8;
             let deaf = whole && !e.fallen && e.since_push > 1.5 && ((e.since_cmd > 1.2 && along < 0.25) || (e.since_cmd > 2.0 && eh > 0.3));
-            e.idle = if deaf { e.idle + dt } else { (e.idle - dt).max(0.0) };
-            let heed = if whole && e.d.fear == 0.0 && e.since_push > 1.5 && e.since_cmd > 0.8 { 0.3 + 0.7 * r_vel.clamp(0.0, 1.0) * r_head } else { 1.0 };
+            e.idle = if deaf { e.idle + BEAT } else { (e.idle - BEAT).max(0.0) };
+            let away = if still { (v3(e.ask.spot[0] - s.o[0].x, 0.0, e.ask.spot[1] - s.o[0].z).length() - 0.3).clamp(0.0, 0.3) } else { 0.0 };
             let mut r;
             if !e.fallen {
-                let r_vel = r_vel * (1.0 - e.d.fear) + e.d.fear * (away / 1.3).clamp(-0.5, 1.0);
                 let r_h = r_h.max(1.0 - legs / 0.8).min(1.0);
-                r = urge + 1.0 * r_vel + 0.4 * r_head * (1.0 - e.d.fear) + (0.3 + 0.4 * r_h + 0.3 * r_up) * heed + k.lead * led
-                    - k.slip * slip[l] - 0.15 * (bang - 1.8).clamp(0.0, 4.0) - k.effort * (0.05 * effort[l] + 0.10 * power[l])
-                    - k.smooth * (0.010 * rate.min(60.0) + 0.006 * jerk.min(120.0)) - 0.5 * over.min(1.5)
-                    - k.calm * (0.35 * lifted + 0.10 * lean + 0.8 * foot_v) - 0.25 * steps;
+                r = urge + 1.0 * r_vel + 0.4 * r_head + 0.3 + 0.4 * r_h + 0.3 * r_up - away
+                    - k.slip * slip - 0.15 * (bang - 1.8).clamp(0.0, 4.0) - k.effort * (0.05 * effort + 0.10 * power) - k.smooth * rough - 0.5 * over.min(1.5)
+                    - k.calm * (0.35 * lifted + 0.10 * lean + 0.8 * foot_v) - 0.4 * steps;
             } else {
-                e.down += dt;
+                e.down += BEAT;
                 // Speed at which each part met the floor or a wall. The head should not meet it at all.
-                let mut care = if blow[l][HEAD] > 0.0 { 1.0 + 1.6 * blow[l][HEAD] } else { 0.0 };
-                for i in [0, 1, 2, 3, 4, 14, 18] { care += 0.35 * (blow[l][i] - 0.8).max(0.0); }
-                let moving = (0..SEGS).map(|i| s.v[i].length().min(2.0)).sum::<f64>() / SEGS as f64;
-                r = -k.care * 0.4 * care - k.smooth * (0.010 * rate.min(60.0) + 0.006 * jerk.min(120.0)) - 0.03 * effort[l] - 0.5 * over.min(1.5) + 0.5 * urge
-                    + if e.d.fear > 0.0 { 0.5 * (away / 0.35).clamp(0.0, 1.0) } else if e.down > 1.2 { -0.4 * moving } else { 0.0 };
+                let mut care = if blow[HEAD] > 0.0 { 1.0 + 1.6 * blow[HEAD] } else { 0.0 };
+                for i in [0, 1, 2, 3, 4, 14, 18] { care += 0.35 * (blow[i] - 0.8).max(0.0); }
+                let moving = (0..SEGS).map(|i| e.pace[i].min(2.0)).sum::<f64>() / SEGS as f64;
+                r = -k.care * 0.6 * care - k.smooth * rough - 0.03 * effort - 0.5 * over.min(1.5) + 0.5 * urge
+                    + if !still && k.crawl > 0.0 { k.crawl * (e.drift.dot(v) / speed / 0.35).clamp(0.0, 1.0) } else if e.down > 1.2 { -0.4 * moving } else { 0.0 };
             }
             let broken = b.broken(l) || !r.is_finite();
             if broken { r = -2.0; }
-            let end = broken || e.idle > 1.2 || (e.fallen && (k.play_falls < 0.5 || e.down > if e.d.fear > 0.0 { 7.0 } else { 3.5 }));
+            let end = broken || e.idle > 1.2 || (e.fallen && (k.play_falls < 0.5 || e.down > if k.crawl > 0.0 { 6.0 } else { 3.5 }));
             let cut = !end && e.t > e.end;
-            for (i, x) in [r, r_vel, r_head, r_h, r_up, slip[l], effort[l], power[l], rate, jerk, bang, steps, lifted, foot_v, over, calm as u8 as f64, led, e.guide.is_some() as u8 as f64, h, 1.0, going as u8 as f64, if going { r_vel } else { 0.0 }, if going { along } else { 0.0 }, e.fallen as u8 as f64, (blow[l][HEAD] > 0.0) as u8 as f64, blow[l][HEAD]].into_iter().enumerate() { if !broken { e.sum[i] += x as f32; } }
+            let flag = |x: bool| x as u8 as f64;
+            for (i, x) in [r, r_vel, r_head, r_h, r_up, slip, effort, power, rate, jerk, bang, steps, lifted, foot_v, over, flag(calm), away, 0.0, h, 1.0, flag(going), if going { r_vel } else { 0.0 }, if going { along } else { 0.0 }, flag(e.fallen), flag(blow[HEAD] > 0.0), blow[HEAD]].into_iter().enumerate() { if !broken { e.sum[i] += x as f32; } }
             rew[l] = r as f32;
             done[l] = if end { 1 } else if cut { 2 } else { 0 };
-            ok[l] = (e.ago >= KEEP && !e.fallen && !broken && whole) as u8 + if e.since_push < 1.5 { 2 } else { 0 };
-            style(AGO.map(|x| &e.past[KEEP - 1 - x]), build.leg, seen, calm, tall, e.busy(), &mut sty[l * STYLE..(l + 1) * STYLE]);
+            ok[l] = (e.ago >= KEEP && !e.fallen && !broken && whole) as u8 + if e.since_push < 1.5 { 2 } else { 0 } + if whole && !e.fallen && e.since_push > 1.5 && e.wall.is_none() { 4 } else { 0 };
+            style(AGO.map(|x| &e.past[KEEP - 1 - x]), body.leg as f64, &body.act, seen, calm, tall / HIP, e.busy(), &mut sty[l * STYLE..(l + 1) * STYLE]);
             info[l * (INFO + 1)..(l + 1) * (INFO + 1) - 1].copy_from_slice(&e.sum);
             info[(l + 1) * (INFO + 1) - 1] = e.lvl as f32;
             let (o, p) = (&mut obs[l * OBS..(l + 1) * OBS], &mut pri[l * PRIV..(l + 1) * PRIV]);
             if end || cut {
                 if !broken { e.observe(b, l, bodies, o, p); last[l * PRIV..(l + 1) * PRIV].copy_from_slice(p); } else { last[l * PRIV..(l + 1) * PRIV].fill(0.0); }
-                e.lvl = (e.lvl + if e.fallen { -0.03 } else { 0.03 }).clamp(0.0, 1.0);
+                // Only falls that a shove can explain say anything about how hard shoves should be.
+                if !e.fallen { e.lvl = (e.lvl + 0.03).min(1.0); } else if e.whole() { e.lvl = (e.lvl - 0.05).max(0.0); }
                 e.reset(b, l, bodies, clips, k);
             }
             e.observe(b, l, bodies, o, p);
@@ -844,22 +741,21 @@ impl Pod {
 
 impl School {
     pub fn new(n: usize, hz: f64, seed: u64, mats: Vec<Material>, raw: &[f32], len: &[u32], kind: &[u32]) -> Self {
-        let mut rng = Rng::new(seed);
-        let bodies = cast(&mut rng, &mats, 160);
-        let clips = Clips::read(raw, len, kind, &bodies[0].shape);
+        let bodies = follow::cast(160, 1.0, seed, &mats);
+        let clips = Clips::read(raw, len, kind, &bodies[0]);
         let pods = (0..n / L).map(|i| Pod { b: Batch::new(batch::Rates::at(hz)), env: (0..L).map(|l| Env::new(seed.wrapping_mul(7919).wrapping_add((i * L + l) as u64 * 104_729))).collect() }).collect();
-        School { pods, seen: judged(&bodies[0].build.act), bodies, clips, task: Task::default(), ticks: (hz / SENSE_HZ).round() as usize }
+        School { pods, seen: judged(&bodies[0].act), bodies, clips, task: Task::default(), ticks: (hz * BEAT).round() as usize }
     }
     /// The pods, to be practised with by whoever has a core to spare.
     pub fn take(&mut self) -> Vec<Pod> { std::mem::take(&mut self.pods) }
     /// Everyone's share of the hardest shoves, from here on moved by how they cope.
     pub fn levels(&mut self, lo: f64, hi: f64) { for p in &mut self.pods { for e in &mut p.env { e.lvl = e.rng.range(lo, hi); } } }
-    pub fn act(&self) -> &[(usize, usize)] { &self.bodies[0].build.act }
-    pub fn style_mirror(&self) -> Vec<(usize, f32)> { style_mirror(&self.seen) }
-    pub fn style_arms(&self) -> Vec<bool> { style_arms(&self.seen) }
+    pub fn act(&self) -> &[(usize, usize)] { &self.bodies[0].act }
+    pub fn style_mirror(&self) -> Vec<(usize, f32)> { style_mirror(self.act(), &self.seen) }
+    pub fn style_arms(&self) -> Vec<bool> { style_arms(self.act(), &self.seen) }
     /// The prior's examples, one for every usable upright frame, with that frame and whether it is calm.
     pub fn examples(&self) -> (Vec<[f32; STYLE]>, Vec<u32>, Vec<bool>) {
         let u = &self.clips.usable[0];
-        (u.iter().map(|&f| { let mut x = [0.0; STYLE]; self.clips.style(f as usize, &self.seen, &mut x); x }).collect(), u.clone(), u.iter().map(|&f| self.clips.calm[f as usize]).collect())
+        (u.iter().map(|&f| { let mut x = [0.0; STYLE]; self.clips.style(f as usize, self.act(), &self.seen, &mut x); x }).collect(), u.clone(), u.iter().map(|&f| self.clips.calm[f as usize]).collect())
     }
 }

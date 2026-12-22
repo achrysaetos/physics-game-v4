@@ -88,7 +88,7 @@ def build(P, colour=(.3, .3, .29), rib=.019, thick=.0021):
     out = A.unit(np.cross(np.gradient(L, axis=0), up))
     out *= np.sign((out * o).sum(1, keepdims=True))
     h = rib * k
-    prof = [(-.10, .2, (-.5, 1)), (0, 1.25, (-.3, 1)), (.18, 1.5, (0, 1)), (.75, 1.45, (.05, 1)), (.95, 1.1, (.6, .8)), (1.0, .55, (1, 0)), (.93, .1, (.6, -.8)), (.4, 0, (0, -1))]
+    prof = [(-.36, .15, (-.2, 1)), (-.12, .5, (-.3, 1)), (0, 1.25, (-.3, 1)), (.18, 1.5, (0, 1)), (.75, 1.45, (.05, 1)), (.95, 1.1, (.6, .8)), (1.0, .55, (1, 0)), (.93, .1, (.6, -.8)), (.4, 0, (0, -1))]
     run = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
     G = np.array([L + up * a * h + out * (b * thick + .0008) for a, b, _ in prof])
     M = np.array([A.unit(up * a + out * b) for _, _, (a, b) in prof])
