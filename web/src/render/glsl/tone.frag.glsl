@@ -58,8 +58,9 @@ void main() {
   if (uDebug == 0) {
     vec3 seen = c; c = mix(c, textureLod(uBloom, vUv, 0.0).rgb * 0.5, 0.05);
     vec4 air = airborne(vUv); float all = max(luma(seen), 1e-4), share = saturate(luma(air.rgb) / all), hold = held(behind(all, air));
-    // Smoke is held back by the light that falls on it, a flame as any light is.
-    if (share > 0.0) hold = mix(hold, exp2(-(1.0 - SLOPE) * over(log2(luma(air.rgb) / max(air.a, 1e-4)))), share);
+    // Smoke is held back by the light that falls on it. What outshines smoke in the sun is flame, and is let burn out a little.
+    float lit = log2(max(luma(air.rgb), 1e-6) / max(air.a, 1e-4));
+    hold = mix(hold, exp2(-(1.0 - SLOPE) * (over(lit) - 1.5 * smoothstep(4.6, 8.0, lit))), share);
     c *= hold;
     vec2 q = (vUv - 0.5) * vec2(uOutSize.x / uOutSize.y, 1.0);
     c *= 1.0 / sq(1.0 + 0.10 * dot(q, q));
