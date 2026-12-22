@@ -312,7 +312,7 @@ impl Env {
             let turn = rot_y(yaw);
             let place = |o: V3, q: Q, c: &[[f32; 3]; JOINTS]| { let e = o - v3(oa.x, 0.0, oa.z); Pose::of(shape, turn * e * (leg / clips.leg), (turn * q).normalize(), c) };
             let (mut now, mut next) = (place(*oa, *qa, ca), place(*ob, *qb, cb));
-            let low = lowest(&now, shape, floor_start) - 0.001;
+            let low = if floor_start { now.lowest(shape) } else { now.sole(shape) } - 0.001;
             now.lift(-low);
             next.lift(-low);
             b.place(l, shape, &now, &next, BEAT as f32);
@@ -644,12 +644,6 @@ impl Env {
 }
 
 fn r_end(r: &mut Rng) -> f64 { r.range(8.0, 14.0) }
-
-fn lowest(p: &Pose, s: &Shape, all: bool) -> f64 {
-    let mut low = p.sole(s);
-    if all { for i in 0..SEGS { let c = p.o[i] + p.q[i] * d3(s.com[i]); for h in &s.hull[i] { low = low.min((c + p.q[i] * d3(*h)).y); } } }
-    low
-}
 
 impl Pod {
     pub fn start(&mut self, school: &School, obs: &mut [f32], pri: &mut [f32]) {
