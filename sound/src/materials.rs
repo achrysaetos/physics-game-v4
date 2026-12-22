@@ -99,7 +99,8 @@ impl Materials {
 pub fn absorb_at(a: &[f32; 7], f: f32) -> f32 {
     let x = (f / 125.0).max(1e-3).log2();
     if x <= 0.0 {
-        return a[0];
+        // Boards and panes no longer follow, and nothing else takes much this low.
+        return a[0] * (1.0 + 0.4 * x).max(0.4);
     }
     if x >= 6.0 {
         return (a[6] * (1.0 + 0.25 * (x - 6.0))).min(0.97);
