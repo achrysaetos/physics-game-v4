@@ -1,5 +1,5 @@
 //! Plasterboard and corrugated card: paper that tears and a core that crumbles.
-use super::spall::Spall;
+use super::Spall;
 use super::{ang, Face, GrainKind, Job, N};
 use crate::geom::{Convex, Layer, Mesh};
 use crate::m;
@@ -20,6 +20,8 @@ pub struct Punched {
     pub depth: f64,
     /// Grey ring wiped off the bullet, 0 to 1.
     pub wipe: f64,
+    /// How far round the hole the face is drawn in, in radii.
+    pub reach: f64,
 }
 
 /// Where it comes out: core burst away in a cone, paper torn into flaps that hang on by one edge.
@@ -82,8 +84,8 @@ impl Punched {
         let edge: Vec<DVec3> = (0..N)
             .map(|i| (base(i) * (1.04 + 0.06 * nz.at(at(i)) + 0.05 * rng.f() + tear[i])).extend(-self.dimple * (1.0 - 0.6 * tear[i].min(1.0))))
             .collect();
-        let dish: Vec<DVec3> = (0..N).map(|i| (base(i) * 1.12 + (edge[i].truncate() - base(i)).max_element().max(0.0) * 0.4 * ang(i) + ang(i) * self.radius * 0.45).extend(-self.dimple * 0.35)).collect();
-        let cut: Vec<DVec3> = (0..N).map(|i| (base(i) + ang(i) * self.radius * 1.7).extend(0.0)).collect();
+        let dish: Vec<DVec3> = (0..N).map(|i| (base(i) * 1.12 + (edge[i].truncate() - base(i)).max_element().max(0.0) * 0.4 * ang(i) + ang(i) * self.radius * 0.26 * self.reach).extend(-self.dimple * 0.35)).collect();
+        let cut: Vec<DVec3> = (0..N).map(|i| (base(i) + ang(i) * self.radius * self.reach).extend(0.0)).collect();
         dimple(&cut, &dish, self.dimple * 0.35, out);
         let (b, c) = (out.ring(&dish, Layer::Face, 1.0), out.ring(&edge, Layer::Face, 1.0));
         out.band(b, c, N as u32);
@@ -268,11 +270,12 @@ impl Job<'_, '_> {
                 depth: (0.35 * t).min(r * 0.9),
                 pit: DVec2::new(r, 0.0),
                 stretch: self.tangent.normalize_or_zero() * (self.stretch() + 2.0),
-                facets: 4,
+                drift: DVec2::ZERO,
+                scoops: 4,
                 bumps: 0.35e-3,
+                lip: 0.0,
                 skim: Some(DVec2::new(radius * self.rng.range(1.3, 1.9), 0.35e-3)),
                 under: Layer::PaperTorn,
-                smear: 0.2,
             };
             self.front(Face::Spall(groove), radius * 9.0);
             let fan = self.back_fan(14.0, radius, (0.1, 0.8));
@@ -288,6 +291,7 @@ impl Job<'_, '_> {
             tear: self.rng.range(0.15, 0.6),
             depth,
             wipe: self.rng.range(0.25, 0.6),
+            reach: 1.7,
         };
         self.front(Face::Punched(punched), r * 4.0);
         let fan = self.back_fan(11.0, r, (0.0, 0.9));
@@ -315,7 +319,7 @@ impl Job<'_, '_> {
         self.back(Face::Blown(blown), wide * 2.0);
         if let Some(fan) = self.exit_fan(0.11 * speed + 3.0, wide * 0.6, (0.0, 0.5)) {
             let volume = 0.45 * m::PI * wide * wide * blown.depth;
-            self.chips(fan.at(0.05 * speed + 2.0), mat, volume * 0.55, 7, 0.6);
+            self.chips(fan.at(0.05 * speed + 2.0), mat, volume * 0.55, 7, 0.6, 0.0);
             self.crumbs(fan, GrainKind::Crumb, mat, 46, (0.4e-3, 2.6e-3), 0.0);
             // The plug goes with the bullet; the gypsum that breaks off around it only spills out behind.
             let fines = volume * 700.0 * 0.15;
@@ -333,7 +337,8 @@ impl Job<'_, '_> {
             tears: self.rng.int(3, 5) as u8,
             tear: self.rng.range(0.3, 0.8),
             depth: self.cx.depth.min(self.cx.thick),
-            wipe: 0.35,
+            wipe: 0.2,
+            reach: 0.75,
         };
         self.front(Face::Punched(punched), r * 3.5);
         if self.through() {

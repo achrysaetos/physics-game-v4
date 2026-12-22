@@ -5,6 +5,10 @@ in vec2 uv;
 #endif
 #ifdef LIGHTMAP
 in vec2 uv1;
+#ifdef LAYERED
+in vec3 farLight;            // where the face round the corner has its baked light, and its share
+out vec3 vFarLight;
+#endif
 #endif
 #ifdef HAS_COLOR
 in vec4 color;
@@ -12,9 +16,15 @@ out vec4 vColor;
 #endif
 #ifdef LAYERED
 in vec2 aLayer;              // LAYER, coverage
+in vec4 aSky;                // the way light gets in, as long as the share that does; depth below the face, 51 mm at 1
+out vec4 vSky;
 flat out int vLayer;
 flat out vec4 vTurn;         // local to world
 out float vAmount;
+#endif
+#ifdef PANE_LIGHT
+in vec3 home;                // where this point of a shard was in its pane, room space
+out vec3 vHome;
 #endif
 uniform mat4 modelMatrix;
 #ifdef CAP
@@ -122,7 +132,7 @@ void main() {
   #endif
   world = qrot(q, p) + a.xyz; wn = qrot(q, n); prev = qrot(d, p) + c.xyz;
   #ifdef LAYERED
-  vLayer = int(aLayer.x + 0.5); vAmount = aLayer.y; vTurn = q;
+  vLayer = int(aLayer.x + 0.5); vAmount = aLayer.y; vTurn = q; vSky = vec4(aSky.xyz * (255.0 / 127.0) - 1.0, aSky.w * 0.051);
   #ifndef SHADOW
   // Cracks and smears lie a hair above the face. Far away that hair is finer than the depth buffer.
   vec3 lift = (uCam - world) * 3e-5; world += lift; prev += lift;
@@ -198,6 +208,9 @@ void main() {
   vUv = vec2(0.0);
 #endif
   vExtra = extra;
+#ifdef PANE_LIGHT
+  vHome = home;
+#endif
 #if defined(BLOOD) && !defined(SHADOW)
   vRest = position; vNormalRest = normal;
 #endif
@@ -211,6 +224,9 @@ void main() {
 #else
   #ifdef LIGHTMAP
   vUv1 = uv1;
+  #ifdef LAYERED
+  vFarLight = farLight;
+  #endif
   #else
   vUv1 = vec2(0.0);
   #endif
