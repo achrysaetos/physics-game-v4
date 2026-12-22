@@ -20,12 +20,12 @@ export interface Stage {
   room: Vec3;
   /** The pointer, as a share of the picture from the top left. */
   pointer: readonly [number, number];
-  /** What is under the pointer. */
+  /** What the pointer is on. */
   under: Vec3 | null;
   /** The player's own shooter, and whether he is being walked. */
   self: Vec3; walking: boolean;
-  /** The moving thing that was zoomed in on. */
-  ride: Vec3 | null;
+  /** The moving thing that was zoomed in on, and whether the picture brings it to its middle or leaves it where it was put. */
+  ride: Vec3 | null; centre: boolean;
   /** The view is being turned by hand. */
   turning: boolean;
 }
@@ -77,7 +77,7 @@ export class Crane {
   /** `dt` is real time: the crane does not slow down with the world. */
   update(dt: number, s: Stage): CameraState {
     const ease = (rate: number) => 1 - Math.exp(-dt * rate);
-    const handled = this.turned.some(Boolean) || this.panned.some(Boolean) || this.want !== this.tall;
+    const handled = this.turned.some(Boolean) || this.panned.some(Boolean) || this.want !== this.tall && !s.centre;
 
     this.turn(s);
     if (this.panned.some(Boolean)) {
@@ -94,7 +94,7 @@ export class Crane {
     this.follow(ease, s, handled);
     this.base = this.inside(this.base, widest, s.aspect);
 
-    const slide: [number, number] = [edge(2 * s.pointer[0] - 1), edge(1 - 2 * s.pointer[1])], was = this.slid, k = ease(11);
+    const slide: [number, number] = s.centre ? [0, 0] : [edge(2 * s.pointer[0] - 1), edge(1 - 2 * s.pointer[1])], was = this.slid, k = ease(11);
     this.slid = s.turning ? slide : [settle(was[0], slide[0], k), settle(was[1], slide[1], k)];
     // The pointer moves while it turns the view, and that must not slide the picture.
     if (s.turning) this.base = add(this.base, this.off([was[0] - slide[0], was[1] - slide[1]], s.aspect));
@@ -129,7 +129,7 @@ export class Crane {
     if (!s.ride && this.want < CLOSE) return;
     const { right, up, ahead } = this.axes, d = sub(s.ride ?? s.self, this.base), half = [this.tall * s.aspect / 2, this.tall / 2] as const, box = s.ride ? TIGHT : LOOSE, k = ease(s.ride ? 9 : 5);
     [dot(d, right), dot(d, up)].forEach((x, i) => {
-      const a = Math.abs(x) / half[i]!, back = s.walking && !s.ride ? this.slack[i]! - ease(1.5) * (this.slack[i]! - box[i]!) : this.slack[i]!;
+      const a = Math.abs(x) / half[i]!, back = this.slack[i]! - (s.centre ? ease(5) : s.walking && !s.ride ? ease(1.5) : 0) * (this.slack[i]! - box[i]!);
       this.slack[i] = Math.max(box[i]!, handled ? a : Math.min(back, a));
       if (a > this.slack[i]!) this.base = add(this.base, i ? up : right, Math.sign(x) * (a - this.slack[i]!) * half[i]! * k);
     });

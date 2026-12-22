@@ -79,7 +79,7 @@ const pointer = { x: w / 2, y: h / 2, buttons: 0 };
 const BIT = [1, 4, 2];
 const send = (kind, type, init) => ({ kind, type, init });
 const at = (extra) => ({ clientX: pointer.x, clientY: pointer.y, buttons: pointer.buttons, ...extra });
-const go = (x, y) => { const m = { movementX: x - pointer.x, movementY: y - pointer.y }; Object.assign(pointer, { x, y }); return send('pointer', 'pointermove', at({ button: -1, ...m })); };
+const go = (tx, ty) => { const x = Math.min(w - 1, Math.max(0, tx)), y = Math.min(h - 1, Math.max(0, ty)), m = { movementX: x - pointer.x, movementY: y - pointer.y }; Object.assign(pointer, { x, y }); return send('pointer', 'pointermove', at({ button: -1, ...m })); };
 let glides = [], onto = null;
 const does = {
   move: (x, y) => [go(x * w, y * h)],

@@ -16,8 +16,9 @@ export class Grip {
 
   constructor(private readonly room: RoomSpec) {}
 
-  /** The hand has hold of something. */
+  /** The hand has hold of something, and where it means to bring it. */
   get holding(): boolean { return this.goal !== null; }
+  get at(): V3 | null { return this.goal; }
   get busy(): boolean { return this.holding || this.pushing; }
 
   grab(on: Spot, body: number): Deed {
