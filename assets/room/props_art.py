@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); CACHE = '/tmp/room/build/scan
 ALPHA = json.load(open(os.path.join(HERE, 'scan_shapes.json')))['alpha']
 SCAN_MAT = {'drill': 'polymer', 'radio': 'polymer', 'cement_bag': 'plaster', 'rubble_bag': 'plaster', 'gloves': 'cloth', 'clipboard': 'pine', 'broom': 'pine', 'stepladder': 'pine', 'tape_measure': 'polymer'}
 LOOKS.update({
-    'bench_top': L('bench_top', 'pine', 'core_endgrain', rep=(1.8, .7)), 'labels': L('labels', 'cardboard', 'core_cardboard'), 'paint_tin': L('paint_tin', 'steel', 'core_steel', rep=(.4964, .172)),
+    'bench_top': L('bench_top', 'pine', 'core_endgrain', rep=(1.8, .7)), 'bench_edge': L('bench_edge', 'pine', 'core_endgrain', rep=(1.8, .42)), 'labels': L('labels', 'cardboard', 'core_cardboard'), 'paint_tin': L('paint_tin', 'steel', 'core_steel', rep=(.4964, .172)),
     'cloth_sheet': L('cloth_dirt', 'cloth', 'cloth', rep=(3.2, 2.4), double=True), 'ceramic': L('grime', 'tile', 'core_tile', rep=(.4, .4), rough=.28), 'chip_paint': L('plaster_n', 'plaster', 'core_plaster', rep=(12, 3.2125)),
 })
 LABEL = {'thinset': (0, 0, .5, .5), 'compound': (.5, 0, .5, .5), 'tilebox': (0, .5, .5, .25), 'screws': (0, .75, .5, .25), 'cup': (.5, .5, .5, .25), 'level': (.5, .75, .5, .125)}
@@ -71,16 +71,41 @@ MADE = {}
 def made(f): MADE[f.__name__] = f; return f
 
 
+def knocked(P, T):
+    """The bench top as years have left it: its long corners rounded and dented, its four corners blunt."""
+    r = np.random.default_rng(63); P = P.copy()
+    for s in (-1, 1):
+        top, low = np.hypot(T - P[:, 1], .35 - s * P[:, 2]), np.hypot(P[:, 1] - T + .045, .35 - s * P[:, 2]); d, u = np.full(len(P), .0012), np.zeros(len(P))
+        for x, w, a in zip(r.uniform(-.88, .88, 40), r.uniform(.005, .015, 40), .0008 + .0038 * r.random(40) ** 3): d = d + a * np.exp(-((P[:, 0] - x) / w) ** 2)
+        for x, w, a in zip(r.uniform(-.88, .88, 12), r.uniform(.006, .015, 12), r.uniform(.0008, .0025, 12)): u = u + a * np.exp(-((P[:, 0] - x) / w) ** 2)
+        a, b = d * np.exp(-(top / .008) ** 2), u * np.exp(-(low / .007) ** 2); P[:, 1] += -.7 * a + .7 * b; P[:, 2] -= s * .8 * (a + b)
+        for e in (-1, 1):
+            q = np.hypot(.9 - e * P[:, 0], .35 - s * P[:, 2]); c = r.uniform(.004, .009) * np.exp(-(q / .012) ** 2) * (.6 + .4 * np.exp(-(T - P[:, 1]) / .02)); P[:, 0] -= e * .7 * c; P[:, 2] -= s * .7 * c
+    return P
+
+
 @made
 def bench():
-    p = Prop(); T = .9; r = np.random.default_rng(3)
+    p = Prop(); T = .9; r = np.random.default_rng(3); worn = lambda row, u, down: np.stack([u, (row + down) / .42], 1)
     for i in range(3):      # top planks share one painted, scarred image
         z = (i - 1) * .2335
-        for ax, sg, P, N, F, _ in rbox((1.8, .045, .2325), .003, 2, (4, 1, 1)):
-            P = P + (0, T - .0225 + (.0004 * (i - 1)), z); o = [k for k in range(3) if k != ax]; lk = 'bench_top' if ax == 1 else 'timber'
-            uv = np.stack([P[:, 0] / 1.8 + .5, (P[:, 2] + .35) / .7], 1) if ax == 1 else (np.stack([(r.integers(0, 24) * .1 + .05 + (P[:, 2] - z) * .4) / 2.4, (1.125 + (P[:, 1] - T + .0225)) / 1.2], 1) if ax == 0 else np.stack([(P[:, 0] + 1) / 2.4, (.35 + P[:, 1] - T + .0225) / 1.2], 1)); p.b.add(None, lk, P, N, uv, F, P[:, o], 0, .78 if lk == 'timber' else 1.0)
-    old = (.74, .68, .60)
-    for s in LY_shapes('bench')[2:]: p.box(None, 'timber', np.array(s['box']) * 2, s['pos'], bevel=.003, tint=np.array(old) * (1 + r.normal(0, .06)))
+        for ax, sg, P, N, F, shp in rbox((1.8, .045, .2325), .004, 2, (4 if i == 1 else 150, 1, 1)):
+            P = P + (0, T - .0225 + (.0004 * (i - 1)), z); o = [k for k in range(3) if k != ax]; lk = 'bench_top' if ax == 1 else 'bench_edge' if ax == 2 and i != 1 and sg == i - 1 else 'timber'
+            if ax == 1: uv = np.stack([P[:, 0] / 1.8 + .5, (P[:, 2] + .35) / .7], 1)
+            elif ax == 0: uv = np.stack([(r.integers(0, 24) * .1 + .05 + (P[:, 2] - z) * .4) / 2.4, (1.125 + (P[:, 1] - T + .0225)) / 1.2], 1)
+            else: uv = worn(0 if i == 0 else .045, P[:, 0] / 1.8 + .5, T - P[:, 1]) if lk == 'bench_edge' else np.stack([(P[:, 0] + 1) / 2.4, (.35 + P[:, 1] - T + .0225) / 1.2], 1)
+            if i != 1:
+                Q = knocked(P, T); G = Q.reshape(*shp, 3); n = np.cross(np.gradient(G, axis=0), np.gradient(G, axis=1)).reshape(-1, 3); n *= np.sign((n * N).sum(1, keepdims=True)); hurt = np.clip(np.linalg.norm(Q - P, axis=1) / .0006, 0, 1)[:, None]; N = norm(N * (1 - hurt) + norm(n) * hurt); P = Q
+            tint = 1.0 if lk != 'timber' else np.array((.50, .44, .38)) * (1 + .25 * np.sin(P[:, 2] * 40 + i))[:, None]; p.b.add(None, lk, P, N, uv, F, P[:, o], 0, tint)
+    for k, s in enumerate(LY_shapes('bench')[2:]):
+        b, at = np.array(s['box']) * 2, V(*s['pos']); long = int(np.argmax(b)); o = 0
+        for ax, sg, P, N, F, _ in rbox(b, .003, 1):
+            if ax == long: p.box(None, 'timber', b, at, bevel=.003, tint=(.42, .36, .30), faces={(a, g): None for a in range(3) for g in (-1, 1) if (a, g) != (ax, sg)}); continue
+            W = P + at; across = 3 - ax - long; down = b[across] / 2 - P[:, across]; o += 1
+            if long == 1: row, u = (.28, .35)[(k + o) % 2], ((k * 3 + o) // 2 % 2) * .5 + W[:, 1] / 1.8
+            elif across == 1: row, u = (.09 if sg < 0 else .185), (W[:, 0] / 1.8 + .5 if long == 0 else W[:, 2] / 1.8 + .25 + .4 * (at[0] > 0))
+            else: row, u = .10 + .085 * (sg > 0), W[:, long] / 1.8 + .5
+            p.b.add(None, 'bench_edge', W, N, worn(row, u, down), F, W[:, [i for i in range(3) if i != ax]], 0, 1 + r.normal(0, .05))
     p.box(None, 'plywood', (1.62, .018, .56), (0, .24, 0), bevel=.001, grain=0, tint=.62, faces={(0, 1): 'ply_edge', (0, -1): 'ply_edge', (2, 1): 'ply_edge', (2, -1): 'ply_edge'})
     for sx in (-1, 1):
         for sz in (-1, 1):
@@ -307,7 +332,7 @@ def pencil():
 
 @made
 def coffee_cup():
-    p = Prop(); w = (.70, .69, .64); p.turn(None, 'ceramic', [(0, .003), (.027, .003), (.030, 0), (.034, .0015), (.0385, .010), (.0405, .030), (.0408, .070), (.0408, .0925), (.0400, .0948), (.0385, .0935), (.0372, .070), (.0366, .020), (.030, .009), (0, .008)], (0, 0, 0), n=44, tint=w, smooth_deg=60); k = np.linspace(-1.15, 1.15, 16); p.loft('ceramic', [(.0395 + .030 * math.cos(a), .049 + .0285 * math.sin(a), 0) for a in k], .0125, .0085, 2.4, 14, w, up=(0, 0, 1), caps=False)
+    p = Prop(); w = (.70, .69, .64); p.turn(None, 'ceramic', [(0, .003), (.027, .003), (.030, 0), (.034, .0015), (.0385, .010), (.0405, .030), (.0408, .070), (.0408, .0925), (.0400, .0948), (.0385, .0935), (.0372, .070), (.0366, .020), (.030, .009), (0, .008)], (0, 0, 0), n=44, tint=w, smooth_deg=60); k = np.linspace(-1.62, 1.62, 20); p.loft('ceramic', [(.0395 + .030 * math.cos(a), .049 + .0285 * math.sin(a), 0) for a in k], .0125, .0085, 2.4, 14, w, up=(0, 0, 1), caps=False)
     p.turn(None, 'ceramic', [(0, .058), (.034, .058), (.0372, .0590)], (0, 0, 0), n=40, inner=True, tint=(.055, .028, .013))
     def bend(u, v): th = math.pi * 1.0 + (.5 - u) * 2.0; return np.stack([.0411 * np.cos(th), .082 - .050 * v, .0411 * np.sin(th)], 1), np.stack([np.cos(th), 0 * th, np.sin(th)], 1)
     p.label('cup', (0, 0, 0), (.08, 0, 0), (0, -.05, 0), bend=bend, seg=16); return p.b

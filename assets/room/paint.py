@@ -733,6 +733,62 @@ def bench_top():
     S.lay((.05, .04, .033), .7, mask=S.draw(nails, blur=.0014) * .75); S.save('bench_top', 86)
 
 
+BENCH_ROWS = ((0, .045), (.045, .045), (.09, .095), (.185, .095), (.28, .07), (.35, .07))      # start and height, m
+
+
+@job
+def bench_edge():
+    """What hands, hips and boots reach of the bench. World 1.8 x .42 m in rows: north and south edge of the top, north and south rail, legs with their feet at u 0 and .5."""
+    S = Surf(1.8, .42, 2048 / 1.8, 63); X, Y = S.X, S.Y; R = np.random.default_rng(63); at = np.array([a for a, _ in BENCH_ROWS], f32); row = np.searchsorted(at, Y, 'right') - 1; H = np.array([h for _, h in BENCH_ROWS], f32)[row]; ly = Y - at[row]
+    ci, ni, ri = (scan('hinoki_planks', k) for k in ('diff', 'nor', 'rough')); pitch = 1.89 / 13; edge, rail, leg = row < 2, (row == 2) | (row == 3), row > 3; half = leg & (X > .9); lx = X - .9 * half
+    pick = np.array([R.permutation(13)[:8]])[0][row + 2 * half]; off = R.uniform(0, 1.89, 8)[row + 2 * half]; u, v = (X + off) / 1.89, (pick * pitch + .024 + ly) / 1.89
+    c = bilinear(ci, u, v); c = np.clip(c / c.mean((0, 1)), .02, 5) ** 1.2; S.lay(c * np.array([.235, .158, .094], f32), .60 + .25 * bilinear(ri, u, v), bilinear(ni, u, v)[..., :2] * 1.3)
+    g, w = S.wear('SurfaceImperfections003', .5, 4, kind='opacity'), S.wear('raw_wooden_floor_01', 1.1, 3, .003); streak = np.asarray(Image.fromarray(noise(S.h, max(8, S.w // 60), 5, .6, 64)).resize((S.w, S.h), Image.BICUBIC), f32)
+    S.lay((.062, .045, .031), .72, mask=(.62 * smooth(-1.2, 1.9, .5 * g + .5 * w + .6 * streak)).clip(0, .75)); lo = np.minimum(ly, H - ly)
+    # greasy hands along the upper corner, hips and aprons across the middle: dark, and polished
+    wide = S.n(.32, 5, oct=3); reach = smooth(.02, .30, X) * smooth(1.78, 1.45, X); hand = edge * (.55 + .45 * np.tanh(wide)) * (.25 + .75 * reach) * (np.exp(-ly / .020) + .62) * (.80 + .20 * np.tanh(g)); S.lay((.042, .030, .021), .40, mask=(hand * 1.15).clip(0, .92))
+    S.lay((.050, .037, .027), .5, mask=((rail * (.70 * np.exp(-(H - ly) / .010) + .34 * smooth(-.6, 1.4, S.n(.22, 6)))) + leg * .42 * smooth(0, 1.5, S.n(.2, 7) + .5 * streak)).clip(0, .7))
+    # legs: wet mop and boots below, plaster splashed up
+    S.lay((.070, .055, .043), .8, mask=leg * (.80 * np.exp(-lx / (.055 + .02 * np.tanh(S.n(.03, 8)))) + .28 * np.exp(-lx / .22))); S.lay((.50, .475, .42), .92, None, .0003, mask=leg * np.exp(-lx / .16) * smooth(1.3, 2.1, S.n(.011, 9, .8, 4)) * .7)
+    def boots(d, k):
+        for q in range(26):
+            r_, x, y = R.integers(4, 6), R.uniform(.03, .34) + .9 * R.integers(0, 2), R.uniform(.006, .064); a = at[r_] + y; d.line([(p * k, m * k) for p, m in wander(x, a, x + R.normal(0, .03), a + R.uniform(-.03, .03), .002, 8, R)], fill=int(R.uniform(60, 200)), width=max(1, int(R.uniform(.001, .005) * k)))
+    S.lay((.030, .028, .026), .6, mask=S.draw(boots, blur=.0008) * smooth(-1, .8, S.n(.006, 10, .8, 3)) * .7)
+    # knocks along every corner: old ones filled with dirt, newer ones pale; torn slivers
+    def knocks(new):
+        def f(d, k):
+            for r_, (a, h) in enumerate(BENCH_ROWS):
+                for q in range((34, 34, 16, 16, 14, 14)[r_] // (2 if new else 1)):
+                    x, up = R.uniform(0, 1.8), R.random() < (.75 if r_ < 2 else .5); rx, ry = R.uniform(.0012, .009), R.uniform(.0010, .0042); y = a + (R.uniform(0, .003) if up else h - R.uniform(0, .003)); d.ellipse([(x - rx) * k, max(y - ry, a) * k, (x + rx) * k, min(y + ry, a + h) * k], fill=int(R.uniform(110, 255)))
+        return f
+    ragged = smooth(-1.6, .1, S.n(.003, 11, .8, 3)); m = S.draw(knocks(False), blur=.0005) * ragged; S.lay((.085, .060, .040), .85, None, -.0012, mask=m * .85); m = S.draw(knocks(True), blur=.0004) * ragged; S.lay((.32, .225, .135), .85, None, -.0011, mask=m * .75)
+    def slivers(d, k):
+        for r_, x, l, h in ((0, .52, .085, .0042), (0, 1.21, .050, .0030), (0, 1.60, .036, .0050), (1, .24, .060, .0040), (1, .95, .110, .0035), (2, .70, .070, .0050), (3, 1.10, .055, .0060)): a = at[r_] + (0 if r_ < 2 else .095 - h); b = wander(x, a + h, x + l, a + h * .2, .0012, 14, R); d.polygon([(x * k, a * k)] + [(p * k, q * k) for p, q in b] + [((x + l) * k, a * k)], fill=255)
+    m = S.draw(slivers); S.lay(c * np.array([.31, .215, .125], f32) * (.86 + .10 * streak.clip(-2, 2))[..., None], .9, None, -.0015, mask=m * .82)
+    # saw cuts that come over the south edge from the top, and a few of its own
+    def kerfs(d, k):
+        for r_, xs in ((1, (.105, .118, .149, .33, 1.52)), (0, (1.655, 1.671))):
+            for x in xs: l = R.uniform(.014, .034); d.line([(x * k, at[r_] * k), ((x + R.normal(0, .0008)) * k, (at[r_] + l) * k)], fill=255, width=max(1, int(.0022 * k)))
+    S.lay((.045, .032, .022), 1, None, -.003, mask=S.draw(kerfs))
+    def scratches(d, k):
+        for q in range(150): r_ = R.integers(0, 6); a, h = BENCH_ROWS[r_]; x, y, l = R.uniform(0, 1.8), a + R.uniform(.003, h - .003), R.uniform(.006, .06); d.line([(p * k, min(max(b, a), a + h - .001) * k) for p, b in wander(x, y, x + l, y + R.normal(0, .006), .0012, 8, R)], fill=int(R.uniform(70, 220)), width=max(1, int(R.uniform(.0004, .0010) * k)))
+    m = S.draw(scratches); S.col *= (1 + .55 * m)[..., None]; S.hgt -= .0004 * m
+    # paint, glue and thinset that ran over the edge and down
+    def runs(q):
+        def f(d, k):
+            for r_, x, l, a in q:
+                y, h = BENCH_ROWS[r_]; e = y + min(l, h - .001); p = wander(x, y, x + R.normal(0, .0012), e, .0008, 10, R); d.line([(i * k, j * k) for i, j in p], fill=255, width=max(2, int(a * .8 * k)), joint='curve')
+                if l < h: d.ellipse([(p[-1][0] - a * .60) * k, (e - a * 1.2) * k, (p[-1][0] + a * .60) * k, (e + a * .5) * k], fill=255)
+                d.polygon([((x + i) * k, j * k) for i, j in ((-a * 1.5, y), (-a * .62, y + a * .7), (-a * .45, y + a * 1.6), (a * .45, y + a * 1.5), (a * .60, y + a * .6), (a * 1.3, y))], fill=255)
+        return f
+    for i, (col, ro, q) in enumerate((((.56, .54, .48), .42, ((0, .285, .030, .0042), (0, .302, .090, .0052), (0, .331, .013, .0030), (0, 1.12, .018, .0034), (1, 1.42, .036, .0046), (1, 1.437, .015, .0030), (2, .309, .040, .0040))),
+                                      ((.05, .08, .085), .38, ((0, 1.335, .090, .0048), (0, 1.352, .021, .0034), (1, .62, .028, .0040), (2, 1.341, .026, .0036))), ((.42, .15, .06), .40, ((0, .872, .016, .0032), (1, .86, .040, .0038))), ((.50, .43, .28), .30, ((0, .640, .024, .0046), (0, .655, .010, .0040), (1, 1.05, .020, .0050))))):
+        m = smooth(.30, .70, S.draw(runs(q), blur=.0006) + .10 * S.n(.004, 40 + i, 1, 3)); S.lay(tuple(np.array(col) * .66), ro, None, .0006, mask=m * (.86 - .50 * smooth(.2, 1.4, S.n(.007, 30 + i, 1, 3))))
+    def spots(d, k):
+        for q in range(110): r_ = R.integers(0, 6); a, h = BENCH_ROWS[r_]; x, y, r = R.uniform(0, 1.8), a + R.uniform(.002, h - .002), .0004 + .0016 * R.random() ** 4; d.ellipse([(x - r) * k, (y - r) * k, (x + r) * k, (y + r) * k], fill=255)
+    S.lay((.34, .32, .28), .6, None, .0002, mask=S.draw(spots) * .6); S.col *= (1 - .22 * np.exp(-lo / .0022))[..., None]; S.col = S.col.clip(.012, .8); S.save('bench_edge', 84)
+
+
 @job
 def paint_tin():
     """Wrap label .4964 x .172 m of a half used tin, paint run down over the print."""
