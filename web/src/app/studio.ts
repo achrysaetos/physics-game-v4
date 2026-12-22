@@ -1,4 +1,5 @@
-import { createRenderer, type CameraState, type PropShape, type RenderOptions, type Vec3 } from '../render';
+import { createRenderer, type CameraState, type RenderOptions, type Vec3 } from '../render';
+import { earPosition } from '../audio/ears';
 import { brain, Game, type Moment, type Spot } from '../sim/game';
 import { DO, type Cue, type Deed } from '../sim/protocol';
 import { Crane } from './camera';
@@ -29,6 +30,8 @@ interface Studio {
   open(take: Take, w: number, h: number): Promise<{ times: number[]; step: number }>;
   /** Draws the next moment and gives it back as a picture, or null when only the clock should move on. */
   next(type: 'jpeg' | 'png' | null): Promise<{ picture: string | null; time: number; cost: number; notes: Notes }>;
+  /** The moment itself, for `scene=moment` on the renderer's own page. */
+  moment(): Moment['frame'];
   /** Everything there was to hear and who could make it, for the offline sound renderer. */
   score(): unknown;
 }
@@ -43,7 +46,7 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
   canvas.style.cssText = 'width:auto;height:auto';
   const renderer = createRenderer(canvas, base, { compress: false });
   let game: Game, take: Take, now: Moment, cues: Cue[] = [], begun = 0, still = 0, times: number[] = [], warm = false, worked = 0;
-  const heard: number[][] = [];
+  const heard: number[][] = [], ears: number[][] = [];
   const crane = new Crane();
 
   const place = (p: Point): [number, number, number] => {
@@ -102,6 +105,8 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
         for (let k = 8; k > 0; k--) if (tick - k * gap >= 0) { await run(tick - k * gap); draw(); }
       }
       await run(tick);
+      const eye = camera((now.tick - begun) * game.step);
+      ears.push([...earPosition(eye, game.room.size), ...[0, 1, 2].map((j) => eye.target[j]! - eye.position[j]!)]);
       const t0 = performance.now();
       let picture: string | null = null;
       if (type) { draw(); picture = canvas.toDataURL(`image/${type}`, 0.93); }
@@ -111,9 +116,10 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
       const feet = now.frame.people.map((p) => p.bones);
       return { picture, time: t, cost: performance.now() - t0, notes: { sim, ankles: feet.flatMap((b) => [b[16 * 7 + 1]!, b[19 * 7 + 1]!]), chest: feet.map((b) => b[3 * 7 + 1]!) } };
     },
+    moment: () => now.frame,
     score: () => ({
-      room: game.room, listener: { pos: camera(take.from).target }, people: game.people.length, gun_sounds: game.gunSounds.map((s) => s.name),
-      bodies: game.room.props.map((p, k) => ({ id: game.props[k], mat: p.mat, mass: p.mass, half: halfOf(p.shapes?.[0]) })), events: heard,
+      room: game.room, ears, people: game.builds.map((b) => ({ id: b.id, height: b.height, mass: b.mass, female: b.sex === 'f' })),
+      gun_sounds: game.gunSounds.map((s) => s.name), props: game.props, events: heard,
     }),
   };
 
@@ -128,12 +134,4 @@ function moments(t: Take): number[] {
   const list: number[] = [], every = typeof t.every === 'number' ? [[t.from, t.every] as const] : t.every;
   for (let at = t.from; at <= t.to + 1e-9; at += every.findLast((e) => e[0] <= at + 1e-9)![1]) list.push(at);
   return list;
-}
-
-/** Half extents of a prop's main part, which set the pitch of its ring. */
-function halfOf(s: PropShape | undefined): Vec3 {
-  if (!s) return [0.05, 0.05, 0.05];
-  if ('box' in s) return s.box;
-  if ('cyl' in s) return [s.cyl[0], s.cyl[1], s.cyl[0]];
-  return [0, 1, 2].map((k) => (Math.max(...s.hull.map((p) => p[k]!)) - Math.min(...s.hull.map((p) => p[k]!))) / 2) as unknown as Vec3;
 }

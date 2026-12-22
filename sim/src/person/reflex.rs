@@ -66,11 +66,25 @@ impl Bow {
         self.0[j + 3].x += 0.25 * elbow * RAD;
         self
     }
+    /// The same as `leg` for hip and knee, in place of what was there.
+    pub fn leg_to(&mut self, i: usize, hip: f64, knee: f64) -> &mut Self {
+        for (j, x) in [(13, hip), (14, knee)] { self.0[j + 4 * i].x = x * RAD; }
+        self
+    }
     pub fn leg(&mut self, i: usize, hip: f64, knee: f64, ankle: f64) -> &mut Self {
         let j = 13 + 4 * i;
         self.0[j].x += hip * RAD;
         self.0[j + 1].x += knee * RAD;
         self.0[j + 2].x += ankle * RAD;
+        self
+    }
+    /// No two arms are caught in the same place by a fright: one flies up, the other hardly stirs or goes out for balance.
+    fn uneven(&mut self, rng: &mut Rng) -> &mut Self {
+        for i in 0..2 {
+            let k = rng.range(0.0, 1.2);
+            for j in 5 + 4 * i..9 + 4 * i { self.0[j] *= k; }
+            self.arm(i, [0.0; 2], [rng.range(-20.0, 18.0), rng.range(-6.0, 26.0)], rng.range(-8.0, 12.0));
+        }
         self
     }
     fn scale(&mut self, rng: &mut Rng, by: f64) -> Self { for b in &mut self.0 { *b *= v3(rng.range(1.0 - by, 1.0 + by), rng.range(1.0 - by, 1.0 + by), rng.range(1.0 - by, 1.0 + by)); } *self }
@@ -87,8 +101,8 @@ pub fn startle(rng: &mut Rng) -> [V3; JOINTS] {
     b.trunk([6.0, 6.0, 6.0], 0.0, 0.0).neck(22.0, 0.0, 0.0);
     // Not everyone's knees give.
     let legs = if rng.f() < 0.45 { 1.0 } else { 0.25 };
-    for i in 0..2 { b.arm(i, [26.0, 8.0], [0.0, 8.0], 58.0).leg(i, 12.0 * legs, 22.0 * legs, 9.0 * legs); }
-    b.scale(rng, 0.25).0
+    for i in 0..2 { b.arm(i, [26.0, 8.0], [0.0, 8.0], 44.0).leg(i, 12.0 * legs, 22.0 * legs, 9.0 * legs); }
+    b.uneven(rng).scale(rng, 0.25).0
 }
 
 /// How the body snatches the struck place away and closes round it before its owner knows of it.
@@ -119,11 +133,11 @@ pub fn burst(at: &Place, rng: &mut Rng) -> [V3; JOINTS] {
         }
         Part::Belly => {
             b.trunk([16.0, 11.0, 6.0], 7.0 * s, 0.0).neck(10.0, 0.0, 0.0);
-            for i in 0..2 { b.arm(i, [8.0, 10.0], [-4.0, -6.0], 52.0).leg(i, 24.0, 22.0, 6.0); }
+            for i in 0..2 { b.arm(i, [8.0, 10.0], [-4.0, -6.0], 36.0).leg(i, 24.0, 22.0, 6.0); }
         }
         Part::Hip => {
             b.trunk([9.0 * f.max(-0.5), 6.0 * f.max(-0.5), 4.0], 14.0 * s, 0.0).neck(8.0, 0.0, 0.0).leg(i, 26.0, 38.0, 10.0).leg(1 - i, 4.0, 10.0, 4.0);
-            for i in 0..2 { b.arm(i, [10.0, 4.0], [-4.0, 10.0], 44.0); }
+            for i in 0..2 { b.arm(i, [10.0, 4.0], [-4.0, 14.0], 26.0); }
         }
         Part::Shoulder | Part::Arm | Part::Hand => {
             let hand = if at.part == Part::Hand { 1.0 } else { 0.0 };
@@ -134,10 +148,10 @@ pub fn burst(at: &Place, rng: &mut Rng) -> [V3; JOINTS] {
         Part::Thigh | Part::Shin | Part::Foot => {
             let low = if at.part == Part::Thigh { 0.0 } else { 1.0 };
             b.trunk([9.0, 7.0, 4.0], 7.0 * s, 0.0).neck(9.0, 0.0, 0.0).leg(i, 32.0, 50.0 + 12.0 * low, 12.0 + 6.0 * low).leg(1 - i, 3.0, 6.0, 2.0);
-            for i in 0..2 { b.arm(i, [10.0, 4.0], [-4.0, 16.0], 40.0); }
+            for i in 0..2 { b.arm(i, [10.0, 4.0], [-4.0, 20.0], 22.0); }
         }
     }
-    b.scale(rng, 0.25).0
+    b.uneven(rng).scale(rng, 0.25).0
 }
 
 /// How the trunk is carried afterwards to spare the wound, and how far the knees give, 0 to 1.
@@ -163,6 +177,7 @@ pub fn nurse(at: &Place, rng: &mut Rng) -> ([V3; JOINTS], f64) {
 /// The trunk of someone who makes themselves small.
 pub fn cower(fear: f64) -> [V3; JOINTS] {
     let mut b = Bow([V3::ZERO; JOINTS]);
-    b.trunk([18.0 * fear, 15.0 * fear, 12.0 * fear], 0.0, 0.0);
+    let k = 0.35 + 0.65 * fear;
+    b.trunk([27.0 * k, 20.0 * k, 14.0 * k], 0.0, 0.0);
     b.0
 }

@@ -58,6 +58,7 @@ pub struct Posture {
     turn: [f64; 3],
     /// Someone lying hurt moves in efforts with rests between.
     effort: Option<Effort>,
+    last: Stir,
     rest: f64,
 }
 
@@ -66,11 +67,53 @@ struct Effort {
     /// How far through it is, and how long it takes, s.
     at: f64,
     long: f64,
-    /// Which leg does more.
+    kind: Stir,
+    /// Which leg does more, how far it goes compared with ordinary, and which way it turns the trunk, 1 to the left.
     leg: usize,
-    /// How tightly it curls the body; below 0 the back arches and the legs push out.
-    curl: f64,
+    size: f64,
     twist: f64,
+}
+
+/// What someone in pain on the floor does with a moment's strength.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stir { Curl, Arch, Kick, Roll }
+
+impl Effort {
+    fn first(rng: &mut Rng) -> Self { Effort { at: 0.0, long: rng.range(1.4, 2.4), kind: Stir::Curl, leg: rng.next() as usize % 2, size: 1.0, twist: 0.0 } }
+
+    /// Something else than `last`. `legs` is what strength each leg has left.
+    fn next(last: Stir, legs: [f64; 2], rng: &mut Rng) -> Self {
+        let odds = [(Stir::Curl, 1.0), (Stir::Arch, 0.8), (Stir::Kick, if legs[0].max(legs[1]) > 0.5 { 1.3 } else { 0.0 }), (Stir::Roll, 1.0)].map(|(k, o)| (k, if k == last { 0.0 } else { o }));
+        let mut x = rng.f() * odds.iter().map(|o| o.1).sum::<f64>();
+        let kind = odds.iter().find(|o| { x -= o.1; x < 0.0 }).map_or(Stir::Curl, |o| o.0);
+        // The leg that still works does the pushing.
+        let leg = if (legs[0] - legs[1]).abs() > 0.25 { (legs[1] > legs[0]) as usize } else { rng.next() as usize % 2 };
+        let twist = if kind == Stir::Roll { (if rng.f() < 0.5 { 1.0 } else { -1.0 }) * rng.range(0.7, 1.2) } else { rng.range(-0.35, 0.35) };
+        Effort { at: 0.0, long: if kind == Stir::Kick { rng.range(0.9, 2.0) } else { rng.range(1.0, 2.4) }, kind, leg, size: rng.range(0.7, 1.35), twist }
+    }
+
+    /// The pose it goes for, from how the body lies.
+    fn pose(&self, at: &Place, back: f64, left: f64) -> [V3; JOINTS] {
+        let (l, k) = (self.leg, self.size);
+        let hard = sin(PI * self.at).max(0.0);
+        let mut b = Bow(curled_up(at, back, left, if self.kind == Stir::Curl { k } else { 0.8 }, (l, hard * k)));
+        match self.kind {
+            Stir::Curl => {}
+            Stir::Arch => {
+                for (j, x) in TRUNK.into_iter().zip([-9.0, -9.0, -8.0]) { b.0[j].x = (x * k).to_radians(); }
+                b.leg_to(l, 4.0, 14.0).leg_to(1 - l, 16.0, 38.0);
+            }
+            // Pushes out along the floor and is pulled up again.
+            Stir::Kick => if self.at < 0.4 { b.leg_to(l, 6.0, 8.0); } else { b.leg_to(l, 40.0 + 28.0 * k, 72.0 + 36.0 * k); },
+            Stir::Roll => {
+                let over = (self.twist < 0.0) as usize;
+                b.leg_to(over, 62.0, 85.0).leg_to(1 - over, 24.0, 40.0);
+                b.0[13 + 4 * over].y -= 0.25;
+            }
+        }
+        for j in TRUNK { b.0[j].z += self.twist * 0.30; }
+        b.0
+    }
 }
 
 /// Which way up a body lies: 1 on its back, -1 on its face, and 1 with its left side up.
@@ -106,38 +149,50 @@ fn curled_up(at: &Place, back: f64, left: f64, tight: f64, heel: (usize, f64)) -
         return b.0;
     }
     b.leg(heel.0, 14.0 * heel.1, 30.0 * heel.1, 6.0 * heel.1);
+    // On the back the soles stay on the floor: the knee bends twice as far as the hip.
+    let flat = ((back - 0.15) / 0.4).clamp(0.0, 1.0);
+    for j in [13, 17] {
+        let hip = b.0[j].x.min(1.05);
+        b.0[j].x += (hip - b.0[j].x) * flat;
+        b.0[j + 1].x += ((2.0 * hip).min(2.15) - b.0[j + 1].x).max(0.0) * flat;
+    }
     b.0
 }
 
 impl Posture {
-    pub fn new(rng: &mut Rng) -> Self { Posture { c: [V3::ZERO; JOINTS], share: [0.0; JOINTS], firm: 1.0, lain: 0.0, turn: [rng.f() * 6.0, rng.f() * 6.0, rng.f() * 6.0], effort: None, rest: 0.0 } }
+    pub fn new(rng: &mut Rng) -> Self { Posture { c: [V3::ZERO; JOINTS], share: [0.0; JOINTS], firm: 1.0, lain: 0.0, turn: [rng.f() * 6.0, rng.f() * 6.0, rng.f() * 6.0], effort: None, last: Stir::Curl, rest: 0.0 } }
+
+    /// Legs that no longer hold the body up can still push and pull along the floor. `stand` is what they give on the feet.
+    pub fn legs(&self, stand: [f64; 2]) -> [f64; 2] {
+        let k = 0.6 * ((self.lain - 0.4) / 1.2).clamp(0.0, 1.0);
+        stand.map(|s| s.max(k))
+    }
 
     /// `fold` is the trunk's pose while on the feet, if it has one. Someone who `slides` pushes the back against the wall behind while the knees give.
     #[allow(clippy::too_many_arguments)]
     pub fn hold(&mut self, p: &mut Person, w: &World, at: Option<&Place>, fold: Option<[V3; JOINTS]>, down: bool, slides: bool, pain: f64, breath: f64, dt: f64, rng: &mut Rng) {
         self.lain = if down { self.lain + dt } else { 0.0 };
         // There is less and less strength to answer the pain with.
-        let life = pain * p.harm.awake * p.vigor.min(1.0) * exp(-self.lain / 20.0);
+        let life = pain * p.harm.awake * p.vigor.min(1.0) * exp(-self.lain / 28.0);
         for (t, r) in self.turn.iter_mut().zip([1.0, 0.63, 1.7]) { *t += dt * r * (0.9 + 0.9 * pain); }
         let wave = |k: usize, a: f64| a * sin(self.turn[k % 3] * (1.0 + 0.13 * k as f64) + 2.1 * k as f64);
         let (goal, on, firm, pace) = match at {
             Some(at) if down => {
-                let mut try_again = |first: bool| Effort { at: 0.0, long: if first { rng.range(2.0, 3.4) } else { rng.range(1.2, 3.0) }, leg: rng.next() as usize % 2,
-                    curl: if first { 1.0 } else if rng.f() < 0.25 { -0.35 } else { rng.range(0.3, 1.4) }, twist: if first { 0.0 } else { rng.range(-0.22, 0.22) } };
-                if self.lain <= dt { (self.effort, self.rest) = (Some(try_again(true)), 0.0); }
+                let able = |l: usize| (13 + 4 * l..16 + 4 * l).map(|j| (p.muscles[j].cap_neg + p.muscles[j].cap_pos).element_sum() / 6.0).fold(1.0, f64::min);
+                if self.lain <= dt { (self.effort, self.rest) = (Some(Effort::first(rng)), 0.0); }
                 match &mut self.effort {
-                    Some(e) => { e.at += dt / e.long; if e.at > 1.0 { self.effort = None; self.rest = rng.range(0.3, 1.8) / life.max(0.12); } }
-                    None => { self.rest -= dt; if self.rest < 0.0 && life > 0.06 { self.effort = Some(try_again(false)); } }
+                    Some(e) => { e.at += dt / e.long; if e.at > 1.0 { self.last = e.kind; self.effort = None; self.rest = rng.range(0.1, 0.9) / life.max(0.12); } }
+                    None => { self.rest -= dt; if self.rest < 0.0 && life > 0.06 { self.effort = Some(Effort::next(self.last, [able(0), able(1)], rng)); } }
                 }
-                let e = self.effort.unwrap_or(Effort { at: 0.0, long: 1.0, leg: 0, curl: 0.0, twist: 0.0 });
-                let hard = sin(PI * e.at.powf(0.7)).max(0.0);
+                let e = self.effort;
+                let hard = e.map_or(0.0, |e| sin(PI * e.at.powf(0.7)).max(0.0));
                 let up = sits(p, w);
                 let (back, left) = lies(p, w);
-                let mut g = if up { seated(at, 1 - at.limb()) } else { curled_up(at, back, left, e.curl, (e.leg, hard * e.curl.max(0.0))) };
-                for j in TRUNK { g[j] += v3(wave(j, 0.06), wave(j + 1, 0.07), wave(j + 2, 0.06) + e.twist * 0.5) * hard; }
+                let mut g = if up { seated(at, 1 - at.limb()) } else { e.map_or_else(|| curled_up(at, back, left, 0.0, (0, 0.0)), |e| e.pose(at, back, left)) };
+                for j in TRUNK { g[j] += v3(wave(j, 0.06), wave(j + 1, 0.07), wave(j + 2, 0.06)) * hard; }
                 // Sitting up takes work all the time, lying only in the efforts.
                 let hard = if up { hard.max(0.5) } else { hard };
-                (g, hard.sqrt() * (life * 4.0).min(1.0), 0.14 + 0.36 * hard * life, 1.1)
+                (g, hard.sqrt() * (life * 4.0).min(1.0), 0.16 + 2.4 * hard * life, 2.2)
             }
             _ => {
                 let mut g = fold.unwrap_or([V3::ZERO; JOINTS]);

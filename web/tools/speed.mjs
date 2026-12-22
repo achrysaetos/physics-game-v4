@@ -1,6 +1,7 @@
 /**
  * How long the browser's simulation takes for one picture at 60 a second, without the renderer:
  * node tools/speed.mjs [scene ...]     scenes: quiet, panic, floor (ten bodies and 500 cases)
+ * BARE=1 leaves the clothes stiff, to see what they cost.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -16,6 +17,7 @@ function open(cast, armed = true) {
   for (const c of cast) {
     const i = lend(read(`spec/people/${c.id}.json`), (d, n) => x.sim_add_person(w, d, n, 0, ...c.at, c.yaw));
     lend(brain, (b, n) => x.sim_person_brain(w, i, b, n));
+    if (!process.env.BARE) lend(read(`web/public/assets/people/soft/${c.id}.cage`), (b, n) => x.sim_person_soft(w, i, b, n));
     if (c.limp) x.sim_person_tone(w, i, 0);
   }
   if (armed) x.sim_arm(w, 0, 15, 0);

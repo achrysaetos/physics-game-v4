@@ -47,7 +47,7 @@ export const EVENT = {
 export interface PersonView {
   /** 22 x 7: joint centre xyz, rotation from rest xyzw. */
   bones: Float32Array;
-  /** Bend in radians of the three joints of thumb, index, middle, ring and little finger, left hand, then right: 30. */
+  /** For thumb, index, middle, ring and little finger, left hand, then right: bend of the three joints and swing of the root to the side, radians. 40. */
   fingers: Float32Array;
   /** lids, jaw, grimace, gaze yaw, gaze pitch, pallor, brow_knit, brow_raise, squint, snarl, mouth_stretch. */
   face: Float32Array;
@@ -56,6 +56,8 @@ export interface PersonView {
    * age s, seed, the way out in rest space xyz, kind (0 a bullet's way in, 1 its way out, 2 blood on a palm).
    */
   wounds?: Float32Array;
+  /** Where every node of the clothes and flesh is, four words each as `Soft::show` in sim/src/soft/mod.rs packs them. Empty: all as skinned. */
+  soft?: Float32Array;
 }
 
 /** (1 + parts) x 7: the frame's pose, then each part in the order of `parts` in the gun's spec. A part with rotation 0, 0, 0, 0 is not there: a magazine on the floor is a gun of which only that is left. */

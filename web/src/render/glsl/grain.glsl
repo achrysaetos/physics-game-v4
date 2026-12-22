@@ -23,6 +23,7 @@ vec3 powder(int mat) {
     case MAT_STEEL: case MAT_ALU: return vec3(0.34, 0.33, 0.32);
     case MAT_BRASS: case MAT_COPPER: return vec3(0.62, 0.40, 0.24);
     case MAT_LEAD: return vec3(0.22, 0.22, 0.24);
+    case MAT_SHELL: return vec3(0.66, 0.64, 0.60);
     case MAT_GLASS_T: case MAT_GLASS_A: return vec3(0.72, 0.78, 0.76);
   }
   return vec3(0.60, 0.575, 0.53);

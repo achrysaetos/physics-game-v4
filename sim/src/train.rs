@@ -107,7 +107,7 @@ fn cast() -> &'static Vec<PersonDef> {
 impl Env {
     fn new(seed: u64) -> Self {
         Env {
-            w: World::new(vec![Material { id: "x".into(), density: 1.0, mu: 1.0, rest: 0.0, hz: 100.0 }]), rng: Rng::new(seed), t: 0.0, end: 0.0, next_cmd: 0.0, next_push: 0.0,
+            w: World::new(vec![Material { id: "x".into(), density: 1.0, mu: 1.0, rest: 0.0, hz: 100.0, ends: None }]), rng: Rng::new(seed), t: 0.0, end: 0.0, next_cmd: 0.0, next_push: 0.0,
             push_left: 0.0, push_f: V3::ZERO, push_seg: 3, push_at: V3::ZERO, last: vec![], last2: vec![], amp: [[0.0; AMP_FRAME]; 3], pts: [V3::ZERO; AMP_POINTS],
             mu: 1.0, down: 0.0, fallen: false, steps: 0, airborne: [false; 2], air_t: [0.0; 2], sum: [0.0; INFO], since_push: 9.0,
         }

@@ -20,6 +20,7 @@ pub mod policy;
 pub mod reflex;
 pub mod sense;
 pub mod shooter;
+pub mod steady;
 pub mod stoop;
 pub mod track;
 
@@ -154,6 +155,10 @@ pub struct Person {
     pub shooter: Option<Box<shooter::Shooter>>,
     pub harm: harm::Harm,
     pub instinct: Option<Box<instinct::Instinct>>,
+    /// The player's own shooter only.
+    pub steady: Option<steady::Steady>,
+    /// Clothes and flesh, when their cage was handed in.
+    pub soft: Option<Box<crate::soft::Soft>>,
 }
 
 pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
@@ -216,7 +221,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
         harm: harm::Harm::new(&def, id), sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
         cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
         tone: 1.0, stand: [1.0; 2], mien: mien::Mien::new(id), palms, push: 0.0, vigor: 1.0, strain: 1.0, brace: [1.0; 4], brace_lag: [1.0; 4], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
-        action: vec![], policy: None, life: None, walls: vec![], wall_turn: 0, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None, instinct: None,
+        action: vec![], policy: None, life: None, walls: vec![], wall_turn: 0, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None, instinct: None, steady: None, soft: None,
     };
     p.instinct = Some(Box::new(instinct::Instinct::new(&p, w)));
     p.build = Some(Arc::new(p.build(w)));
@@ -349,9 +354,7 @@ impl Person {
         let ms = w.rates.muscles;
         if w.tick % w.rates.collide == 0 { self.feel(w); }
         let brain = ((0.02 / h).round() as u64).max(1);
-        let mut life = self.life.take();
-        if life.as_mut().is_some_and(|l| !l.rests(self)) {
-            let l = life.as_mut().unwrap();
+        if let Some(mut l) = self.life.take() {
             // No order reaches the muscles of someone who is out.
             if self.tone > 0.0 && (w.tick + self.id as u64 * 7 % 10 * (brain / 10)) % brain == 0 {
                 let n = self.load_n.max(1) as f64;
@@ -361,6 +364,7 @@ impl Person {
                 self.drives.wall = self.wall(w);
                 l.beat(self, w);
             }
+            self.life = Some(l);
         } else if self.policy.as_ref().is_some_and(|p| p.inputs() == mind::OBS) { self.live(w); } else if !self.external && (w.tick + (self.id as u64 * 7 % 10) * (brain / 10)) % brain == 0 {
             self.sense(w);
             self.think(w);
@@ -372,7 +376,6 @@ impl Person {
                 self.action = a;
             } else if self.balance.on { self.act_on(&vec![0.0; self.act.len() + 3]); }
         }
-        self.life = life;
         if let Some(mut d) = self.instinct.take() {
             d.update(self, w);
             self.instinct = Some(d);
@@ -382,7 +385,13 @@ impl Person {
             self.shooter = Some(s);
         }
         self.suffer(w);
-        if w.tick % ms == 0 { self.activate(w, h * ms as f64); }
+        if w.tick % ms == 0 {
+            self.activate(w, h * ms as f64);
+            if let Some(mut s) = self.steady.take() {
+                s.hold(self, w, self.life.as_ref().map_or(self.cmd.vel, |l| l.going()), h * ms as f64);
+                self.steady = Some(s);
+            }
+        }
     }
 
     /// The learned controller: feel at 60 Hz, decide at 30.

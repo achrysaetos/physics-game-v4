@@ -96,6 +96,7 @@ float shIrradiance(vec4 c, vec3 n) {
 #define MAT_LEATHER 20
 #define MAT_WOOL 21
 #define MAT_KEVLAR 22
+#define MAT_SHELL 23
 
 // Surface classes in the G-buffer.
 #define CLASS_STD 0
@@ -130,4 +131,9 @@ vec2 envBrdf(float rough, float nv) {
 vec3 aoMultiBounce(float v, vec3 albedo) {
   vec3 a = 2.0404 * albedo - 0.3324, b = -4.7951 * albedo + 0.6417, c = 2.7552 * albedo + 0.6903;
   return max(vec3(v), ((v * a + b) * v + c) * v);
+}
+/** What shows through blood this many metres thick: it lets a little red through and next to nothing else, and dries brown. */
+vec3 under(vec3 albedo, float thick, float dry) {
+  vec3 through = exp(-vec3(6000.0, 34000.0, 38000.0) * thick);
+  return albedo * through + mix(vec3(0.022, 0.0016, 0.0013), vec3(0.030, 0.0085, 0.0045), dry) * (1.0 - through);
 }
