@@ -73,7 +73,7 @@ fn the_houses_opposite_answer_a_shot() {
     assert!((slap - first - due).abs() < 6.0, "{} ms, due {due}", slap - first);
     assert!((0.02..0.6).contains(&(level / direct)), "{}", level / direct);
     let (_, late) = peak(&x, 400.0, 490.0);
-    assert!(late < 0.006 * direct, "{}", late / direct);
+    assert!(late < 0.05 * level, "{}", late / level);
 }
 
 #[test]
