@@ -2,14 +2,15 @@ import * as THREE from 'three';
 import type { FrameInput, ScarView } from './frame';
 import { STRIDE } from './frame';
 import { blockoutLook } from './blockout';
+import { Skin } from './skin';
 import { Kind, type Batch, type Surface, type SurfaceFactory } from './surfaces';
 import { layers, Weld, type Patch } from './weld';
 
-/** The surface a scar was made in. Its texture, tint and baked light run on across the scar as an affine map. */
-interface Host { surface: Surface; object: Kind; uv: Affine | null; uv1: Affine | null; tint: readonly number[] | null }
-/** Value at the frame's origin, then change per metre along u and along v. */
-type Affine = readonly [readonly [number, number], readonly [number, number], readonly [number, number]];
+/** The surface a scar was made in. Its texture, tint, baked light and shape run on across the scar. */
+interface Host { surface: Surface; object: Kind; skin: Skin | null }
 interface Piece { host: Host; patch: Omit<Patch, 'slot'> }
+/** A scar fitted to what is drawn: its pieces, and how far each of its cuts stands off the solid that was hit. */
+interface Fitted { pieces: Piece[]; seats: number[] }
 
 /**
  * Holes, craters and dents as real geometry. The flat face has the scar's outline cut from it in every pass
@@ -18,7 +19,7 @@ interface Piece { host: Host; patch: Omit<Patch, 'slot'> }
 export class Scars {
   static readonly KEY = 'scars';
   private readonly welds = new Map<Surface, Weld>();
-  private readonly pieces = new WeakMap<ScarView, Piece[]>();
+  private readonly fitted = new WeakMap<ScarView, Fitted>();
   private readonly plain = new Map<number, Surface>();
   private last: readonly ScarView[] = [];
   /** Poses of the scars, 7 each, rebuilt every frame because loose things carry theirs along. */
@@ -40,9 +41,9 @@ export class Scars {
     this.last = scars.slice();
     const by = new Map<Surface, { key: unknown; patch: () => Patch }[]>([...this.welds.keys()].map((k) => [k, []]));
     scars.forEach((s, slot) => {
-      let parts = this.pieces.get(s);
-      if (!parts) this.pieces.set(s, (parts = this.split(s, s.body < 0 ? room : bodyBatches(s.body), f.world.materials[s.material]?.id ?? '')));
-      for (const p of parts) {
+      let fit = this.fitted.get(s);
+      if (!fit) this.fitted.set(s, (fit = this.fit(s, s.body < 0 ? room : bodyBatches(s.body), f.world.materials[s.material]?.id ?? '')));
+      for (const p of fit.pieces) {
         const l = by.get(p.host.surface) ?? []; by.set(p.host.surface, l);
         l.push({ key: p, patch: () => ({ slot, ...p.patch }) });
       }
@@ -70,72 +71,64 @@ export class Scars {
     this.poses.set([o.x, o.y, o.z, q.x, q.y, q.z, q.w], i * 7);
   }
 
+  /** How far the drawn face stands off the cut's own plane, once `update` has seen the scar. */
+  seat(s: ScarView, cut: number): number { return this.fitted.get(s)?.seats[cut] ?? 0; }
+
   /** Divides the mesh between the surface it entered and the one it left by. */
-  private split(s: ScarView, hosts: readonly Batch[], material: string): Piece[] {
-    const n = s.positions.length / 3, front = this.host(hosts, s.frame, s.material, material, s.body);
-    const layer = layers(n, s.layer, s.amount);
-    if (!s.back) return [{ host: front, patch: { ...this.wear(s, front, s.frame), layer, index: s.index } }];
-    const back = this.host(hosts, s.back.frame, s.material, material, s.body);
-    if (back.surface === front.surface && !back.uv) return [{ host: front, patch: { ...this.wear(s, front, s.frame), layer, index: s.index } }];
-    const depth = vec(s.back.frame, 0).sub(vec(s.frame, 0)).dot(vec(s.frame, 9)), near: number[] = [], far: number[] = [];
+  private fit(s: ScarView, hosts: readonly Batch[], material: string): Fitted {
+    const n = s.positions.length / 3, all = layers(n, s.layer, s.amount), sky = bytes(s), seats = s.cuts.map(() => 0);
+    const reach = s.positions.reduce((m, v, i) => (i % 3 === 2 ? m : Math.max(m, Math.abs(v))), 0.004), front = this.host(hosts, s.frame, s, reach, material);
+    seats[0] = front.skin?.at(0, 0).z ?? 0;
+    const whole = (h: Host, at: Float32Array) => ({ host: h, patch: { ...this.wear(s, h, at), layer: all, sky, index: s.index } });
+    if (!s.through) return { pieces: [whole(front, s.frame)], seats };
+    const far = s.cuts.at(-1)!.frame, back = this.host(hosts, far, s, reach, material);
+    seats[seats.length - 1] = back.skin?.at(0, 0).z ?? 0;
+    if (back.surface === front.surface && !back.skin?.batch.mesh.geometry.hasAttribute('uv')) return { pieces: [whole(front, s.frame)], seats };
+    const depth = vec(far, 0).sub(vec(s.frame, 0)).dot(vec(s.frame, 9)), near: number[] = [], other: number[] = [];
     for (let i = 0; i < s.index.length; i += 3) {
       const t = [s.index[i]!, s.index[i + 1]!, s.index[i + 2]!] as const, z = (s.positions[t[0] * 3 + 2]! + s.positions[t[1] * 3 + 2]! + s.positions[t[2] * 3 + 2]!) / 3;
-      (z > depth / 2 ? near : far).push(...t);
+      (z > depth / 2 ? near : other).push(...t);
     }
-    return [compact({ ...this.wear(s, front, s.frame), layer, index: near }, front), compact({ ...this.wear(s, back, s.back.frame, s.frame), layer, index: far }, back)];
+    return { pieces: [compact({ ...this.wear(s, front, s.frame), layer: all, sky, index: near }, front), compact({ ...this.wear(s, back, far), layer: all, sky, index: other }, back)], seats };
   }
 
-  /** Vertex data that continues the host surface over the scar. `at` is where the host was found, `local` what positions are relative to. */
-  private wear(s: ScarView, h: Host, at: Float32Array, local: Float32Array = at): Omit<Patch, 'slot' | 'layer' | 'index'> {
-    const n = s.positions.length / 3, o = vec(at, 0), u = vec(at, 3), v = vec(at, 6), lo = vec(local, 0), lu = vec(local, 3), lv = vec(local, 6), ln = vec(local, 9), p = new THREE.Vector3();
-    const map = (a: Affine | null) => {
-      if (!a) return undefined;
-      const out = new Float32Array(n * 2);
-      for (let i = 0; i < n; i++) {
-        p.copy(lo).addScaledVector(lu, s.positions[i * 3]!).addScaledVector(lv, s.positions[i * 3 + 1]!).addScaledVector(ln, s.positions[i * 3 + 2]!).sub(o);
-        const x = p.dot(u), y = p.dot(v);
-        out[i * 2] = a[0][0] + x * a[1][0] + y * a[2][0]; out[i * 2 + 1] = a[0][1] + x * a[1][1] + y * a[2][1];
-      }
-      return out;
-    };
-    let color: Float32Array | undefined;
-    if (h.tint) { color = new Float32Array(n * 4); for (let i = 0; i < n; i++) color.set(h.tint, i * 4); }
-    return { positions: s.positions, normals: s.normals, uv: map(h.uv), uv1: map(h.uv1), color };
+  /** Lays the scar on the drawn surface: every vertex takes its height, its lean, its texture and its light from the point below it. */
+  private wear(s: ScarView, h: Host, at: Float32Array): Omit<Patch, 'slot' | 'layer' | 'sky' | 'index'> {
+    const n = s.positions.length / 3;
+    if (!h.skin) return { positions: s.positions, normals: s.normals };
+    const o = vec(at, 0), u = vec(at, 3), v = vec(at, 6), w = vec(at, 9), lo = vec(s.frame, 0), lu = vec(s.frame, 3), lv = vec(s.frame, 6), ln = vec(s.frame, 9);
+    const p = new THREE.Vector3(), up = new THREE.Vector3(), Z = new THREE.Vector3(0, 0, 1), lean = new THREE.Quaternion(), out = { positions: new Float32Array(n * 3), normals: new Float32Array(n * 3), uv: new Float32Array(n * 2), uv1: new Float32Array(n * 2), color: new Float32Array(n * 4) };
+    const home = (d: THREE.Vector3, to: Float32Array, i: number) => { const x = u.x * d.x + v.x * d.y + w.x * d.z, y = u.y * d.x + v.y * d.y + w.y * d.z, z = u.z * d.x + v.z * d.y + w.z * d.z; to[i * 3] = x * lu.x + y * lu.y + z * lu.z; to[i * 3 + 1] = x * lv.x + y * lv.y + z * lv.z; to[i * 3 + 2] = x * ln.x + y * ln.y + z * ln.z; };
+    const away = (a: ArrayLike<number>, i: number) => p.set(0, 0, 0).addScaledVector(lu, a[i * 3]!).addScaledVector(lv, a[i * 3 + 1]!).addScaledVector(ln, a[i * 3 + 2]!);
+    const shift = lo.clone().sub(o), nrm = s.normals!;
+    for (let i = 0; i < n; i++) {
+      away(s.positions, i).add(shift);
+      const x = p.dot(u), y = p.dot(v), z = p.dot(w), spot = h.skin.at(x, y);
+      p.set(x, y, z + spot.z).sub(up.set(shift.dot(u), shift.dot(v), shift.dot(w))); home(p.clone(), out.positions, i);
+      away(nrm, i); lean.setFromUnitVectors(Z, up.set(...spot.n));
+      p.set(p.dot(u), p.dot(v), p.dot(w)).applyQuaternion(lean); home(p.clone(), out.normals, i);
+      out.uv.set(spot.uv, i * 2); out.uv1.set(spot.uv1, i * 2); out.color.set(spot.tint, i * 4);
+    }
+    return out;
   }
 
-  private host(hosts: readonly Batch[], frame: Float32Array, mat: number, name: string, body: number): Host {
-    const o = vec(frame, 0), n = vec(frame, 9), ray = new THREE.Raycaster(o.clone().addScaledVector(n, 0.02), n.clone().negate(), 0, 0.05);
-    let best: { d: number; batch: Batch; face: THREE.Face } | null = null;
-    const probe = new THREE.Mesh();
-    probe.material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
-    for (const b of hosts) {
-      probe.geometry = b.mesh.geometry; if (b.placement.kind === 'static') probe.matrixWorld.copy(b.mesh.matrixWorld); else probe.matrixWorld.identity();
-      for (const hit of ray.intersectObject(probe, false)) {
-        const d = Math.abs(hit.distance - 0.02) + (b.surface.mat === mat ? 0 : 0.004);
-        if (hit.face && Math.abs(hit.face.normal.dot(n)) > 0.7 && (!best || d < best.d)) best = { d, batch: b, face: hit.face };
-      }
-    }
-    const object = body < 0 ? Kind.Room : Kind.Prop;
-    if (!best) {
-      let s = this.plain.get(mat);
-      if (!s) this.plain.set(mat, (s = { mat, ...blockoutLook(name) }));
-      return { surface: s, object, uv: null, uv1: null, tint: null };
-    }
-    const g = best.batch.mesh.geometry, { a, b, c } = best.face, m = best.batch.placement.kind === 'static' ? best.batch.mesh.matrixWorld : new THREE.Matrix4();
-    const pos = g.getAttribute('position'), P = [a, b, c].map((i) => new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(m).sub(o));
-    const u = vec(frame, 3), v = vec(frame, 6), X = P.map((p) => [p.dot(u), p.dot(v)] as const);
-    const affine = (name_: string): Affine | null => {
-      const t = g.getAttribute(name_); if (!t) return null;
-      const T = [a, b, c].map((i) => [t.getX(i), t.getY(i)] as const);
-      const e1 = [X[1]![0] - X[0]![0], X[1]![1] - X[0]![1]] as const, e2 = [X[2]![0] - X[0]![0], X[2]![1] - X[0]![1]] as const, det = e1[0] * e2[1] - e1[1] * e2[0];
-      if (Math.abs(det) < 1e-12) return null;
-      const du = [0, 1].map((k) => { const d1 = T[1]![k]! - T[0]![k]!, d2 = T[2]![k]! - T[0]![k]!; return [(d1 * e2[1] - d2 * e1[1]) / det, (d2 * e1[0] - d1 * e2[0]) / det] as const; });
-      const at = [0, 1].map((k) => T[0]![k]! - X[0]![0] * du[k]![0] - X[0]![1] * du[k]![1]);
-      return [[at[0]!, at[1]!], [du[0]![0], du[1]![0]], [du[0]![1], du[1]![1]]];
-    };
-    const col = g.getAttribute('color');
-    return { surface: best.batch.surface, object, uv: affine('uv'), uv1: affine('uv1'), tint: col ? [col.getX(a), col.getY(a), col.getZ(a), 1] : null };
+  private host(hosts: readonly Batch[], frame: Float32Array, s: ScarView, reach: number, name: string): Host {
+    const skin = Skin.find(hosts, frame, reach, s.material), object = s.body < 0 ? Kind.Room : Kind.Prop;
+    if (skin) return { surface: skin.batch.surface, object, skin };
+    let plain = this.plain.get(s.material);
+    if (!plain) this.plain.set(s.material, (plain = { mat: s.material, ...blockoutLook(name) }));
+    return { surface: plain, object, skin: null };
   }
+}
+
+/** Which way light gets in, and in the fourth byte how deep below the face a vertex lies, 0.2 mm a step. */
+function bytes(s: ScarView): Uint8Array {
+  const n = s.positions.length / 3, out = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < 3; k++) out[i * 4 + k] = s.sky?.[i * 3 + k] ?? (k === 2 ? 254 : 127);
+    out[i * 4 + 3] = Math.min(Math.max(Math.round(-s.positions[i * 3 + 2]! * 5000), 0), 255);
+  }
+  return out;
 }
 
 const vec = (a: ArrayLike<number>, i: number) => new THREE.Vector3(a[i], a[i + 1], a[i + 2]);
@@ -144,11 +137,11 @@ const vec = (a: ArrayLike<number>, i: number) => new THREE.Vector3(a[i], a[i + 1
 function compact(p: Omit<Patch, 'slot'>, host: Host): Piece {
   const map = new Map<number, number>(), index = new Uint32Array(p.index.length);
   for (let i = 0; i < p.index.length; i++) { const v = p.index[i]!; let k = map.get(v); if (k === undefined) map.set(v, (k = map.size)); index[i] = k; }
-  const take = (a: Float32Array | undefined, size: number) => {
+  const take = <T extends Float32Array | Uint8Array>(a: T | undefined, size: number): T | undefined => {
     if (!a) return undefined;
-    const out = new Float32Array(map.size * size);
+    const out = new (a.constructor as new (n: number) => T)(map.size * size);
     for (const [from, to] of map) for (let k = 0; k < size; k++) out[to * size + k] = a[from * size + k]!;
     return out;
   };
-  return { host, patch: { positions: take(p.positions, 3)!, normals: take(p.normals, 3), layer: take(p.layer, 2)!, uv: take(p.uv, 2), uv1: take(p.uv1, 2), color: take(p.color, 4), index } };
+  return { host, patch: { positions: take(p.positions, 3)!, normals: take(p.normals, 3), layer: take(p.layer, 2)!, sky: take(p.sky, 4), uv: take(p.uv, 2), uv1: take(p.uv1, 2), color: take(p.color, 4), index } };
 }

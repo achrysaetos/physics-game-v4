@@ -483,7 +483,6 @@ class ShopRenderer implements Renderer {
     this.pass.tone.material.uniforms.uLinear!.value = options.debug === 'linear' ? 1 : 0;
     this.cuts(options, frame);
 
-    this.marks.update(frame.marks, frame.scars);
     this.uploadPoses(frame);
     this.skeletons.update(frame.people, paused);
     this.drapery.update(r, frame.people, paused);
@@ -598,7 +597,7 @@ class ShopRenderer implements Renderer {
     Object.assign(this.tex.gAlbedo, { value: a }); Object.assign(this.tex.gNormal, { value: n }); Object.assign(this.tex.gMotion, { value: m });
     Object.assign(this.tex.gIndirect, { value: e }); Object.assign(this.tex.gParams, { value: p });
     this.tex.gDepth.value = this.mirrors.depth; this.tex.uAo.value = this.tex.uOcclusion.value = white;
-    this.marks.update(frame.marks, frame.scars); this.uploadPoses(frame); this.glass.update(frame, new THREE.Vector3());
+    this.uploadPoses(frame); this.glass.update(frame, new THREE.Vector3());
     for (const c of Object.values(this.factory.cutPlanes)) c.value.set(0, 1, 0, 100);
     for (const l of this.leaning) l.plane.value.w = 100;
     this.glass.own.uWestCut!.value = 100; this.lightU.uFlashOn!.value = 0; this.debug.value = 0;
@@ -698,6 +697,7 @@ class ShopRenderer implements Renderer {
     const w = f.world, p = this.poses, prev = this.prev, bodyKey = (i: number) => `body:${w.bodyMeshes[f.bodies[i * STRIDE.bodies]!]}`;
     const broke = this.shards.update(f), hurt = this.scars.update(f, this.fixed.filter((b) => b.gbuffer && b.placement.kind === 'static'), (b) => p.batchesOf(bodyKey(b)));
     if (broke || hurt) this.batches = [...this.fixed, ...this.shards.batches(), ...this.scars.batches()];
+    this.marks.update(f.marks, f.scars ?? [], (s, i) => this.scars.seat(s, i));
     p.begin(this.view.camera.position);
     p.add(f.bodies.length / STRIDE.bodies, bodyKey, f.bodies, prev?.bodies ?? null, STRIDE.bodies, 1, (i) => this.marks.run(i));
     const eye = this.view.camera.position, round = (i: number) => {
@@ -707,7 +707,7 @@ class ShopRenderer implements Renderer {
     p.add(f.rounds.length / STRIDE.rounds, round, f.rounds, prev?.rounds ?? null, STRIDE.rounds, 1, (i) => f.rounds[i * STRIDE.rounds + 8]!);
     this.shards.setBase(p.add(f.shards.length / STRIDE.shards, () => Shards.KEY, f.shards, prev?.shards ?? null, STRIDE.shards, 1, () => 0));
     const scars = this.scars.poses, before = prev?.scars.length === scars.length ? prev.scars : null;
-    this.scars.setBase(p.add(scars.length / 7, () => Scars.KEY, scars, before, 7, 0, () => 0, (i) => Math.max(f.scars![i]!.body, 0)));
+    this.scars.setBase(p.add(scars.length / 7, () => Scars.KEY, scars, before, 7, 0, (i) => this.marks.core(i), (i) => Math.max(f.scars![i]!.body, 0)));
     this.bullets(f);
     // All guns together, because copies of a part are one draw.
     const guns = join(f.guns), row = f.guns.flatMap((g, i) => Array.from({ length: g.length / 7 }, (_, k) => [i, k] as const));

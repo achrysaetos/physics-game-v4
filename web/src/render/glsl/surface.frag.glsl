@@ -19,6 +19,7 @@ in vec4 vColor;
 flat in int vLayer;
 flat in vec4 vTurn;
 in float vAmount;
+in vec4 vSky;
 #endif
 
 layout(location = 0) out vec4 oAlbedo;   // sqrt(base colour), class
@@ -37,7 +38,7 @@ uniform float uNormalScale;
 uniform float uDust;
 uniform int uClass;
 uniform float uAlphaCut;
-#ifdef SKINNED
+#if defined(SKINNED) || defined(LAYERED)
 uniform vec3 uSunDir;
 #endif
 #ifdef MAP
@@ -201,9 +202,12 @@ void main() {
 #ifdef LAYERED
   if (vAmount < 0.999 && vAmount < ign(gl_FragCoord.xy, uFrame)) discard;
   if (vLayer != LAYER_FACE) {
-    vec3 bump = layerSurface(s, vLayer, vLocal);
+    vec4 back = vec4(-vTurn.xyz, vTurn.w);
+    vec3 bump = layerSurface(s, fetchCore(vExtra.x), vLayer, vLocal, vSky.w, qrot(back, ng), qrot(back, vec3(0.0, 1.0, 0.0)));
     s.n = normalize(ng + qrot(vTurn, bump));
   }
+  float open_ = length(vSky.xyz);
+  s.ao *= open_;
 #endif
 
 #ifdef SKINNED
@@ -232,6 +236,12 @@ void main() {
   vec3 params = vec3(s.coat, 0.0, 0.0);
 #ifdef BLOOD
   bleed(s, int(vExtra.y), cls == CLASS_SKIN);
+#endif
+#ifdef LAYERED
+  // The walls of a hole shade it from the sun: they leave a cone open round the middle of the sky it sees.
+  if (cls == CLASS_STD && open_ < 0.985) {
+    params.y = 1.0 - smoothstep(-0.16, 0.16, dot(qrot(vTurn, vSky.xyz) / max(open_, 1e-3), uSunDir) - sqrt(saturate(1.0 - open_)));
+  }
 #endif
   float dust = 0.0;
   if (uDust > 0.0) {
@@ -292,6 +302,10 @@ void main() {
   oIndirect = vec4(0.0);
 #ifdef LIGHTMAP
   if (!cap) oIndirect = vec4(texture(uLightMap, vec2(vUv1.x, 1.0 - vUv1.y)).rgb * uLightMapScale * uExposure, 1.0);
+  #ifdef LAYERED
+  // The map holds the light on the face that was hit. The next pass has to know which way that face looks.
+  if (!cap) { vec2 e = floor(octEncode(qrot(vTurn, vec3(0.0, 0.0, 1.0))) * 7.0 + 7.5); oIndirect.a = 2.0 + e.x + 15.0 * e.y; }
+  #endif
 #endif
   oParams = vec4(params, s.ao);
 }

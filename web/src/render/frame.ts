@@ -114,7 +114,32 @@ export interface DamageMesh {
   layer?: ArrayLike<number>;
   /** Per vertex, how much of a smear or crack is there, 0..1. */
   amount?: ArrayLike<number>;
+  /** Per vertex, three bytes, 127 is zero: which way light still gets in, as long as the share of it that does. Left out, all of it does. */
+  sky?: Uint8Array;
   index: ArrayLike<number>;
+}
+
+/** What a scar takes out of one flat face. */
+export interface Cut {
+  /** Origin, u, v, n. */
+  frame: Float32Array;
+  /** How far the break goes in, for faces that lie hidden behind this one. */
+  deep: number;
+  /** u, v pairs. */
+  outline: Float32Array;
+}
+
+/** How the inside of a break looks, beyond its shape: the failure crate's `Core`. */
+export interface Core {
+  seed: number;
+  /** Mean radius of the broken part, and of what the nose crushed. */
+  radius: number; pit: number;
+  /** 0..1: bullet metal left in the middle, and powder thrown on the face round it. */
+  lead: number; powder: number;
+  /** Unevenness of the edge, finer than the mesh, m. */
+  ragged: number;
+  /** From the face down, pairs: a material (24 base coat, 25 tile adhesive) and the depth it ends at. */
+  strata: ArrayLike<number>;
 }
 
 /** The failure crate's `Scar::geometry()`. Vertices are in the entry frame: x along u, y along v, z out of the face. */
@@ -125,10 +150,11 @@ export interface ScarView extends DamageMesh {
   body: number;
   /** Entry frame: origin, u, v, n. */
   frame: Float32Array;
-  /** Outline to take out of the entry face, u, v pairs. */
-  cut: Float32Array;
-  /** The far face, when it was hurt. */
-  back?: { frame: Float32Array; cut: Float32Array };
+  core: Core;
+  /** The entry face first, then any face round a corner that broke off with it. */
+  cuts: readonly Cut[];
+  /** The last cut is the far face. */
+  through: boolean;
 }
 
 /**

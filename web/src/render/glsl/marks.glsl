@@ -1,24 +1,31 @@
 // Permanent damage. Marks live in a texture, four texels each:
 //   pos.xyz kind | normal.xyz size(radius) | tangent.xyz depth | seed, -, -, -
+// The cut a scar made in a face keeps other things in the last five:
+//   ... corners, or minus the number of radii at even angles | first texel of them, material + 0.99 * powder, depth of the break, raggedness
 // Room marks are bucketed in a world grid; a body's marks are one run in the same texture.
 uniform sampler2D uMarks;
 uniform highp usampler2D uMarkGrid;   // offset << 8 | count
 uniform vec4 uMarkGridInfo;           // nx, ny, nz, cells per metre
 uniform vec3 uMarkGridMin;
-#ifndef MARK_SHADING
 uniform int uMatId;
+#ifdef MARK_SHADING
+struct Surf {
+  vec3 p, n;        // world
+  vec3 albedo;
+  float rough, metal, ao, coat;
+};
 #endif
 
 #define MK_BLOOD 6
 #define MK_SMEAR 7
 #define MK_CUT 9
 
-struct Mark { vec3 pos, n, t; float size, depth, seed; int kind; };
+struct Mark { vec3 pos, n, t; float size, depth, seed, powder, deep, ragged; int kind; };
 
 vec4 markTexel(int i) { return texelFetch(uMarks, ivec2(i & 1023, i >> 10), 0); }
 Mark fetchMark(int i) {
   vec4 a = markTexel(i * 4), b = markTexel(i * 4 + 1), c = markTexel(i * 4 + 2), d = markTexel(i * 4 + 3);
-  Mark m; m.pos = a.xyz; m.kind = int(a.w); m.n = b.xyz; m.size = b.w; m.t = c.xyz; m.depth = c.w; m.seed = d.x;
+  Mark m; m.pos = a.xyz; m.kind = int(a.w); m.n = b.xyz; m.size = b.w; m.t = c.xyz; m.depth = c.w; m.seed = d.x; m.powder = d.y; m.deep = d.z; m.ragged = d.w;
   return m;
 }
 uint worldMarkRun(vec3 p) {
@@ -27,11 +34,27 @@ uint worldMarkRun(vec3 p) {
   return texelFetch(uMarkGrid, ivec2(c.x + c.z * n.x, c.y), 0).r;
 }
 uint bodyMarkRun(float code) { int c = int(code); return uint(c & 63) | (uint(c >> 6) << 8u); }
-/** Even-odd test against the outline the scar was built from, so the edge meets its mesh exactly. */
+float radiusAt(int base, int i) { return markTexel(base + (i >> 2))[i & 3]; }
+/** How far the outline lies from the middle, the way `q` points. */
+float rimAt(Mark m, vec2 q) {
+  int n = -int(m.depth), base = int(m.seed);
+  float a = atan(q.y, q.x) / (2.0 * PI); a = (a < 0.0 ? a + 1.0 : a) * float(n);
+  int i = min(int(a), n - 1); float f = a - float(i), r0 = radiusAt(base, i), r1 = radiusAt(base, i + 1 == n ? 0 : i + 1);
+  return r0 * r1 / max(mix(r1, r0, f), 1e-6);   // along the straight line between them, like the mesh
+}
+/** The face crumbles in toward the hole by less than the mesh can show. It never opens a gap: the scar runs on below. */
+float crumble(Mark m, vec2 q) {
+  if (m.ragged <= 0.0) return 1.2e-4;
+  vec3 k = vec3(q, m.size);
+  return 1.2e-4 + m.ragged * (0.85 * vnoise(k * 1100.0) + 0.55 * vnoise(k * 2900.0 + 7.0));
+}
+/** True inside the outline the scar was built from. */
 bool inCut(Mark m, vec2 q) {
   float r = length(q);
   if (r > m.size) return false;
-  q += q * (1.2e-4 / max(r, 1e-6));   // the face keeps a hair over the scar's rim, so no light leaks along the seam
+  float in_ = crumble(m, q);
+  if (m.depth < 0.0) return r < rimAt(m, q) - in_;
+  q += q * (in_ / max(r, 1e-6));
   int n = int(m.depth), base = int(m.seed); bool inside = false;
   vec4 t = markTexel(base + (n - 1) / 2); vec2 a = ((n - 1) & 1) == 1 ? t.zw : t.xy;
   for (int i = 0; i < n; i++) {
@@ -42,6 +65,8 @@ bool inCut(Mark m, vec2 q) {
   }
   return inside;
 }
+/** The faces a cut opens: the one that was hit and whatever lies hidden behind it, down to the bottom of the break. */
+bool cutDepth(Mark m, float z) { return z < 0.012 && z > -max(m.deep + 0.002, 0.010); }
 vec3 markLocal(Mark m, vec3 p) {
   vec3 d = p - m.pos;
   return vec3(dot(d, m.t), dot(d, cross(m.n, m.t)), dot(d, m.n));
@@ -53,13 +78,44 @@ bool inHole(uint run, vec3 p, vec3 n) {
     Mark m = fetchMark(first + i);
     if (m.kind != MK_CUT) continue;
     vec3 q = markLocal(m, p);
-    if (abs(q.z) < 0.010 && dot(n, m.n) > 0.5 && inCut(m, q.xy)) return true;
+    if (cutDepth(m, q.z) && dot(n, m.n) > 0.35 && inCut(m, q.xy)) return true;
   }
   return false;
 }
 
 #ifdef MARK_SHADING
 vec3 fromLocal(Mark m, vec3 v) { return v.x * m.t + v.y * cross(m.n, m.t) + v.z * m.n; }
+
+/** What the material is as dust. */
+vec3 powderOf(int look) {
+  switch (look) {
+    case MAT_CONCRETE: return vec3(0.60, 0.59, 0.56);
+    case MAT_BRICK: return vec3(0.66, 0.41, 0.30);
+    case MAT_PLASTER: return vec3(0.84, 0.825, 0.79);
+    case MAT_DRYWALL: return vec3(0.86, 0.85, 0.83);
+    case MAT_TILE: return vec3(0.80, 0.76, 0.70);
+    case LOOK_BASE: return vec3(0.68, 0.64, 0.57);
+    case LOOK_ADHESIVE: return vec3(0.60, 0.59, 0.56);
+  }
+  return vec3(0.6, 0.55, 0.48);
+}
+/** Dust blown over the face round a crater, thickest at the rim and in streaks, and what of it ran down a wall. */
+void powder(Mark m, vec2 q, inout Surf s) {
+  float r = length(q), rim = m.depth < 0.0 ? rimAt(m, q) : m.size, out_ = max(r - rim, 0.0), much = fract(m.powder) / 0.99;
+  vec2 e = q / max(r, 1e-5), down = -vec2(m.t.y, cross(m.n, m.t).y); float steep = length(down);
+  float ray = vnoise(vec3(e * 5.0, m.size * 997.0)), fine = vnoise(vec3(q * 700.0, 2.0)) * 0.55 + vnoise(vec3(q * 2300.0, 5.0)) * 0.45;
+  float cover = 0.95 * exp(-out_ / (rim * (0.10 + 0.55 * ray * ray)));
+  if (steep > 0.3) {
+    down /= steep;
+    float x = dot(q, vec2(-down.y, down.x)), y = dot(q, down), run = vnoise(vec3(x * 230.0, y * 9.0, m.size * 577.0));
+    float wide = smoothstep(1.0, 0.35, abs(x) / (rim * (0.75 + 0.5 * run)));
+    cover = max(cover, steep * wide * smoothstep(0.0, rim, y) * exp(-out_ / (rim * (0.35 + 2.6 * run * run))) * 0.8);
+  }
+  cover = much * smoothstep(0.0, 0.62, cover - 0.38 * fine);
+  if (cover < 0.004) return;
+  s.albedo = mix(s.albedo, powderOf(int(m.powder)) * (0.9 + 0.2 * fine), 0.88 * cover);
+  s.rough = mix(s.rough, 0.96, cover); s.metal *= 1.0 - cover; s.coat *= 1.0 - cover;
+}
 
 struct Wet { float film, depth, flat_, inside; vec3 lean; };
 /** Applies the marks in a run to a surface. Returns false where the surface is gone. */
@@ -69,7 +125,12 @@ bool applyMarks(uint run, inout Surf s, vec3 p) {
   for (int i = 0; i < count; i++) {
     Mark m = fetchMark(first + i);
     vec3 q = markLocal(m, p);
-    if (m.kind == MK_CUT) { if (abs(q.z) < 0.010 && dot(s.n, m.n) > 0.35 && inCut(m, q.xy)) return false; continue; }
+    if (m.kind == MK_CUT) {
+      if (dot(s.n, m.n) < 0.35 || !cutDepth(m, q.z)) continue;
+      if (inCut(m, q.xy)) return false;
+      if (fract(m.powder) > 0.02 && q.z > -0.004 && dot(q.xy, q.xy) < sq(6.0 * m.size)) powder(m, q.xy, s);
+      continue;
+    }
     bool smear = m.kind == MK_SMEAR;
     float reach = m.size * (smear ? 4.0 : 1.6) + 0.002, r = length(q.xy);
     if (r > reach || abs(q.z) > 0.012 || dot(s.n, m.n) < 0.25) continue;

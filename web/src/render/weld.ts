@@ -8,6 +8,8 @@ export interface Patch {
   normals?: Float32Array | undefined;
   /** Pairs: layer, amount. */
   layer: Float32Array;
+  /** Four bytes a vertex, see `DamageMesh.sky`. */
+  sky?: Uint8Array | undefined;
   uv?: Float32Array | undefined;
   uv1?: Float32Array | undefined;
   color?: Float32Array | undefined;
@@ -64,6 +66,7 @@ export class Weld {
     put('position', p.positions);
     put('normal', p.normals ?? faceNormals(p.positions, p.index));
     put('aLayer', p.layer);
+    put('aSky', p.sky ?? new Uint8Array(n * 4).map((_, i) => [127, 127, 254, 0][i & 3]!));
     put('aSlot', new Float32Array(n).fill(p.slot));
     for (const k of this.extras) put(k, p[k] ?? new Float32Array(n * (k === 'color' ? 4 : 2)).fill(1));
     const ix = c.geometry.index!;
@@ -76,6 +79,7 @@ export class Weld {
   private open(room: number, triRoom: number): Chunk {
     const g = new THREE.BufferGeometry(), attr = (name: string, size: number) => g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(room * size), size));
     attr('position', 3); attr('normal', 3); attr('aLayer', 2); attr('aSlot', 1);
+    g.setAttribute('aSky', new THREE.BufferAttribute(new Uint8Array(room * 4), 4, true));
     for (const k of this.extras) attr(k, k === 'color' ? 4 : 2);
     g.setIndex(new THREE.BufferAttribute(new Uint32Array(triRoom), 1));
     const c: Chunk = { batch: this.make(g), geometry: g, verts: 0, tris: 0, room, triRoom };

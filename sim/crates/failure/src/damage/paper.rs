@@ -1,5 +1,5 @@
 //! Plasterboard and corrugated card: paper that tears and a core that crumbles.
-use super::spall::Spall;
+use super::Spall;
 use super::{ang, Face, GrainKind, Job, N};
 use crate::geom::{Convex, Layer, Mesh};
 use crate::m;
@@ -268,11 +268,12 @@ impl Job<'_, '_> {
                 depth: (0.35 * t).min(r * 0.9),
                 pit: DVec2::new(r, 0.0),
                 stretch: self.tangent.normalize_or_zero() * (self.stretch() + 2.0),
-                facets: 4,
+                drift: DVec2::ZERO,
+                scoops: 4,
                 bumps: 0.35e-3,
+                lip: 0.0,
                 skim: Some(DVec2::new(radius * self.rng.range(1.3, 1.9), 0.35e-3)),
                 under: Layer::PaperTorn,
-                smear: 0.2,
             };
             self.front(Face::Spall(groove), radius * 9.0);
             let fan = self.back_fan(14.0, radius, (0.1, 0.8));

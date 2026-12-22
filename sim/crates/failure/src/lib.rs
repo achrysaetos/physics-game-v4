@@ -12,8 +12,8 @@ pub mod penetrate;
 pub mod rng;
 
 pub use bullet::{Air, Bullet, Kind, Segment};
-pub use damage::{Face, Geometry, Grain, GrainKind, Piece, Scar};
+pub use damage::{Edge, Face, Geometry, Grain, GrainKind, Piece, Scar};
 pub use geom::{Convex, Frame, Layer, Mesh};
-pub use hit::{hit, Cell, Exit, Hit, Ledger, Outcome, Response};
+pub use hit::{hit, Bond, Cell, Exit, Hit, Ledger, Outcome, Response};
 pub use material::{Material, MATERIALS};
 pub use rng::Rng;

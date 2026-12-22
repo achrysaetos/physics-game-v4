@@ -97,6 +97,9 @@ float shIrradiance(vec4 c, vec3 n) {
 #define MAT_WOOL 21
 #define MAT_KEVLAR 22
 #define MAT_SHELL 23
+// What else a wall is made of inside: `BASE_COAT` and `ADHESIVE` of the failure crate.
+#define LOOK_BASE 24
+#define LOOK_ADHESIVE 25
 
 // Surface classes in the G-buffer.
 #define CLASS_STD 0

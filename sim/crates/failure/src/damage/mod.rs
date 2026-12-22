@@ -1,5 +1,6 @@
 //! What a hit leaves behind. A `Scar` is a compact, permanent description; `Scar::geometry`
 //! rebuilds the same triangles from it whenever the renderer asks.
+mod crater;
 mod eject;
 mod metal;
 mod paper;
@@ -17,10 +18,11 @@ use glam::{DQuat, DVec2, DVec3};
 pub use metal::{Dish, Petals};
 pub use paper::{Blown, Punched};
 pub use soft::{Lip, Threads};
-pub use spall::{Cone, Spall, TileBreak};
+pub use crater::Spall;
+pub use spall::{Cone, TileBreak};
 pub use timber::{Splintered, Tuck};
 
-/// Points round every closed outline, so faces and bores always stitch.
+/// Points round a closed outline, for every face but a crater, which takes as many as its size needs.
 pub const N: usize = 60;
 
 /// A loose solid that has just broken off. `shape` is centred on its centre of mass.
@@ -106,10 +108,17 @@ pub enum Face {
 }
 
 impl Face {
-    fn build(&self, seed: u32, hole: Option<&[DVec3]>, out: &mut Mesh) -> Vec<DVec2> {
+    /// Points round a face that can have any number of them.
+    fn points(&self) -> Option<usize> {
+        match self {
+            Face::Spall(f) => Some(f.points()),
+            _ => None,
+        }
+    }
+    fn build(&self, seed: u32, n: usize, hole: Option<&[DVec3]>, out: &mut Mesh) -> Vec<DVec2> {
         let mut rng = Rng::new(seed as u64);
         match self {
-            Face::Spall(f) => f.build(seed, &mut rng, hole, out),
+            Face::Spall(f) => f.build(seed, &mut rng, n, hole, out),
             Face::Tile(f) => f.build(seed, &mut rng, hole, out),
             Face::Cone(f) => f.build(seed, &mut rng, hole, out),
             Face::Punched(f) => f.build(&mut rng, hole, out),
@@ -153,6 +162,34 @@ pub struct Bore {
     pub layer: Layer,
 }
 
+/// What shows inside a break at some depth. Below 24 it is a `Material`.
+pub const BASE_COAT: u8 = 24;
+pub const ADHESIVE: u8 = 25;
+
+/// How the broken inside looks, beyond its shape. The renderer draws everything finer than the mesh from it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Core {
+    /// Radius of the broken part and of what the nose crushed, m.
+    pub radius: f64,
+    pub pit: f64,
+    /// Lead left in the middle, 0 to 1.
+    pub lead: f64,
+    /// Powder thrown on the face round it, 0 to 1.
+    pub powder: f64,
+    /// Unevenness of the edge of the cut that is finer than the mesh, m.
+    pub ragged: f64,
+    /// What shows from the face down, each with the depth it ends at, m. At most four.
+    pub strata: Vec<(u8, f64)>,
+}
+
+/// A free edge of the solid close to a hit: where the face ends, and which way the next one looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Edge {
+    pub normal: DVec3,
+    /// From the point struck, m.
+    pub dist: f64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scar {
     pub material: Material,
@@ -167,31 +204,46 @@ pub struct Scar {
     /// Open from one face to the other. Light passes.
     pub bore: Option<Bore>,
     pub cracks: Vec<Crack>,
+    pub core: Core,
+    /// Where a crater runs out over the edge of the solid and takes the corner with it.
+    pub edges: [Option<Edge>; 2],
     /// Largest distance from the origin that the scar changes, for culling and overlap tests.
     pub reach: f64,
+}
+
+/// What to take out of one flat face.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cut {
+    pub frame: Frame,
+    /// In the frame's u, v.
+    pub outline: Vec<DVec2>,
+    /// How far below the face the break goes, m. Faces hidden behind this one have to open too.
+    pub deep: f64,
 }
 
 /// Triangles of a scar in entry-frame coordinates, and the outlines to remove from the flat faces.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Geometry {
-    /// Cut this out of the entry face, in `frame` u, v.
-    pub cut_front: Vec<DVec2>,
-    /// Cut this out of the far face, in the back frame's u, v.
-    pub cut_back: Vec<DVec2>,
+    /// The entry face first.
+    pub cuts: Vec<Cut>,
     /// The clear opening at the entry face. Empty when nothing shows through.
     pub open: Vec<DVec2>,
     pub mesh: Mesh,
 }
 
-fn ellipse(half: DVec2, turn: f64, i: usize) -> DVec2 {
-    let t = m::TAU * i as f64 / N as f64 - turn;
+fn ellipse(half: DVec2, turn: f64, i: usize, n: usize) -> DVec2 {
+    let t = m::TAU * i as f64 / n as f64 - turn;
     let (c, s) = (m::cos(t), m::sin(t));
     let r = half.x * half.y / m::sqrt((half.y * c) * (half.y * c) + (half.x * s) * (half.x * s));
-    ang(i) * r
+    spoke(i, n) * r
 }
 
 pub(crate) fn ang(i: usize) -> DVec2 {
-    let t = m::TAU * i as f64 / N as f64;
+    spoke(i, N)
+}
+
+pub(crate) fn spoke(i: usize, n: usize) -> DVec2 {
+    let t = m::TAU * i as f64 / n as f64;
     DVec2::new(m::cos(t), m::sin(t))
 }
 
@@ -202,10 +254,15 @@ impl Scar {
         let d = self.frame.dir_to_local(self.dir);
         // Sideways drift of the bore per metre of depth.
         let skew = DVec2::new(d.x, d.y) / (-d.z).max(0.15);
+        let n = match (self.front.points(), self.back.as_ref().map(|b| b.1.points())) {
+            (Some(a), None) => a,
+            (Some(a), Some(Some(b))) => a.max(b),
+            _ => N,
+        };
         let rings = self.bore.map(|b| {
             let nz = crate::rng::RimNoise::new(&mut rng, 0.5);
             let wall = |half: DVec2, c: DVec2, z: f64, k: f64| -> Vec<DVec3> {
-                (0..N).map(|i| (c + ellipse(half, b.turn, i) * (1.0 + b.rough * k * nz.at(m::TAU * i as f64 / N as f64 + k))).extend(-z)).collect()
+                (0..n).map(|i| (c + ellipse(half, b.turn, i, n) * (1.0 + b.rough * k * nz.at(m::TAU * i as f64 / n as f64 + k))).extend(-z)).collect()
             };
             let z0 = self.front.mouth();
             let first = wall(b.entry, skew * z0, z0, 1.0);
@@ -221,39 +278,73 @@ impl Scar {
             let last = wall(b.exit, c1, z1, 2.2);
             (first, mid, last, b.layer)
         });
-        g.cut_front = self.front.build(self.seed, rings.as_ref().map(|r| &r.0[..]), &mut g.mesh);
-        if let Some((frame, face)) = &self.back {
-            let hole = rings.as_ref().map(|r| {
-                (0..N).map(|i| frame.to_local(self.frame.to_world(r.2[(N - i) % N]))).collect::<Vec<_>>()
-            });
-            let mut far = Mesh::default();
-            g.cut_back = face.build(self.seed ^ 0x5bd1_e995, hole.as_deref(), &mut far);
-            let base = g.mesh.pos.len() as u32;
-            for (i, p) in far.pos.iter().enumerate() {
-                let w = frame.to_world(DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64));
-                let q = self.frame.to_local(w);
-                g.mesh.pos.push([q.x as f32, q.y as f32, q.z as f32]);
-                g.mesh.layer.push(far.layer[i]);
-                g.mesh.amount.push(far.amount[i]);
-            }
-            g.mesh.tri.extend(far.tri.iter().map(|t| t.map(|i| i + base)));
-        }
-        if let Some((first, mid, last, layer)) = rings {
-            let (a, b, c) = (g.mesh.ring(&first, layer, 1.0), g.mesh.ring(&mid, layer, 1.0), g.mesh.ring(&last, layer, 1.0));
-            g.mesh.band(a, b, N as u32);
-            g.mesh.band(b, c, N as u32);
-            g.open = first.iter().map(|p| p.truncate()).collect();
-        }
+        let front = self.front.build(self.seed, n, rings.as_ref().map(|r| &r.0[..]), &mut g.mesh);
         for c in &self.cracks {
             // It starts at the lip of the crater, wherever that came out.
-            let from = c.path.iter().rposition(|p| poly_contains(&g.cut_front, *p)).unwrap_or(0);
+            let from = c.path.iter().rposition(|p| poly_contains(&front, *p)).unwrap_or(0);
             if from + 2 <= c.path.len() {
                 crack_ribbon(&c.path[from..], c.width, c.fade, &mut g.mesh);
             }
         }
+        if let Some((first, mid, last, layer)) = &rings {
+            let (a, b, c) = (g.mesh.ring(first, *layer, 1.0), g.mesh.ring(mid, *layer, 1.0), g.mesh.ring(last, *layer, 1.0));
+            g.mesh.band(a, b, n as u32);
+            g.mesh.band(b, c, n as u32);
+            g.open = first.iter().map(|p| p.truncate()).collect();
+        }
+        let deep = |m: &Mesh| -m.pos.iter().map(|p| p[2]).fold(0.0, f32::min) as f64;
+        g.cuts.push(Cut { frame: self.frame, outline: front, deep: if self.back.is_some() { 0.0 } else { deep(&g.mesh) } });
+        for e in self.edges.iter().flatten() {
+            if let Some(cut) = corner(&mut g.mesh, &self.frame, e) {
+                g.cuts.push(cut);
+            }
+        }
+        g.mesh.open_sky();
+        if let Some((frame, face)) = &self.back {
+            let hole = rings.as_ref().map(|r| (0..n).map(|i| frame.to_local(self.frame.to_world(r.2[(n - i) % n]))).collect::<Vec<_>>());
+            let mut far = Mesh::default();
+            let outline = face.build(self.seed ^ 0x5bd1_e995, n, hole.as_deref(), &mut far);
+            far.open_sky();
+            g.cuts.push(Cut { frame: *frame, outline, deep: 0.0 });
+            let base = g.mesh.pos.len() as u32;
+            for (i, p) in far.pos.iter().enumerate() {
+                let q = self.frame.to_local(frame.to_world(DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64)));
+                g.mesh.pos.push([q.x as f32, q.y as f32, q.z as f32]);
+                g.mesh.layer.push(far.layer[i]);
+                g.mesh.amount.push(far.amount[i]);
+                let s = far.sky[i];
+                let s = self.frame.dir_to_local(frame.dir_to_world(DVec3::new(s[0] as f64, s[1] as f64, s[2] as f64)));
+                g.mesh.sky.push([s.x as f32, s.y as f32, s.z as f32]);
+            }
+            g.mesh.tri.extend(far.tri.iter().map(|t| t.map(|i| i + base)));
+        }
         g.mesh = g.mesh.finish();
         g
     }
+}
+
+/// Cuts a crater off where the solid ends and works out what is missing from the face round the corner.
+fn corner(mesh: &mut Mesh, f: &Frame, e: &Edge) -> Option<Cut> {
+    let m = f.dir_to_local(e.normal);
+    let (out, side) = (DVec2::new(m.x, m.y).normalize_or_zero(), DVec2::new(-m.y, m.x).normalize_or_zero());
+    let seam = mesh.clip(out, e.dist);
+    let mut curve: Vec<DVec2> = seam.iter().map(|&i| { let p = mesh.pos[i as usize]; DVec2::new(side.dot(DVec2::new(p[0] as f64, p[1] as f64)), p[2] as f64) }).collect();
+    curve.sort_by(|a, b| a.x.total_cmp(&b.x));
+    curve.dedup_by(|a, b| (a.x - b.x).abs() < 1e-6);
+    let (a, b) = (curve.first()?.x, curve.last()?.x);
+    // The seam comes up to the face at both ends; above it lies whatever bevel the edge was drawn with.
+    curve.push(DVec2::new(b, 0.004));
+    curve.push(DVec2::new(a, 0.004));
+    let n = e.normal;
+    let v = f.n;
+    let frame = Frame { o: f.o + n * e.dist, u: v.cross(n), v, n };
+    let k = f.dir_to_local(frame.u);
+    let flip = k.x * side.x + k.y * side.y;
+    let mut outline: Vec<DVec2> = curve.iter().map(|p| DVec2::new(p.x * flip, p.y)).collect();
+    if crate::geom::poly_area(&outline) < 0.0 {
+        outline.reverse();
+    }
+    Some(Cut { frame, outline, deep: 0.0 })
 }
 
 /// Cracks lie a hair above the face so they draw over it.
@@ -324,6 +415,8 @@ pub(crate) fn fail(cx: &Context, rng: &mut Rng) -> Made {
                 back: None,
                 bore: cx.exit.map(|_| Bore { entry, exit, turn: m::atan2(lean.y, lean.x), rough: 0.04, layer: Layer::Broken }),
                 cracks: Vec::new(),
+                core: Core { strata: vec![(cx.hit.material as u8, f64::INFINITY)], ..Core::default() },
+                edges: [None; 2],
                 reach: 0.0,
             },
             pieces: Vec::new(),

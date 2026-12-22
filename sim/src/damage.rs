@@ -8,7 +8,8 @@ use crate::specks::Speck;
 pub use crate::specks::place;
 use crate::world::*;
 use failure::glass::{Pane, PaneSpec, Shard, Shed};
-use failure::{Bullet, Exit, Frame, Hit, Kind, Material as Stuff, Outcome, Response, Scar};
+use failure::{Bond, Bullet, Edge, Exit, Frame, Hit, Kind, Material as Stuff, Outcome, Response, Scar};
+use parry3d_f64::bounding_volume::Aabb;
 use parry3d_f64::shape::SharedShape;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -86,6 +87,12 @@ pub struct Damage {
     shots: u32,
 }
 
+/// Coats thinner than this are stuck to what lies within `SEAM` behind them.
+const COAT: f64 = 0.035;
+const SEAM: f64 = 1.2e-3;
+type Stack = arrayvec::ArrayVec<u32, 3>;
+fn stony(mat: u16) -> bool { matches!(stuff(mat), Stuff::Concrete | Stuff::Brick | Stuff::Plaster | Stuff::Tile) }
+
 /// What a bullet met.
 enum Met { Solid(u32), Glass(usize) }
 struct Meeting { t: f64, normal: V3, what: Met }
@@ -107,6 +114,59 @@ impl World {
         if self.bangs.len() > 7 { self.bangs.remove(0); }
         self.bangs.push(crate::person::instinct::Bang { tick: self.tick, at: m.pos });
         crate::gas::sweep(self, m);
+    }
+
+    /// Finds what a thin coat is stuck to and returns those colliders, nearest first.
+    fn bonds(&self, c: u32, at: V3, n: V3, h: &mut Hit) -> Stack {
+        let mut stack = Stack::new();
+        if !matches!(h.material, Stuff::Plaster | Stuff::Tile) { return stack; }
+        let body = self.colliders[c as usize].body;
+        let mut depth = 0.0;
+        let mut top = c;
+        while !stack.is_full() {
+            let Some(e) = self.ray_out(top, at - n * (depth + SEAM), -n) else { break };
+            depth += SEAM + e.0;
+            if depth > COAT { break; }
+            let p = at - n * (depth + SEAM);
+            let mut under = None;
+            self.around(&Aabb::new(p, p), |k| {
+                let col = &self.colliders[k as usize];
+                if under.is_none() && k != top && col.alive && !col.ghost && col.body == body && stony(col.mat) && col.shape.contains_point(&self.collider_pose(col), p) { under = Some(k); }
+            });
+            let Some(k) = under else { break };
+            h.bonds[stack.len()] = Some(Bond { depth, material: stuff(self.colliders[k as usize].mat) });
+            stack.push(k);
+            top = k;
+        }
+        stack
+    }
+
+    /// Finds where the struck face ends in open air within a hand's width.
+    fn edges(&self, c: u32, at: V3, h: &mut Hit) {
+        if !stony(self.colliders[c as usize].mat) || h.material == Stuff::Tile { return; }
+        let f = Frame::on(at, h.normal, V3::Y.cross(h.normal));
+        let mut n = 0;
+        for d in [f.u, -f.u, f.v, -f.v] {
+            let Some((t, normal)) = self.ray_out(c, at - h.normal * 2e-3, d) else { continue };
+            let slant = normal.dot(d);
+            if n < 2 && t * slant < 0.08 && slant > 0.5 && normal.dot(h.normal).abs() < 0.1 && !self.filled(at - h.normal * 6e-3 + d * (t + 3e-3), 1e-3) {
+                h.edges[n] = Some(Edge { normal, dist: t * slant });
+                n += 1;
+            }
+        }
+    }
+
+    /// Where a ray that starts inside a collider leaves it and everything it is bonded to.
+    fn exit_all(&self, c: u32, stack: &[u32], o: V3, d: V3) -> Option<Exit> {
+        let mut e = self.exit(c, o, d)?;
+        for &k in stack {
+            let p = o + d * (e.dist + SEAM);
+            let col = &self.colliders[k as usize];
+            if !col.shape.contains_point(&self.collider_pose(col), p) { break; }
+            let x = self.exit(k, p, d)?;
+            e = Exit { dist: e.dist + SEAM + x.dist, normal: x.normal };
+        }
+        Some(e)
     }
 
     /// Where a ray that starts inside a collider leaves it.
@@ -254,7 +314,12 @@ impl Damage {
                             h.cell = Some(failure::Cell { centre: at, u: q * ax[0].1, v: q * ax[1].1, size: glam2(2.0 * ax[0].0, 2.0 * ax[1].0) });
                         }
                     }
-                    let r = { let w = &*w; failure::hit(b, &h, &|o, d| w.exit(c, o, d), &mut rng) };
+                    let r = {
+                        let w = &*w;
+                        let stack = if inside { Stack::new() } else { w.bonds(c, b.pos, normal, &mut h) };
+                        if !inside { w.edges(c, b.pos, &mut h); }
+                        failure::hit(b, &h, &|o, d| w.exit_all(c, &stack, o, d), &mut rng)
+                    };
                     (r, body, mat, Some(c))
                 }
             }
@@ -298,7 +363,7 @@ impl Damage {
 
     fn scar(&mut self, w: &World, s: &Scar, body: u32, c: u32, mat: u16) {
         let mut s = s.clone();
-        let geometry = s.geometry();
+        let mut geometry = s.geometry();
         if geometry.mesh.tri.is_empty() && geometry.open.is_empty() { return; }
         let mut prop = -1;
         if body != 0 {
@@ -306,6 +371,7 @@ impl Damage {
             s.frame = frame_in(&s.frame, x, q);
             s.dir = q.inverse() * s.dir;
             if let Some(b) = &mut s.back { b.0 = frame_in(&b.0, x, q); }
+            for k in &mut geometry.cuts { k.frame = frame_in(&k.frame, x, q); }
             if let Tag::Prop(d) = w.bodies[body as usize].tag { prop = d as i32; }
         }
         self.holes.entry(c).or_default().push(self.scars.len() as u32);

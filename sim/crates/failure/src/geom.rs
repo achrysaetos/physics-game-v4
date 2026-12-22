@@ -307,6 +307,8 @@ pub struct Mesh {
     pub layer: Vec<u8>,
     /// 0 to 1. Coverage for smears and cracks, otherwise 1.
     pub amount: Vec<f32>,
+    /// Which way light still gets in, as long as the share of it that does. Empty: every vertex is in the open.
+    pub sky: Vec<[f32; 3]>,
     pub tri: Vec<[u32; 3]>,
 }
 
@@ -342,6 +344,93 @@ impl Mesh {
         for i in 1..left.len() {
             self.tri.push([left[i - 1], right[i - 1], right[i]]);
             self.tri.push([left[i - 1], right[i], left[i]]);
+        }
+    }
+    /// Drops what lies beyond `out.p = d` and returns the vertices on the line of the cut.
+    pub fn clip(&mut self, out: DVec2, d: f64) -> Vec<u32> {
+        let side = |p: &[f32; 3]| out.x * p[0] as f64 + out.y * p[1] as f64 - d;
+        let dist: Vec<f64> = self.pos.iter().map(side).collect();
+        let mut seam: Vec<(u32, u32, u32)> = Vec::new();
+        let mut kept = Vec::with_capacity(self.tri.len());
+        for t in std::mem::take(&mut self.tri) {
+            let inside = t.map(|i| dist[i as usize] <= 0.0);
+            if inside == [true; 3] {
+                kept.push(t);
+                continue;
+            }
+            let mut poly: Vec<u32> = Vec::with_capacity(4);
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                if inside[k] {
+                    poly.push(a);
+                }
+                if inside[k] == inside[(k + 1) % 3] {
+                    continue;
+                }
+                let (lo, hi) = (a.min(b), a.max(b));
+                let id = seam.iter().find(|s| s.0 == lo && s.1 == hi).map(|s| s.2).unwrap_or_else(|| {
+                    let f = (dist[lo as usize] / (dist[lo as usize] - dist[hi as usize])) as f32;
+                    let (p, q) = (self.pos[lo as usize], self.pos[hi as usize]);
+                    self.pos.push([0, 1, 2].map(|i| p[i] + (q[i] - p[i]) * f));
+                    self.layer.push(self.layer[lo as usize]);
+                    self.amount.push(self.amount[lo as usize]);
+                    seam.push((lo, hi, self.pos.len() as u32 - 1));
+                    self.pos.len() as u32 - 1
+                });
+                poly.push(id);
+            }
+            for k in 2..poly.len() {
+                kept.push([poly[0], poly[k - 1], poly[k]]);
+            }
+        }
+        self.tri = kept;
+        seam.into_iter().map(|s| s.2).collect()
+    }
+    /// How much of the sky over the face each vertex still sees past the rest of the mesh, and which way.
+    pub fn open_sky(&mut self) {
+        const SECTORS: usize = 8;
+        const MOST: usize = 72;
+        let step = (self.pos.len() / MOST) | 1;
+        let rocks: Vec<[f32; 3]> = self.pos.iter().step_by(step).copied().collect();
+        let deepest = self.pos.iter().map(|p| p[2]).fold(0.0, f32::min);
+        let top = self.pos.iter().map(|p| p[2]).fold(0.0, f32::max);
+        self.sky = vec![[0.0, 0.0, 1.0]; self.pos.len()];
+        if top - deepest < 6e-4 {
+            return;
+        }
+        const DIRS: [[f32; 2]; SECTORS] = [[0.924, 0.383], [0.383, 0.924], [-0.383, 0.924], [-0.924, 0.383], [-0.924, -0.383], [-0.383, -0.924], [0.383, -0.924], [0.924, -0.383]];
+        for (p, sky) in self.pos.iter().zip(&mut self.sky) {
+            let mut high = [0.0f32; SECTORS];
+            for q in &rocks {
+                let (x, y, z) = (q[0] - p[0], q[1] - p[1], q[2] - p[2]);
+                let flat = x * x + y * y;
+                if z <= 0.0 || flat < 4e-7 {
+                    continue;
+                }
+                let (ax, ay) = (x.abs(), y.abs());
+                let k = match (x > 0.0, y > 0.0, ax > ay) {
+                    (true, true, true) => 0,
+                    (true, true, false) => 1,
+                    (false, true, false) => 2,
+                    (false, true, true) => 3,
+                    (false, false, true) => 4,
+                    (false, false, false) => 5,
+                    (true, false, false) => 6,
+                    (true, false, true) => 7,
+                };
+                // Squared sine of the height it stands at.
+                high[k] = high[k].max(z * z / (flat + z * z));
+            }
+            let (mut open, mut lean) = (0.0, [0.0f32; 2]);
+            for (h, d) in high.iter().zip(DIRS) {
+                open += 1.0 - h;
+                let s = 1.0 - h.sqrt();
+                lean = [lean[0] + d[0] * s, lean[1] + d[1] * s];
+            }
+            open /= SECTORS as f32;
+            let v = [lean[0] * 0.785 / SECTORS as f32, lean[1] * 0.785 / SECTORS as f32, 0.5 * open + 1e-4];
+            let k = open / (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            *sky = v.map(|x| x * k);
         }
     }
     /// Area-weighted normals over shared vertices. Call once when done.

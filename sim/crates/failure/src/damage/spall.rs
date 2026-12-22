@@ -1,192 +1,10 @@
 //! Brittle solids: concrete, brick, plaster, glazed tile and the punched hole in glass.
-use super::{ang, wander, Crack, Face, GrainKind, Job, Piece, N};
+use super::{ADHESIVE, ang, BASE_COAT, wander, Crack, Face, GrainKind, Job, Piece, Spall, N};
 use crate::geom::{poly_area, Convex, Layer, Mesh};
 use crate::material::Material;
 use crate::rng::{noise2, RimNoise, Rng};
 use crate::m;
 use glam::{DVec2, DVec3};
-
-/// A crater made of several flat chips that broke out side by side round a crushed pit.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Spall {
-    pub radius: f64,
-    pub depth: f64,
-    /// Radius and extra depth of the crushed pit under the nose.
-    pub pit: DVec2,
-    /// Direction the crater is drawn out in, length is the stretch minus one.
-    pub stretch: DVec2,
-    pub facets: u8,
-    /// Height of aggregate and grain standing out of the broken face.
-    pub bumps: f64,
-    /// A thinner top coat that came away round the crater: radius and thickness.
-    pub skim: Option<DVec2>,
-    /// What shows where the top coat was.
-    pub under: Layer,
-    /// Lead left in the middle, 0 to 1.
-    pub smear: f64,
-}
-
-/// One chip bed: a tilted flat cut with straight edges, always containing the origin.
-struct Facet {
-    deep: f64,
-    cuts: [(DVec2, f64); 6],
-}
-
-impl Facet {
-    fn new(centre: DVec2, size: f64, deep: f64, least: f64, rng: &mut Rng) -> Facet {
-        let turn = rng.f();
-        let mut cuts = [(DVec2::ZERO, 0.0); 6];
-        for (j, c) in cuts.iter_mut().enumerate() {
-            let t = m::TAU * (j as f64 + turn + rng.range(-0.3, 0.3)) / 6.0;
-            let n = DVec2::new(m::cos(t), m::sin(t));
-            *c = (n, (size * rng.range(0.7, 1.15)).max(least - n.dot(centre)) + n.dot(centre));
-        }
-        Facet { deep, cuts }
-    }
-    /// 0 at the centre to 1 on the boundary.
-    fn q(&self, p: DVec2) -> f64 {
-        self.cuts.iter().map(|c| c.0.dot(p) / c.1).fold(0.0, f64::max)
-    }
-    fn reach(&self, e: DVec2) -> f64 {
-        1.0 / self.q(e).max(1e-6)
-    }
-}
-
-struct Bed {
-    facets: Vec<Facet>,
-    along: DVec2,
-    stretch: f64,
-}
-
-impl Bed {
-    fn new(s: &Spall, rng: &mut Rng) -> Bed {
-        let k = s.facets as usize;
-        let turn = rng.f();
-        let mut facets = vec![Facet::new(DVec2::ZERO, s.radius * 0.6, s.depth, s.radius * 0.35, rng)];
-        for i in 0..k {
-            let t = m::TAU * (i as f64 + turn + rng.range(-0.35, 0.35)) / k as f64;
-            let c = DVec2::new(m::cos(t), m::sin(t)) * s.radius * rng.range(0.22, 0.48);
-            facets.push(Facet::new(c, s.radius * rng.range(0.42, 0.72), s.depth * rng.range(0.4, 0.8), s.radius * 0.2, rng));
-        }
-        let stretch = s.stretch.length();
-        Bed { facets, along: s.stretch.normalize_or(DVec2::X), stretch }
-    }
-    fn relax(&self, p: DVec2) -> DVec2 {
-        let x = self.along.dot(p);
-        let k = if x > 0.0 { 1.2 } else { 0.35 };
-        p + self.along * (x / (1.0 + k * self.stretch) - x)
-    }
-    fn rim(&self, e: DVec2) -> f64 {
-        let e = self.relax(e);
-        self.facets.iter().map(|f| f.reach(e)).fold(0.0, f64::max)
-    }
-    fn height(&self, p: DVec2) -> f64 {
-        let p = self.relax(p);
-        self.facets.iter().map(|f| -f.deep * m::pow((1.0 - f.q(p)).max(0.0), 0.7)).fold(0.0, f64::min)
-    }
-}
-
-const STEPS: [f64; 14] = [1.0, 0.97, 0.92, 0.85, 0.77, 0.69, 0.61, 0.53, 0.45, 0.37, 0.29, 0.21, 0.14, 0.07];
-
-impl Spall {
-    pub(super) fn build(&self, seed: u32, rng: &mut Rng, hole: Option<&[DVec3]>, out: &mut Mesh) -> Vec<DVec2> {
-        let bed = Bed::new(self, rng);
-        let edge = RimNoise::new(rng, 0.7);
-        let rim: Vec<DVec2> = (0..N)
-            .map(|i| ang(i) * bed.rim(ang(i)) * (1.0 + 0.05 * edge.at(m::TAU * i as f64 / N as f64)))
-            .collect();
-        let mut cut = rim.clone();
-        let mut floor = 0.0;
-        if let Some(sk) = self.skim {
-            let around = Spall { radius: sk.x, facets: 4, skim: None, ..*self };
-            let b2 = Bed::new(&around, rng);
-            cut = (0..N).map(|i| ang(i) * b2.rim(ang(i)).max(rim[i].length() * 1.06)).collect();
-            floor = sk.y;
-            let lip: Vec<DVec3> = cut.iter().map(|p| p.extend(0.0)).collect();
-            let foot: Vec<DVec3> = cut.iter().map(|p| (*p * 0.985).extend(-floor * rng.range(0.85, 1.1))).collect();
-            let (a, b) = (out.ring(&lip, Layer::Broken, 1.0), out.ring(&foot, Layer::Broken, 1.0));
-            out.band(a, b, N as u32);
-            let mid: Vec<DVec3> = (0..N)
-                .map(|i| {
-                    let p = cut[i].lerp(rim[i], 0.5);
-                    p.extend(-floor + 0.25 * self.bumps * noise2(seed, p / 3e-3))
-                })
-                .collect();
-            let near: Vec<DVec3> = rim.iter().map(|p| p.extend(-floor)).collect();
-            let (a, b, c) = (out.ring(&foot, self.under, 1.0), out.ring(&mid, self.under, 1.0), out.ring(&near, self.under, 1.0));
-            out.band(a, b, N as u32);
-            out.band(b, c, N as u32);
-        }
-        let height = |p: DVec2, f: f64| -> f64 {
-            let r = p.length();
-            let grit = noise2(seed ^ 1, p / 4.5e-3) + 0.6 * noise2(seed ^ 2, p / 1.9e-3) + 0.35 * noise2(seed ^ 3, p / 0.8e-3);
-            let pit = self.pit.y * (1.0 - (r / self.pit.x) * (r / self.pit.x)).max(0.0);
-            (bed.height(p) - pit + self.bumps * grit * (1.0 - f * f)).min(0.0) - floor
-        };
-        let put = |f: f64| -> Vec<DVec3> {
-            (0..N)
-                .map(|i| {
-                    if f >= 1.0 {
-                        return rim[i].extend(-floor);
-                    }
-                    let inner = hole.map_or(DVec2::ZERO, |h| h[i].truncate());
-                    let p = inner.lerp(rim[i], f);
-                    let z = height(p, f);
-                    // The wall must run into the mouth of the bore.
-                    let z = hole.map_or(z, |h| m::mix(h[i].z.min(z), z, m::smooth(0.0, 0.3, f)));
-                    p.extend(z)
-                })
-                .collect()
-        };
-        let mean = rim.iter().map(|p| p.length()).sum::<f64>() / N as f64;
-        let crushed = (self.pit.x * 1.5 / mean).min(0.6);
-        let mut prev = out.ring(&put(1.0), Layer::Broken, 1.0);
-        let mut layer = Layer::Broken;
-        for &f in &STEPS[1..] {
-            let r = put(f);
-            let id = out.ring(&r, layer, 1.0);
-            out.band(prev, id, N as u32);
-            prev = id;
-            if layer == Layer::Broken && f < crushed {
-                layer = Layer::Crushed;
-                prev = out.ring(&r, layer, 1.0);
-            }
-        }
-        match hole {
-            Some(h) => {
-                let id = out.ring(h, layer, 1.0);
-                out.band(prev, id, N as u32);
-            }
-            None => {
-                let c = out.vert(DVec3::new(0.0, 0.0, height(DVec2::ZERO, 0.0)), layer, 1.0);
-                out.cap(prev, N as u32, c);
-            }
-        }
-        if self.smear > 0.0 && hole.is_none() {
-            let blot = RimNoise::new(rng, 0.8);
-            let ring = |k: f64, a: f64, out: &mut Mesh| {
-                let r: Vec<DVec3> = (0..N)
-                    .map(|i| {
-                        let p = ang(i) * self.pit.x * k * (1.0 + 0.55 * blot.at(m::TAU * i as f64 / N as f64)).clamp(0.25, 1.6);
-                        p.extend(height(p, 0.3) + 1.2e-4)
-                    })
-                    .collect();
-                out.ring(&r, Layer::LeadSmear, a)
-            };
-            let (a, b) = (ring(1.7, 0.0, out), ring(0.9, self.smear, out));
-            out.band(a, b, N as u32);
-            let c = out.vert(DVec3::new(0.0, 0.0, height(DVec2::ZERO, 0.0) + 1.5e-4), Layer::LeadSmear, self.smear);
-            out.cap(b, N as u32, c);
-        }
-        cut
-    }
-
-    pub fn volume(&self) -> f64 {
-        let cone = 0.42 * m::PI * self.radius * self.radius * self.depth * (1.0 + 0.7 * self.stretch.length());
-        let pit = 0.5 * m::PI * self.pit.x * self.pit.x * self.pit.y;
-        cone + pit + self.skim.map_or(0.0, |s| 0.8 * m::PI * (s.x * s.x - self.radius * self.radius).max(0.0) * s.y)
-    }
-}
 
 /// Glazed tile: a chip in the glaze, cracks to the edges, and whole wedges off the wall.
 #[derive(Clone, Debug, PartialEq)]
@@ -238,7 +56,7 @@ impl TileBreak {
     }
 
     pub(super) fn build(&self, seed: u32, rng: &mut Rng, hole: Option<&[DVec3]>, out: &mut Mesh) -> Vec<DVec2> {
-        let chip = self.spall.build(seed, rng, hole, out);
+        let chip = self.spall.build(seed, rng, N, hole, out);
         if self.gone == 0 {
             return chip;
         }
@@ -335,43 +153,85 @@ impl Cone {
 }
 
 impl Job<'_, '_> {
+    /// What shows inside, from the face down. Plaster is a fine coat over a coarse one.
+    fn strata(&mut self, skim: Option<f64>) {
+        let h = self.cx.hit;
+        let below = |m: Material| if m == Material::Plaster { if h.material == Material::Tile { ADHESIVE } else { BASE_COAT } } else { m as u8 };
+        let mut out: Vec<(u8, f64)> = Vec::with_capacity(4);
+        if let Some(t) = skim {
+            out.push((Material::Plaster as u8, t));
+            out.push((BASE_COAT, f64::INFINITY));
+        } else {
+            out.push((h.material as u8, f64::INFINITY));
+        }
+        for b in h.bonds.iter().flatten() {
+            if out.len() == 4 {
+                break;
+            }
+            out.last_mut().unwrap().1 = b.depth;
+            // Under the adhesive of a tile comes the wall's own plaster.
+            let shows = if out.iter().any(|s| s.0 == ADHESIVE) && b.material == Material::Plaster { BASE_COAT } else { below(b.material) };
+            out.push((shows, f64::INFINITY));
+        }
+        self.made.scar.core.strata = out;
+    }
+
     pub(super) fn masonry(&mut self) {
         let mat = self.cx.hit.material;
         // Crater radius per cube root of joule, crater depth to radius, grit height.
         let (reach, deep, bumps, chips) = match mat {
-            Material::Concrete => (2.55e-3, 0.36, 1.15e-3, 9),
-            Material::Brick => (3.1e-3, 0.42, 0.8e-3, 9),
-            _ => (3.3e-3, 0.30, 0.45e-3, 7),
+            Material::Concrete => (2.75e-3, 0.40, 1.0e-3, 9),
+            Material::Brick => (3.1e-3, 0.46, 0.8e-3, 9),
+            _ => (3.3e-3, 0.34, 0.5e-3, 7),
         };
         let s = self.stretch();
         let e = self.cx.lost * if self.cx.skipped { 0.6 } else { 1.0 };
         let cal = self.cx.before.calibre;
         let radius = (reach * m::cbrt(e) * self.rng.spread(0.16)).max(cal * 0.7);
+        let coat = self.cx.coat;
+        let bonded = coat < self.cx.thick;
         let limit = self.cx.thick * if self.through() { 0.42 } else { 0.9 };
-        let depth = (radius * deep * self.rng.spread(0.15) / if self.cx.skipped { 2.2 } else { 1.0 }).min(limit);
+        // Now and then a patch of the coat lets go of the wall altogether.
+        let bare = bonded && !self.cx.skipped && radius > 1.15 * coat && self.rng.chance(0.45);
+        let depth = if bare { coat * self.rng.range(0.95, 1.1) } else { radius * deep * self.rng.spread(0.15) / if self.cx.skipped { 2.2 } else { 1.0 } };
+        let depth = depth.min(limit);
         let pit_deep = if self.through() { 0.0 } else { (self.cx.depth - depth).clamp(0.0, limit - depth) };
-        let skim = (mat == Material::Plaster && self.rng.chance(0.8)).then(|| {
-            DVec2::new(radius * self.rng.range(1.35, 2.3), self.rng.range(1.6e-3, 3.0e-3).min(self.cx.thick * 0.3))
+        let skim = (mat == Material::Plaster && coat > 8e-3).then(|| {
+            DVec2::new(radius * self.rng.range(1.12, 1.9), self.rng.range(1.6e-3, 3.0e-3))
         });
+        let slope = self.tangent / self.cx.sin.max(0.35);
         let spall = Spall {
             radius,
             depth,
-            pit: DVec2::new(cal * self.rng.range(0.62, 0.85), pit_deep),
+            pit: DVec2::new(cal * self.rng.range(0.55, 0.78), pit_deep),
+            drift: slope,
             stretch: self.tangent.normalize_or_zero() * (s - 1.0),
-            facets: self.rng.int(4, 7) as u8,
-            bumps,
+            scoops: self.rng.int(5, 9) as u8,
+            bumps: bumps * m::smooth(0.0, 0.02, radius).max(0.25),
+            lip: f64::min(if skim.is_some() { 0.3e-3 } else { 0.5e-3 }, 0.3 * depth),
             skim,
-            under: Layer::Behind,
-            smear: if self.through() || self.cx.skipped { 0.0 } else { self.rng.range(0.15, 0.4) },
+            under: Layer::Broken,
         };
-        let outer = skim.map_or(radius, |s| s.x);
+        let outer = spall.outer();
+        self.strata(skim.map(|s| s.y));
+        let force = m::smooth(8.0, 350.0, e);
+        let lead = if self.through() { 0.25 } else if self.cx.skipped { 0.5 } else { self.rng.range(0.6, 1.0) };
+        let core = &mut self.made.scar.core;
+        core.lead = lead;
+        core.radius = radius;
+        core.pit = spall.pit.x;
+        core.powder = force * match mat { Material::Concrete => 0.8, Material::Brick => 0.75, _ => 0.95 };
+        core.ragged = 0.5e-3_f64.min(0.06 * radius);
+        for (slot, e) in self.made.scar.edges.iter_mut().zip(self.cx.hit.edges) {
+            *slot = e.filter(|e| e.dist < outer * 1.5);
+        }
         if mat == Material::Plaster || (mat == Material::Brick && self.cx.lost > 700.0) {
-            let count = self.rng.int(2, 5);
+            let count = (self.rng.range(1.0, 5.0) * m::smooth(20.0, 200.0, e)) as usize;
             for _ in 0..count {
                 let a = self.rng.unit2();
                 let len = outer * self.rng.range(1.0, 3.2);
                 let path = wander(a * outer * 0.5, a, len, 0.22, self.rng);
-                let width = self.rng.range(0.25e-3, 0.7e-3);
+                let width = self.rng.range(0.25e-3, 0.6e-3);
                 self.made.scar.cracks.push(Crack { path, width, fade: 1.0 });
             }
         }
@@ -399,7 +259,6 @@ impl Job<'_, '_> {
                 depth: (self.cx.thick * self.rng.range(0.42, 0.55)).min(back_radius * 0.45),
                 pit: DVec2::new(cal, 0.0),
                 stretch: DVec2::ZERO,
-                smear: 0.0,
                 skim: None,
                 ..spall
             };
@@ -416,7 +275,6 @@ impl Job<'_, '_> {
                 depth: self.cx.thick * 0.12,
                 pit: DVec2::new(cal, 0.0),
                 stretch: DVec2::ZERO,
-                smear: 0.0,
                 skim: None,
                 ..spall
             };
@@ -441,12 +299,13 @@ impl Job<'_, '_> {
             radius,
             depth,
             pit: DVec2::new(cal * 0.7, 0.0),
+            drift: DVec2::ZERO,
             stretch: self.tangent.normalize_or_zero() * (self.stretch() - 1.0),
-            facets: self.rng.int(5, 8) as u8,
+            scoops: self.rng.int(5, 8) as u8,
             bumps: 0.12e-3,
+            lip: 0.2e-3,
             skim: None,
-            under: Layer::Behind,
-            smear: if self.through() { 0.0 } else { 0.5 },
+            under: Layer::Broken,
         };
         let force = m::smooth(40.0, 900.0, e);
         let count = (3.0 + 5.0 * force + self.rng.range(-0.5, 1.5)) as usize;
@@ -506,7 +365,7 @@ impl Job<'_, '_> {
         self.front(Face::Tile(tile), cell.size.length());
         if self.through() {
             let br = radius * self.rng.range(1.1, 1.5);
-            self.back(Face::Spall(Spall { radius: br, stretch: DVec2::ZERO, smear: 0.0, ..spall }), br * 1.4);
+            self.back(Face::Spall(Spall { radius: br, stretch: DVec2::ZERO, ..spall }), br * 1.4);
         }
         let fan = self.back_fan(24.0, radius * 0.6, (0.1, 1.2));
         self.chips(fan, Material::Tile, volume, 9, 0.30);

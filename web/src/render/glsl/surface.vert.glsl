@@ -12,6 +12,8 @@ out vec4 vColor;
 #endif
 #ifdef LAYERED
 in vec2 aLayer;              // LAYER, coverage
+in vec4 aSky;                // the way light gets in, as long as the share that does; depth below the face, 51 mm at 1
+out vec4 vSky;
 flat out int vLayer;
 flat out vec4 vTurn;         // local to world
 out float vAmount;
@@ -122,7 +124,7 @@ void main() {
   #endif
   world = qrot(q, p) + a.xyz; wn = qrot(q, n); prev = qrot(d, p) + c.xyz;
   #ifdef LAYERED
-  vLayer = int(aLayer.x + 0.5); vAmount = aLayer.y; vTurn = q;
+  vLayer = int(aLayer.x + 0.5); vAmount = aLayer.y; vTurn = q; vSky = vec4(aSky.xyz * (255.0 / 127.0) - 1.0, aSky.w * 0.051);
   #ifndef SHADOW
   // Cracks and smears lie a hair above the face. Far away that hair is finer than the depth buffer.
   vec3 lift = (uCam - world) * 3e-5; world += lift; prev += lift;
