@@ -203,6 +203,13 @@ export const views: Record<string, CameraState> = {
   port: orbit([-3.7, 0.1, 1.2], -40, 30, 3, 8),
 };
 
+/** A camera written out in the address, metres and degrees: `@eye@target@fov`, each point as x_y_z. */
+export function placed(name: string): CameraState | null {
+  if (!name.startsWith('@')) return null;
+  const [eye, to, fov] = name.slice(1).split('@').map((p) => p.split('_').map(Number)) as [number[], number[], number[]];
+  return at(eye as [number, number, number], to as [number, number, number], fov[0]!);
+}
+
 /** Everything the physics overlay can show, for the shooter. */
 export function mockOverlay(f: FrameInput): OverlayItems {
   const at = (p: number, s: number) => Array.from(f.people[p]!.bones.slice(s * 7, s * 7 + 3));

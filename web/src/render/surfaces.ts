@@ -93,6 +93,7 @@ export class SurfaceFactory {
     if (has('color')) defines.HAS_COLOR = '';
     if (has('aLayer')) defines.LAYERED = '';
     if (has('aSqueeze')) defines.SPRING = '';
+    if (has('aSpan')) defines.CAP = '';
     if (s.map) defines.MAP = '';
     if (s.alpha) defines.ALPHA = '';
     if (s.twoSided) defines.TWO_SIDED = '';
@@ -105,7 +106,8 @@ export class SurfaceFactory {
     if (s.orm) { defines.ORM = ''; if (s.ormAo) defines.ORM_AO = ''; }
     if (s.lightMap && has('uv1')) defines.LIGHTMAP = '';
     if (s.procedural) defines.PROCEDURAL = '';
-    if (s.cut) { defines.CUT = ''; if (s.cutMap) defines.CUT_MAP = ''; }
+    if (s.cut) defines.CUT = '';
+    if (s.cutMap) defines.CUT_MAP = '';
     if (s.detail && has('uv')) defines.DETAIL = '';
     const person = placement.kind === 'skinned' ? placement.person : 0;
     if (placement.kind === 'skinned' && s.bloodTile && has('uv')) defines.BLOOD = '';
@@ -126,7 +128,7 @@ export class SurfaceFactory {
       ...(s.cut ? { uCut: this.cutPlanes[s.cut] } : {}),
     };
     const uniforms = { ...this.shared, ...own };
-    const side = s.twoSided || s.cut ? THREE.DoubleSide : THREE.FrontSide;
+    const side = s.twoSided ? THREE.DoubleSide : THREE.FrontSide;
     const make = (name: string, fs: string, d: Record<string, string>, extra: Uniforms, sd: THREE.Side) => new THREE.RawShaderMaterial({
       name, glslVersion: THREE.GLSL3, defines: d, uniforms: { ...uniforms, ...extra }, side: sd, blending: THREE.NoBlending,
       vertexShader: glsl(surfaceVs), fragmentShader: fs,

@@ -57,10 +57,21 @@ uniform vec3 uBloodTile;
 #endif
 #ifdef CUT
 uniform vec4 uCut;           // keep where dot(xyz, p) < w
+#endif
 #ifdef CUT_MAP
 uniform sampler2D uCutMap;
 uniform vec2 uCutScale;
 #endif
+
+#ifdef STATIC
+/** The street is only there to be seen through the windows, not around a cutaway room. */
+bool strayStreet(vec3 p) {
+  vec2 inside = 0.5 * uRoom.xz;
+  if (p.x > -inside.x - 0.335) return false;
+  float t = (-inside.x - uCam.x) / (p.x - uCam.x);
+  vec3 q = mix(uCam, p, t);
+  return t < 0.0 || t > 1.0 || abs(q.z) > inside.y || q.y < 0.0 || q.y > uRoom.y;
+}
 #endif
 
 mat3 cotangentFrame(vec3 n, vec3 p, vec2 uv) {
@@ -78,20 +89,20 @@ void main() {
   vec3 ng = normalize(vNormal);
   vec3 toEye = normalize(uCam - vPos);
   bool cap = false; int cls = uClass;
-#ifdef CUT
-  float over = dot(uCut.xyz, vPos) - uCut.w;
-  if (over > 0.0) discard;
-  if (!gl_FrontFacing) {
-    // Looking into a sliced solid: show the slice instead of the far inside face.
-    if (dot(uCut.xyz, uCam) <= uCut.w) discard;
-    s.p = vPos + (uCam - vPos) * (over / -dot(uCut.xyz, uCam - vPos));
-    ng = uCut.xyz; cap = true; cls = CLASS_CUT;
-  }
-#else
-  #ifdef TWO_SIDED
-  if (!gl_FrontFacing) ng = -ng;
-  #endif
+#ifdef CAP
+  cap = true;
+#elif defined(CUT)
+  if (dot(uCut.xyz, vPos) > uCut.w) discard;
 #endif
+#ifdef TWO_SIDED
+  if (!gl_FrontFacing) ng = -ng;
+#endif
+#ifdef STATIC
+  if (strayStreet(vPos)) discard;
+  // Tops of walls and whatever leans on the shell from outside or in: only a cutaway ever shows them.
+  cap = cap || (vPos.x > -0.5 * uRoom.x - 0.5 && ((ng.y > 0.7 && vPos.y > uRoom.y - 0.02) || (abs(ng.x) > 0.7 && vPos.x * sign(ng.x) > 0.5 * uRoom.x - 0.004) || (abs(ng.z) > 0.7 && vPos.z * sign(ng.z) > 0.5 * uRoom.z - 0.004)));
+#endif
+  if (cap) cls = CLASS_CUT;
   s.n = ng;
   vec4 base = uColor;
 #ifdef HAS_COLOR
@@ -124,7 +135,7 @@ void main() {
   #ifdef DETAIL
   nt.xy += (fine.gb - 0.5) * 2.0 * uDetailInfo.z;
   #endif
-  nt.xy *= uNormalScale;
+  nt.xy *= vec2(uNormalScale, -uNormalScale);      // green points up the picture, v runs down it
   s.n = normalize(tbn * nt);
   #endif
 #endif
@@ -185,16 +196,12 @@ void main() {
     s.albedo = mix(s.albedo, vec3(0.47, 0.435, 0.385), dust);
     s.rough = mix(s.rough, 0.95, saturate(dust * 1.3)); s.metal *= 1.0 - dust; params.x *= 1.0 - dust;
   }
-#ifdef CUT
   if (cap) {
 #ifdef CUT_MAP
-    s.albedo = texture(uCutMap, s.p.xz * uCutScale).rgb;
-#else
-    s.albedo = brokenAlbedo(s.p);
+    if (ng.y > 0.7) s.albedo = texture(uCutMap, s.p.xz * uCutScale).rgb;
 #endif
-    s.n = uCut.xyz; s.rough = 0.95; s.metal = 0.0; s.ao = 1.0; params = vec3(0.0);
+    s.n = ng; s.rough = 0.95; s.metal = 0.0; s.ao = 1.0; params = vec3(0.0);
   }
-#endif
 
   // Widen roughness by the normal's variation in the pixel (Tokuyoshi and Kaplanyan 2019).
   vec3 dnx = dFdx(s.n), dny = dFdy(s.n);
