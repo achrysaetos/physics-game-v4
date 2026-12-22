@@ -2,6 +2,7 @@
 //! Shared by the game and the sixteen-lane trainer so both feel exactly the same thing.
 use super::{def::*, policy::Policy, Person};
 use crate::{math::*, world::World};
+use parry3d_f64::shape::SharedShape;
 use std::sync::Arc;
 
 pub const ACTS: usize = 47;
@@ -306,6 +307,35 @@ pub fn ease(k: &Reach, was: Way, to: Way, yaw: f64) -> Way {
 /// Where a stop from here will end.
 pub fn halt(root: V3, vel: [f64; 2]) -> [f64; 2] { [root.x + vel[0] * 0.2, root.z + vel[1] * 0.2] }
 
+/// People see what stands or lies in their way and slow down before it, or go along it. What is lighter than this gets kicked aside, kg.
+const LIGHT: f64 = 3.2;
+fn heed(p: &Person, w: &World, vel: [f64; 2]) -> [f64; 2] {
+    thread_local!(static ROOM: SharedShape = SharedShape::cylinder(0.76, 0.17));
+    let mut v = v3(vel[0], 0.0, vel[1]);
+    let hips = w.origin(p.seg[PELVIS]);
+    let from = Pose::from_parts(v3(hips.x, p.balance.floor + 0.81, hips.z), Q::IDENTITY);
+    for _ in 0..3 {
+        let speed = v.length();
+        if speed < 0.05 { break; }
+        let (way, far) = (v / speed, 0.4 + 0.2 * speed + 0.2 * speed * speed);
+        let hit = ROOM.with(|room| w.sweep(room, from, way, far, |w, c| {
+            let c = &w.colliders[c as usize];
+            let b = &w.bodies[c.body as usize];
+            if p.seg.contains(&c.body) || (c.body != 0 && b.m < LIGHT) { return true; }
+            let at = w.collider_pose(c) * c.bc - from.translation;
+            (at - way * at.dot(way).clamp(0.0, far)).length() > c.bh.length() + 0.8
+        }));
+        let Some(hit) = hit else { break };
+        let n = v3(hit.normal.x, 0.0, hit.normal.z);
+        if n.length() < 0.3 { break; }
+        let n = n.normalize();
+        let (closing, may) = (-v.dot(n), f64::max(2.2 * (hit.t * -way.dot(n) - 0.12), 0.0));
+        if closing <= may { break; }
+        v += n * (closing - may);
+    }
+    [v.x, v.z]
+}
+
 impl Life {
     pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, unarmed: false, asleep: false, lain: 0.0, idle: 0.0, slack: 0.0, eased: None, low: 0.0 } }
 
@@ -351,7 +381,7 @@ impl Life {
         let f = |v: &[f64]| -> [f32; ACTS] { std::array::from_fn(|i| v[i] as f32) };
         let strength: [f32; JOINTS] = std::array::from_fn(|j| ((p.muscles[j].cap_neg + p.muscles[j].cap_pos).element_sum() / 6.0) as f32);
         known(&want, &lag, &f(&p.rest_c), &f(&p.scale), &strength, p.def.height as f32, p.def.mass as f32, (p.vigor * p.strain) as f32, p.tone as f32, &mut o[FELT..SELF]);
-        let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { p.cmd.vel } else { [0.0; 2] };
+        let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { heed(p, w, p.cmd.vel) } else { [0.0; 2] };
         let high = (s.o[0].y - s.floor) / p.leg;
         self.down = floored(self.down, high);
         let (vel, heading, crouch) = ease(if busy { &GAME } else { &FREE }, self.eased.unwrap_or(([0.0; 2], *yaw, 0.0)), (vel, p.cmd.heading, p.cmd.crouch), *yaw);
