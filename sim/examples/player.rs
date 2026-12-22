@@ -1,4 +1,4 @@
-//! player BRAIN [SECONDS] [SEEDS] [PERSON] [OUT.jpg]: a restless player at the keys in the real room. Every second or so another act: walk, turn back, stop, crouch, aim somewhere else, shoot, hurry, reload. Counts falls and says what was asked just before each. With OUT, films the end of the one run SEEDS. OPEN=1 leaves out the room, BARE=1 the gun, SKIP=7,10 those acts.
+//! player BRAIN [SECONDS] [SEEDS] [PERSON] [OUT.jpg]: a restless player at the keys in the real room. Every second or so another act: walk, turn back, stop, crouch, aim somewhere else, shoot, hurry, reload. Counts falls and says what was asked just before each. With OUT, films the end of the one run SEEDS. OPEN=1 leaves out the room, BARE=1 the gun, SKIP=7,10 those acts. RISE=1 plays on after a fall and says how long he took to get up.
 use sim::film::{faces, Film};
 use sim::math::*;
 use sim::person::{self, *};
@@ -31,7 +31,7 @@ fn play(brain: &Option<Brain>, secs: f64, seed: u64, who: &str, mut look: impl F
     let n = (dt / g.world.rates.h).round() as u64;
     let mut r = Dice(0x9E3779B97F4A7C15 ^ (seed + 1).wrapping_mul(0xD1342543DE82EF95));
     let (mut keys, mut low, mut fast, mut goal, mut until, mut fire) = ([0.0f64; 2], 0.0, false, v3(4.5, 1.2, 0.1), 1.5, 0.0);
-    let (mut log, mut falls, mut t) = (vec![], vec![], 0.0);
+    let (mut log, mut falls, mut t, mut down, mut stood) = (vec![], vec![], 0.0, 0.0, 0.0);
     while t < secs {
         if t >= until {
             until = t + 0.4 + 1.6 * r.roll();
@@ -62,8 +62,14 @@ fn play(brain: &Option<Brain>, secs: f64, seed: u64, who: &str, mut look: impl F
         let p = &g.world.people[me];
         let c = p.com(&g.world).0;
         if g.world.origin(p.seg[0]).y - ((c.y > 1.9) as u8 as f64) < 0.32 * p.leg {
-            falls.push(format!("{t:.1} s at {:.1} {:.1}: {}", c.x, c.z, log[log.len().saturating_sub(4)..].join(", ")));
-            break;
+            if down == 0.0 { falls.push(format!("{t:.1} s at {:.1} {:.1}: {}", c.x, c.z, log[log.len().saturating_sub(4)..].join(", "))); }
+            if std::env::var("RISE").is_err() || down > 15.0 { break; }
+            down += dt;
+            stood = 0.0;
+        } else if down > 0.0 {
+            down += dt;
+            stood = if (g.world.kin[p.seg[CHEST] as usize].q * V3::Y).y > 0.85 - 0.25 * low && g.world.origin(p.seg[0]).y - p.balance.floor > (0.85 - 0.3 * low) * p.leg { stood + dt } else { 0.0 };
+            if stood > 0.3 { falls.last_mut().unwrap().push_str(&format!("; up after {:.1} s", down - stood)); down = 0.0; }
         }
     }
     (t, falls)

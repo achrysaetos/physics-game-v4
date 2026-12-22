@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { depthTexture, target, u, type Uniforms } from './gl';
+import { depthTexture, glsl, Pass, target, u, type Uniforms } from './gl';
+import laidFs from './glsl/laid.frag.glsl?raw';
 import type { RoomSpec } from './frame';
 import { levelsOf, pickLevel } from './lod';
 import { Kind, type Batch } from './surfaces';
 
 /** The windows are three times as wide as high, seen from the sun. */
-const WIDE = 4096, HIGH = 2048;
+const WIDE = 4096, HIGH = 2048, LESS = 0.75;
 /** Frames a thing lies still before its shadow is kept, and how often newly settled things may join. */
 const SETTLED = 30;
 
@@ -15,6 +16,7 @@ export class SunShadow {
   readonly map = depthTexture(WIDE, HIGH, THREE.UnsignedShortType);
   private readonly rt = target(WIDE, HIGH, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }], this.map);
   private readonly stillRt = target(WIDE, HIGH, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }], depthTexture(WIDE, HIGH, THREE.UnsignedShortType));
+  private readonly laid = new Pass('sun-still', glsl(laidFs), { uStill: u(this.stillRt.depthTexture) }, { depthTest: true, depthWrite: true, depthFunc: THREE.AlwaysDepth });
   private kept = new Set<Batch>();
   private age = 0;
   private holes = -1;
@@ -28,6 +30,13 @@ export class SunShadow {
   readonly up = new THREE.Vector3();
 
   constructor() { this.scene.matrixWorldAutoUpdate = false; }
+
+  /** A smaller map for machines that struggle. */
+  shrink(): void {
+    for (const rt of [this.rt, this.stillRt]) rt.setSize(WIDE * LESS, HIGH * LESS);
+    this.holes = -1; this.texel();
+  }
+  private texel(): void { this.scale.w = Math.max(1 / (this.scale.x * this.rt.width), 1 / (this.scale.y * this.rt.height)); }
 
   fit(room: RoomSpec): void {
     const travel = new THREE.Vector3(...room.sun.dir).normalize();
@@ -57,19 +66,12 @@ export class SunShadow {
       (2 * travel.x) / depth, (2 * travel.y) / depth, (2 * travel.z) / depth, (-2 * near) / depth - 1,
       0, 0, 0, 1);
     this.matrix.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(this.viewProj);
-    this.scale.set(1 / w, 1 / h, depth, Math.max(w / WIDE, h / HIGH));
+    this.scale.set(1 / w, 1 / h, depth, 0); this.texel();
     this.camera.projectionMatrix.copy(this.viewProj);
     this.camera.projectionMatrixInverse.copy(this.viewProj).invert();
   }
 
-  private restore(r: THREE.WebGLRenderer): void {
-    const gl = r.getContext() as WebGL2RenderingContext;
-    // Asking for a framebuffer may build it, which binds it: both first, then the bindings.
-    const from = framebuffer(r, this.stillRt), to = framebuffer(r, this.rt);
-    r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, from); r.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to);
-    gl.blitFramebuffer(0, 0, WIDE, HIGH, 0, 0, WIDE, HIGH, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
-    r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
-  }
+  holds(b: Batch): boolean { return this.kept.has(b); }
 
   /** The room and whatever lies still in it are drawn once and kept; only what moves is drawn every frame. */
   render(r: THREE.WebGLRenderer, batches: readonly Batch[], holes: number): void {
@@ -80,15 +82,13 @@ export class SunShadow {
       this.kept = new Set(still); this.holes = holes; this.age = 0;
     }
     this.age++;
-    this.restore(r);
+    // All in one go over the same target, because chips that draw in tiles read and write the whole map each time it is taken up again.
+    this.laid.run(r, this.rt);
     draw(r, this.scene, this.camera, this.rt, batches.filter((b) => !this.kept.has(b)), sun, false);
+    const gl = r.getContext() as WebGL2RenderingContext;
+    gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0]);
   }
 }
-
-const framebuffer = (r: THREE.WebGLRenderer, rt: THREE.WebGLRenderTarget) => {
-  r.initRenderTarget(rt);
-  return (r.properties.get(rt) as { __webglFramebuffer: WebGLFramebuffer }).__webglFramebuffer;
-};
 
 const FRUSTUM = new THREE.Frustum(), CLIP = new THREE.Matrix4();
 

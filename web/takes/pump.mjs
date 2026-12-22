@@ -5,7 +5,7 @@
  * the seconds between pictures from the squeeze to the end of the stroke.
  */
 export default ({ n = 3, load = 0, gap = 1.1, first = 0.3, back = 0.12, dwell = 0.03, forward = 0.13, depth = 0.106, arm = 140, wait = 0.11, fine = 0.02, coarse = 0.033, after = 1.2,
-  x = -1.9, y = 1.5, z = 0.1, up = 0, along = 0.05, yaw = 2.75, tilt = 0.25, tall = 0.42 } = {}) => {
+  x = -1.9, y = 1.5, z = 0.1, up = 0, along = 0.05, yaw = 0.35, tilt = 0.3, tall = 0.42 } = {}) => {
   const shots = Array.from({ length: +n }, (_, k) => +first + k * gap), done = +first + (n - 1) * gap + (+after), feeds = Array.from({ length: +load }, (_, k) => done + k * 0.9), end = done + load * 0.9;
   return {
     people: [],
