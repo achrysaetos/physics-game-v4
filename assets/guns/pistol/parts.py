@@ -64,7 +64,7 @@ SEEN = (("cycle", 0), ("last", -1))
 ALONE = {"magazine": 0.22}
 BOOST = {"extractor": 1.2, "magazine": 0.75, "follower": 0.8}
 FOCUS = (((-6, 2, 6), 30, 62, 1.7),)
-ROUNDING = {"slide": 0.25, "frame": 0.35, "small": 0.25, "steel": 0.2, "grip": 0.3, "polymer": 0.5, "follower": 0.4, "brass": 0.08, "copper": 0.08, "primer": 0.08, "white": 0.05, "pin": 0.12}
+ROUNDING = {"slide": 0.25, "frame": 0.35, "small": 0.25, "steel": 0.12, "grip": 0.3, "polymer": 0.5, "follower": 0.4, "brass": 0.08, "copper": 0.08, "primer": 0.08, "white": 0.05, "pin": 0.12}
 
 _y, _z = magazine.follower_at()
 SLACK = ((_y - d.mag.origin[1]) * d.DOWN[1] + (_z - d.mag.origin[2]) * d.DOWN[0]) / 1000

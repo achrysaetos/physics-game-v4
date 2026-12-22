@@ -343,6 +343,9 @@ def text(s, size, depth):
 
 # ---------- finishing ----------
 
+FIELDS = {}  # distance fields of the bodies made so far, by node
+
+
 def finish(s, name, bevel=0.25, angle=40, segments=2, sharp=32):
     """Object with broken edges and normals that keep the flats flat."""
     ob = to_object(s, name)
@@ -379,6 +382,7 @@ def finish(s, name, bevel=0.25, angle=40, segments=2, sharp=32):
     settle(ob)
     if s.field:
         s.field[0].shade(ob, s.field[1])
+        FIELDS[name.split(".")[0]] = s.field
     return ob
 
 

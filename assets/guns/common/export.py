@@ -1,4 +1,5 @@
 """Writes the GLB: export.py <gun|rounds> <work dir> <out.glb>"""
+import io
 import json
 import struct
 import sys
@@ -11,6 +12,8 @@ import parts
 from PIL import Image
 from mathutils import Matrix, Vector
 
+QUALITY = {"base": 90, "orm": 90, "normal": 95}
+
 
 def material(name, work):
     m = bpy.data.materials.new(name)
@@ -21,13 +24,13 @@ def material(name, work):
 
     def image(f, data):
         t = n.new("ShaderNodeTexImage")
-        t.image = bpy.data.images.load(f"{work}/{f}")
-        t.image.name = f"{name}_{Path(f).stem}"
+        t.image = bpy.data.images.load(f"{work}/stand_{f}.png")
+        t.image.name = f"{name}_{f}"
         if data:
             t.image.colorspace_settings.name = "Non-Color"
         return t
 
-    base, orm, nor = image("base.webp", False), image("orm.jpg", True), image("normal.jpg", True)
+    base, orm, nor = image("base", False), image("orm", True), image("normal", True)
     l.new(base.outputs[0], b.inputs["Base Color"])
     s = n.new("ShaderNodeSeparateColor")
     l.new(orm.outputs[0], s.inputs[0])
@@ -44,32 +47,37 @@ def material(name, work):
     return m
 
 
-# Fine tiling map under the renderer's normal map: name, repeats across the atlas both ways, strength.
-DETAIL = {"gun": ["blast", 34, 34, 0.35], "rounds": ["blast", 10, 10, 0.12]}
-
-
-def annotate(path, what):
-    """Extras that Blender cannot write: the material's detail map and what drives each spring."""
+def complete(path, work):
+    """What Blender cannot write: the pictures as AVIF, whose normals keep clean edges, and what drives each spring."""
     raw = Path(path).read_bytes()
     n = struct.unpack_from("<I", raw, 12)[0]
-    doc = json.loads(raw[20:20 + n])
-    for m in doc["materials"]:
-        m["extras"] = {"detail": DETAIL[what]}
+    doc, blob = json.loads(raw[20:20 + n]), raw[28 + n:]
+    for i, im in enumerate(doc["images"]):
+        kind = im["name"].split("_")[-1]
+        f = io.BytesIO()
+        Image.open(f"{work}/{kind}.png").save(f, "AVIF", quality=QUALITY[kind], subsampling="4:4:4", speed=6)
+        blob += b"\0" * (-len(blob) % 4)
+        doc["bufferViews"].append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(f.getvalue())})
+        blob += f.getvalue()
+        im.update(bufferView=len(doc["bufferViews"]) - 1, mimeType="image/avif")
+    for t in doc["textures"]:
+        t["extensions"] = {"EXT_texture_avif": {"source": t.pop("source")}}
+    for k in ("extensionsUsed", "extensionsRequired"):
+        doc.setdefault(k, []).append("EXT_texture_avif")
     for o in doc["nodes"]:
         if o.get("name") in parts.SPRINGS:
             o["extras"] = {"spring": parts.SPRINGS[o["name"]]}
+    blob += b"\0" * (-len(blob) % 4)
+    doc["buffers"] = [{"byteLength": len(blob)}]
     text = json.dumps(doc, separators=(",", ":")).encode()
     text += b" " * (-len(text) % 4)
-    rest = raw[20 + n:]
-    Path(path).write_bytes(struct.pack("<4sIIII", b"glTF", 2, 20 + len(text) + len(rest), len(text), 0x4E4F534A) + text + rest)
+    Path(path).write_bytes(struct.pack("<4sIIII", b"glTF", 2, 28 + len(text) + len(blob), len(text), 0x4E4F534A) + text + struct.pack("<II", len(blob), 0x004E4942) + blob)
 
 
 def main():
     what, work, out = sys.argv[1:4]
-    # JPEG with full colour resolution: the channels of these two maps are not colours.
-    Image.open(f"{work}/base.png").save(f"{work}/base.webp", quality=93, method=4)
-    Image.open(f"{work}/normal.png").save(f"{work}/normal.jpg", quality=92, subsampling=0, optimize=True)
-    Image.open(f"{work}/orm.png").save(f"{work}/orm.jpg", quality=90, subsampling=0, optimize=True)
+    for k in QUALITY:
+        Image.new("RGB", (4, 4)).save(f"{work}/stand_{k}.png")
     bpy.ops.wm.open_mainfile(filepath=f"{work}/model.blend")
     m = material(what, work)
     to = np.array(look.TO_WORLD.to_3x3()) / 1000
@@ -96,7 +104,7 @@ def main():
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", use_selection=True, export_yup=True, export_apply=False, export_morph=True, export_morph_normal=True,
                               export_morph_tangent=False, export_tangents=False, export_animations=False, export_image_format="AUTO", export_materials="EXPORT", export_extras=False)
-    annotate(out, what)
+    complete(out, work)
     print(out, Path(out).stat().st_size / 1e6, "MB")
 
 

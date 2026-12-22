@@ -1,39 +1,22 @@
 """Turns the baked maps into textures: paint.py <work dir> -> base.png, normal.png, orm.png there.
 The gun's own `finish.py` holds a function per material. Colours are linear until the end. Heights
 are in mm and join the rounding of the edges in the normal map."""
+import multiprocessing
 import sys
 
 import finish
 import numpy as np
 from noise import fbm, value
 from PIL import Image
+from scipy.ndimage import distance_transform_edt
 from skin import Skin
 
+RUN = 400_000
 
-def fill(img, ok, rounds=6):
-    """Bleed values past the islands, first by neighbours, then from coarser copies."""
-    img, ok = img.copy(), ok.copy()
-    k = img.shape[2]
-    for _ in range(rounds):
-        acc = np.zeros_like(img)
-        cnt = np.zeros(ok.shape, np.float32)
-        for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (-1, -1), (1, -1), (-1, 1)):
-            m = np.roll(ok, (dy, dx), (0, 1))
-            acc += np.roll(img, (dy, dx), (0, 1)) * m[..., None]
-            cnt += m
-        new = ~ok & (cnt > 0)
-        img[new] = acc[new] / cnt[new][:, None]
-        ok |= new
-    if ok.all():
-        return img
-    n = ok.shape[0] // 2
-    w = ok.reshape(n, 2, n, 2).sum((1, 3))
-    small = (img * ok[..., None]).reshape(n, 2, n, 2, k).sum((1, 3)) / np.maximum(w, 1)[..., None]
-    if n > 4:
-        small = fill(small, w > 0, 1)
-    up = small.repeat(2, 0).repeat(2, 1)
-    img[~ok] = up[~ok]
-    return img
+
+def bleed(ok):
+    """Index of the nearest painted texel for every texel, to carry colours past the islands."""
+    return tuple(distance_transform_edt(~ok, return_distances=False, return_indices=True))
 
 
 def slopes(h, pos, nrm, bev, ok, part):
@@ -96,21 +79,33 @@ def main():
     pos, nrm, bev, vis = m["pos"], m["nrm"], m["bev"], m["vis"]
     base = np.zeros((size, size, 3), np.float32)
     rough, metal, ao, h = (np.zeros((size, size), np.float32) for _ in range(4))
+    # One job a material, cut into runs of texels so that a big one spreads over the cores.
+    global job
+
+    def job(todo):
+        i, at = todo
+        s = Skin(*(a.reshape(-1, 3)[at] for a in (pos, nrm, vis)), ident[..., 0].ravel()[at], 100 + 7 * i)
+        finish.FINISH[slots[i]](s)
+        return at, s.col, s.rough, s.metal, s.h, np.clip(s.ao * s.shade, 0, 1) ** 1.1
+
+    todo = []
     for i, name in enumerate(slots):
-        sel = ok & (ident[..., 1] == i + 1)
-        if not sel.any() or name == "spring":
-            continue
-        s = Skin(pos[sel], nrm[sel], vis[sel], ident[..., 0][sel], 100 + 7 * i)
-        finish.FINISH[name](s)
-        base[sel], rough[sel], metal[sel], h[sel] = s.col, s.rough, s.metal, s.h
-        ao[sel] = np.clip(s.ao * s.shade, 0, 1) ** 1.1
-        print(name, int(sel.sum()), "texels", flush=True)
+        at = np.flatnonzero(ok & (ident[..., 1] == i + 1))
+        if len(at) and name != "spring":
+            print(name, len(at), "texels", flush=True)
+            todo += [(i, a) for a in np.array_split(at, -(-len(at) // RUN))]
+    with multiprocessing.get_context("fork").Pool(4) as pool:
+        for at, *made in pool.imap_unordered(job, todo):
+            base.reshape(-1, 3)[at] = made[0]
+            for a, b in zip((rough, metal, h, ao), made[1:]):
+                a.ravel()[at] = b
     slope, good = slopes(h, pos, nrm, bev, ok, ident[..., 0])
-    slope = fill(slope, good)
+    slope = slope[bleed(good)]
     n = np.dstack([slope[..., 0], slope[..., 1], np.ones_like(h)])
     n /= np.linalg.norm(n, axis=2)[..., None]
-    base = fill(base, ok)
-    orm = fill(np.dstack([ao, np.clip(rough, 0.07, 1), np.clip(metal, 0, 1)]), ok)
+    near = bleed(ok)
+    base = base[near]
+    orm = np.dstack([ao, np.clip(rough, 0.07, 1), np.clip(metal, 0, 1)])[near]
     if "spring" in slots:
         wire(size, base, orm[..., 1], orm[..., 2], orm[..., 0])
         n[int(size * 0.9855):] = [0, 0, 1]

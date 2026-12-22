@@ -45,11 +45,6 @@ def fbm(p, octaves=4, seed=0):
     return out / total
 
 
-def grain(n, seed):
-    """White noise per texel, -1..1."""
-    return np.random.default_rng(seed).random(n, np.float32) * 2 - 1
-
-
 def step(a, b, x):
     t = np.clip((x - a) / (b - a), 0, 1)
     return t * t * (3 - 2 * t)
@@ -76,15 +71,28 @@ def frame_of(along):
     return a, u.astype(np.float32), np.cross(a, u).astype(np.float32)
 
 
-def hairlines(p, along, seed, spacing=1.2, length=26.0, wander=0.5, keep=0.7, width=0.05):
-    """Fine scratches roughly along a direction, `width` mm across: 0 clean, 1 in a scratch."""
+def hairlines(p, n, along, seed, spacing=1.2, length=26.0, slope=0.06, keep=0.7, width=0.05, bend=0.0):
+    """Scratches laid one by one on a surface with normals `n`, roughly along a direction: 0 clean, 1 in a
+    scratch. Lanes are `spacing` mm apart and `keep` of their places stay empty."""
     a, u, v = frame_of(along)
-    q = np.column_stack([p @ a / length, p @ u / spacing, p @ v / spacing]).astype(np.float32)
-    q[:, 1:] += wander * (value(np.column_stack([q[:, 0] * 2.3, q[:, 1] * 0.12, q[:, 2] * 0.12]), seed + 5)[:, None] - 0.5)
-    n = value(q, seed)
-    # The noise climbs about one unit over a spacing, so this is close to the distance in mm.
-    line = 1 - step(0.4 * width, width, np.abs(n - 0.5) * spacing)
-    return line * step(keep, keep + 0.12, value(q * [1.7, 0.6, 0.6] + 9.1, seed + 9))
+    dice = _cube(seed).ravel()
+    s, side = p @ a, np.abs(n @ u) < np.abs(n @ v)
+    c = np.where(side, p @ u, p @ v)
+    home = np.floor(c / spacing).astype(np.int64)
+    out = np.zeros(len(p), np.float32)
+    for k in (-1, 0, 1):
+        lane = home + k
+        roll = lambda j, cell=0: dice[(lane * 7919 + cell * 104729 + side * 31337 + j * 15485863) & 262143]
+        period = 1.5 * length
+        t = s + roll(0) * period
+        cell = np.floor(t / period).astype(np.int64)
+        half = 0.5 * length * (0.15 + 0.85 * roll(1, cell) ** 2)
+        x = t - (cell + 0.5 + 0.3 * (roll(2, cell) - 0.5)) * period
+        y = c - (lane + roll(3, cell)) * spacing - 2 * slope * (roll(4, cell) - 0.5) * x - bend * (roll(5, cell) - 0.5) * x * x
+        w = width * (0.6 + 0.8 * roll(6, cell))
+        line = (1 - step(0.35 * w, w, np.abs(y))) * (1 - step(0.5, 1.0, np.abs(x) / half)) * (0.3 + 0.7 * roll(7, cell))
+        out = np.maximum(out, np.where(roll(8, cell) > keep, line, 0))
+    return out
 
 
 def streaks(p, along, seed, across=1.5, length=40.0):
