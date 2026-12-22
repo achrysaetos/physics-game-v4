@@ -89,14 +89,43 @@ fn a_blow_in_mid_air_counts_from_that_very_step() {
         s.sweep();
         s.p.run(1200 + late);
         let w = &mut s.p.world;
-        let b = *s.screws.iter().filter(|&&b| w.bodies[b as usize].easy).max_by(|&&a, &&b| w.kin[a as usize].x.y.total_cmp(&w.kin[b as usize].x.y)).unwrap();
+        let free = |b: u32| !w.pairs.iter().any(|p| (p.a == b || p.b == b) && !p.pts.is_empty());
+        let b = *s.screws.iter().filter(|&&b| w.bodies[b as usize].easy && free(b)).max_by(|&&a, &&b| w.kin[a as usize].x.y.total_cmp(&w.kin[b as usize].x.y)).unwrap();
         let (x, v) = (w.shown(b).0, w.kin[b as usize].v);
         w.impulse_at(b, w.kin[b as usize].x, v3(0.0, 0.0042, 0.0));
         assert!(!w.bodies[b as usize].easy);
         assert!((w.shown(b).0 - x).length() < 1e-9, "it jumped {:?}", w.shown(b).0 - x);
         assert!((w.kin[b as usize].v - v - v3(0.0, 1.0, 0.0)).length() < 0.01);
+        let middle = |w: &World| { let (x, q) = w.shown(b); x + q * w.bodies[b as usize].com };
+        let from = middle(w);
         w.step();
-        let went = w.shown(b).0 - x;
+        let went = middle(w) - from;
         assert!((went - w.kin[b as usize].v * w.rates.h).length() < 1e-5, "it went {went:?}");
+    }
+}
+
+/// 60 kg come down on the box from hip height, with the screws in it or without. Heights from docs/room-evidence.md.
+#[test]
+fn the_box_gives_under_a_body() {
+    for (full, low, high) in [(true, 0.030, 0.044), (false, 0.005, 0.014)] {
+        let mut s = spill();
+        s.p.run(6000);
+        assert!(s.p.world.cartons[0].shown().is_none(), "it stands as it was made");
+        let w = &mut s.p.world;
+        let by = v3(4.62, 0.0003, 0.55) - w.origin(s.tray);
+        for &b in &s.screws[..120] { if full { w.kin[b as usize].x += by; } else { w.remove_body(b); } }
+        w.kin[s.tray as usize].x += by;
+        w.wake(s.tray);
+        w.sleep_now_dirty();
+        let flesh = w.mat("skin");
+        let sack = w.add_prop(&[(parry3d_f64::shape::SharedShape::cuboid(0.17, 0.1, 0.2), Pose::IDENTITY)], 60.0, flesh, v3(4.62, 0.6, 0.55), Q::IDENTITY, sim::body::Tag::Static);
+        s.p.run(4200);
+        let bottom = s.p.world.origin(sack).y - 0.1;
+        assert!(bottom > low && bottom < high, "it holds the weight {:.1} mm above the floor", bottom * 1e3);
+        let f = s.p.world.cartons[0].shown().unwrap();
+        assert!(f[3..].iter().any(|x| x.abs() > 0.05), "a flap bends too: {f:?}");
+        s.p.world.remove_body(sack);
+        s.p.run(6000);
+        assert!(s.p.world.cartons[0].left.y > f[1] + 0.1, "it opens again a little: {:.2} from {:.2}", s.p.world.cartons[0].left.y, f[1]);
     }
 }
