@@ -10,10 +10,12 @@ HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE); sys
 import street, yard
 from street_looks import LOOKS, SIGNS
 TEX = os.path.join(HERE, '..', '..', 'web', 'areas', 'street', 'tex'); BUDGET = 17e6; bad = []
+JOINT = {'s_flags', 's_kerb', 's_setts', 's_slates', 's_tiles', 's_yard', 's_signs'}  # a joint lies on the edge of these, so both sides of it differ as they should (s_signs is a sheet and does not repeat)
 
 
 def seam(a, ax):
-    a = np.moveaxis(a.astype(np.float32), ax, 0); inner = np.abs(np.diff(a, axis=0)).mean((1, 2)); return float(np.abs(a[0] - a[-1]).mean() / (np.percentile(inner, 99) + 1e-6)), float(np.abs(a[0] - a[-1]).mean() / (inner.mean() + 1e-6))
+    """The step over the joined edge, less what is the same all along it (a joint may lie on the edge), against the busiest lines inside. Steps under 9 of 255 are what WebP leaves in a smooth picture."""
+    a = np.moveaxis(a.astype(np.float32), ax, 0); step = lambda d: np.abs(d - d.mean(-2, keepdims=True)).mean((-1, -2)); e, i = step(a[0] - a[-1]), step(np.diff(a, axis=0)); return float(max(e - 9, 0) / (np.percentile(i, 99) + 1e-6)), float(e / (i.mean() + 1e-6))
 
 
 rep = {m['tex']: m['rep'] for m in LOOKS.values()}; total = 0; print(f'{"set":10} {"size":>10} {"px/m":>5} {"KB":>5}  seam d u/v    n u/v        o u/v        mean colour          darkest lightest blot')
@@ -22,8 +24,7 @@ for p in sorted(glob.glob(f'{TEX}/*_d.webp')):
     if n not in rep: bad.append(f'{n}: no look uses it'); continue
     W, H = rep[n]; lin = lambda a: np.where(a <= .04045, a / 12.92, ((a + .055) / 1.055) ** 2.4); c = lin(ims['d'] / 255.); L = c @ [.2126, .7152, .0722]; k = max(1, round(w / W * .25)); q = L[:h // k * k, :w // k * k].reshape(h // k, k, w // k, k).mean((1, 3)); blot = 100 * q.std() / q.mean()
     s = {m: (seam(ims[m], 1), seam(ims[m], 0)) for m in 'dno'}; row = '  '.join(f'{s[m][0][1]:5.2f}/{s[m][1][1]:5.2f}' for m in 'dno'); print(f'{n:10} {w:5}x{h:<4} {w / W:5.0f} {kb // 1000:5}  {row}  {np.round(c.mean((0, 1)), 3)}  {np.percentile(L, 1):.3f}   {np.percentile(L, 99):.3f}    {blot:4.1f}')
-    # against the busiest inside lines, because a set may well have a joint or a course on its edge
-    if n != 's_signs' and max(s[m][a][0] for m in 'dno' for a in (0, 1)) > 1.35: bad.append(f'{n}: a seam')
+    if n not in JOINT and max(s[m][a][0] for m in 'dno' for a in (0, 1)) > .55: bad.append(f'{n}: a seam')
     if n != 's_signs' and abs(w / W / (h / H) - 1) > .01: bad.append(f'{n}: pixels are not square')
     if np.percentile(L, 99) > .85: bad.append(f'{n}: whiter than plaster')
 used = {s['look'] for m in (street, yard) for s in m.build().solids} | {p['mesh'] for m in (street, yard) for p in m.build().props}
