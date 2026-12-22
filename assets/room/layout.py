@@ -624,7 +624,7 @@ def lamp_shapes():
     return s
 
 
-SCREW = dict(tip=.00214, head=.0040, len=.050, drag=.0006)     # a line laid along head and thread is this far from the axis at the two ends; threads drag as they roll
+SCREW = dict(tip=.00214, head=.0040, len=.050, drag=.0003)     # a line laid along head and thread is this far from the axis at the two ends; threads drag as they roll
 
 
 def bench_items(R, rng, bxx, T, bzz):

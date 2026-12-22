@@ -85,7 +85,7 @@ Each segment's joint connects it to its parent at the segment's proximal joint c
 | `rounds` | 9 | `kind, px..qw, heat` for every cartridge and case, in the gun, magazine or on the floor. kind 0 live 9 mm, 1 empty 9 mm, 2 live 5.56, 3 empty 5.56, 4 live 12 ga, 5 empty 12 ga |
 | `bullets` | 8 | `px,py,pz, vx,vy,vz, caliber, deform` in flight |
 | `shards` | 8 | `def, pose` pieces broken off things; `shardDefs[def]` has material and mesh |
-| `marks` | 14 | `kind, body(-1 static), px,py,pz, nx,ny,nz, tx,ty,tz, size, depth, seed` what lies on a surface for good: 6 a blood drop or pool, 7 a blood smear. `size` is a radius, `depth` the thickness of the film. Broken material is geometry, in `scars` |
+| `marks` | 14 | `kind, body(-1 static), px,py,pz, nx,ny,nz, tx,ty,tz, size, depth, seed` what lies on a surface for good: 6 a blood drop or pool, 7 a blood smear. `size` is a radius, `depth` the thickness of the film. 8 is a rub, where a body or a heavy prop slid or pressed (`sim/src/rub.rs`): `t` the way it went, `size` half its width, `depth` how much came off or on, 0..1, and the whole part of `seed` says what of: `& 3` is 0 dusty floor, 1 plaster, 2 wood, `+ 4` when it only pressed. Broken material is geometry, in `scars` |
 | `grains` | 8 | `px,py,pz, size, opacity, kind, heat, seed` spall, splinters and crumbs small enough to be particles |
 | `clouds` | 11 | `px,py,pz, xx,yy,zz,xy,xz,yz, area, of` one small cloud of smoke or dust: middle, variances of a Gaussian (m²), how much light it stops (m²), and what it is: -1 smoke, otherwise the material the dust came from |
 | `glow` | 11 | `px,py,pz, xx,yy,zz,xy,xz,yz, energy_J, temperature_K` one small piece of hot gas or an ember along its way, and the light it gave since the last frame |

@@ -21,6 +21,7 @@ pub mod train;
 pub mod film;
 pub mod play;
 pub mod rods;
+pub mod rub;
 pub mod scene;
 pub mod four;
 pub mod gas;

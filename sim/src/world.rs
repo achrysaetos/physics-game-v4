@@ -85,6 +85,7 @@ pub struct World {
     pub hand: Option<u32>,
     /// Contacts that ended their first few milliseconds during this step.
     pub knocks: Vec<Knock>,
+    pub rub: crate::rub::Rub,
 }
 
 #[derive(Clone, Default)]
@@ -118,7 +119,7 @@ impl World {
             bangs: vec![], events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], lanes: Default::default(), awake_joints: vec![],
             statics: Arc::new(Grid::default()), sleepers: Arc::new(Grid::default()), movers: Arc::new(Grid::default()), tracking: false,
             grid_dirty: true, sleep_dirty: true, next_group: 1,
-            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), gas: Gas::default(), air: Air::default(), knocks: vec![], hand: None,
+            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), gas: Gas::default(), air: Air::default(), knocks: vec![], rub: Default::default(), hand: None,
         };
         w.add_body(0.0, V3::ZERO, M3::ZERO, V3::ZERO, Q::IDENTITY, Tag::Static);
         w
@@ -526,6 +527,7 @@ impl World {
         if self.tick % ((0.02 / h) as u64).max(1) == 0 { self.rest(0.02); }
         if self.record_events && self.tick % ((h.recip() / 240.0) as u64).max(1) == 0 { self.slides(); }
         if !self.tracking && self.busy() { self.collide(); }
+        crate::rub::step(self);
         let mut d = std::mem::take(&mut self.damage);
         d.step(self);
         self.damage = d;
