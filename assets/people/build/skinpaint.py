@@ -40,7 +40,7 @@ def regions(p, form):
     line = np.interp(az, [0, 16, 30, 44, 58, 68, 76, 88, 100, 125, 150, 180],
                      [2.18, 2.16, 2.26, 2.12, 1.72, 1.50, .98, 1.17, .84, .20, -.42, -.52])
     nape = smooth(az, 105, 150)
-    scalp = smooth(up - line + n * .07 + .05 * A.noise(p, 330, 6, 2), -.07 - .10 * nape, .13 + .30 * nape)
+    scalp = smooth(up - line + n * .07 + .05 * A.noise(p, 330, 6, 2), -.07 - .04 * nape, .13 + .16 * nape)
     # an ear stands out from the skull beside it, and no hair grows there
     skull = (up > 1.45) & (up < 1.75)
     at = np.arange(72, 125, 4)
@@ -212,9 +212,10 @@ def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=
     sc = G["scalp"] * scalp_dark
     roots = follicles(1 / .0011, .40, seed + 70, sc) * sc
     comb = 1 + .35 * A.noise(p * [1, .35, 1], 900, seed + 71, 2)
-    root = np.clip(hr * .75 * comb[..., None] + .03 * col, 0, .5)
-    col = col * (1 - .94 * sc[..., None]) + root * .94 * sc[..., None]
-    col = col * (1 - .7 * roots[..., None]) + hr * roots[..., None] * .7
+    # darker than the hair itself, which keeps most of the light from it
+    root = np.clip(hr * .35 * comb[..., None] + .006 * col, 0, .5)
+    col = col * (1 - .99 * sc[..., None]) + root * .99 * sc[..., None]
+    col = col * (1 - .5 * roots[..., None]) + hr * roots[..., None] * .5
     # shade of the brow's roots
     for sg, e in ((1, form.eyes[0]), (-1, form.eyes[1])):
         x_, k_ = p[..., 0] * sg - abs(e[0]), form.k
@@ -235,9 +236,11 @@ def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=
     # the mouth and sockets are only seen in shade
     col = col * (1 - .55 * mouth[..., None])
     rough = .56 - .13 * zone * smooth(G["up"], .2, 1.4) + .05 * A.noise(p, 300, 24, 2) + .06 * hand + .10 * dust / .35 - .20 * ll - .27 * nl - .30 * mouth
-    rough += .10 * b + .15 * G["scalp"] - .16 * np.clip(lids, 0, 1)
+    rough += .10 * b - .16 * np.clip(lids, 0, 1)
+    # what shows between the hairs is more hair, without the gloss of skin
+    rough += (1 - rough) * np.clip(sc, 0, 1)
     ao = 1 - .5 * mouth
-    return dict(color=A.srgb(col), height=height, rough=np.clip(rough, .22, .85), ao=ao, crease=np.max(list(faces.lines(p, form, seed).values()), 0) * head, mask=mask, pos=p, n=n, G=G)
+    return dict(color=A.srgb(col), height=height, rough=np.clip(rough, .22, 1), ao=ao, crease=np.max(list(faces.lines(p, form, seed).values()), 0) * head, mask=mask, pos=p, n=n, G=G)
 
 
 def plates(p, form, hand, nails, seed):
