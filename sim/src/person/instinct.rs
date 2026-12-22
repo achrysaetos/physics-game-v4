@@ -422,7 +422,7 @@ impl Instinct {
             if self.covered > 0.45 {
                 self.threat = Some(g);
                 self.fear = self.fear.max(((self.covered - 0.45) * 0.6).min(0.33));
-                if self.look.map_or(true, |l| l.0 != V3::ZERO) { self.look = Some((g, after(1.2))); }
+                if self.sore.is_none() && self.look.map_or(true, |l| l.0 != V3::ZERO) { self.look = Some((g, after(1.2))); }
             }
         } else { self.covered = (self.covered - 0.7 * dt).max(0.0); }
         if w.tick < self.glance { return; }
@@ -433,7 +433,7 @@ impl Instinct {
             self.glance = after(self.rng.range(0.8, 2.6) * if lies { 2.5 } else { 1.0 });
             if self.look.is_none() && p.harm.awake > 0.5 {
                 let r = self.rng.f();
-                if r < 0.45 { self.look = Some((t, after(self.rng.range(0.7, 2.4)))); }
+                if r < 0.45 { self.look = Some((t, after(self.rng.range(0.6, if self.sore.is_some() { 1.3 } else { 2.4 })))); }
                 else if r < 0.75 && self.sore.is_some() { self.look = Some((V3::ZERO, after(self.rng.range(0.6, 1.8)))); }
             }
             return;
@@ -1021,7 +1021,7 @@ impl Instinct {
 
     /// Eyes first, then the head: to the wound, then to where the danger is. In a fall the head keeps off the floor.
     fn head(&mut self, p: &mut Person, w: &World, awake: f64, dt: f64) {
-        if self.look.map_or(false, |l| w.tick > l.1) { self.look = if self.look.unwrap().0 == V3::ZERO { self.threat.map(|t| (t, w.tick + (3.0 / w.rates.h) as u64)) } else { None }; }
+        if self.look.map_or(false, |l| w.tick > l.1) { self.look = if self.look.unwrap().0 == V3::ZERO { self.threat.map(|t| (t, w.tick + (1.2 / w.rates.h) as u64)) } else { None }; }
         let ck = &w.kin[p.seg[CHEST] as usize];
         let head = w.origin(p.seg[HEAD]);
         let mut want = (0.0, 0.0);
@@ -1035,6 +1035,12 @@ impl Instinct {
             let at = if at != V3::ZERO { at } else { p.harm.spots.last().map_or(head + ck.q * V3::Z, |o| { let b = p.seg[o.seg]; w.origin(b) + w.kin[b as usize].q * o.at }) };
             let d = ck.q.conjugate() * (at - head);
             want = (atan2(d.x, d.z.abs().max(0.12)), atan2(-d.y, (d.x * d.x + d.z * d.z).sqrt()));
+            on = 1.0;
+        }
+        // On the feet pain bows the head, and it comes up only to look.
+        if self.sore.is_some() && !self.down && self.falling <= 0.35 {
+            let bows = 0.50 + 0.35 * p.mien.pang(w.tick, w.rates.h) + 0.07 * sin(0.9 * w.tick as f64 * w.rates.h);
+            want.1 = if on > 0.0 { 0.75 * want.1 + 0.25 * bows } else { bows };
             on = 1.0;
         }
         // With nothing to look at the head goes back against the wall, comes forward with each pang and in the end hangs.
