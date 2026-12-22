@@ -56,7 +56,10 @@ impl Engine {
             7 => self.pass(t, at, p, &mut rng),
             8 => self.craze(t, ids.0, at, p[0], &mut rng),
             9 => self.collapse(t, ids.0, at, p[0], p[1], &mut rng),
-            10 => self.wound(t, at, p, &mut rng),
+            10 => {
+                self.wound(t, at, p, &mut rng);
+                self.hurt(t, ids.0, p, &mut rng);
+            }
             11 => self.breath(ids.0, at, p, b),
             12 => self.cloth(t, ids.0, at, p, &mut rng),
             13 => self.crack(t, mats.0, at, p, &mut rng),

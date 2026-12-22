@@ -306,6 +306,30 @@ impl Engine {
         v.raw = raw;
     }
 
+    /// A bullet in a person, heard from the person.
+    pub(super) fn hurt(&mut self, t: f64, id: i32, p: [f32; 4], rng: &mut Rng) {
+        let (seg, energy) = (p[0] as i32, p[1].max(0.0));
+        let Some(v) = self.people.breaths.iter_mut().find(|v| v.key == key(PERSON, id)) else { return };
+        // Nothing is felt with the head gone.
+        if seg == 5 || t - v.heard > 0.5 {
+            return;
+        }
+        let force = (energy / 250.0).powf(0.35).clamp(0.3, 1.4);
+        let trunk = matches!(seg, 0..=3);
+        let when = t + rng.range(0.07, 0.17) as f64;
+        let cry = Cry {
+            t0: when,
+            len: rng.log_range(0.25, 0.8),
+            lead: rng.range(0.1, 0.3),
+            top: rng.log_range(1.9, 3.4) * force.sqrt(),
+            end: rng.range(0.8, 1.3),
+            hard: rng.range(0.45, 0.75),
+            open: if trunk { rng.range(0.25, 0.7) } else { rng.range(0.4, 0.95) },
+            pa: 0.07 * force * rng.spread(0.35),
+        };
+        v.struck(when - 0.05, if trunk { 3.4 } else { 2.2 } * force, 0.07, Some(cry));
+    }
+
     /// Sleeves and trouser legs rubbing as limbs bend.
     pub(super) fn cloth(&mut self, t: f64, id: i32, at: V3, p: [f32; 4], rng: &mut Rng) {
         let (v, area, pull) = (p[0].abs().min(6.0), p[1].clamp(0.0, 2.0), p[2].clamp(0.0, 1.0));
