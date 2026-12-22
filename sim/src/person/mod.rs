@@ -6,6 +6,7 @@ pub mod def;
 pub mod handle;
 pub mod escape;
 pub mod instinct;
+pub mod stagger;
 pub mod mind;
 pub mod hands;
 pub mod harm;
@@ -23,6 +24,7 @@ pub mod shooter;
 pub mod steady;
 pub mod stoop;
 pub mod track;
+pub mod tumble;
 
 use crate::body::*;
 use crate::joint::*;
@@ -82,6 +84,8 @@ pub struct Command {
     pub crouch: f64,
     /// Ground point to stay over when `vel` is zero.
     pub anchor: [f64; 2],
+    /// Thrown rather than walking: the feet go where the weight has gone, however badly.
+    pub thrown: bool,
 }
 
 impl Muscle {
@@ -220,7 +224,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
     let palms = [0, 1].map(|i| { let s = def.hand(i); (s.fingers[2][0] * 0.65 + s.palm * 0.012, s.palm) });
     let mut p = Person {
         harm: harm::Harm::new(&def, id), sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
-        cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
+        cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z], thrown: false },
         tone: 1.0, stand: [1.0; 2], mien: mien::Mien::new(id), palms, push: 0.0, vigor: 1.0, strain: 1.0, brace: [1.0; 4], brace_lag: [1.0; 4], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
         action: vec![], policy: None, life: None, walls: vec![], wall_turn: 0, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None, instinct: None, steady: None, soft: None, flesh: None,
     };
@@ -551,10 +555,13 @@ impl Person {
                 j.tpos[k] = (m.tpos[k] * live * cp * hill(v)).max(m.dry);
                 j.tneg[k] = (m.tneg[k] * live * cn * hill(-v)).max(m.dry);
                 let share = 0.5 * (cn + cp);
+                // Dry rubbing alone holds a joint that no muscle pulls at. One that still pulls has its own damping,
+                // and with its force as the limit this much more would turn a weak leg into a slow one.
+                let rubs = (1.0 - live * (m.tpos[k] * cp).max(m.tneg[k] * cn) / (8.0 * m.dry).max(1e-6)).max(0.0);
                 let b = b * m.stiff[k];
                 j.kp[k] = m.kp[k] * b * self.tone * share;
                 if j.kp[k] > 0.0 { j.target[k] += m.push_lag[k] * self.tone * share / j.kp[k]; }
-                j.kd[k] = m.kd[k] * b.sqrt() * self.tone * share + m.dry * 400.0 * (1.0 - self.tone * share);
+                j.kd[k] = m.kd[k] * b.sqrt() * self.tone * share + m.dry * 400.0 * rubs;
                 let t = j.tau[k];
                 let use_n = (-t).max(0.0) / m.tneg[k].max(1e-3);
                 let use_p = t.max(0.0) / m.tpos[k].max(1e-3);

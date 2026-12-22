@@ -110,7 +110,8 @@ const ARM: [u64; 2] = [1 << 8 | 1 << 9 | 1 << 55, 1 << 12 | 1 << 13 | 1 << 59];
 /// The flat of a hand as a box, for cloth on the bones in `on`.
 fn palm(p: &Person, w: &World, side: usize, on: u64) -> Solid {
     let (h, body) = (p.def.hand(side), p.seg[[HAND_L, HAND_R][side]]);
-    let (k, q, o) = (&w.kin[body as usize], w.kin[body as usize].q, w.origin(body));
+    let k = w.now(body);
+    let (o, q) = w.shown(body);
     let far = (h.fingers[2][0] + h.fingers[3][0]) * 0.5;
     let long = far.length();
     let (along, flat) = (far / long, h.palm);
@@ -164,7 +165,7 @@ impl Soft {
         let cage = self.cage.clone();
         let layers = Arc::make_mut(&mut self.layers);
         let flesh: Vec<Flesh> = self.lumps.iter().enumerate().map(|(s, lump)| {
-            let k = &w.kin[p.seg[s] as usize];
+            let k = w.now(p.seg[s]);
             Flesh::new(lump, Frame::new(k.q, k.x), k.v.into(), k.w.into(), if matches!(s, PELVIS | 14 | 18) { 0.014 } else { 0.004 })
         }).collect();
         let ease = (self.idle / EASE) as f32;

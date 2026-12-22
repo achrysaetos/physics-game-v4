@@ -23,6 +23,8 @@ impl Place {
         let part = match seg {
             PELVIS => if at.y > 0.09 { Part::Belly } else { Part::Hip },
             1 => Part::Belly,
+            // Under the collarbone, beside the joint, it is the arm that suffers.
+            CHEST if [7, 11].iter().any(|&s| { let d = at - (p.def.joint(s) - p.def.joint(CHEST)); d.x.hypot(d.y) < 0.115 }) => Part::Shoulder,
             2 | CHEST => Part::Chest,
             4 => Part::Neck,
             HEAD => Part::Head,
@@ -76,6 +78,11 @@ impl Bow {
         self.0[j].x += hip * RAD;
         self.0[j + 1].x += knee * RAD;
         self.0[j + 2].x += ankle * RAD;
+        self
+    }
+    /// Hips and ankles that push the weight off the feet, `left` and `back` in degrees.
+    fn topple(&mut self, left: f64, back: f64) -> &mut Self {
+        for (j, s) in [(13, -1.0), (17, 1.0)] { self.0[j].y += s * left * RAD; self.0[j + 2].x -= back * RAD; }
         self
     }
     /// No two arms are caught in the same place by a fright: one flies up, the other hardly stirs or goes out for balance.
@@ -141,9 +148,10 @@ pub fn burst(at: &Place, rng: &mut Rng) -> [V3; JOINTS] {
         }
         Part::Shoulder | Part::Arm | Part::Hand => {
             let hand = if at.part == Part::Hand { 1.0 } else { 0.0 };
-            b.trunk([4.0, 5.0, 5.0], 12.0 * s, 16.0 * s * if back { -1.0 } else { 1.0 }).neck(10.0, 9.0 * s, 0.0)
+            b.trunk([8.0, 9.0, 8.0], 18.0 * s, 18.0 * s * if back { -1.0 } else { 1.0 }).neck(14.0, 10.0 * s, 0.0)
                 .arm(i, [18.0, -12.0 * f], [-22.0 - 10.0 * hand, -10.0], 62.0 + 25.0 * hand).arm(1 - i, [10.0, 6.0], [4.0, -4.0], 52.0);
-            for i in 0..2 { b.leg(i, 6.0, 12.0, 5.0); }
+            for i in 0..2 { b.leg(i, 6.0, 12.0, 0.0); }
+            if at.part == Part::Shoulder { b.topple(20.0 * s, 9.0 * f); }
         }
         Part::Thigh | Part::Shin | Part::Foot => {
             let low = if at.part == Part::Thigh { 0.0 } else { 1.0 };
@@ -166,7 +174,8 @@ pub fn nurse(at: &Place, rng: &mut Rng) -> ([V3; JOINTS], f64) {
         Part::Belly if back => { b.trunk([-3.0, 1.0, 3.0], 14.0 * s, 0.0).neck(4.0, 0.0, 0.0); 0.15 }
         Part::Belly => { b.trunk([20.0, 13.0, 8.0], 6.0 * s, 0.0).neck(8.0, 0.0, 0.0); 0.28 }
         Part::Hip => { b.trunk([14.0, 8.0, 5.0], 10.0 * s, 0.0).neck(6.0, 0.0, 0.0); 0.18 }
-        Part::Shoulder | Part::Arm => { b.trunk([5.0, 5.0, 6.0], 9.0 * s, 6.0 * s).neck(10.0, 6.0 * s, 0.0); 0.08 }
+        Part::Shoulder => { b.trunk([15.0, 14.0, 12.0], 20.0 * s, 14.0 * s).neck(14.0, 10.0 * s, 0.0); 0.16 }
+        Part::Arm => { b.trunk([5.0, 5.0, 6.0], 9.0 * s, 6.0 * s).neck(10.0, 6.0 * s, 0.0); 0.08 }
         Part::Hand => { b.trunk([8.0, 8.0, 8.0], 4.0 * s, 0.0).neck(14.0, 0.0, 0.0); 0.12 }
         Part::Thigh => { b.trunk([18.0, 10.0, 6.0], 8.0 * s, 0.0).neck(6.0, 0.0, 0.0); 0.20 }
         Part::Shin | Part::Foot => { b.trunk([20.0, 11.0, 6.0], 6.0 * s, 0.0).neck(6.0, 0.0, 0.0); 0.24 }

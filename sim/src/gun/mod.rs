@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 pub mod field;
 pub use gunmech;
+pub mod stand;
 
 /// Time constant of a cartridge cooling in air, s.
 const COOL: f64 = 45.0;
@@ -118,7 +119,7 @@ pub struct LooseRound { pub body: u32, pub kind: u8, pub spent: bool, pub dent: 
 impl LooseRound {
     /// Head centre and the way it points, +Z to the mouth.
     pub fn head(&self, w: &World) -> (V3, Q) {
-        let (o, q) = (w.origin(self.body), w.kin[self.body as usize].q);
+        let (o, q) = w.shown(self.body);
         let c = w.bodies[self.body as usize].colliders[0];
         (o - q * v3(0.0, w.colliders[c as usize].bh.y, 0.0), (q * rot_x(-0.5 * PI) * qexp(v3(0.0, 0.0, self.roll))).normalize())
     }
@@ -188,6 +189,18 @@ pub fn add_loose(w: &mut World, gun: usize, what: gunmech::Round, pos: V3, q: Q)
     w.rounds.len() - 1
 }
 
+/// `n` spent cases of a kind of gun let go at random over a stretch of floor, between two corners.
+pub fn scatter(w: &mut World, kind: usize, n: usize, lo: V3, hi: V3) {
+    let (c, mut r) = (AnyGun::loaded(kind, 0, 1).cartridge().clone(), Rng::new(n as u64));
+    for _ in 0..n {
+        let what = gunmech::Round { spent: true, dent: 1.0, heat: 0.0, roll: r.range(0.0, 2.0 * PI) };
+        let l = Loose { what, pos: V3::ZERO, rot: Q::IDENTITY, vel: V3::ZERO, ang: V3::ZERO };
+        let at = v3(r.range(lo.x, hi.x), r.range(lo.y, hi.y), r.range(lo.z, hi.z));
+        let q = rot_y(r.range(0.0, 2.0 * PI)) * rot_x(r.range(-0.6, 0.6));
+        add_round(w, kind, &c, &l, at, q, V3::ZERO, V3::ZERO);
+    }
+}
+
 /// Put a magazine into the world. `pos`, `q` place its reference point.
 pub fn add_magazine(w: &mut World, mag: AnyMagazine, pos: V3, q: Q) -> u32 {
     let p = mag.mass_props();
@@ -241,13 +254,18 @@ impl Gun {
         debug_assert!((h - gunmech::DT).abs() < 1e-12, "the mechanism runs at the 6000 Hz base step");
 
         // What presses on the slide from outside reaches the body through its contact already; the mechanism is
-        // told so that a muzzle pushed into a wall drives the slide back.
+        // told so that a muzzle pushed into a wall drives the slide back. A floor that stops the slide has only the slide
+        // to stop: the rest of the gun runs on until the springs or the stops take hold of it.
+        let (_, runs) = self.mech.worked();
+        let light = 1.0 / self.mech.heft() - k.im;
         let mut push = V3::ZERO;
         for &i in &w.active {
-            let p = &w.pairs[i as usize];
-            if !p.touching { continue; }
+            let p = &mut w.pairs[i as usize];
             let sign = if p.a == self.body && self.slide.contains(&p.ca) { -1.0 } else if p.b == self.body && self.slide.contains(&p.cb) { 1.0 } else { continue };
-            push += (p.n * p.load() + p.lt) * (sign / h);
+            let along = p.n.dot(k.rot.z_axis) * sign;
+            (p.runs, p.light) = (along * runs, along * along * light);
+            if !p.touching { continue; }
+            push += (p.n * p.load() + p.drag()) * (sign / h);
         }
         let push = back * push;
         let t = self.touch;
@@ -346,6 +364,7 @@ impl Gun {
             k.w = q * l.ang;
             for &c in &self.base { w.colliders[c as usize].alive = false; }
             w.keep_apart(self.body, b);
+            w.sleep_now_dirty();
         }
     }
 

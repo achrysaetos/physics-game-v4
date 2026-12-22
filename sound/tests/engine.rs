@@ -72,7 +72,7 @@ fn broken_events_never_reach_the_speakers() {
         for bad in [f32::NAN, f32::INFINITY, 1e30, 9e8, -9e8, 0.0, -1.0] {
             list.push(ev(&e, k as f32, 0.001, "steel", [1.0, 1.0, 1.0], [0.0; 3], [bad; 4]));
             list.push(ev(&e, k as f32, 0.001, "pine", [bad; 3], [bad, 0.0, 0.0], [5.0, 3.0, 0.1, 0.01]));
-            let mut v = ev(&e, k as f32, 0.002, "brass", [0.0; 3], [0.0, 1.0, 0.0], [0.02, 2.0, 0.004, 0.005]);
+            let mut v = ev(&e, k as f32, 0.002, "brass", [0.0; 3], [0.0, 1.0, 0.0], [0.02, 2.0, 0.004, 0.6]);
             v[4] = bad;
             v[2] = bad;
             list.push(v);
@@ -109,7 +109,7 @@ fn a_rewind_leaves_nothing_of_the_old_future() {
 fn a_bullet_hit_long_over_leaves_nothing_in_a_later_sound() {
     let mut fresh = shop();
     fresh.tone_on = false;
-    let c = ev(&fresh, 1.0, 0.0, "brass", [-4.0, 0.0, 0.6], [0.0, 1.0, 0.0], [0.004, 0.8, 0.004, 0.005]);
+    let c = ev(&fresh, 1.0, 0.0, "brass", [-4.0, 0.0, 0.6], [0.0, 1.0, 0.0], [0.004, 0.8, 0.004, 0.6]);
     fresh.push(&c, 3.0, 3.02);
     let want = energy(&run(&mut fresh, 0.1));
 
@@ -148,7 +148,7 @@ fn whole_glass_muffles_and_broken_glass_does_not() {
         e.set_pane(i, broken);
         e.set_listener([-2.4, 1.5, 2.7], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         run(&mut e, 0.05);
-        let k = ev(&e, 1.0, 0.0, "steel", [-3.6, 1.2, 2.7], [0.0, 1.0, 0.0], [0.4, 3.0, 0.2, 0.005]);
+        let k = ev(&e, 1.0, 0.0, "steel", [-3.6, 1.2, 2.7], [0.0, 1.0, 0.0], [0.4, 3.0, 0.2, 0.6]);
         e.push(&k, 0.0, 0.02);
         let through = run(&mut e, 0.0105);
         (through, run(&mut e, 0.1))
@@ -164,7 +164,7 @@ fn the_near_ear_hears_first_and_louder() {
     let mut e = shop();
     e.tone_on = false;
     e.set_listener([0.0, 1.6, 0.1], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]);
-    let k = ev(&e, 1.0, 0.0, "steel", [1.2, 1.6, 0.1], [0.0, 1.0, 0.0], [0.4, 3.0, 0.2, 0.005]);
+    let k = ev(&e, 1.0, 0.0, "steel", [1.2, 1.6, 0.1], [0.0, 1.0, 0.0], [0.4, 3.0, 0.2, 0.6]);
     e.push(&k, 0.0, 0.02);
     let x = run(&mut e, 0.012);
     let first = |c: usize| x.iter().position(|v| v[c].abs() > 0.15 * x.iter().fold(0.0f32, |m, v| m.max(v[c].abs()))).unwrap() as f32 / SR;

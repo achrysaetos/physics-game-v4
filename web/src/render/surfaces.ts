@@ -47,7 +47,7 @@ export interface Surface {
   /** The plane of a thing that leans on a wall and goes away with it until somebody moves it. */
   cutPlane?: THREE.IUniform<THREE.Vector4>;
   /** What a slice through the solid shows, laid over the cut in metres per repeat. */
-  cutMap?: { map: THREE.Texture; metres: readonly [number, number] };
+  cutMap?: { map: THREE.Texture; metres: readonly [number, number]; turned?: boolean };
   /** Close-up structure over a big map: brightness ratio / 2, normal x, normal y; repeats per unit of `uv`. */
   detail?: { map: THREE.Texture; repeat: readonly [number, number]; strength: number };
   morph?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
@@ -57,6 +57,8 @@ export interface Surface {
   folds?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
   /** Clothes and skin of a person, which wounds and blood show on. */
   bleeds?: boolean;
+  /** Many looks in one draw; the corners say which. It stands in for `map`, `normalMap` and `orm`. */
+  looks?: { uniforms: Uniforms; defines: Record<string, string> };
 }
 
 export type Placement =
@@ -77,6 +79,8 @@ export interface Batch {
   cut: CutGroup | null;
   base: THREE.IUniform<number>;
   hidden: boolean;
+  /** Out of the lens's sight in this frame. It still throws shadows. */
+  unseen: boolean;
   /** Where it is this frame. Null means it may be anywhere; static batches leave this to three. */
   bounds: THREE.Sphere | null;
   /** Metres from the eye to its nearest copy, for meshes drawn many times. */
@@ -96,9 +100,9 @@ const EVERY: Passes = { seen: true, sun: true, cube: true };
 
 export class SurfaceFactory {
   readonly cutPlanes: Record<CutGroup, THREE.IUniform<THREE.Vector4>>;
-  constructor(readonly shared: Uniforms, readonly sunU: Uniforms, readonly cubeU: Uniforms, readonly blood: Uniforms, private readonly press: TexturePress) {
+  constructor(readonly shared: Uniforms, readonly sunU: Uniforms, readonly cubeU: Uniforms, readonly blood: Uniforms, private readonly press: TexturePress, private readonly extra: Record<string, string> = {}) {
     const plane = () => u(new THREE.Vector4(0, 1, 0, 1e6));
-    this.cutPlanes = { west: plane(), east: plane(), north: plane(), south: plane(), ceiling: plane(), partition: plane() };
+    this.cutPlanes = { west: plane(), east: plane(), north: plane(), south: plane(), ceiling: plane(), partition: plane(), column: plane() };
   }
 
   private pressed(s: Surface): Surface {
@@ -112,7 +116,7 @@ export class SurfaceFactory {
   batch(geometry: THREE.BufferGeometry, surface: Surface, placement: Placement, passes: Partial<Passes> = {}): Batch {
     const { seen, sun: sunny, cube: near } = { ...EVERY, ...passes };
     const s = this.pressed(surface);
-    const defines: Record<string, string> = {};
+    const defines: Record<string, string> = { ...this.extra };
     const has = (n: string) => geometry.hasAttribute(n);
     if (has('uv')) defines.HAS_UV = '';
     if (has('color')) defines.HAS_COLOR = '';
@@ -133,8 +137,9 @@ export class SurfaceFactory {
     if (s.lightMap && has('uv1')) defines.LIGHTMAP = '';
     if (s.procedural) defines.PROCEDURAL = '';
     if (s.cut || s.cutPlane) defines.CUT = '';
-    if (s.cutMap) defines.CUT_MAP = '';
+    if (s.cutMap) { defines.CUT_MAP = ''; if (s.cutMap.turned) defines.CUT_TURNED = ''; }
     if (s.detail && has('uv')) defines.DETAIL = '';
+    if (s.looks) Object.assign(defines, s.looks.defines);
     const person = placement.kind === 'skinned' ? placement.person : 0;
     if (placement.kind === 'skinned' && s.bleeds) defines.BLOOD = '';
 
@@ -149,6 +154,7 @@ export class SurfaceFactory {
       uDetail: u(s.detail?.map ?? null), uDetailInfo: u(new THREE.Vector3(...(s.detail?.repeat ?? [1, 1]), s.detail?.strength ?? 0)),
       uBase: base, uPerson: u(person), uKind: u(placement.kind === 'instanced' || placement.kind === 'slotted' ? placement.object : 0),
       uIndex: u(placement.kind === 'static' ? placement.id ?? 0 : 0), ...this.blood,
+      ...s.looks?.uniforms,
       ...(s.folds ? { uFolds: u(s.folds.texture), uFoldRows: u(s.folds.rows), uFoldWeight: s.folds.weights } : {}),
       ...(s.soft ? { uSoftRow: u(s.soft.row), uSoftOn: s.soft.on, uSoftOver: u(s.soft.over), uCrease: u(s.soft.crease), uCreaseScale: u(new THREE.Vector2(...s.soft.tiles)) } : {}),
       uMorph: u(s.morph?.texture ?? null), uMorphRows: u(s.morph?.rows ?? 0), uMorphWeight: s.morph?.weights ?? u([0, 0, 0, 0, 0, 0, 0, 0]),
@@ -169,7 +175,7 @@ export class SurfaceFactory {
     mesh.matrixAutoUpdate = false;
     if (placement.kind !== 'static') mesh.frustumCulled = false;
     const levels = levelsOf(geometry), level = levels?.[0] ?? null;
-    const batch: Batch = { mesh, surface: s, gbuffer, sun, cube, placement, cut: s.cut ?? null, base, hidden: false, bounds: null, near: null, turn: 0, rest: 0, level, drawn: level };
+    const batch: Batch = { mesh, surface: s, gbuffer, sun, cube, placement, cut: s.cut ?? null, base, hidden: false, unseen: false, bounds: null, near: null, turn: 0, rest: 0, level, drawn: level };
     if (levels) {
       // People of one model share a geometry, so the range is set at the moment of drawing.
       mesh.onBeforeRender = () => geometry.setDrawRange(batch.drawn!.start, batch.drawn!.count);
