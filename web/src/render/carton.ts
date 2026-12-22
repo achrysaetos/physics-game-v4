@@ -8,7 +8,7 @@ const CUTS = 7;
 /** The farthest a creased wall stands out of line, m. */
 const BUCKLE = 0.013;
 
-interface Panel { pos: THREE.Vector3; turn: THREE.Quaternion; half: THREE.Vector3; flat: 0 | 1 | 2; flap: { crease: THREE.Vector3; axis: THREE.Vector3; at: number } | null }
+interface Panel { pos: THREE.Vector3; turn: THREE.Quaternion; half: THREE.Vector3; flat: 0 | 1 | 2; flap: { crease: THREE.Vector3; axis: THREE.Vector3; /** Along the flap from its crease. */ up: THREE.Vector3; /** How far it leans out before anything bends it. */ lean: number; at: number } | null }
 interface Part { geometry: THREE.BufferGeometry; rest: Float32Array; normals: Float32Array; panel: Uint8Array; /** Printed on: lies on the board. */ label: Uint8Array }
 
 const AXES = [0, 1, 2] as const, p = new THREE.Vector3(), q = new THREE.Quaternion();
@@ -71,9 +71,9 @@ export class Carton {
       const half = box(s), pos = new THREE.Vector3(...(s.pos ?? [0, 0, 0])), turn = new THREE.Quaternion(...(s.quat ?? [0, 0, 0, 1]));
       const flat = AXES.reduce((m, a) => (half.getComponent(a) < half.getComponent(m) ? a : m), 0 as 0 | 1 | 2);
       if (i < 5) return { pos, turn, half, flat, flap: null };
-      const hinge = pos.clone().addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(turn), -half.y - 0.0005);
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(turn), hinge = pos.clone().addScaledVector(up, -half.y - 0.0005);
       const out = flat === 0 ? new THREE.Vector3(Math.sign(hinge.x), 0, 0) : new THREE.Vector3(0, 0, Math.sign(hinge.z));
-      return { pos, turn, half, flat, flap: { crease: hinge, axis: new THREE.Vector3(0, 1, 0).cross(out), at: 4 + i - 5 } };
+      return { pos, turn, half, flat, flap: { crease: hinge, axis: new THREE.Vector3(0, 1, 0).cross(out), up, lean: Math.atan2(up.dot(out), up.y), at: 4 + i - 5 } };
     });
   }
 
@@ -109,6 +109,9 @@ export class Carton {
     }
   }
 
+  /** How far the creases that run across `a` stand out of line. */
+  private wide(a: 0 | 1 | 2, left: readonly [number, number, number]): number { return Math.min(BUCKLE, this.size[a] * 0.25 * Math.sqrt(Math.max(0, 1 - left[a] ** 2))); }
+
   /** Where a point of panel `i` has gone. */
   private bend(x: THREE.Vector3, b: Panel, i: number, row: Float32Array, label: number): void {
     const left = [row[1]!, row[2]!, row[3]!] as const, size = this.size, down = 1 - left[1];
@@ -116,7 +119,11 @@ export class Carton {
     const dip = (side: number, u: number): number => down * size[1] * 0.10 * (0.5 + 0.5 * Math.sin(4.3 * u + side * 2.1)) * (1 - u * u);
     if (b.flap) {
       const f = b.flap, along = b.flat === 0 ? 2 : 0, u = x.getComponent(along) / (size[along]! * 0.5);
-      x.sub(f.crease).applyAxisAngle(f.axis, row[f.at]!);
+      const far = x.sub(f.crease).dot(f.up), now = f.lean + row[f.at]!;
+      x.applyAxisAngle(f.axis, row[f.at]!);
+      // Folded down over a wall that bulges it lies on the bulge, not in it.
+      const low = -Math.cos(now) * far, bulge = 0.003 * Math.min(1, 6 * (1 - Math.min(...left))) + this.wide(1, left) + this.wide(along, left);
+      if (low > 0) x.setComponent(b.flat, x.getComponent(b.flat) + Math.sign(f.crease.getComponent(b.flat)) * Math.max(0, bulge * Math.min(1, low / 0.012) - Math.sin(now) * far));
       x.setComponent(along, x.getComponent(along) * left[along]!);
       for (const c of AXES) x.setComponent(c, x.getComponent(c) + f.crease.getComponent(c) * (c === along ? 1 : left[c]!));
       x.y -= dip(i - 4, u);
@@ -129,8 +136,7 @@ export class Carton {
     for (const a of AXES) {
       if (a === n) continue;
       const other = 3 - a - n, u = Math.min(1, Math.abs(span(other) * 2 - 1)), t = Math.min(1, Math.max(0, span(a)));
-      const wide = Math.min(BUCKLE, size[a]! * 0.25 * Math.sqrt(Math.max(0, 1 - left[a]! ** 2)));
-      out += wide * crease(t + 0.10 * Math.sin(3.7 * u + 1.9 * i) * 4 * t * (1 - t)) * (1 - u ** 4);
+      out += this.wide(a, left) * crease(t + 0.10 * Math.sin(3.7 * u + 1.9 * i) * 4 * t * (1 - t)) * (1 - u ** 4);
     }
     for (const a of AXES) x.setComponent(a, a === n ? home * left[a]! + rest[a]! - home : rest[a]! * left[a]!);
     x.setComponent(n, x.getComponent(n) + (i === 0 ? Math.abs(out) * 0.4 : out * Math.sign(home)));
