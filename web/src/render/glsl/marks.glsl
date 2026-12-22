@@ -46,7 +46,7 @@ float rimAt(Mark m, vec2 q) {
 float crumble(Mark m, vec2 q) {
   if (m.ragged <= 0.0) return 1.2e-4;
   vec3 k = ASKEW * vec3(q, m.size);
-  return 1.2e-4 + m.ragged * (0.85 * vnoise(k * 1100.0) + 0.55 * vnoise(k * 2900.0 + 7.0));
+  return 1.2e-4 + m.ragged * (0.9 * smoothstep(0.35, 0.8, vnoise(k * 390.0 + 3.0)) + 0.7 * vnoise(k * 1100.0) + 0.5 * vnoise(k * 2900.0 + 7.0));
 }
 /** True inside the outline the scar was built from. */
 bool inCut(Mark m, vec2 q) {
@@ -65,6 +65,8 @@ bool inCut(Mark m, vec2 q) {
   }
   return inside;
 }
+/** True on a face that ran back into the solid from inside the outline, like the side of a tile at a joint. */
+bool within(Mark m, vec3 q) { return q.z < 0.012 && q.z > -0.5 * m.deep && inCut(m, q.xy * (1.0 + 0.0009 / max(length(q.xy), 1e-5))); }
 /** The faces a cut opens: the one that was hit and whatever lies hidden behind it, down to the bottom of the break. */
 bool cutDepth(Mark m, float z) { return z < 0.012 && z > -max(m.deep + 0.002, 0.010); }
 vec3 markLocal(Mark m, vec3 p) {
@@ -78,7 +80,7 @@ bool inHole(uint run, vec3 p, vec3 n) {
     Mark m = fetchMark(first + i);
     if (m.kind != MK_CUT) continue;
     vec3 q = markLocal(m, p);
-    if (cutDepth(m, q.z) && dot(n, m.n) > 0.35 && inCut(m, q.xy)) return true;
+    if (cutDepth(m, q.z) && (dot(n, m.n) > 0.35 ? inCut(m, q.xy) : within(m, q))) return true;
   }
   return false;
 }
@@ -89,13 +91,14 @@ vec3 fromLocal(Mark m, vec3 v) { return v.x * m.t + v.y * cross(m.n, m.t) + v.z 
 /** What the material is as dust. */
 vec3 powderOf(int look) {
   switch (look) {
-    case MAT_CONCRETE: return vec3(0.50, 0.49, 0.465);
+    case MAT_CONCRETE: return vec3(0.42, 0.40, 0.363);
     case MAT_BRICK: return vec3(0.62, 0.38, 0.275);
     case MAT_PLASTER: return vec3(0.84, 0.825, 0.79);
     case MAT_DRYWALL: return vec3(0.86, 0.85, 0.83);
     case MAT_TILE: return vec3(0.80, 0.76, 0.70);
     case LOOK_BASE: return vec3(0.62, 0.58, 0.51);
     case LOOK_ADHESIVE: return vec3(0.50, 0.495, 0.475);
+    case LOOK_CEMENT: return vec3(0.455, 0.45, 0.43);
   }
   return vec3(0.6, 0.55, 0.48);
 }
@@ -103,13 +106,18 @@ vec3 powderOf(int look) {
 void powder(Mark m, vec2 q, inout Surf s) {
   float r = length(q), rim = m.depth < 0.0 ? rimAt(m, q) : m.broken, out_ = max(r - rim, 0.0), much = fract(m.powder) / 0.99;
   vec2 e = q / max(r, 1e-5), down = -vec2(m.t.y, cross(m.n, m.t).y); float steep = length(down);
-  float ray = vnoise(vec3(e * 5.0, m.size * 997.0)), fine = vnoise(ASKEW * vec3(q * 700.0, 2.0)) * 0.55 + vnoise(ASKEW * vec3(q * 2300.0, 5.0)) * 0.45;
-  float cover = 0.95 * exp(-out_ / (rim * (0.10 + 0.55 * ray * ray)));
+  // Streaks waver, or their sides would be ruled lines.
+  vec2 bent = normalize(q + 0.16 * out_ * (vec2(vnoise(vec3(q * 210.0, 1.0)), vnoise(vec3(q * 210.0, 8.0))) - 0.5) * 8.0 + 1e-6);
+  float ray = vnoise(vec3(bent * 5.0, m.size * 997.0)), fine = vnoise(ASKEW * vec3(q * 700.0, 2.0)) * 0.55 + vnoise(ASKEW * vec3(q * 2300.0, 5.0)) * 0.45;
+  // It goes in jets: some of the rim stays clean.
+  float cover = smoothstep(0.12, 0.62, ray) * exp(-out_ / (rim * (0.03 + 0.80 * ray * ray * ray)));
   if (steep > 0.3) {
     down /= steep;
-    float x = dot(q, vec2(-down.y, down.x)), y = dot(q, down), run = 0.6 * vnoise(vec3(x * 160.0 + 11.0 * vnoise(vec3(q * 60.0, 3.0)), y * 26.0, m.size * 577.0)) + 0.4 * vnoise(vec3(x * 420.0, y * 70.0, 4.0));
+    // Cement goes on running out of its sack, and spreads as it slides.
+    float pour = int(m.powder) == LOOK_CEMENT ? 1.0 : 0.0, x = dot(q, vec2(-down.y, down.x)), y = dot(q, down), run = 0.6 * vnoise(vec3(x * 160.0 + 11.0 * vnoise(vec3(q * 60.0, 3.0)), y * 26.0, m.size * 577.0)) + 0.4 * vnoise(vec3(x * 420.0, y * 70.0, 4.0));
+    x /= 1.0 + pour * (0.4 + max(y, 0.0) / (2.6 * rim));
     float wide = smoothstep(1.15, 0.0, abs(x) / (rim * (0.7 + 0.6 * run)));
-    cover = max(cover, steep * wide * smoothstep(0.0, rim, y) * exp(-out_ / (rim * (0.25 + 1.9 * run * run))) * 0.72);
+    cover = max(cover, steep * wide * smoothstep(0.0, rim, y) * exp(-out_ / (rim * (0.25 + 1.9 * run * run) * (1.0 + 7.0 * pour))) * (0.72 + 0.6 * pour));
   }
   cover = much * smoothstep(0.0, 0.70, cover - 0.46 * fine);
   if (cover < 0.004) return;
@@ -126,9 +134,11 @@ bool applyMarks(uint run, inout Surf s, vec3 p) {
     Mark m = fetchMark(first + i);
     vec3 q = markLocal(m, p);
     if (m.kind == MK_CUT) {
-      if (dot(s.n, m.n) < 0.35 || !cutDepth(m, q.z)) continue;
-      if (inCut(m, q.xy)) return false;
-      if (fract(m.powder) > 0.02 && q.z > -0.004 && dot(q.xy, q.xy) < sq(6.0 * m.size)) powder(m, q.xy, s);
+      float facing = dot(s.n, m.n);
+      if (cutDepth(m, q.z) && (facing < 0.35 ? within(m, q) : inCut(m, q.xy))) return false;
+      // A full sack is round: what runs down it follows the bulge.
+      bool pours = int(m.powder) == LOOK_CEMENT;
+      if (fract(m.powder) > 0.02 && facing > (pours ? 0.1 : 0.35) && abs(q.z) < (pours ? 0.05 : 0.004) && dot(q.xy, q.xy) < sq((pours ? 14.0 : 6.0) * m.size)) powder(m, q.xy, s);
       continue;
     }
     bool smear = m.kind == MK_SMEAR;

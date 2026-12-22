@@ -54,7 +54,7 @@ export class Scars {
       if (!w) {
         const object = items.length && (items[0]!.key as Piece).host.object === Kind.Prop ? Kind.Prop : Kind.Room;
         const { cut: _, morph: _m, ...look } = surface;
-        this.welds.set(surface, (w = new Weld((g) => this.factory.batch(g, { ...look, twoSided: true, dust: 0 }, { kind: 'slotted', object }), ['uv', 'uv1', 'color'])));
+        this.welds.set(surface, (w = new Weld((g) => this.factory.batch(g, { ...look, twoSided: true, dust: 0 }, { kind: 'slotted', object }), ['uv', 'uv1', 'farLight', 'color'])));
       }
       if (w.sync(items)) changed = true;
     }
@@ -102,7 +102,7 @@ export class Scars {
     const base = (F: ArrayLike<number>) => new THREE.Matrix4().makeBasis(vec(F, 3), vec(F, 6), vec(F, 9)).setPosition(vec(F, 0));
     const into = base(at).invert().multiply(base(home)), back = into.clone().invert();
     const flat = plane(s, h.skin), deepest = Math.max(1e-6, -s.positions.reduce((m, v, i) => (i % 3 === 2 ? Math.min(m, v) : m), 0));
-    const out = { positions: new Float32Array(n * 3), normals: new Float32Array(n * 3), uv: new Float32Array(n * 2), uv1: new Float32Array(n * 2), color: new Float32Array(n * 4) };
+    const out = { positions: new Float32Array(n * 3), normals: new Float32Array(n * 3), uv: new Float32Array(n * 2), uv1: new Float32Array(n * 2), farLight: new Float32Array(n * 3), color: new Float32Array(n * 4) };
     for (let i = 0; i < n; i++) {
       p.fromArray(s.positions, i * 3).applyMatrix4(into);
       const spot = h.skin.at(p.x, p.y);
@@ -110,7 +110,7 @@ export class Scars {
       p.z += spot.z + smooth(0.02, 0.4, -p.z / deepest) * Math.min(flat(p.x, p.y) - spot.z, 0);
       p.applyMatrix4(back).toArray(out.positions, i * 3);
       d.fromArray(s.normals!, i * 3).transformDirection(into).applyQuaternion(lean.setFromUnitVectors(Z, up.set(...spot.n))).transformDirection(back).toArray(out.normals, i * 3);
-      out.uv.set(spot.uv, i * 2); out.uv1.set(spot.uv1, i * 2); out.color.set(spot.tint, i * 4);
+      out.uv.set(spot.uv, i * 2); out.uv1.set(spot.uv1, i * 2); out.farLight.set(spot.far, i * 3); out.color.set(spot.tint, i * 4);
     }
     return out;
   }
@@ -171,5 +171,5 @@ function compact(p: Omit<Patch, 'slot'>, host: Host): Piece {
     for (const [from, to] of map) for (let k = 0; k < size; k++) out[to * size + k] = a[from * size + k]!;
     return out;
   };
-  return { host, patch: { positions: take(p.positions, 3)!, normals: take(p.normals, 3), layer: take(p.layer, 2)!, sky: take(p.sky, 4), uv: take(p.uv, 2), uv1: take(p.uv1, 2), color: take(p.color, 4), index } };
+  return { host, patch: { positions: take(p.positions, 3)!, normals: take(p.normals, 3), layer: take(p.layer, 2)!, sky: take(p.sky, 4), uv: take(p.uv, 2), uv1: take(p.uv1, 2), farLight: take(p.farLight, 3), color: take(p.color, 4), index } };
 }

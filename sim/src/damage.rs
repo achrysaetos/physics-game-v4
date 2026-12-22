@@ -320,10 +320,12 @@ impl Damage {
                             h.cell = Some(failure::Cell { centre: at, u: q * ax[0].1, v: q * ax[1].1, size: glam2(2.0 * ax[0].0, 2.0 * ax[1].0) });
                         }
                     }
+                    h.wrap = w.bodies[body as usize].wrap;
+                    let loose = inside || h.wrap.is_some();
                     let r = {
                         let w = &*w;
-                        let stack = if inside { Stack::new() } else { w.bonds(c, b.pos, normal, &mut h) };
-                        if !inside { w.edges(c, b.pos, &mut h); }
+                        let stack = if loose { Stack::new() } else { w.bonds(c, b.pos, normal, &mut h) };
+                        if !loose { w.edges(c, b.pos, &mut h); }
                         failure::hit(b, &h, &|o, d| w.exit_all(c, &stack, o, d), &mut rng)
                     };
                     (r, body, mat, Some(c))

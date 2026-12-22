@@ -132,7 +132,7 @@ impl World {
         });
         self.bodies.push(Body {
             m, inertia, inv_inertia: inv, com, tag, awake: dynamic, can_sleep: true, still: 0.0, slow: false, was: (V3::ZERO, Q::IDENTITY), group: 0,
-            colliders: vec![], alive: true, lin_damp: 0.0, ang_damp: 0.0,
+            colliders: vec![], alive: true, wrap: None, lin_damp: 0.0, ang_damp: 0.0,
         });
         self.sleep_dirty = true;
         (self.kin.len() - 1) as u32

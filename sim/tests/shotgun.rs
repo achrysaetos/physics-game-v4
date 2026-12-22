@@ -322,7 +322,7 @@ fn hurt(far: f64) -> (bool, f64) {
     let me = person::spawn(&mut w, Arc::new(def), V3::ZERO, 0.0);
     let chest = w.origin(w.people[me].seg[person::CHEST]);
     let wad = failure::Bullet::fired(failure::Kind::Wad, chest + V3::Z * (far + 0.12), V3::Z * -378.0, &mut failure::Rng::new(1));
-    w.damage.flying.push(sim::damage::Flying { b: wad, wait: 0.0, id: 1 });
+    w.damage.flying.push(sim::damage::Flying { b: wad, wait: 0.0, id: 1, left: None });
     for _ in 0..3000 { w.step(); }
     let hits = &w.people[me].harm.record;
     assert_eq!(hits.len(), 1);

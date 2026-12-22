@@ -45,6 +45,8 @@ pub struct Body {
     pub group: u32,
     pub colliders: Vec<u32>,
     pub alive: bool,
+    /// It is a bag of loose stuff.
+    pub wrap: Option<failure::Wrap>,
     pub lin_damp: f64,
     pub ang_damp: f64,
 }

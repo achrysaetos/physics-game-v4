@@ -96,7 +96,19 @@ impl Bed {
         let k = s.scoops as usize;
         round(k, (0.20, 0.55), (0.40, 0.72), (0.35, 0.85));
         round(k, (0.55, 0.80), (0.20, 0.42), (0.08, 0.30));
-        Bed { scoops, along: s.stretch.normalize_or(DVec2::X), stretch: s.stretch.length() }
+        let (along, stretch) = (s.stretch.normalize_or(DVec2::X), s.stretch.length());
+        if stretch < 0.4 {
+            return Bed { scoops, along, stretch };
+        }
+        // A bullet that skids takes one flake after the other out of its way, each shallower than the last.
+        let count = 4 + (3.0 * stretch) as usize;
+        for i in 0..count {
+            let t = (i as f64 + rng.range(0.2, 1.0)) / count as f64;
+            let c = (along * 1.1 * stretch * t + along.perp() * rng.range(-0.45, 0.45) * (1.0 - 0.6 * t)) * r;
+            let (size, deep) = (r * rng.range(0.42, 0.78) * (1.0 - 0.5 * t), d * rng.range(0.4, 0.95) * (1.0 - 0.75 * t));
+            scoops.push(Scoop::at(rng, c, size, deep));
+        }
+        Bed { scoops, along, stretch: 0.0 }
     }
     fn relax(&self, p: DVec2) -> DVec2 {
         let x = self.along.dot(p);
@@ -123,7 +135,7 @@ impl Spall {
     /// Vertices round it, so that an edge is never made of long straight cuts.
     pub(super) fn points(&self) -> usize {
         let round = m::TAU * self.outer() * (1.0 + 0.4 * self.stretch.length());
-        ((round / STEP) as usize).clamp(18, 112) & !1
+        ((round / STEP) as usize).clamp(18, if self.stretch.length() > 0.4 { 144 } else { 112 }) & !1
     }
 
     pub(super) fn build(&self, seed: u32, rng: &mut Rng, n: usize, hole: Option<&[DVec3]>, out: &mut Mesh) -> Vec<DVec2> {
@@ -133,16 +145,14 @@ impl Spall {
         let turn = |i: usize| m::TAU * i as f64 / n as f64;
         let crumble = |p: DVec2, by: f64| by * (0.75 * noise2(seed ^ 21, p / 5.2e-3) + 0.5 * noise2(seed ^ 22, p / 2.1e-3));
         let ragged = 1.3e-3_f64.min(0.09 * self.radius);
-        let rim: Vec<f64> = (0..n)
-            .map(|i| {
-                let r = bed.rim(e[i]) * (1.0 + 0.045 * edge.at(turn(i)));
-                r + crumble(e[i] * r, ragged)
-            })
-            .collect();
+        let rim: Vec<f64> = (0..n).map(|i| bed.rim(e[i]) * (1.0 + 0.045 * edge.at(turn(i)))).collect();
         // Between two flakes the edge does not run back in as deep as they would leave it.
         let span = (n / 9).max(1);
         let rim: Vec<f64> = (0..n)
-            .map(|i| (0..=2 * span).map(|j| rim[(i + n + j - span) % n] * (1.0 - 0.34 * (j as f64 / span as f64 - 1.0).abs())).fold(0.0, f64::max))
+            .map(|i| {
+                let r = (0..=2 * span).map(|j| rim[(i + n + j - span) % n] * (1.0 - 0.34 * (j as f64 / span as f64 - 1.0).abs())).fold(0.0, f64::max);
+                r + crumble(e[i] * r, ragged)
+            })
             .collect();
         let mean = rim.iter().sum::<f64>() / n as f64;
         let k = n as u32;

@@ -4,6 +4,7 @@ mod crater;
 mod eject;
 mod metal;
 mod paper;
+mod sack;
 mod soft;
 mod spall;
 mod tile;
@@ -167,6 +168,7 @@ pub struct Bore {
 /// What shows inside a break at some depth. Below 24 it is a `Material`.
 pub const BASE_COAT: u8 = 24;
 pub const ADHESIVE: u8 = 25;
+pub const CEMENT: u8 = 26;
 
 /// How the broken inside looks, beyond its shape. The renderer draws everything finer than the mesh from it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -276,11 +278,15 @@ impl Scar {
                 }
                 None => (z0 + 1e-3, skew * z0),
             };
-            let mid = wall((b.entry + b.exit) * 0.5, (skew * z0 + c1) * 0.5, (z0 + z1) * 0.5, 1.6);
-            let last = wall(b.exit, c1, z1, 2.2);
-            (first, mid, last, b.layer)
+            // It is dark a calibre down, so there must be corners to say so.
+            let wide = 2.6 * b.entry.max_element() / (z1 - z0);
+            let between: &[f64] = if wide < 0.3 { &[wide, 0.5, 1.0 - wide] } else { &[0.5] };
+            let mut walls = vec![first];
+            walls.extend(between.iter().map(|&f| wall(b.entry.lerp(b.exit, f), (skew * z0).lerp(c1, f), m::mix(z0, z1, f), 1.0 + 1.2 * f)));
+            walls.push(wall(b.exit, c1, z1, 2.2));
+            (walls, b.layer)
         });
-        let front = self.front.build(self.seed, n, rings.as_ref().map(|r| &r.0[..]), &mut g.mesh);
+        let front = self.front.build(self.seed, n, rings.as_ref().map(|r| &r.0[0][..]), &mut g.mesh);
         for c in &self.cracks {
             // It starts at the lip of the crater, wherever that came out.
             let from = c.path.iter().rposition(|p| poly_contains(&front, *p));
@@ -297,11 +303,10 @@ impl Scar {
                 crack_ribbon(&path, c.width, c.fade, &mut g.mesh);
             }
         }
-        if let Some((first, mid, last, layer)) = &rings {
-            let (a, b, c) = (g.mesh.ring(first, *layer, 1.0), g.mesh.ring(mid, *layer, 1.0), g.mesh.ring(last, *layer, 1.0));
-            g.mesh.band(a, b, n as u32);
-            g.mesh.band(b, c, n as u32);
-            g.open = first.iter().map(|p| p.truncate()).collect();
+        if let Some((walls, layer)) = &rings {
+            let ids: Vec<u32> = walls.iter().map(|w| g.mesh.ring(w, *layer, 1.0)).collect();
+            ids.windows(2).for_each(|w| g.mesh.band(w[0], w[1], n as u32));
+            g.open = walls[0].iter().map(|p| p.truncate()).collect();
         }
         let deep = |m: &Mesh| -m.pos.iter().map(|p| p[2]).fold(0.0, f32::min) as f64;
         g.cuts.push(Cut { frame: self.frame, outline: front, deep: if self.back.is_some() { 0.0 } else { deep(&g.mesh) } });
@@ -312,7 +317,7 @@ impl Scar {
         }
         g.mesh.open_sky();
         if let Some((frame, face)) = &self.back {
-            let hole = rings.as_ref().map(|r| (0..n).map(|i| frame.to_local(self.frame.to_world(r.2[(n - i) % n]))).collect::<Vec<_>>());
+            let hole = rings.as_ref().map(|r| (0..n).map(|i| frame.to_local(self.frame.to_world(r.0[r.0.len() - 1][(n - i) % n]))).collect::<Vec<_>>());
             let mut far = Mesh::default();
             let outline = face.build(self.seed ^ 0x5bd1_e995, n, hole.as_deref(), &mut far);
             far.open_sky();
@@ -435,19 +440,23 @@ pub(crate) fn fail(cx: &Context, rng: &mut Rng) -> Made {
         },
         tangent: DVec2::new(d.x, d.y),
     };
-    match cx.family {
-        Family::Masonry => job.masonry(),
-        Family::Tile => job.tile(),
-        Family::Board => job.drywall(),
-        Family::Card => job.card(),
-        Family::Timber => job.timber(),
-        Family::Metal => job.metal(),
-        Family::Glass => job.glass(),
-        Family::Polymer => job.polymer(),
-        Family::Rubber => job.rubber(),
-        Family::Weave => job.weave(),
-        Family::Skin => job.skin(),
-        Family::Wool => job.wool(),
+    if let Some(wrap) = cx.hit.wrap {
+        job.sack(wrap);
+    } else {
+        match cx.family {
+            Family::Masonry => job.masonry(),
+            Family::Tile => job.tile(),
+            Family::Board => job.drywall(),
+            Family::Card => job.card(),
+            Family::Timber => job.timber(),
+            Family::Metal => job.metal(),
+            Family::Glass => job.glass(),
+            Family::Polymer => job.polymer(),
+            Family::Rubber => job.rubber(),
+            Family::Weave => job.weave(),
+            Family::Skin => job.skin(),
+            Family::Wool => job.wool(),
+        }
     }
     let mut made = job.made;
     eject::limit(&mut made, 0.45 * cx.lost);

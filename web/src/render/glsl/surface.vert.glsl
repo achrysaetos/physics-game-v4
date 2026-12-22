@@ -5,6 +5,10 @@ in vec2 uv;
 #endif
 #ifdef LIGHTMAP
 in vec2 uv1;
+#ifdef LAYERED
+in vec3 farLight;            // where the face round the corner has its baked light, and its share
+out vec3 vFarLight;
+#endif
 #endif
 #ifdef HAS_COLOR
 in vec4 color;
@@ -213,6 +217,9 @@ void main() {
 #else
   #ifdef LIGHTMAP
   vUv1 = uv1;
+  #ifdef LAYERED
+  vFarLight = farLight;
+  #endif
   #else
   vUv1 = vec2(0.0);
   #endif

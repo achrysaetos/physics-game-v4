@@ -279,7 +279,7 @@ pub enum Layer {
     Face = 0,
     /// Fresh broken body of the material.
     Broken = 1,
-    /// Crushed, whitened powder at the bottom of a hit.
+    /// Crushed by the nose: powder in anything that crumbles, fibres pressed flat and black with lead in wood.
     Crushed = 2,
     /// Torn paper core, fuzzy and pale.
     PaperTorn = 3,
@@ -299,6 +299,8 @@ pub enum Layer {
     Crack = 11,
     /// Metal bent by the bullet, painted or not: the renderer works out what is left of the paint and where the bullet splashed.
     Dent = 12,
+    /// The face itself, drawn thin round a hole in something that stretches.
+    Stretched = 13,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -435,9 +437,10 @@ impl Mesh {
             *sky = v.map(|x| x * k);
         }
     }
-    /// Leaves only the sky that shows through a round opening `wide` across half, centred at `o` over the face.
+    /// Leaves only the sky that shows through a round opening `wide` across half, centred at `o` over the face. What
+    /// looks out of the far side keeps its own.
     pub fn shade(&mut self, o: (f64, f64, f64), wide: f64) {
-        for (p, sky) in self.pos.iter().zip(&mut self.sky) {
+        for (p, sky) in self.pos.iter().zip(&mut self.sky).filter(|(_, sky)| sky[2] > 0.0) {
             let (x, y, z) = (o.0 - p[0] as f64, o.1 - p[1] as f64, (o.2 - p[2] as f64).max(2e-4));
             let far = x * x + y * y + z * z;
             // Seen at a slant from the side, a hole in a sheet closes up.

@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import type { Batch } from './surfaces';
 
-/** What the drawn surface is like at one point: how far it stands off the hit's plane, its normal, and everything its texture hangs on. */
-export interface Spot { z: number; n: [number, number, number]; uv: [number, number]; uv1: [number, number]; tint: [number, number, number, number] }
+/**
+ * What the drawn surface is like at one point: how far it stands off the hit's plane, its normal, and everything its
+ * texture hangs on. `far` is the light of the face round the corner and its share, when a scar runs over an edge.
+ */
+export interface Spot { z: number; n: [number, number, number]; uv: [number, number]; uv1: [number, number]; far: [number, number, number]; tint: [number, number, number, number] }
 
 type Weights = [number, number, number];
 const BINS = 12;
@@ -51,7 +54,8 @@ export class Skin {
         const z = skin.keep(X, Y, Z, V);
         // Another material a hair in front is a sheet that hides what was hit: the wool in a door is not painted steel.
         const other = b.surface.mat !== mat, hides = other && b.placement.kind === 'static' && z !== null && z > 4e-4;
-        if (z !== null && !hides) score = Math.min(score, Math.abs(z) + (z > 0.025 ? 1 : 0) + (other ? 0.004 : 0));
+        // A label or a line of paint on the thing itself lies on top, and is what the eye sees.
+        if (z !== null && !hides) score = Math.min(score, (z > 0 && z < 0.003 ? -z : Math.abs(z)) + (z > 0.025 ? 1 : 0) + (other ? 0.004 : 0));
       }
       if (score < least && score < DEEP) { least = score; best = skin; }
     }
@@ -74,8 +78,9 @@ export class Skin {
   }
 
   /**
-   * Picks the one patch of baked light that covers most of these points (u, v pairs). A break across an edge of the room
-   * is a surface of its own: lit half from one patch and half from another it would show a seam where the edge used to be.
+   * Picks the patch of baked light that covers most of these points (u, v pairs). A break across an edge of the room is
+   * a surface of its own: lit half from one patch and half from another it would show a seam where the edge used to be.
+   * So it takes that patch all over, and fades to the other where it runs round the corner.
    */
   settle(rim: ArrayLike<number>): void {
     const a = this.batch.mesh.geometry.getAttribute('uv1'), n = this.verts.length / 3;
@@ -86,12 +91,13 @@ export class Skin {
     for (let i = 0; i < rim.length; i += 2) { const c = top(this.locate(rim[i]!, rim[i + 1]!).tri); votes.set(c, (votes.get(c) ?? 0) + 1); }
     if (votes.size < 2) return;
     const main = [...votes].reduce((x, y) => (y[1] > x[1] ? y : x))[0];
-    this.lit = root.map((_, i) => (top(i) === main ? 1 : 0));
+    this.lit = root.map((_, i) => (top(i) === main ? 1 : 0)); this.unlit = this.lit.map((v) => 1 - v);
   }
   private lit: Int32Array | null = null;
+  private unlit: Int32Array | null = null;
 
   /** The topmost triangle over a point, or else the nearest: its weights there, and the same held inside it. */
-  private locate(x: number, y: number, only: Int32Array | null = null): { tri: number; w: Weights; held: Weights } {
+  private locate(x: number, y: number, only: Int32Array | null = null): { tri: number; w: Weights; held: Weights; off: number } {
     const c = this.corners, bin = (v: number) => Math.min(BINS - 1, Math.max(0, Math.floor((v / this.reach + 1) * 0.5 * BINS)));
     let tri = -1, w: Weights = [1, 0, 0], high = -Infinity;
     for (const t of this.bins[bin(x) + bin(y) * BINS]!) {
@@ -101,7 +107,7 @@ export class Skin {
       const z = k[0] * c[t * 9 + 2]! + k[1] * c[t * 9 + 5]! + k[2] * c[t * 9 + 8]!;
       if (z > high) { high = z; tri = t; w = k; }
     }
-    if (tri >= 0) return { tri, w, held: w };
+    if (tri >= 0) return { tri, w, held: w, off: 0 };
     let off = Infinity, held = w;
     for (let t = 0; t < this.verts.length / 3; t++) {
       if (only && !only[t]) continue;
@@ -109,12 +115,12 @@ export class Skin {
       const d = Math.hypot(h[0] * c[t * 9]! + h[1] * c[t * 9 + 3]! + h[2] * c[t * 9 + 6]! - x, h[0] * c[t * 9 + 1]! + h[1] * c[t * 9 + 4]! + h[2] * c[t * 9 + 7]! - y);
       if (d < off) { off = d; tri = t; w = k; held = h; }
     }
-    return { tri, w, held };
+    return { tri, w, held, off };
   }
 
   /** The surface at a point of the hit's plane. Past its last triangle the texture runs on and the light stays that of the edge. */
   at(x: number, y: number): Spot {
-    const c = this.corners, { tri, w, held } = this.locate(x, y), lamp = this.lit && !this.lit[tri] ? this.locate(x, y, this.lit) : { tri, held };
+    const c = this.corners, { tri, w, held } = this.locate(x, y), lamp = this.lit ? this.locate(x, y, this.lit) : { tri, held, off: 0 }, other = this.unlit && this.locate(x, y, this.unlit);
     const g = this.batch.mesh.geometry, corner = (t: number) => [this.verts[t * 3]!, this.verts[t * 3 + 1]!, this.verts[t * 3 + 2]!] as const;
     const mix = (name: string, size: number, by: Weights, V = corner(tri)): number[] => {
       const a = g.getAttribute(name); if (!a) return new Array<number>(size).fill(name === 'color' ? 1 : 0);
@@ -124,9 +130,12 @@ export class Skin {
     if (n.z < 0.2) n.set(0, 0, 1);
     return {
       z: held[0] * c[tri * 9 + 2]! + held[1] * c[tri * 9 + 5]! + held[2] * c[tri * 9 + 8]!, n: [n.x, n.y, n.z],
+      far: other ? [...(mix('uv1', 2, other.held, corner(other.tri)) as [number, number]), fade(lamp.off - other.off)] : [0, 0, 0],
       uv: mix('uv', 2, w) as Spot['uv'], uv1: mix('uv1', 2, lamp.held, corner(lamp.tri)) as Spot['uv1'], tint: mix('color', 4, held) as Spot['tint'],
     };
   }
 }
 
+/** Share of the other face's light, this far past the edge, m. */
+const fade = (past: number) => { const t = Math.min(Math.max(past / 0.02 + 0.5, 0), 1); return t * t * (3 - 2 * t); };
 const vec = (a: ArrayLike<number>, i: number) => new THREE.Vector3(a[i], a[i + 1], a[i + 2]);

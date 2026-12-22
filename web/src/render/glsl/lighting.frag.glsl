@@ -112,7 +112,10 @@ void main() {
     // room's own corners already, so the screen's occlusion only has to add what moves.
     float code = g3.a - 2.0;
     vec3 flat3 = code < -0.5 ? faceNormal(s.p, depth, s.n) : octDecode(vec2(mod(code, 15.0), floor(code / 15.0)) / 7.0 - 1.0);
-    e = g3.rgb * clamp(giIrradiance(uGi, s.p, s.n) / max(giIrradiance(uGi, s.p, flat3), vec3(1e-5)), 0.5, 2.0);
+    vec3 turn = clamp(giIrradiance(uGi, s.p, s.n) / max(giIrradiance(uGi, s.p, flat3), vec3(1e-5)), 0.5, 2.0);
+    // Down in a hole light has bounced off grey walls before it gets there, and no longer has the colour of one side of the room.
+    if (code > -0.5) turn = mix(vec3(luma(turn)), turn, 0.35);
+    e = g3.rgb * turn;
     ao = pow(ao, 0.9);
   } else e = s.p.x < OUTDOORS ? uSkyE * 0.55 * PI * (0.6 + 0.4 * s.n.y) : giIrradiance(uGi, s.p, s.n);
   vec3 flash = vec3(0.0);

@@ -72,14 +72,16 @@ impl Job<'_, '_> {
         let mat = self.cx.hit.material;
         // Crater radius per cube root of joule, crater depth to radius, grit height.
         let (reach, deep, bumps, chips) = match mat {
-            Material::Concrete => (2.75e-3, 0.40, 1.0e-3, 9),
+            Material::Concrete => (3.1e-3, 0.46, 1.2e-3, 10),
             Material::Brick => (3.1e-3, 0.46, 0.8e-3, 9),
             _ => (3.3e-3, 0.34, 0.5e-3, 7),
         };
         let s = self.stretch();
         let e = self.cx.lost * if self.cx.skipped { 0.6 } else { 1.0 };
         let cal = self.cx.before.calibre;
-        let radius = (reach * m::cbrt(e) * self.rng.spread(0.16)).max(cal * 0.7);
+        // A corner has nothing beside it to hold it, and lets go of more.
+        let corner = self.cx.hit.edges.iter().flatten().any(|e| e.dist < 0.02);
+        let radius = (reach * m::cbrt(e) * self.rng.spread(0.16) * if corner { 1.3 } else if self.cx.skipped { 0.65 } else { 1.0 }).max(cal * 0.7);
         let coat = self.cx.coat;
         let bonded = coat < self.cx.thick;
         let limit = self.cx.thick * if self.through() { 0.42 } else { 0.9 };
@@ -87,9 +89,9 @@ impl Job<'_, '_> {
         let bare = bonded && !self.cx.skipped && radius > 1.15 * coat && self.rng.chance(0.45);
         let depth = if bare { coat * self.rng.range(0.95, 1.1) } else { radius * deep * self.rng.spread(0.15) / if self.cx.skipped { 2.2 } else { 1.0 } };
         let depth = depth.min(limit);
-        let pit_deep = if self.through() { 0.0 } else { (self.cx.depth - depth).clamp(0.0, limit - depth) };
+        let pit_deep = if self.through() { 0.0 } else { (self.cx.depth - depth).max(0.3 * cal * m::smooth(20.0, 200.0, e)).min(limit - depth).max(0.0) };
         let skim = (mat == Material::Plaster && coat > 8e-3).then(|| {
-            DVec2::new(radius * self.rng.range(1.12, 1.9), self.rng.range(1.6e-3, 3.0e-3))
+            DVec2::new(radius * self.rng.range(1.08, 1.6), self.rng.range(1.6e-3, 3.0e-3))
         });
         let slope = self.tangent / self.cx.sin.max(0.35);
         let spall = Spall {
@@ -113,17 +115,17 @@ impl Job<'_, '_> {
         core.radius = radius;
         core.pit = spall.pit.x;
         core.powder = force * match mat { Material::Concrete => 0.8, Material::Brick => 0.75, _ => 0.95 };
-        core.ragged = 0.5e-3_f64.min(0.06 * radius);
+        core.ragged = 0.7e-3_f64.min(0.06 * radius);
         for (slot, e) in self.made.scar.edges.iter_mut().zip(self.cx.hit.edges) {
             *slot = e.filter(|e| e.dist < outer * 1.5);
         }
         if mat == Material::Plaster || (mat == Material::Brick && self.cx.lost > 700.0) {
-            let count = (self.rng.range(1.0, 4.0) * m::smooth(20.0, 200.0, e)) as usize;
+            let count = (self.rng.range(0.0, 3.0) * m::smooth(20.0, 200.0, e)) as usize;
             for _ in 0..count {
                 let a = self.rng.unit2();
-                let len = outer * self.rng.range(0.9, 2.6);
-                let path = wander(a * outer * 0.5, a, len, 0.22, self.rng);
-                let width = self.rng.range(0.15e-3, 0.45e-3);
+                let len = outer * self.rng.range(0.7, 1.6);
+                let path = wander(a * outer * 0.5, a, len, 0.36, self.rng);
+                let width = self.rng.range(0.3e-3, 0.7e-3);
                 self.made.scar.cracks.push(Crack { path, width, fade: 1.0 });
             }
         }
@@ -149,7 +151,7 @@ impl Job<'_, '_> {
         let density = mat.props().density;
         self.crumbs(fan, GrainKind::Crumb, mat, 26, (0.4e-3, 2.2e-3), 0.0);
         // Crushed stone squirts out along the walls of the crater first, in a hollow cone; the rest is pushed out slowly after it.
-        let fines = volume * density * match mat { Material::Concrete => 0.065, Material::Brick => 0.05, _ => 0.032 };
+        let fines = volume * density * match mat { Material::Concrete => 0.04, Material::Brick => 0.05, _ => 0.032 };
         self.dust(self.back_fan(95.0, radius * 0.4, (0.7, 1.2)), mat, fines * 0.55, 18, 0.012, 0.55);
         self.dust(self.back_fan(17.0, radius * 0.4, (0.0, 0.9)), mat, fines * 0.45, 14, 0.014, 0.55);
 

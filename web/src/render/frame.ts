@@ -36,7 +36,7 @@ export const GRAIN = { dust: 0, crumb: 1, splinter: 2, spark: 3, fibre: 4, mist:
 /** What a vertex of broken material shows: the failure crate's `Layer`. */
 export const LAYER = {
   face: 0, broken: 1, crushed: 2, paperTorn: 3, bareMetal: 4, copperSmear: 5, leadSmear: 6,
-  splitWood: 7, glassEdge: 8, thread: 9, behind: 10, crack: 11, dent: 12,
+  splitWood: 7, glassEdge: 8, thread: 9, behind: 10, crack: 11, dent: 12, stretched: 13,
 } as const;
 
 export const EVENT = {

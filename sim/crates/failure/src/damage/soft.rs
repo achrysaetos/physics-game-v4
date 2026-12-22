@@ -45,7 +45,7 @@ impl Lip {
         let turn = rng.int(0, N - 1);
         let split = |i: usize| (i + turn).is_multiple_of(N / points);
         // The rim rises from flat to its height and rolls into the hole.
-        let rise = |k: f64| self.lip * m::smooth(2.4, 1.15, k) * (1.0 - 0.55 * m::smooth(1.12, 1.0, k));
+        let rise = |k: f64| self.lip * m::smooth(1.75, 1.12, k) * (1.0 - 0.7 * m::smooth(1.12, 1.0, k));
         let ring = |k: f64| -> Vec<DVec3> {
             (0..N)
                 .map(|i| {
@@ -58,7 +58,7 @@ impl Lip {
         };
         let cut = ring(2.4);
         let mut prev = out.ring(&cut, Layer::Face, 1.0);
-        for k in [2.0, 1.65, 1.4, 1.22, 1.1, 1.0] {
+        for k in [1.75, 1.45, 1.28, 1.16, 1.07, 1.0] {
             let id = out.ring(&ring(k), Layer::Face, 1.0);
             out.band(prev, id, N as u32);
             prev = id;
@@ -71,21 +71,21 @@ impl Lip {
                 out.band(top, id, N as u32);
             }
             None => {
-                let id = out.ring(&edge.iter().map(|p| (p.truncate() * 0.8).extend(-self.radius)).collect::<Vec<_>>(), Layer::Broken, 1.0);
+                let id = out.ring(&edge.iter().map(|p| (p.truncate() * 0.9).extend(-4.0 * self.radius)).collect::<Vec<_>>(), Layer::Broken, 1.0);
                 out.band(top, id, N as u32);
-                close(id, -self.radius * 1.1, Layer::Broken, out);
+                close(id, -self.radius * 6.0, Layer::Broken, out);
             }
         }
         if self.stress > 0.0 {
             // Laid on the same rings as the rim, so it follows the surface exactly.
             let blot = RimNoise::new(rng, 0.8);
             let mut prev = None;
-            for k in [2.4, 2.0, 1.65, 1.4, 1.22, 1.1, 1.0] {
+            for k in [2.4, 1.75, 1.45, 1.28, 1.16, 1.07, 1.0] {
                 let first = out.pos.len() as u32;
                 for (i, p) in ring(k).iter().enumerate() {
                     let edge = self.stress * (1.0 + 0.12 * blot.at(m::TAU * i as f64 / N as f64));
                     let a = 0.55 * m::smooth(edge, 0.9 * self.radius, p.truncate().length());
-                    out.vert(*p + DVec3::Z * 6e-5, Layer::Crushed, a);
+                    out.vert(*p + DVec3::Z * 6e-5, Layer::Stretched, a);
                 }
                 if let Some(q) = prev {
                     out.band(q, first, N as u32);
@@ -166,7 +166,7 @@ impl Job<'_, '_> {
     pub(super) fn polymer(&mut self) {
         let r = self.hole(0.94);
         let mat = self.cx.hit.material;
-        let rim = Lip { radius: r, lip: r * 0.14, stress: r * self.rng.range(1.6, 2.3), slit: 0.0 };
+        let rim = Lip { radius: r, lip: r * self.rng.range(0.16, 0.26), stress: r * self.rng.range(1.35, 1.75), slit: 0.0 };
         self.front(Face::Lip(rim), r * 4.0);
         if self.through() {
             let k = self.rng.range(1.15, 1.5);

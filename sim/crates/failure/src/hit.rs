@@ -48,11 +48,22 @@ pub struct Hit {
     pub bonds: [Option<Bond>; 3],
     /// Where the face ends in open air close by.
     pub edges: [Option<Edge>; 2],
+    /// `material` is loose in a bag of this.
+    pub wrap: Option<Wrap>,
+}
+
+/// The skin of a bag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wrap {
+    /// Plies of kraft paper, round cement.
+    Paper,
+    /// Polythene, round rubble.
+    Film,
 }
 
 impl Hit {
     pub fn new(point: DVec3, normal: DVec3, material: Material) -> Hit {
-        Hit { point, normal, material, grain: DVec3::ZERO, cell: None, sound: 1.0, bonds: [None; 3], edges: [None; 2] }
+        Hit { point, normal, material, grain: DVec3::ZERO, cell: None, sound: 1.0, bonds: [None; 3], edges: [None; 2], wrap: None }
     }
 }
 

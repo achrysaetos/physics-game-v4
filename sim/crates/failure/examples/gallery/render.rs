@@ -411,7 +411,7 @@ fn look(mat: Material, layer: Layer, p: DVec3) -> Look {
             Lead => Look { albedo: c(0.55, 0.56, 0.60), metal: 0.7, gloss: 1.0, rough: 0.3 },
             _ => matt(c(0.6, 0.6, 0.6)),
         },
-        Layer::Crushed => match mat {
+        Layer::Crushed | Layer::Stretched => match mat {
             Concrete => matt(c(0.70, 0.69, 0.66)),
             Brick => matt(c(0.70, 0.36, 0.22)),
             Polymer => matt(c(0.80, 0.52, 0.45)),

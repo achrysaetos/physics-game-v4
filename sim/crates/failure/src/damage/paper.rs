@@ -20,6 +20,8 @@ pub struct Punched {
     pub depth: f64,
     /// Grey ring wiped off the bullet, 0 to 1.
     pub wipe: f64,
+    /// How far round the hole the face is drawn in, in radii.
+    pub reach: f64,
 }
 
 /// Where it comes out: core burst away in a cone, paper torn into flaps that hang on by one edge.
@@ -82,8 +84,8 @@ impl Punched {
         let edge: Vec<DVec3> = (0..N)
             .map(|i| (base(i) * (1.04 + 0.06 * nz.at(at(i)) + 0.05 * rng.f() + tear[i])).extend(-self.dimple * (1.0 - 0.6 * tear[i].min(1.0))))
             .collect();
-        let dish: Vec<DVec3> = (0..N).map(|i| (base(i) * 1.12 + (edge[i].truncate() - base(i)).max_element().max(0.0) * 0.4 * ang(i) + ang(i) * self.radius * 0.45).extend(-self.dimple * 0.35)).collect();
-        let cut: Vec<DVec3> = (0..N).map(|i| (base(i) + ang(i) * self.radius * 1.7).extend(0.0)).collect();
+        let dish: Vec<DVec3> = (0..N).map(|i| (base(i) * 1.12 + (edge[i].truncate() - base(i)).max_element().max(0.0) * 0.4 * ang(i) + ang(i) * self.radius * 0.26 * self.reach).extend(-self.dimple * 0.35)).collect();
+        let cut: Vec<DVec3> = (0..N).map(|i| (base(i) + ang(i) * self.radius * self.reach).extend(0.0)).collect();
         dimple(&cut, &dish, self.dimple * 0.35, out);
         let (b, c) = (out.ring(&dish, Layer::Face, 1.0), out.ring(&edge, Layer::Face, 1.0));
         out.band(b, c, N as u32);
@@ -289,6 +291,7 @@ impl Job<'_, '_> {
             tear: self.rng.range(0.15, 0.6),
             depth,
             wipe: self.rng.range(0.25, 0.6),
+            reach: 1.7,
         };
         self.front(Face::Punched(punched), r * 4.0);
         let fan = self.back_fan(11.0, r, (0.0, 0.9));
@@ -334,7 +337,8 @@ impl Job<'_, '_> {
             tears: self.rng.int(3, 5) as u8,
             tear: self.rng.range(0.3, 0.8),
             depth: self.cx.depth.min(self.cx.thick),
-            wipe: 0.35,
+            wipe: 0.2,
+            reach: 0.75,
         };
         self.front(Face::Punched(punched), r * 3.5);
         if self.through() {

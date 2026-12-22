@@ -13,6 +13,7 @@
 #define LAYER_BEHIND 10
 #define LAYER_CRACK 11
 #define LAYER_DENT 12
+#define LAYER_STRETCHED 13
 
 /** What a scar is made of inside, see `Core` in frame.ts. A loose piece has none. */
 struct Core { bool known; float seed, radius, pit, lead; vec4 looks, to; };
@@ -38,11 +39,12 @@ vec4 noised(vec3 p) {
 struct Body { vec3 low, high; float coarse, steep; float cell, share; vec3 dark, pale; float rough; };
 Body bodyOf(int look) {
   switch (look) {
-    case MAT_CONCRETE: return Body(vec3(0.225, 0.215, 0.195), vec3(0.43, 0.415, 0.38), 260.0, 0.55, 0.0098, 0.62, vec3(0.12, 0.117, 0.115), vec3(0.47, 0.40, 0.315), 0.95);
+    case MAT_CONCRETE: return Body(vec3(0.15, 0.14, 0.123), vec3(0.325, 0.307, 0.272), 260.0, 0.62, 0.0098, 0.62, vec3(0.095, 0.09, 0.085), vec3(0.40, 0.355, 0.295), 0.95);
     case MAT_BRICK: return Body(vec3(0.40, 0.135, 0.07), vec3(0.62, 0.275, 0.155), 330.0, 0.66, 0.0062, 0.42, vec3(0.20, 0.085, 0.06), vec3(0.72, 0.55, 0.40), 0.95);
     case MAT_PLASTER: return Body(vec3(0.70, 0.685, 0.65), vec3(0.83, 0.815, 0.78), 420.0, 0.34, 0.0, 0.0, vec3(0.0), vec3(0.0), 0.95);
-    case LOOK_BASE: return Body(vec3(0.38, 0.35, 0.295), vec3(0.58, 0.54, 0.47), 430.0, 0.50, 0.0019, 0.42, vec3(0.27, 0.225, 0.17), vec3(0.66, 0.61, 0.53), 0.95);
+    case LOOK_BASE: return Body(vec3(0.445, 0.41, 0.35), vec3(0.545, 0.505, 0.435), 640.0, 0.52, 0.0018, 0.20, vec3(0.34, 0.30, 0.24), vec3(0.51, 0.47, 0.40), 0.95);
     case LOOK_ADHESIVE: return Body(vec3(0.30, 0.297, 0.285), vec3(0.44, 0.437, 0.42), 520.0, 0.36, 0.0016, 0.35, vec3(0.22, 0.215, 0.20), vec3(0.52, 0.51, 0.475), 0.95);
+    case LOOK_CEMENT: return Body(vec3(0.33, 0.327, 0.31), vec3(0.46, 0.455, 0.435), 700.0, 0.22, 0.0, 0.0, vec3(0.0), vec3(0.0), 0.95);
     case MAT_DRYWALL: return Body(vec3(0.72, 0.71, 0.685), vec3(0.83, 0.82, 0.80), 520.0, 0.34, 0.0, 0.0, vec3(0.0), vec3(0.0), 0.95);
     case MAT_PINE: return Body(vec3(0.56, 0.37, 0.19), vec3(0.76, 0.58, 0.36), 700.0, 0.40, 0.0, 0.0, vec3(0.0), vec3(0.0), 0.9);
     case MAT_PLY: return Body(vec3(0.48, 0.32, 0.18), vec3(0.68, 0.50, 0.32), 700.0, 0.40, 0.0, 0.0, vec3(0.0), vec3(0.0), 0.9);
@@ -67,7 +69,7 @@ Grit gritAt(vec3 k, float share) {
     if (h.z > share) continue;
     float sort = h.z / share, size = mix(0.24, 0.56, fract(sort * 7.31)); vec3 d = (k - c - 0.5 - (vec3(h.xy, fract(h.x * 13.7)) - 0.5) * 0.7) / size;
     d *= vec3(1.0, 1.0 + 0.5 * h.x, 1.0 + 0.5 * h.y);
-    float in_ = 1.0 - max(dot(d, d), 1.15 * max(abs(d.x + 0.4 * d.y), abs(d.z - 0.3 * d.x)));   // rounded with a few flat sides
+    float in_ = 1.0 - max(dot(d, d), 1.3 * max(max(abs(d.x + 0.5 * d.y), abs(d.z - 0.4 * d.x)), abs(0.8 * d.y - 0.6 * d.z + 0.2 * d.x)));   // crushed stone: flat sides, corners worn
     if (in_ > g.inside) g = Grit(in_, d, sort);
   }
   return g;
@@ -87,7 +89,7 @@ vec3 broken(inout Surf s, Core c, int look, vec3 q, float deep, vec3 n, vec3 up)
   if (seeF > 0.0) f = mix(f, noised(k * b.coarse * 8.7 + 9.0), seeF);
   lean = -b.steep * (a.yzw + 0.85 * m.yzw + 0.7 * f.yzw) * ASKEW;
   float high = 0.46 * a.x + 0.32 * m.x + 0.22 * f.x;
-  vec3 colour = mix(b.low, b.high, smoothstep(0.28, 0.72, high)) * mix(0.90, 1.08, noised(k * 75.0).x);
+  vec3 colour = mix(b.low, b.high, smoothstep(0.28, 0.72, high)) * mix(0.84, 1.13, 0.55 * vnoise(k * 75.0) + 0.45 * vnoise(k * 240.0 + 3.0));
   s.rough = b.rough;
   float hollow = smoothstep(0.52, 0.24, high);
   if (b.cell > 0.0) {
@@ -106,6 +108,11 @@ vec3 broken(inout Surf s, Core c, int look, vec3 q, float deep, vec3 n, vec3 up)
       lean = mix(lean, 0.5 * lean + 0.8 * (g.lean * ASKEW) * (1.0 - g.inside), edge);
     }
   }
+  if (look == LOOK_BASE && c.known) {
+    // A film of the finish coat stays on it in places.
+    float film = smoothstep(0.50, 0.78, 0.7 * noised(k * 95.0 + 21.0).x + 0.3 * m.x) * smoothstep(0.75, 0.35, high);
+    colour = mix(colour, powderOf(MAT_PLASTER) * 0.92, 0.45 * film);
+  }
   if (look == LOOK_ADHESIVE) {
     // Ridges the trowel left, squashed flat on top where the tile sat on them and torn where it held.
     float way = 0.6 + 0.9 * fract(c.seed * 0.137); vec2 comb = vec2(cos(way), sin(way)); vec4 bend = noised(k * 90.0 + 3.0);
@@ -116,14 +123,17 @@ vec3 broken(inout Surf s, Core c, int look, vec3 q, float deep, vec3 n, vec3 up)
   if (c.known && look != MAT_POLYMER && look != MAT_RUBBER && look != MAT_SKIN) {
     float r = length(q.xy), blot = noised(vec3(normalize(q.xy + 1e-6) * 2.6, c.seed + r * 90.0)).x;
     // The nose crushed what lay under it to flour, and flour settles on whatever faces up.
-    float crushed = smoothstep(2.6, 0.7, r / c.pit + 1.6 * (blot - 0.5) + 0.8 * (high - 0.5)), lies = mix(smoothstep(0.35, 0.95, dot(n, up)), 0.35, abs(up.z)) * smoothstep(0.75, 0.35, high);
-    float flour = max(0.66 * crushed, 0.45 * lies);
-    colour = mix(colour, powderOf(look) * (0.88 + 0.2 * f.x), flour); lean *= 1.0 - 0.35 * flour; hollow *= 1.0 - 0.5 * flour;
+    float crushed = smoothstep(2.1, 0.6, r / c.pit + 1.6 * (blot - 0.5) + 0.8 * (high - 0.5)), lies = mix(smoothstep(0.35, 0.95, dot(n, up)), 0.35, abs(up.z)) * smoothstep(0.75, 0.35, high);
+    float flour = max(0.55 * crushed, 0.36 * lies);
+    // Brick that shows through a coat of plaster only does so where the bullet ground its way in: dull and smeared.
+    if (look == MAT_BRICK && int(c.looks.x) != MAT_BRICK) { colour = mix(vec3(0.5 * luma(colour)), 0.5 * colour, 0.75); flour = max(flour, 0.25); }
+    // Most of what fell in came from the coats above.
+    colour = mix(colour, mix(powderOf(look), powderOf(int(c.to.x < 0.004 ? c.looks.y : c.looks.x)), 0.6) * (0.88 + 0.2 * f.x), flour); lean *= 1.0 - 0.35 * flour; hollow *= 1.0 - 0.5 * flour;
     // Lead and copper wiped off on the stone, thickest where the bullet came to rest.
-    float wipe = c.lead * smoothstep(1.55, 0.45, r / c.pit + 1.5 * (blot - 0.5) + 0.7 * (m.x - 0.5));
-    colour = mix(colour, vec3(0.105, 0.105, 0.112), 0.86 * wipe); s.rough = mix(s.rough, 0.5, wipe); s.metal = 0.35 * wipe;
+    float wipe = mix(c.lead, 1.0, 0.4) * smoothstep(1.75, 0.45, r / c.pit + 1.5 * (blot - 0.5) + 0.9 * (m.x - 0.5));
+    colour = mix(colour, vec3(0.075, 0.075, 0.08), 0.88 * wipe); s.rough = mix(s.rough, 0.5, wipe); s.metal = 0.35 * wipe;
   }
-  s.albedo = colour; s.ao *= 1.0 - 0.55 * hollow;
+  s.albedo = colour; s.ao *= 1.0 - (look == LOOK_BASE ? 0.32 : 0.58) * hollow;
   return lean;
 }
 vec3 noiseSlope(vec3 q, float f, float amp) {
@@ -162,21 +172,30 @@ vec3 dented(inout Surf s, Core c, vec3 q) {
   // Everything in the crust ran outward, so its grain does too.
   float full = step(0.7, c.lead), t = r / c.pit, ray = vnoise(vec3(e * 5.0, c.seed)), jag = vnoise(vec3(e * 23.0, c.seed + 4.0));
   float run = vnoise(vec3(e * mix(9.0, 34.0, saturate(t)), c.seed + 7.0 + r * 420.0)), thin = vnoise(vec3(e * 60.0, c.seed + 11.0 + r * 800.0));
-  float far = mix(1.07 + 0.12 * n, 0.85 + 1.9 * ray * ray * ray + 1.5 * jag * jag * jag, full);
-  float crust = smoothstep(far, far - mix(0.16, 0.45, full), t) * mix(1.0, smoothstep(0.30, 0.55, 0.6 * run + 0.4 * fine + 0.75 * (1.0 - t / far)), full);
+  float far = mix(1.07 + 0.12 * n, 0.72 + 0.35 * ray + 0.25 * jag, full);
+  float crust = smoothstep(far, far - mix(0.16, 0.30, full), t);
+  // Past the crust it left in spits, thinner and rarer the further out.
+  float spit = vnoise(vec3(e * 24.0, c.seed + 21.0)) * 0.5 + vnoise(vec3(e * 71.0, c.seed + 23.0)) * 0.5, need = mix(0.44, 0.92, pow(saturate((t - 0.6) / (0.5 + 1.9 * ray)), 0.6));
+  crust = max(crust, full * smoothstep(need, need + 0.06, spit) * smoothstep(0.25, 0.55, 0.6 * vnoise(vec3(e * 30.0, r * 900.0)) + 0.5 * fine));
   // Jacket: slivers of it in the rays, hardly any in the middle.
-  float copper = full * smoothstep(0.60, 0.78, 0.50 * run + 0.42 * thin + 0.10 * smoothstep(0.3, 0.9, t)) * smoothstep(0.35, 0.7, vnoise(vec3(e * 2.2, c.seed + 15.0)));
-  s.albedo = mix(s.albedo, mix(mix(vec3(0.12), mix(vec3(0.15), vec3(0.40, 0.40, 0.41), run) * (0.7 + 0.5 * fine), full), vec3(0.58, 0.37, 0.26), copper), crust);
+  float copper = full * smoothstep(0.52, 0.66, 0.50 * run + 0.42 * thin + 0.10 * smoothstep(0.3, 0.9, t)) * smoothstep(0.35, 0.7, vnoise(vec3(e * 2.2, c.seed + 15.0)));
+  s.albedo = mix(s.albedo, mix(mix(vec3(0.12), mix(vec3(0.10), vec3(0.50, 0.50, 0.51), run) * (0.7 + 0.5 * fine) * mix(0.55, 1.15, smoothstep(0.15, 0.9, t)), full), vec3(0.66, 0.38, 0.23), copper), crust);
   s.metal = mix(s.metal, 0.35 + 0.4 * full, crust); s.rough = mix(s.rough, 0.40 + 0.3 * fine, crust); s.coat *= 1.0 - crust;
   return lean + crust * full * 0.10 * (vec3(run, fine, thin) - 0.5) + crust * full * noiseSlope(k, 1500.0, 0.12) * ASKEW;
 }
 /** Sets the finish and returns how the normal leans, in the local frame. */
 vec3 layerSurface(inout Surf s, Core c, int layer, vec3 q, float deep, vec3 n, vec3 up) {
   if (layer == LAYER_DENT) return dented(s, c, q);
+  if (layer == LAYER_STRETCHED) {
+    // Plastic goes pale where it was drawn thin. Skin and rubber only bruise.
+    bool dark = uMatId == MAT_SKIN || uMatId == MAT_RUBBER || uMatId == MAT_SOLE;
+    s.albedo = dark ? s.albedo * 0.7 : mix(s.albedo, vec3(0.80), 0.13 + 0.17 * s.albedo.g); s.rough = mix(s.rough, 0.7, 0.6); s.coat *= 0.4; return vec3(0.0);
+  }
   s.metal = 0.0; s.rough = 0.95; s.coat = 0.0;
-  if (layer == LAYER_BROKEN) return broken(s, c, lookAt(c, deep + min(1.4e-3, 0.4 * c.to.x) * (vnoise(ASKEW * q * 380.0) - 0.35)), q, deep, n, up);
+  if (layer == LAYER_BROKEN) return broken(s, c, lookAt(c, deep + min(1.4e-3, 0.4 * c.to.x) * (vnoise(ASKEW * q * 380.0) - 0.03)), q, deep, n, up);
   if (layer == LAYER_BEHIND) { c.known = false; return broken(s, c, uMatId == MAT_TILE ? LOOK_ADHESIVE : LOOK_BASE, q, deep, n, up); }
-  if (layer == LAYER_CRUSHED) { vec3 lean = broken(s, c, uMatId, q, deep, n, up); s.albedo = mix(s.albedo, powderOf(uMatId), uMatId == MAT_SKIN || uMatId == MAT_RUBBER ? 0.1 : 0.6); return 0.6 * lean; }
+  bool pressed = layer == LAYER_CRUSHED && (uMatId == MAT_PINE || uMatId == MAT_PLY);
+  if (layer == LAYER_CRUSHED && !pressed) { vec3 lean = broken(s, c, uMatId, q, deep, n, up); s.albedo = mix(s.albedo, powderOf(uMatId), uMatId == MAT_SKIN || uMatId == MAT_RUBBER ? 0.1 : 0.6); return 0.6 * lean; }
   if (layer == LAYER_PAPER) {
     // Fuzz of the paper's torn plies.
     float f = vnoise(q * vec3(1400.0, 3200.0, 1400.0));
@@ -194,13 +213,13 @@ vec3 layerSurface(inout Surf s, Core c, int layer, vec3 q, float deep, vec3 n, v
     s.albedo = metal ? vec3(0.45, 0.46, 0.49) : vec3(0.085, 0.085, 0.09); s.metal = metal ? 0.7 : 0.0; s.rough = metal ? 0.5 : 0.75;
     return noiseSlope(q, 3000.0, 0.12);
   }
-  if (layer == LAYER_WOOD) {
+  if (layer == LAYER_WOOD || pressed) {
     float f = vnoise(q * vec3(60.0, 2300.0, 2300.0)), r = vnoise(q * vec3(8.0, 420.0, 420.0));
-    s.albedo = (uMatId == MAT_PLY ? vec3(0.62, 0.44, 0.27) : vec3(0.74, 0.55, 0.33)) * (0.66 + 0.30 * f + 0.22 * r); s.rough = 0.85;
+    s.albedo = (uMatId == MAT_PLY ? vec3(0.62, 0.44, 0.27) : vec3(0.74, 0.55, 0.33)) * (0.66 + 0.30 * f + 0.22 * r) * (pressed ? vec3(0.30, 0.32, 0.36) : vec3(1.0)); s.rough = 0.85;
     return vec3(0.0, noiseSlope(q * vec3(0.03, 1.0, 1.0), 1800.0, 0.45).yz);
   }
   if (layer == LAYER_GLASS) { s.albedo = vec3(0.45, 0.62, 0.57); s.rough = 0.2; return vec3(0.0); }
   if (layer == LAYER_THREAD) { s.albedo = uMatId == MAT_KEVLAR ? vec3(0.70, 0.59, 0.24) : uMatId == MAT_WOOL ? vec3(0.66, 0.56, 0.32) : s.albedo * 1.25; return vec3(0.0); }
-  if (layer == LAYER_CRACK) { s.albedo *= 0.07; s.ao *= 0.35; return vec3(0.0); }
+  if (layer == LAYER_CRACK) { s.albedo *= 0.2; s.ao *= 0.4; return vec3(0.0); }
   return vec3(0.0);
 }
