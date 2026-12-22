@@ -515,8 +515,9 @@ impl Instinct {
                 let mut stop = self.down || legs < 0.35;
                 if let Some((d, left)) = self.way.next(at) {
                     let d = self.round(at, d, left);
-                    // There is room to run in the open.
-                    let v = self.pace * if w.outside(at).is_some() { 1.25 } else { 1.0 } * (0.6 + 0.4 * self.fear) * legs * (1.0 - 0.5 * sore);
+                    // There is room to run in the open, as fast as the learned legs carry anyone over a kerb.
+                    let (more, most) = if w.outside(at).is_some() { (1.25, 2.4) } else { (1.0, f64::INFINITY) };
+                    let v = (self.pace * more * (0.6 + 0.4 * self.fear) * legs * (1.0 - 0.5 * sore)).min(most);
                     // Slow enough to stop where it ends and to get round the next corner.
                     let v = v.min(0.3 + (3.2 * left).sqrt()).min(self.way.corner(at));
                     let turn = yaw_near(atan2(d.x, d.z), p.cmd.heading);
