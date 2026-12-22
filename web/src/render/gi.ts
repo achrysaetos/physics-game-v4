@@ -5,6 +5,7 @@ import patchFs from './glsl/gipatch.frag.glsl?raw';
 import gridFs from './glsl/gigrid.frag.glsl?raw';
 import seenFs from './glsl/giseen.frag.glsl?raw';
 import type { RoomSpec } from './frame';
+import type { LightGrid } from './skylight';
 
 export const GI_CELLS = [24, 7, 15] as const;
 const PER_METRE = 2;
@@ -26,7 +27,9 @@ export class ProbeGi {
   private readonly slabs = { lo: u(Array.from({ length: SLABS }, () => new THREE.Vector4())), hi: u(Array.from({ length: SLABS }, () => new THREE.Vector4())) };
   private readonly wall = u(new THREE.Vector4());
   private baked: Float32Array | null = null;
-  private readonly bakedTex = new THREE.DataTexture(new Uint16Array(GI_CELLS[0] * GI_CELLS[1] * GI_CELLS[2] * 3 * 4), GI_CELLS[0] * GI_CELLS[1], GI_CELLS[2] * 3, THREE.RGBAFormat, THREE.HalfFloatType);
+  /** The grid of a place beside the shop. Its rows lie under the room's in the atlas of the still light. */
+  private beside: LightGrid | null = null;
+  private bakedTex = bakedAtlas(GI_CELLS[0] * GI_CELLS[1], GI_CELLS[2] * 3);
   private count = 0;
   private stale = true;
   private readonly seenPass: Pass;
@@ -35,7 +38,6 @@ export class ProbeGi {
   readonly skyL = u(new THREE.Color());
 
   constructor(shared: Uniforms, flashUniforms: Uniforms) {
-    this.bakedTex.minFilter = this.bakedTex.magFilter = THREE.LinearFilter;
     shared.uGiCells = u(new THREE.Vector3(...GI_CELLS));
     shared.uGiMin = u(new THREE.Vector3(...MIN));
     shared.uGiPerMetre = u(PER_METRE);
@@ -103,14 +105,22 @@ export class ProbeGi {
 
   /** Baked irradiance in kilolux, nine coefficients a colour a probe, x fastest: see assets/room/README.md. */
   setBaked(coefficients: Float32Array | null): void { this.baked = coefficients; }
+  setBeside(light: LightGrid | null): void {
+    this.beside = light;
+    if (!light) return;
+    const [nx, ny, nz] = light.cells;
+    this.bakedTex.dispose(); this.bakedTex = bakedAtlas(Math.max(GI_CELLS[0] * GI_CELLS[1], nx * ny), (GI_CELLS[2] + nz) * 3);
+  }
   get isBaked(): boolean { return this.baked !== null; }
   private expose(exposure: number): void {
-    const c = this.baked!, d = this.bakedTex.image.data as Uint16Array, [nx, ny, nz] = GI_CELLS, half = THREE.DataUtils.toHalfFloat, k = 1000 * exposure;
-    for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) for (let b = 0; b < 3; b++) {
-      const at = (((z * ny + y) * nx + x) * 9) * 3 + b, o = ((z + b * nz) * nx * ny + y * nx + x) * 4;
+    const d = this.bakedTex.image.data as Uint16Array, width = this.bakedTex.image.width as number, half = THREE.DataUtils.toHalfFloat, k = 1000 * exposure;
+    const lay = (c: Float32Array, [nx, ny, nz]: readonly [number, number, number], row: number) => { for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) for (let b = 0; b < 3; b++) {
+      const at = (((z * ny + y) * nx + x) * 9) * 3 + b, o = ((row + z + b * nz) * width + y * nx + x) * 4;
       d[o] = half((c[at]! / Math.PI) * k);
       for (let j = 1; j < 4; j++) d[o + j] = half(((c[at + j * 3]! * 1.5) / Math.PI) * k);
-    }
+    } };
+    lay(this.baked!, GI_CELLS, 0);
+    if (this.beside) lay(this.beside.grid, this.beside.cells, GI_CELLS[2] * 3);
     this.bakedTex.needsUpdate = true;
   }
 
@@ -137,5 +147,10 @@ export class ProbeGi {
       from = to;
     }
   }
+}
+function bakedAtlas(width: number, height: number): THREE.DataTexture {
+  const t = new THREE.DataTexture(new Uint16Array(width * height * 4), width, height, THREE.RGBAFormat, THREE.HalfFloatType);
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  return t;
 }
 const corners = (s: readonly [number, number, number]): [number, number, number][] => [0, 1, 2, 3, 4, 5, 6, 7].map((k) => [(k & 1 ? 0.5 : -0.5) * s[0], (k & 2 ? 0.5 : -0.5) * s[1], (k & 4 ? 0.5 : -0.5) * s[2]]);

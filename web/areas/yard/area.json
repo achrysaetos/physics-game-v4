@@ -1,6 +1,7 @@
 {
  "id": "yard",
- "replaces": ["ps_gate", "ps_head"],
+ "replaces": ["ps_gate"],
+ "drops": ["gate"],
  "needs": ["street"],
  "cuts": [
   {"id":"yard_n","lo":[6.233,1.0,-4.86],"hi":[15.86,3.52,-4.56],"down":1.16},
@@ -9,7 +10,8 @@
   {"id":"east","lo":[6.233,1.0,-3.983],"hi":[6.353,3.46,3.983],"down":1.16}
  ],
  "solids": [
-  {"id":"yd_floor","mat":"concrete","shape":"box","size":[9.367,0.2,11.0],"pos":[10.9165,0.9,0.9],"quat":[0.0,0.0,0.0,1.0],"points":[],"cut":null,"look":"yard_concrete","core":"core_concrete"},
+  {"id":"yd_floor","mat":"concrete","shape":"box","size":[8.767,0.2,11.0],"pos":[11.2165,0.9,0.9],"quat":[0.0,0.0,0.0,1.0],"points":[],"cut":null,"look":"yard_concrete","core":"core_concrete"},
+  {"id":"yd_floor_back","mat":"concrete","shape":"box","size":[0.6,0.2,8.583],"pos":[6.533,0.9,-0.3085],"quat":[0.0,0.0,0.0,1.0],"points":[],"cut":null,"look":"yard_concrete","core":"core_concrete"},
   {"id":"yd_north","mat":"brick","shape":"box","size":[9.587,2.45,0.22],"pos":[11.0265,2.225,-4.71],"quat":[0.0,0.0,0.0,1.0],"points":[],"cut":"yard_n","look":"stock_brick","core":"core_brick"},
   {"id":"yd_north_cope","mat":"concrete","shape":"box","size":[9.627,0.07,0.3],"pos":[11.0465,3.485,-4.71],"quat":[0.0,0.0,0.0,1.0],"points":[],"cut":"yard_n","look":"stone","core":"core_concrete"},
   {"id":"yd_east0","mat":"brick","shape":"box","size":[0.22,2.65,6.2],"pos":[15.71,2.325,-1.5],"quat":[0.0,0.0,0.0,1.0],"points":[],"cut":"yard_e","look":"stock_brick","core":"core_brick"},

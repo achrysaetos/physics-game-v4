@@ -1,5 +1,5 @@
 //! proof POLICY OUT [part ...]: puts all five people through the balance tests in the game's own world, films
-//! them and prints what was measured. Parts: shoves, series, quiet, life, falls, floor, armed, hurt, walls. Films show one person; WHO=p02 picks who, ALONE=1 leaves out the others.
+//! them and prints what was measured. Parts: shoves, series, quiet, life, round, falls, down, floor, armed, hurt, walls. Films show one person; WHO=p02 picks who, ALONE=1 leaves out the others.
 use sim::film::*;
 use sim::math::*;
 use sim::person::{self, *};
@@ -260,6 +260,9 @@ fn main() {
             scene("legs swept", who, 7.0, 2.7, vec![(3.0, Shove(PI / 2.0, 110.0, 0.12, 15)), (3.0, Shove(PI / 2.0, 110.0, 0.12, 19)), (3.0, Shove(-PI / 2.0, 90.0, 0.12, CHEST)), (3.6, Crouch(1.0))]),
             scene("hip check", who, 7.0, 2.7, vec![(3.0, Shove(-2.2, 230.0, 0.2, PELVIS)), (3.6, Crouch(1.0))]),
         ]), 3, 12);
+    }
+    if part("round") {
+        table("round", each(&|who| [0.8, 1.7, 3.0, -0.8, -1.7, -3.0].map(|a: f64| Scene { armed: a.abs() > 2.0, ..scene(&format!("turns by {a}"), who, 6.0, 2.9, vec![(3.0, Turn(30.0 * a.signum())), (3.0 + a.abs() / 30.0, Turn(0.0))]) }).into()), 3, 12);
     }
     if part("down") {
         let push = |from: f64, j: f64| vec![(3.0, Shove(from, j, 0.2, CHEST)), (3.4, Crouch(1.0))];
