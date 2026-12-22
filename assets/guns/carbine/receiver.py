@@ -28,6 +28,11 @@ def rail(z0, z1, first=None):
     return s - cuts
 
 
+def FLANGE():
+    """Seat of the barrel's flange in the front of both halves."""
+    return rod("z", (0, 0), 14.4, 5.4, FRONT + 1, n=96)
+
+
 def upper():
     side = outline([(WALL, SPLIT, 0.5), (WALL, 9.0, 7.0), (11.8, 27.6, 3.0), (-11.8, 27.6, 3.0), (-WALL, 9.0, 7.0), (-WALL, SPLIT, 0.5)], 14)
     s = prism("z", side, REAR, FRONT, 0.6)
@@ -42,12 +47,16 @@ def upper():
     ears = [rod("z", (cx, cy), 1.9, a, b, 0.3, 28) for a, b in ((cz - 43.5, cz - 39.6), (cz + 35.4, cz + 39.5))]
     s = s + ears
     # Bushing the piston rod runs in, which also seats its spring.
-    s = s + lathe("z", [(FRONT - 1, 7.4), (29.4, 7.4), (30, 6.8)], (0, d.gas.y), 48)
+    s = s + lathe("z", [(FRONT - 1, 6.6), (29.4, 6.6), (30, 6.0)], (0, d.gas.y), 48)
 
     cuts = [rod("z", (0, 0), 12.95, REAR - 1, d.chamber.ext_z, n=96), rod("z", (0, 0), 13.05, d.chamber.ext_z - 0.1, FRONT + 1, n=96)]
     # Way of the charging handle and the carrier's key.
     cuts.append(prism("z", outline([(7.3, 6), (7.3, 26.6, 0.8), (-7.3, 26.6, 0.8), (-7.3, 6)], 3), REAR - 1, 7.5))
     cuts.append(rod("z", (0, d.gas.y), 3.45, 5, 40, n=40))
+    cuts.append(FLANGE())
+    # Bed of the cover's hinge, and room for the cam pin while the bolt is locked.
+    cuts.append(rod("z", (cx, cy), 2.0, cz - 39.6, cz + 35.4, n=32))
+    cuts.append(rod("z", (0, 0), 14.1, -49.5, -40.5, n=72) & box(-10.5, 0, 5, 20, -50, -40))
     # Open below for the magazine and the hammer.
     cuts.append(box(-WELL_IN, WELL_IN, -14, -5.5, WELL_Z[0] - 5, WELL_Z[1]))
     cuts.append(box(-8.4, 8.4, -14, -5.5, -174, WELL_Z[0]))
@@ -68,8 +77,8 @@ def lower():
     g = sdf.Plane((-196, 16), (-84, -2), 0.4)
     z, y = g.z, g.y
     nose = sdf.polygon(outline([(10.5, -4), (10.5, -23.5, 8), (-3, -26.5, 8), (-14, -37, 8), (-20, -37), (-20, -4)], 14), z, y)
-    well = sdf.polygon(outline([(-12.4, -4), (-10.6, -73.0, 2.5), (-86.0, -69.5, 2.5), (-86.0, -58.5, 4), (-95.0, -55.0, 6), (-95.0, -4)], 12), z, y)
-    house = sdf.polygon(outline([(-88, -4), (-88, -44.0), (-126, -44.0, 3), (-172, -44.0, 9), (-187.4, -27, 14), (-187.4, -4)], 14), z, y)
+    well = sdf.polygon(outline([(-12.4, -4), (-10.6, -73.0, 2.5), (-86.0, -69.5, 2.5), (-86.0, -62.0, 4), (-95.0, -58.5, 6), (-95.0, -4)], 12), z, y)
+    house = sdf.polygon(outline([(-88, -4), (-88, -48.8), (-124, -48.8, 5), (-133, -44.0, 5), (-172, -44.0, 9), (-187.4, -27, 14), (-187.4, -4)], 14), z, y)
     path = outline([(-83.0, -60), (-86.0, -78.4, 6), (-136, -78.4, 10), (-150, -56)], 20)
     away, along = sdf.stroke(path, z, y)
     flare = 0.9 * sdf.smooth((-62 - y) / 9)
@@ -85,7 +94,11 @@ def lower():
     cuts = [box(-30, 30, SPLIT, 40, REAR - 0.4, 40)]
     cuts.append(well_room())
     cuts.append(box(-8.4, 8.4, -40.6, 0, -174, WELL_Z[0] + 1))
-    cuts.append(box(-4.3, 4.3, -50, -38, -117, -91))
+    # Pocket for the trigger, deeper under its nose, and the slot its blade comes out of.
+    cuts.append(box(-8.4, 8.4, -44.9, -38, -127.5, WELL_Z[0] + 1))
+    cuts.append(box(-4.7, 4.7, -46.7, -38, -101, -85.4))
+    cuts.append(box(-4.3, 4.3, -52, -38, -113.5, -97.5))
+    cuts.append(FLANGE())
     k = d.safety.pivot
     cuts.append(rod("x", (k[2], k[1]), 4.95, -20, 20, n=56))
     # Bolt catch: its arm through the wall and the room its paddle swings in.

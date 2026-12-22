@@ -1,4 +1,5 @@
-//! stance BRAIN WHO: how a body run by its skills stands with a pistol raised; trunk and leg angles as numbers.
+//! stance BRAIN WHO: how a body stands with a pistol raised, and walks from 1.5 to 5.5 s; trunk and leg angles as numbers.
+//! `-` for no brain. TX TY TZ is where he aims, VX VZ how fast he walks, GUN=0 leaves his hands empty.
 use sim::math::*;
 use sim::person::{self, *};
 use sim::world::*;
@@ -31,6 +32,8 @@ fn main() {
         let com = p.com(&w).0;
         println!("{:4.1} s  lean fwd,side pelvis {:4.0} {:4.0} chest {:4.0} {:4.0} head {:4.0}  yaw pel {:4.0} chest {:4.0} cmd {:4.0}  spine x {:4.0} {:4.0} {:4.0} want {:4.0} {:4.0} {:4.0}  knees {:3.0} {:3.0}  com {:.2} {:.2} y {:.2}", k as f64 * 0.5, pel.0, pel.1, che.0, che.1, hea.0,
             yaw_of(s(0)) * 57.3, yaw_of(s(CHEST)) * 57.3, p.cmd.heading * 57.3, c(0, 0), c(1, 0), c(2, 0), p.muscles[0].want.x * 57.3, p.muscles[1].want.x * 57.3, p.muscles[2].want.x * 57.3, c(14, 0), c(18, 0), com.x, com.z, com.y);
+        if k == 3 { let p = &mut w.people[id]; p.cmd.vel = [env("VX", 0.0), env("VZ", 0.0)]; }
+        if k == 11 { let c = w.people[id].com(&w).0; let p = &mut w.people[id]; p.cmd.vel = [0.0; 2]; p.cmd.anchor = [c.x, c.z]; }
         for _ in 0..(0.5 * hz) as u64 { w.step(); }
     }
 }

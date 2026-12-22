@@ -136,6 +136,7 @@ impl Pistol {
             mag.shift(by);
             for c in &mut mag.rounds[..mag.n] {
                 c.rail = crate::cart::Rail::Under;
+                self.k.welcome(c);
             }
             self.k.q[D::Follower as usize] += by.length();
         }
@@ -149,6 +150,7 @@ impl Pistol {
     pub fn with_chambered(mut self, round: Round) -> Pistol {
         let mut c = Cart::new(&self.spec.cartridge, round, 1.0, p2(2.0e-5, 0.0), DVec2::X);
         c.hook = crate::cart::Hook::Under;
+        self.k.welcome(&mut c);
         self.loose[0] = Some(c);
         self.k.wake();
         self.k.props = self.weigh();
@@ -186,6 +188,7 @@ impl Pistol {
         for c in &mut mag.rounds {
             c.rail = crate::cart::Rail::Front;
             c.v = self.col.down * vel.dot(s.magazine.axis);
+            self.k.welcome(c);
         }
         let i = D::Mag as usize;
         self.k.q[i] = deep;

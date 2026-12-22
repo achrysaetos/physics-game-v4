@@ -130,29 +130,95 @@ const CAP: f64 = 0.16 / (H * H);
 
 const N: usize = Hit::ALL.len();
 
+/// Which contact it is, the same number from step to step.
+pub(crate) type Key = u32;
+
+/// A contact of the last step or this one, and the depth it has truly been driven to.
+#[derive(Clone, Copy)]
+struct Seen {
+    key: Key,
+    step: u32,
+    depth: f32,
+    /// The face a point went in by, where a block has several.
+    face: u8,
+}
+
+const PLACES: usize = 256;
+const REACH: usize = 10;
+/// Shapes that overlap without having been driven together part at this speed, m/s.
+const EASE: f64 = 0.3;
+
 #[derive(Clone)]
 pub(crate) struct Hits {
     touching: [bool; N],
     quiet: [u16; N],
+    seen: [Seen; PLACES],
+    step: u32,
     pub now: f64,
     pub list: Vec<Event>,
 }
 
 impl Hits {
     pub fn new() -> Self {
-        Hits { touching: [false; N], quiet: [0; N], now: 0.0, list: Vec::new() }
+        Hits { touching: [false; N], quiet: [0; N], seen: [Seen { key: 0, step: 0, depth: 0.0, face: 0 }; PLACES], step: 2, now: 0.0, list: Vec::new() }
     }
 
     pub fn tick(&mut self) {
         self.now += H;
+        self.step += 1;
         for q in &mut self.quiet {
             *q = q.saturating_sub(1);
         }
     }
 
+    /// How much of the overlap `pen` counts. A contact spring gives back what it took in only if it was
+    /// loaded by motion, so the depth may grow no faster than the bodies close, `rate`. `across` is how
+    /// fast they slide past each other. What appears at once, when one shape stands in another as the
+    /// walls that count change, is eased apart.
+    #[inline]
+    fn driven(&mut self, key: Key, pen: f64, rate: f64, across: f64) -> f64 {
+        let (at, was) = self.find(key);
+        let was = was.map_or(0.0, |s| s.depth as f64);
+        let depth = pen.min((was + 1.05 * rate * H).max(0.0) + (EASE + 0.35 * across.abs()) * H);
+        self.seen[at] = Seen { key, step: self.step, depth: depth as f32, ..self.seen[at] };
+        depth
+    }
+
+    /// Where a contact is kept, and what is known of it if it is still going on.
+    #[inline]
+    fn find(&self, key: Key) -> (usize, Option<Seen>) {
+        let first = (key.wrapping_mul(0x9E37_79B1) >> 24) as usize;
+        let mut free = None;
+        for i in first..first + REACH {
+            let i = i % PLACES;
+            let s = self.seen[i];
+            if self.step - s.step > 1 {
+                free = free.or(Some(i));
+            } else if s.key == key {
+                return (i, Some(s));
+            }
+        }
+        (free.unwrap_or(first), None)
+    }
+
+    /// The face a contact began at, or `now` if it begins.
+    pub fn face(&mut self, key: Key, now: u8) -> u8 {
+        let (at, was) = self.find(key);
+        if let Some(s) = was {
+            return s.face;
+        }
+        self.seen[at] = Seen { key, step: self.step, depth: 0.0, face: now };
+        now
+    }
+
     /// Normal force of one contact. `pen` is the overlap, `rate` how fast it grows.
     #[inline]
     pub fn press(&mut self, hit: Hit, pen: f64, rate: f64, meff: f64, pos: DVec3) -> f64 {
+        self.press_as(0xFFFF_0000 | hit as Key, hit, pen, rate, meff, pos)
+    }
+
+    #[inline]
+    pub fn press_as(&mut self, key: Key, hit: Hit, pen: f64, rate: f64, meff: f64, pos: DVec3) -> f64 {
         let i = hit as usize;
         if pen <= 0.0 {
             if pen < -2.0e-5 {
@@ -167,12 +233,14 @@ impl Hits {
                 self.emit(hit, 0.5 * meff * rate * rate, rate, pos);
             }
         }
+        let pen = self.driven(key, pen, rate, 0.0);
         spring(k, e, pen, rate, meff)
     }
 
     /// Like `press`, for contacts that many bodies share.
     #[inline]
-    pub fn press_shared(&mut self, hit: Hit, pen: f64, rate: f64, meff: f64, pos: DVec3) -> f64 {
+    #[allow(clippy::too_many_arguments)]
+    pub fn press_shared(&mut self, key: Key, hit: Hit, pen: f64, rate: f64, across: f64, meff: f64, pos: DVec3) -> f64 {
         if pen <= 0.0 {
             return 0.0;
         }
@@ -180,6 +248,7 @@ impl Hits {
         if rate > v_min && pen < 1.5 * rate * H {
             self.emit(hit, 0.5 * meff * rate * rate, rate, pos);
         }
+        let pen = self.driven(key, pen, rate, across);
         spring(k, e, pen, rate, meff)
     }
 

@@ -10,7 +10,7 @@ fn main() {
     let mats: Vec<sim::body::Material> = serde_json::from_str(include_str!("../../spec/materials.json")).unwrap();
     let n = 256;
     let mut g = Gym::new(n, 1, 1000.0, 5, &clips, &w, &mats);
-    g.task = Task { push: 0.0, vary: 0.0, hurt: 0.0, load: 0.0, effort: 1.0, hop: 0.0, arms: 0.0, jolt: 0.0, fell: 0.0, fade: 0.0, wall: 0.0 };
+    g.task = Task { push: 0.0, vary: 0.0, hurt: 0.0, load: 0.0, effort: 1.0, hop: 0.0, arms: 0.0, aim: 0.0, jolt: 0.0, fell: 0.0, fade: 0.0, wall: 0.0 };
     let (mut o, mut p, mut r, mut d, mut l, mut f) = (vec![0f32; n * OBS], vec![0f32; n * PRI], vec![0f32; n], vec![0u8; n], vec![0f32; n * PRI], vec![0f32; n * INFO]);
     let mut st = vec![0f32; n * STATE];
     let act = vec![0f32; n * sim::person::track::OUT];

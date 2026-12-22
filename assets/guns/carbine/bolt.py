@@ -17,7 +17,7 @@ def carrier():
     s = lathe("z", [(C.z_rear, r - 1.0), (C.z_rear + 0.9, r - 0.05), (C.z_front - 0.7, r - 0.05), (C.z_front, r - 0.8)], n=120)
     cuts = [lathe("z", [(-67.5, 0), (-67, 8.05), (C.z_front - 1.2, 8.05), (C.z_front + 0.1, 8.9)], n=72)]
     cuts.append(rod("z", (0, 0), 2.3, -110, -60, n=32))
-    cuts.append(rod("z", (0, 0), 3.7, -76, -60, n=40))
+    cuts.append(rod("z", (0, 0), 3.7, -77.6, -60, n=40))
     cuts.append(lathe("z", [(C.z_rear - 1, 9.0), (C.z_rear + 0.8, 8.2), (-134, 8.2)], n=64))
     # Belly: a flat that rides on the hammer, grooves for the lips of the magazine, a slot the hammer comes up through.
     cuts.append(box(-5.5, 5.5, -14, C.belly, -180, 0))
@@ -88,7 +88,8 @@ def extractor():
     tip, back, front = e.x_free, e.hook_z, e.hook_z + e.hook_len
     plan = [(-9.35, -18.8), (-9.35, front - 0.9), (-8.4, front + 0.05), (tip - 0.9, front + 0.05), (tip, front - 0.75), (tip, back), (-5.35, back), (-5.7, back - 0.4), (-5.9, -3.2), (-6.25, -4.4), (-6.25, -18.8)]
     s = prism("y", plan[::-1], e.y - 2.6, e.y + 2.6, 0.2)
-    s = s & rod("z", (0, 0), 9.45, -30, 10, n=96)
+    # Behind the lugs of the barrel no wider than the neck of the bolt, between them no wider than a lug.
+    s = s & (rod("z", (0, 0), 9.45, -30, -13.25, n=96) + [rod("z", (0, 0), 7.1, -14, 10, n=96), prism("z", [(-9.4, -1.35), (-4.0, -1.35), (-4.0, 1.35), (-9.4, 1.35)], -4.85, 10, 0.3)])
     s = s - [rod("z", (0, 0), d.ammo.groove_r - 0.05, -2, 10, n=64), rod("y", (e.pivot[0] - 0.4, e.pivot[2]), 1.0, -6, 7, n=20)]
     groove = [prism("x", [(-17.6 + 1.4 * i - 0.3, -4), (-17.6 + 1.4 * i - 0.3, 4), (-17.6 + 1.4 * i + 0.3, 4), (-17.6 + 1.4 * i + 0.3, -4)], -12, -9.1) for i in range(3)]
     return (s - groove).paint("bolt")

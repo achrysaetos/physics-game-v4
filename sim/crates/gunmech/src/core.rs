@@ -2,7 +2,7 @@
 //! solve that keeps the momentum of the whole to the last digit.
 
 use crate::cart::{at_x, p2, zy, Cart, Round};
-use crate::events::{Hit, Hits, H};
+use crate::events::{Hit, Hits, Key, H};
 use crate::guns::AnyMagazine;
 use crate::magazine::{MassProps, Rng};
 use crate::shot::Muzzle;
@@ -133,6 +133,8 @@ pub(crate) struct Core<const N: usize> {
     pub ang: DVec3,
     pub rng: Rng,
     past: Option<Past>,
+    /// Tag of the cartridge that came in last.
+    tag: u8,
     /// Plane wrench of everything outside, followed from `outside_push`.
     hand: Row,
     calm: u32,
@@ -173,11 +175,18 @@ impl<const N: usize> Core<N> {
             ang: DVec3::ZERO,
             rng: Rng::new(seed),
             past: None,
+            tag: 0,
             hand: Row::ZERO,
             calm: 0,
             asleep: None,
             props: MassProps { mass: 1.0, com: DVec3::ZERO, inertia: DMat3::IDENTITY },
         }
+    }
+
+    /// Take in a cartridge, so its contacts are its own.
+    pub fn welcome(&mut self, c: &mut Cart) {
+        self.tag = self.tag.wrapping_add(1);
+        c.tag = self.tag;
     }
 
     pub fn wake(&mut self) {
@@ -209,7 +218,7 @@ impl<const N: usize> Core<N> {
     pub fn between(&mut self, hit: Hit, pen: f64, a: (impl Coord, f64), b: (impl Coord, f64), pos: DVec3) -> f64 {
         let open = self.v[a.0.at()] * a.1 + self.v[b.0.at()] * b.1;
         let meff = 1.0 / (a.1 * a.1 * self.inv(a.0) + b.1 * b.1 * self.inv(b.0));
-        let n = self.hits.press(hit, pen, -open, meff, pos);
+        let n = self.hits.press_as(key(hit, 1, a), hit, pen, -open, meff, pos);
         self.add(a.0, n * a.1);
         self.add(b.0, n * b.1);
         n
@@ -220,7 +229,7 @@ impl<const N: usize> Core<N> {
     pub fn among<const M: usize>(&mut self, hit: Hit, pen: f64, with: [(usize, f64); M], pos: DVec3) -> f64 {
         let open: f64 = with.iter().map(|&(i, g)| self.v[i] * g).sum();
         let inv: f64 = with.iter().map(|&(i, g)| g * g / self.d[i]).sum();
-        let n = self.hits.press(hit, pen, -open, 1.0 / inv, pos);
+        let n = self.hits.press_as(key(hit, 2, with[0]), hit, pen, -open, 1.0 / inv, pos);
         for (i, g) in with {
             self.tau[i] += n * g;
         }
@@ -232,7 +241,7 @@ impl<const N: usize> Core<N> {
     pub fn stop(&mut self, hit: Hit, pen: f64, a: (impl Coord, f64), pos: DVec3) -> f64 {
         let open = self.v[a.0.at()] * a.1;
         let meff = self.d[a.0.at()] / (a.1 * a.1);
-        let n = self.hits.press(hit, pen, -open, meff, pos);
+        let n = self.hits.press_as(key(hit, 3, a), hit, pen, -open, meff, pos);
         self.add(a.0, n * a.1);
         n
     }
@@ -295,6 +304,12 @@ impl<const N: usize> Core<N> {
         let gain = (m * inv.x_axis.x).max(m * inv.y_axis.y).max(io * inv.z_axis.z);
         (inv, 1.0 / gain)
     }
+}
+
+/// Name of a contact by the coordinate it holds and the way it pushes it.
+#[inline(always)]
+fn key(hit: Hit, kind: u32, (a, way): (impl Coord, f64)) -> Key {
+    kind << 24 | (a.at() as u32) << 9 | ((way < 0.0) as u32) << 8 | hit as u32
 }
 
 /// One kind of gun on top of the core.

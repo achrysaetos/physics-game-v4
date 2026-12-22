@@ -15,6 +15,10 @@ arrayvec = "0.7"
 failure = { path = "crates/failure" }
 gunmech = { path = "crates/gunmech" }
 
+# In the browser roots and rounding are single instructions; without this libm works them out in whole numbers.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+libm = { version = "0.2", features = ["unstable-intrinsics"] }
+
 [profile.release]
 opt-level = 3
 lto = "fat"

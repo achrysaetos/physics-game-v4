@@ -118,7 +118,10 @@ impl Shooter {
             let d = self.order.target - at;
             if d.length() > 0.5 { goal = angles(d); }
         }
-        let work = if self.at_work() { 1.0 } else { 0.0 };
+        // Bent over, or on the way to a gun, nobody aims: the gun stays close and the body faces where it stands.
+        let low = self.stoop.is_some() || self.seek.is_some() || self.gather.is_some();
+        if low { goal = (self.hips, 0.0); }
+        let work = if self.at_work() || (low && self.gun.is_some()) { 1.0 } else { 0.0 };
         let a = &mut self.aim;
         let near = a.yaw.x + turn(goal.0 - a.yaw.x);
         if dt >= 1.0 { a.yaw = Ease::at(near); a.pitch = Ease::at(goal.1); a.was = (near, goal.1); return; }
@@ -132,7 +135,7 @@ impl Shooter {
         let near = self.hips + (near - self.hips).clamp(-0.8, 0.8);
         a.yaw.to(near, a.chase.0, 14.0, 0.9, 30.0, dt);
         a.pitch.to(goal.1.clamp(-1.35, 1.1), a.chase.1, 14.0, 0.9, 30.0, dt);
-        a.up.to(if self.gun.is_some() { self.order.raise } else { 0.0 }, 0.0, 13.0, 0.9, 45.0, dt);
+        a.up.to(if self.gun.is_some() && !low { self.order.raise } else { 0.0 }, 0.0, 13.0, 0.9, 45.0, dt);
         a.up.x = a.up.x.clamp(0.0, 1.0);
         a.work.to(work, 0.0, 8.0, 0.95, 22.0, dt);
         a.work.x = a.work.x.clamp(0.0, 1.0);
