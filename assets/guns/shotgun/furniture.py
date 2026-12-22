@@ -78,7 +78,7 @@ def pad():
         windows.append(prism("x", outline([(WOOD - 9.6, y0 - 2.9, 1.8), (WOOD - 4.6, y0 - 2.9, 1.8), (WOOD - 4.6, y0 + 2.9, 1.8), (WOOD - 9.6, y0 + 2.9, 1.8)], 5), -30, 30))
     grid = [prism("x", [(d.BUTT - 3, y - 0.5), (d.BUTT + 3.3 - 2.6 * ((y + 98) / 62) ** 2, y), (d.BUTT - 3, y + 0.5)], -9.5, 9.5) for y in np.arange(-146, -50, 3.0)]
     plate = g.solid([(lambda a: sdf.meet(sdf.meet(sdf.meet(side, a - half, 9.0), z - WOOD + 0.05, 0.1), WOOD - 2.3 - z, 0.1), half, 0, 0)], slack=0.014)
-    return (s - windows - grid).paint("rubber"), plate.paint("plate")
+    return (s - windows - grid).paint("rubber"), plate.paint("spacer")
 
 
 F0, F1 = 112.0, 298.0

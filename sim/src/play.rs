@@ -163,11 +163,11 @@ fn apply(w: &mut World, i: Input) {
     }
 }
 
-/// Put a loaded gun in someone's hands, 0 pistol or 1 carbine, and two full magazines on their belt. For a world not yet shown, before `play_new`.
+/// Put a loaded gun in someone's hands, 0 pistol, 1 carbine or 2 shotgun, and two full magazines or six shells on their belt. For a world not yet shown, before `play_new`.
 #[no_mangle]
 pub unsafe extern "C" fn sim_arm(host: *mut crate::ffi::Host, person: u32, rounds: u32, kind: u32) { arm(&mut (*host).world, person as usize, rounds as usize, kind as usize); }
 
-/// Puts a loaded gun in someone's hands and two spare magazines in their pouch.
+/// Puts a loaded gun in someone's hands and two spare magazines in their pouch, or loose shells where it takes no magazine.
 pub fn arm(w: &mut World, person: usize, rounds: usize, kind: usize) {
     use crate::gun::{self, gunmech::{AnyGun, AnyMagazine, Mechanism}};
     let seed = w.guns.len() as u64 + 1;
@@ -176,8 +176,8 @@ pub fn arm(w: &mut World, person: usize, rounds: usize, kind: usize) {
     let at = w.origin(k) + w.kin[k as usize].q * V3::Z * 0.5;
     let g = gun::add(w, mech, at, w.kin[k as usize].q);
     let ahead = at + w.kin[k as usize].q * v3(0.0, -0.3, 6.0);
-    let full = w.guns[g].mech.well().map_or(0, |m| m.capacity as usize);
-    let spares = [1, 2].map(|n| { gun::add_magazine(w, AnyMagazine::loaded(kind, full, seed * 100 + n), at, Q::IDENTITY); w.mags.len() - 1 });
+    let full = w.guns[g].mech.well().map(|m| m.capacity as usize);
+    let spares = full.map_or(vec![], |full| [1, 2].map(|n| { gun::add_magazine(w, AnyMagazine::loaded(kind, full, seed * 100 + n), at, Q::IDENTITY); w.mags.len() - 1 }).to_vec());
     person::shooter::arm(w, person, g, &spares, person::shooter::Order::at(ahead, 0.0));
 }
 

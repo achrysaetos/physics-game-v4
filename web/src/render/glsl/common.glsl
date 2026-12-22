@@ -96,6 +96,7 @@ float shIrradiance(vec4 c, vec3 n) {
 #define MAT_LEATHER 20
 #define MAT_WOOL 21
 #define MAT_KEVLAR 22
+#define MAT_SHELL 23
 
 // Surface classes in the G-buffer.
 #define CLASS_STD 0

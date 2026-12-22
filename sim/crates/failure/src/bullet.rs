@@ -1,9 +1,14 @@
-use crate::geom::{cone, perp, tilt};
+use crate::geom::{perp, tilt};
 use crate::rng::Rng;
 use crate::{drag, m};
 use glam::DVec3;
 
 pub const GRAVITY: DVec3 = DVec3::new(0.0, -9.81, 0.0);
+
+/// How far pellets stray from the line of the bore, radians each way.
+const SPREAD: f64 = 0.0045;
+/// Drag area of a wad once its petals have opened to a disc of 42 mm, m^2.
+const PETALS: f64 = 1.39e-3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -134,7 +139,7 @@ impl Bullet {
         b
     }
 
-    /// A 12 gauge load of nine pellets and the wad behind them.
+    /// A 12 gauge load as the base of its wad leaves the muzzle: nine pellets, in front of the plug of the wad.
     pub fn buckshot(muzzle: DVec3, dir: DVec3, speed: f64, rng: &mut Rng) -> Vec<Bullet> {
         let a = perp(dir);
         let b = dir.cross(a);
@@ -143,11 +148,11 @@ impl Bullet {
         for i in 0..9 {
             let layer = i / 3;
             let th = turn + m::TAU * (i as f64 / 3.0 + layer as f64 / 6.0);
-            let off = (a * m::cos(th) + b * m::sin(th)) * 0.0049 - dir * (0.0085 * layer as f64);
-            let d = cone(dir, 0.0165, rng);
+            let off = (a * m::cos(th) + b * m::sin(th)) * 0.0049 + dir * (0.018 + 0.0085 * layer as f64);
+            let d = (dir + (a * rng.gauss() + b * rng.gauss()) * SPREAD).normalize();
             out.push(Bullet::fired(Kind::Buck, muzzle + off, d * speed * (1.0 + 0.012 * rng.gauss()), rng));
         }
-        out.push(Bullet::fired(Kind::Wad, muzzle - dir * 0.03, dir * speed * 0.97, rng));
+        out.push(Bullet::fired(Kind::Wad, muzzle + dir * 0.02, dir * speed * 0.97, rng));
         out
     }
 
@@ -193,7 +198,7 @@ impl Bullet {
             Kind::Nine => 0.937 * drag::cd(&drag::G1, mach),
             Kind::FiveFiveSix => 1.17 * drag::cd(&drag::G7, mach),
             Kind::Buck => drag::cd(&drag::SPHERE, mach),
-            Kind::Wad => 1.0 + 0.4 * m::smooth(0.7, 1.2, mach),
+            Kind::Wad => PETALS / nose,
             _ => 1.0,
         };
         let s = m::sin(self.yaw);
@@ -210,7 +215,8 @@ impl Bullet {
             let ix = self.mass * dia * dia / 8.0;
             let gyro = 0.5 * ix * self.spin / it;
             let over = 0.5 * air.density * v * v * nose * dia * 2.6 / it;
-            let stiff = gyro * gyro - over;
+            // The open petals of a wad trail like the feathers of a shuttlecock.
+            let stiff = if self.kind == Kind::Wad { over } else { gyro * gyro - over };
             let damp = 0.5 * air.density * v * nose * len * len * 6.0 / it;
             // Two substeps keep the nutation of a fast-spinning bullet inside the stable range.
             for _ in 0..2 {
@@ -244,7 +250,8 @@ impl Bullet {
     }
 
     pub(crate) fn flatten(&mut self, amount: f64) {
-        if self.kind.is_fragment() {
+        // Plastic springs back.
+        if self.kind.is_fragment() || self.kind == Kind::Wad {
             return;
         }
         let l = self.kind.load();

@@ -2,6 +2,7 @@
 //! becomes targets and expected torques for the arms, neck and trunk. Everything else is left to the muscles.
 pub use super::aim::*;
 pub use super::handle::*;
+use crate::gun::gunmech::Mechanism;
 use super::hands::*;
 use super::limb::*;
 use super::pickup::Seek;
@@ -60,6 +61,8 @@ pub struct Shooter {
     /// How far the magazine in the hand should be from home, along the well.
     pub deep: f64,
     pub pouch: Vec<Spare>,
+    /// Loose rounds on the belt, by their places in `World::rounds`, and the holds that keep them there.
+    pub loops: Vec<(usize, u32)>,
     /// Force the right thumb means to put on the magazine catch and the slide stop, and what it puts on them.
     pub thumb: [f64; 2],
     pub pressed: [f64; 2],
@@ -100,11 +103,13 @@ const ARM_EASE: [f64; MAX] = [4.0, 0.3, 0.4, 2.5];
 const BRACED: [f64; MAX] = [2.0, 2.2, 2.5, 3.0];
 
 /// Put a gun into a person's hands, both standing at rest. The person must have been spawned and not yet moved.
+/// With a gun that takes no magazine they get a handful of loose rounds.
 pub fn arm(w: &mut World, person: usize, gun: usize, spares: &[usize], order: Order) {
     let mut p = w.people[person].clone();
     let mut s = Shooter::new(&p, w, order);
     s.take_up(&mut p, w, gun);
     s.stock(&p, w, spares);
+    if w.guns[gun].mech.well().is_none() { s.stock_loops(&p, w, gun, 6); }
     p.shooter = Some(Box::new(s));
     w.people[person] = p;
 }
@@ -117,7 +122,7 @@ impl Shooter {
         let gun = w.guns.first().map_or_else(|| std::sync::Arc::new(crate::gun::Shape::pistol()), |g| g.shape.clone());
         Shooter {
             order, gun: None, lost: vec![], known: w.mags.len(), hands: [Hand::new(), Hand::new()], finger: Finger::default(), aim: Aim::new(p.cmd.heading, order.raise),
-            jobs: VecDeque::new(), job_t: 0.0, seek: None, low: 0.0, stoop: None, gather: None, stumbles: false, lift: None, deep: 0.0, pouch: vec![], thumb: [0.0; 2], pressed: [0.0; 2], gaze: None,
+            jobs: VecDeque::new(), job_t: 0.0, seek: None, low: 0.0, stoop: None, gather: None, stumbles: false, lift: None, deep: 0.0, pouch: vec![], loops: vec![], thumb: [0.0; 2], pressed: [0.0; 2], gaze: None,
             grasps: Grasps::new(&shape, &gun), shape, chain, neck: Chain::new(p, w, CHEST, &[3, 4]),
             arm: [Plan::still(ARM_REST); 2], ends: (ARM_REST, Pose::IDENTITY), head: Plan::still([V3::ZERO; MAX]), taken: [0.0; 2], miss: [0.0; 2],
             felt: vec![], eyes: (0.0, 0.0), since_shot: 9.0, kick: 4.0, square: p.cmd.heading, hips: p.cmd.heading,
