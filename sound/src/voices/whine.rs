@@ -3,16 +3,28 @@
 use crate::dsp::*;
 use std::f32::consts::PI;
 
-/// A tumbling bullet leaving: a hoarse tone that beats with its tumble and falls.
+/// A bullet that leaves tumbling. Its drag swings twice a turn, unevenly since it is bent, and a
+/// swinging force on air is a buzz with overtones. It sinks as air brakes the tumble.
 pub struct Whine {
     pub e: usize,
+    /// Whose flight this is, so that its next hit can end it.
+    pub id: i32,
     pub t0: f64,
-    pub life: f32,
-    pub f: f32,
-    pub drop: f32,
+    pub end: f64,
+    /// Takes this long to begin and to end, s.
+    pub fade: f32,
+    /// Turns per second at first, the share it settles to, and how fast, s.
+    pub turn: f32,
+    pub last: f32,
+    pub tau: f32,
     pub p: f32,
-    pub tumble: f32,
-    pub phase: [f32; 2],
+    /// Speed along the line of sight at first and later, over that of sound, and seconds between.
+    pub away: [f32; 2],
+    pub swing: f32,
+    /// Seconds to double its distance.
+    pub far: f32,
+    pub parts: [f32; 7],
+    pub phase: f64,
     pub rng: Rng,
     pub svf: Svf,
 }
@@ -20,25 +32,34 @@ pub struct Whine {
 impl Whine {
     pub fn render(&mut self, b: &Block, out: &mut [f32]) -> bool {
         let dt = b.dt as f32;
-        let t = (b.t - self.t0) as f32;
-        let f = self.f * (1.0 - self.drop * (t / self.life).clamp(0.0, 1.0));
-        self.svf.set(f, 5.0, dt);
-        let na = band_noise_amp(f.min(b.top()), 5.0, b.rate());
+        let t = ((b.t - self.t0) as f32).max(0.0);
+        let went = t / (t + self.swing);
+        let away = self.away[0] + (self.away[1] - self.away[0]) * went;
+        let slow = self.last + (1.0 - self.last) * (-t / self.tau).exp();
+        let f = self.turn * slow / (1.0 + away).max(0.3);
+        // The push goes with the square of the speed and radiates in step with the pitch.
+        let level = self.p * slow * slow / (1.0 + t / self.far);
+        let hiss = (3.1 * f).min(b.top());
+        self.svf.set(hiss, 1.2, dt);
+        let na = band_noise_amp(hiss, 1.2, b.rate());
         for (i, o) in out.iter_mut().enumerate() {
-            let u = (t + dt * i as f32) / self.life;
-            if u <= 0.0 {
+            let now = b.t + b.dt * i as f64;
+            if now < self.t0 || now > self.end {
                 continue;
             }
-            let env = (u * 30.0).min(1.0) * (1.0 - u).max(0.0).powi(2);
-            self.phase[0] += f * dt;
-            self.phase[1] += self.tumble * dt;
-            let am = 0.5 + 0.5 * (2.0 * PI * self.phase[1]).cos();
-            let tone = (2.0 * PI * self.phase[0]).sin() + 0.4 * (4.0 * PI * self.phase[0]).sin();
-            *o += self.p * env * (0.25 + 0.75 * am * am) * (0.35 * tone + self.svf.band(self.rng.white() * na));
+            self.phase += (f * dt) as f64;
+            let x = 2.0 * PI * self.phase.fract() as f32;
+            let mut y = 0.0;
+            for (k, a) in self.parts.iter().enumerate() {
+                let n = (k + 1) as f32;
+                if n * f < 0.45 / dt {
+                    y += a * (n * x + 1.3 * n * n).sin();
+                }
+            }
+            let gust = 0.6 + 0.4 * (2.0 * x).sin();
+            let edge = ((now - self.t0).min(self.end - now) as f32 / self.fade).min(1.0);
+            *o += level * edge * (y + 0.16 * gust * self.svf.band(self.rng.white() * na));
         }
-        for p in self.phase.iter_mut() {
-            *p -= p.floor();
-        }
-        t < self.life
+        b.end() < self.end
     }
 }

@@ -20,7 +20,8 @@ export interface Patch {
   index: ArrayLike<number>;
 }
 
-const CHUNK = 24000;
+/** Vertices of the first buffer and of the longest. Most looks only ever get a few pieces, and setting up large buffers for all of them at the first shot held the picture up. */
+const FIRST = 3000, CHUNK = 24000;
 /** What only some welds carry, and how many numbers of it a vertex. */
 const EXTRAS = { uv: 2, uv1: 2, farLight: 3, color: 4, home: 3 } as const;
 export type Extra = keyof typeof EXTRAS;
@@ -65,7 +66,7 @@ export class Weld {
     const n = p.positions.length / 3, t = p.index.length;
     let at = this.ends.at(-1)?.chunk ?? 0;
     while (this.chunks[at] && (this.chunks[at]!.verts + n > this.chunks[at]!.room || this.chunks[at]!.tris + t > this.chunks[at]!.triRoom)) at++;
-    const c = this.chunks[at] ?? this.open(Math.max(CHUNK, n), Math.max(CHUNK * 3, t));
+    const size = Math.min(CHUNK, FIRST * 2 ** this.chunks.length), c = this.chunks[at] ?? this.open(Math.max(size, n), Math.max(size * 3, t));
     const put = (name: string, data: ArrayLike<number>) => {
       const a = c.geometry.getAttribute(name) as THREE.BufferAttribute;
       a.array.set(data, c.verts * a.itemSize); a.addUpdateRange(c.verts * a.itemSize, data.length); a.needsUpdate = true;

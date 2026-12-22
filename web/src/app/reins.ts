@@ -16,6 +16,7 @@ export class Reins {
   private owed = 0;
   private due = 0;
   private stepping = 0;
+  private winding = false;
 
   /** `step` is the length of a base step, `longest` the most time one picture may cover, both in simulated seconds. */
   constructor(private readonly step: number, private readonly longest: number) {}
@@ -35,15 +36,20 @@ export class Reins {
     return true;
   }
 
-  /** Something was done: the story goes on from the moment on screen, and what came after it is gone. */
-  act(): void { this.at = null; }
-
-  /** What the clock does for the next picture. `dt` is real seconds. */
-  move(dt: number, now: Moment, down: ReadonlySet<string>, still: boolean): Move {
+  /**
+   * What the clock does for the next picture. `dt` is real seconds. When something is `done`, the story goes on from the moment on screen, and what
+   * came after it is gone.
+   */
+  move(dt: number, now: Moment, down: ReadonlySet<string>, still: boolean, done: boolean): Move {
     const { gap } = this, wind = Number(down.has('ArrowRight')) - Number(down.has('ArrowLeft')), going = Number(down.has('Period')) - Number(down.has('Comma'));
+    // Between two pictures that were shown while time ran, it stops at the nearer one.
+    if (this.winding && !wind && this.at !== null) this.at = now.tick;
+    this.winding = wind !== 0;
     let steps = this.stepping;
     this.stepping = 0;
     if (this.held && going) for (this.due -= dt; this.due <= 0; this.due += AGAIN) steps += going;
+    const starts = done && !wind;
+    if (starts) { this.at = null; steps = Math.max(0, steps); }
 
     if (wind) {
       const by = wind * dt * this.rate * (down.has('ShiftLeft') || down.has('ShiftRight') ? QUICK : 1) / this.step, from = this.at ?? now.tick;
@@ -51,7 +57,7 @@ export class Reins {
       // Time waits for pictures that are not ready.
       if (Math.abs(from - now.tick) <= 3 * Math.abs(by) + gap) this.at = clamp(from + by, now.oldest, now.head);
     } else if (steps && this.held) {
-      if (steps > 0 && now.tick >= now.head) return this.run(gap);
+      if (steps > 0 && (starts || now.tick >= now.head)) return this.run(gap);
       this.at = clamp((this.at ?? now.tick) + steps * gap, now.oldest, now.head);
     }
     if (this.held) {

@@ -25,8 +25,8 @@ fn walk(brain: &Brain, who: &str, (name, v, way): (&str, f64, f64), secs: f64) -
     w.people[me].set_brain(Some(brain.clone()));
     let dir = v3(sin(way), 0.0, cos(way));
     let (mut down, mut since, mut steps, mut mid, mut swing, mut toes) = ([true; 2], [0.0; 2], vec![], vec![], vec![], vec![]);
-    let (mut lean, mut arm, mut hips, mut x, mut kick, mut slip) = (vec![], [[9.0f64, -9.0]; 2], [9.0f64, -9.0], None, 0.0f64, vec![]);
-    let (mut knee, mut foot, mut high) = ([0.0f64; 2], [V3::ZERO; 2], [0.0f64; 2]);
+    let (mut lean, mut arm, mut hips, mut x, mut kick) = (vec![], [[9.0f64, -9.0]; 2], [9.0f64, -9.0], None, 0.0f64);
+    let (mut knee, mut slid, mut high) = ([0.0f64; 2], (0.0f64, 0.0f64), [0.0f64; 2]);
     let every = (HZ / 100.0) as u64;
     let (mut caught, mut last) = (0, -1.0);
     for i in 0..(secs * HZ) as u64 {
@@ -54,12 +54,13 @@ fn walk(brain: &Brain, who: &str, (name, v, way): (&str, f64, f64), secs: f64) -
             if go && t < 2.5 { kick = kick.max(at.y - ground); }
             if on != down[s] && t - since[s] > 0.08 {
                 (down[s], since[s]) = (on, t);
-                if steady && on { steps.push((t, (at - w.origin(p.seg[[FOOT_R, FOOT_L][s]])).dot(dir))); swing.push(knee[s]); toes.push(high[s]); }
+                if steady && on { steps.push(t); swing.push(knee[s]); toes.push(high[s]); }
                 (knee[s], high[s]) = (0.0, 0.0);
             }
             if !on { knee[s] = knee[s].max(bend(15 + 4 * s - 1).to_degrees()); high[s] = high[s].max(w.origin(p.seg[toe]).y); }
-            if steady && down[s] && !down[1 - s] && (at - y).dot(dir).abs() < 0.08 { mid.push(bend(15 + 4 * s - 1).to_degrees()); slip.push((at - foot[s]).length() * 100.0); }
-            foot[s] = at;
+            if steady && down[s] && !down[1 - s] && (at - y).dot(dir).abs() < 0.08 { mid.push(bend(15 + 4 * s - 1).to_degrees()); }
+            // How fast the soles move over the floor, by the weight on them.
+            for b in [f, toe] { if steady { let at = w.origin(p.seg[b]); let v = w.point_vel(p.seg[b], v3(at.x, p.balance.floor, at.z)); slid.0 += p.load[b] * v3(v.x, 0.0, v.z).length(); slid.1 += p.load[b]; } }
             if steady { let c = w.joints[p.joint[[6, 10][s]] as usize].c[0].to_degrees(); arm[s] = [arm[s][0].min(c), arm[s][1].max(c)]; }
         }
         if steady {
@@ -71,8 +72,26 @@ fn walk(brain: &Brain, who: &str, (name, v, way): (&str, f64, f64), secs: f64) -
     let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
     let y = w.origin(w.people[me].seg[0]);
     let (t0, x0) = x?;
-    let pace = if steps.len() > 1 { 60.0 * (steps.len() - 1) as f64 / (steps.last().unwrap().0 - steps[0].0) } else { 0.0 };
-    Some(Gait([(y - x0).dot(dir) / (secs - t0), mean(&steps.iter().map(|s| s.1.abs()).collect::<Vec<_>>()), pace, mean(&mid), mean(&swing), mean(&lean), 0.5 * (arm[0][1] - arm[0][0] + arm[1][1] - arm[1][0]), 1000.0 * mean(&toes), 1000.0 * (hips[1] - hips[0]), 1000.0 * kick, 1000.0 * mean(&slip), 60.0 * caught as f64 / (secs - 1.0)]))
+    let pace = if steps.len() > 1 { 60.0 * (steps.len() - 1) as f64 / (steps[steps.len() - 1] - steps[0]) } else { 0.0 };
+    Some(Gait([(y - x0).dot(dir) / (secs - t0), (y - x0).dot(dir) / (secs - t0) * 60.0 / pace.max(1.0), pace, mean(&mid), mean(&swing), mean(&lean), 0.5 * (arm[0][1] - arm[0][0] + arm[1][1] - arm[1][0]), 1000.0 * mean(&toes), 1000.0 * (hips[1] - hips[0]), 1000.0 * kick, 1000.0 * slid.0 / slid.1.max(1e-9), 60.0 * caught as f64 / (secs - 1.0)]))
+}
+
+/// Asked to face `by` from where it stands: how far the hips, the left and the right foot are off four seconds later, degrees, and how far it wandered, m.
+fn round(brain: &Brain, who: &str, by: f64) -> [f64; 4] {
+    let def: PersonDef = serde_json::from_slice(&std::fs::read(format!("{}/../spec/people/{who}.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
+    let mut w = World::new(serde_json::from_str(include_str!("../../spec/materials.json")).unwrap());
+    w.rates = Rates::at(HZ);
+    w.record_events = false;
+    let c = w.mat("concrete");
+    w.add_static_box(v3(60.0, 0.1, 60.0), v3(0.0, -0.1, 0.0), Q::IDENTITY, c);
+    let me = person::spawn(&mut w, Arc::new(def), V3::ZERO, 0.0);
+    w.people[me].set_brain(Some(brain.clone()));
+    let yaw = |w: &World, b: usize| { let d = w.kin[w.people[me].seg[b] as usize].q * V3::Z; d.x.atan2(d.z) };
+    let start = [0, FOOT_L, FOOT_R].map(|b| yaw(&w, b));
+    for i in 0..(5.0 * HZ) as u64 { if i as f64 > HZ { w.people[me].cmd.heading = by; } w.step(); }
+    let y = w.origin(w.people[me].seg[0]);
+    let off = |k: usize, b: usize| { let d = yaw(&w, b) - start[k] - by; d.sin().atan2(d.cos()).to_degrees() };
+    [off(0, 0), off(1, FOOT_L), off(2, FOOT_R), y.x.hypot(y.z)]
 }
 
 fn main() {
@@ -91,4 +110,9 @@ fn main() {
         line(&format!("{} {}/6", w.0, ok.len()), &m);
     }
     for (p, g) in who.iter().zip(&all) { match &g[1] { Some(g) => line(&format!("walk {p}"), g), None => println!("{:>17} | falls", format!("walk {p}")) } }
+    println!("asked to face another way: hips, left foot, right foot off, degrees; wandered, m");
+    for by in [0.5, 1.0, 1.7, 3.0, -1.0, -1.7] {
+        let r: Vec<String> = std::thread::scope(|s| { let h: Vec<_> = who.iter().map(|p| { let b = &brain; s.spawn(move || round(b, p, by)) }).collect(); h.into_iter().map(|h| { let x = h.join().unwrap(); format!("{:>4.0} {:>4.0} {:>4.0} {:.2}", x[0], x[1], x[2], x[3]) }).collect() });
+        println!("{by:>5.1} | {}", r.join(" | "));
+    }
 }

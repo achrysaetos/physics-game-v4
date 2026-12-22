@@ -46,7 +46,7 @@ void main() {
     float bruise = smoothstep(0.013 + 0.012 * ray, 0.008 + 0.006 * ray, r) * smoothstep(0.15, 0.75, grit + 0.35 * smoothstep(0.016, 0.009, r));
     float split = r < 0.11 ? splits(vUv, px) : 0.0;
     L = mix(L, white, max(0.85 * bruise, 0.75 * split)); hide = mix(hide, 0.9, max(bruise, 0.85 * split));
-    o = vec4(L, hide); return;
+    o = vec4(eased(L, hide, 3.6), hide); return;
   }
   // A broken edge is a bent mirror and a bent lens in one, green where the light has come a long way through the glass.
   vec3 ripple = 0.35 * (vec3(vnoise(vLocal * 700.0), vnoise(vLocal * 700.0 + 17.0), vnoise(vLocal * 700.0 + 31.0)) - 0.5);
@@ -55,5 +55,6 @@ void main() {
   vec3 L = through * vec3(0.42, 0.62, 0.53) * 0.55 + probeRadiance(vPos, glance, 0.05) * F + ambient / PI * 0.10
     + uSunE * sun * (pow(saturate(dot(glance, uSunDir)), 400.0) * 40.0 * F + pow(saturate(dot(refract(v, bent, 0.72), uSunDir)), 30.0) * 0.12);
   float crushed = vAmount * smoothstep(0.1, 0.7, 0.35 + 0.5 * vAmount - 0.5 * vnoise(vLocal * 1100.0) + 0.3 * vnoise(vLocal * 3100.0));
-  o = vec4(mix(L, white * (0.75 + 0.35 * vnoise(vLocal * 1700.0)), 0.85 * crushed), mix(0.62 + 0.35 * F, 0.93, crushed));
+  float hide = mix(0.62 + 0.35 * F, 0.93, crushed);
+  o = vec4(eased(mix(L, white * (0.75 + 0.35 * vnoise(vLocal * 1700.0)), 0.85 * crushed), hide, 3.6), hide);
 }

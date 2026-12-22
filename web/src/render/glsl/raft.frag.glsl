@@ -61,6 +61,6 @@ void main() {
 
   float px = length(w - uCam) * uProjInfo.y * 2.0 * uRes.w;
   vec4 turn = vec4(-vQuat.xyz, vQuat.w), g = diceLight(d, c, vec3(hit.xy + vBox.xy, hit.z), dir, n, h, turn, w, sunHard(w + toWorld(n) * 0.002), px, 1.0 - smoothstep(0.02, 0.06, behind));
-  o = vec4(g.rgb, 1.0 - g.a);
+  o = vec4(eased(g.rgb, 1.0 - g.a, 3.6), 1.0 - g.a);
 }
 #endif

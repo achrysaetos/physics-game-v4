@@ -2,7 +2,7 @@ import { createRenderer, type CameraState, type FrameInput, type Vec3 } from '..
 import { STEADY, TIERS } from '../render/quality';
 import { brain, Game, type Moment, type Spot } from '../sim/game';
 import { DO, type Deed } from '../sim/protocol';
-import { Crane } from './camera';
+import { Crane, nearSkin } from './camera';
 
 interface Scene {
   name: string;
@@ -105,7 +105,7 @@ export async function measure(canvas: HTMLCanvasElement, base: string, query: UR
       const n = Math.min(Math.floor(owed), Math.ceil(LONGEST / game.step));
       owed = Math.min(owed - n, 60);
       t += n * game.step;
-      const next = game.ask({ run: n }, scene.deeds(t, was)), frame = now.frame, from = performance.now();
+      const next = game.ask({ run: n }, scene.deeds(t, was), false, nearSkin(scene.view.tall, innerHeight)), frame = now.frame, from = performance.now();
       renderer.render(frame, view, {});
       const drawn = performance.now();
       if (!now.frame.paused) keep(copyOf(frame));

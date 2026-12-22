@@ -91,6 +91,7 @@ struct Sides {
 pub struct Carbine {
     pub spec: Arc<CarbineSpec>,
     col: Arc<Column>,
+    shape: Arc<feed::Shape>,
     k: Core<N>,
     sides: Sides,
     sear_grip: f64,
@@ -130,6 +131,7 @@ impl Carbine {
         k.q[D::Disc.at()] = k.q[D::Trigger.at()];
         let mut gun = Carbine {
             col: Arc::new(Column::of(&s.magazine, &s.cartridge)),
+            shape: Arc::new(feed::Shape::new(s)),
             k,
             sides: Sides { full: Side::Past, disc: Side::Past, lugs: Side::Behind, catch: Side::Past, mag: Side::Past, handle: Side::Behind },
             sear_grip: 0.0,
@@ -490,21 +492,6 @@ impl Works<N> for Carbine {
         }
     }
 
-    fn row(&self, i: usize, q: f64) -> Option<Row> {
-        const HAMMER: usize = D::Hammer as usize;
-        const FOLLOWER: usize = D::Follower as usize;
-        let s = &*self.spec;
-        let g = &s.magazine;
-        let m = self.k.q[D::Mag.at()];
-        let r = match i {
-            HAMMER => return Some(hammer_row(s, q).0),
-            FOLLOWER => s.place(q - m).row(g.follower_mass + g.spring_mass / 3.0, 0.0, 0.028).0,
-            PARTS.. => round_row(s, &self.below[i - PARTS], q - m).0,
-            _ => return None,
-        };
-        Some(r + Row::Z * (-DVec2::Y * m).perp_dot(p2(r.x, r.y)))
-    }
-
     fn touch(&mut self, inp: &Inputs) {
         let s = self.spec.clone();
         let k = &mut self.k;
@@ -593,7 +580,7 @@ impl Works<N> for Carbine {
             }
         }
         for c in self.top.iter().chain(self.loose.iter().flatten()) {
-            acc.add_cart(c, DVec2::ZERO);
+            acc.add_cart(c);
         }
         acc.finish()
     }
@@ -625,13 +612,13 @@ impl Works<N> for Carbine {
             }
             let what = CarbineMagazine { rounds, n, side: self.side() };
             let by = s.magazine.axis * self.k.q[i];
-            out.magazine = Some(Loose {
+            out.magazine = Some(Box::new(Loose {
                 what: AnyMagazine::Carbine(what, s.clone()),
                 pos: s.magazine.origin + by,
                 rot: DQuat::IDENTITY,
                 vel: inp.lin + inp.ang.cross(s.magazine.com + by) + s.magazine.axis * self.k.v[i],
                 ang: inp.ang,
-            });
+            }));
             self.mag = false;
             self.top = None;
             self.n = 0;
