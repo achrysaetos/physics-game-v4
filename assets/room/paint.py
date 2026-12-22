@@ -617,13 +617,36 @@ def cloth():
 
 @job
 def cloth_dirt():
-    """Unique stains for the 3.2 x 2.4 m dust sheet, multiplied over the weave."""
-    S = Surf(3.2, 2.4, 320, 39); w = S.wear('concrete_floor_02', 1.8, 1); S.col[:] = (.95, .94, .91); S.col *= (1 - .16 * smooth(.2, 1.8, w) - .06 * S.n(.8, 2))[..., None]; R = np.random.default_rng(3); C = ((.62, .60, .54), (.14, .19, .16), (.30, .11, .06), (.75, .74, .70))
-    for i, col in enumerate(C):
-        p = [(R.normal(1.6, .8), R.normal(1.2, .6), a, a * R.uniform(.85, 1.2)) for a in R.gamma(.7, .0045, 110).clip(.0008, .03)]; ragged = blobs(S, p, .001) * (1 + .35 * S.n(.012, 50 + i, 1, 3)); S.lay(np.array(col) * 1.2, .8, mask=smooth(.42, .62, ragged) * .8 * smooth(-1.6, .4, S.n(.05, 60 + i, 1, 3)))
-    # the roller tray stood on it once, and somebody wiped a brush
-    rub = S.n(.10, 70, 1.4) + .8 * S.n(.02, 71); S.lay((.80, .78, .73), .8, mask=(smooth(.8, 2.0, rub) * smooth(.30, .20, np.hypot(S.X - 1.05, (S.Y - 1.75) * 1.7))) * .5)
-    S.save('cloth_dirt', 82, ao=False)
+    """Unique stains for the 2.46 x 1.94 m dust sheet, multiplied over the weave: years of jobs in cream, white and the green of the dado."""
+    W, H = 2.46, 1.94; S = Surf(W, H, 832, 39); R = np.random.default_rng(3); X, Y = S.X, S.Y; S.col[:] = (.90, .88, .83)
+    w = S.wear('concrete_floor_02', 1.3, 1, blur=.004); grub = .5 * w + S.n(.5, 2) + .5 * S.n(.06, 3); S.col *= (1 - .13 * smooth(.1, 2.2, grub))[..., None] * (1 - np.array([.0, .015, .05], f32) * smooth(.3, 2.0, S.n(.7, 4))[..., None])
+    # kept folded in eighths: the creases are soiled and stand up a little
+    for a, k, sd in ((X, W, 5), (Y, H, 6)):
+        for f in (.25, .5, .75): d = np.abs(a - k * f + .004 * S.n(.4, sd + int(f * 9))); S.hgt += .0006 * np.exp(-(d / .003) ** 2); S.col *= (1 - .10 * np.exp(-(d / .0035) ** 2) * smooth(-1.2, .8, S.n(.05, sd + 2)))[..., None]
+    lit = lambda col, m, r=.7: S.lay(np.array(col, f32), r, mask=np.clip(m, 0, 1))
+    cream, white, green, umber = (.80, .75, .62), (.93, .93, .91), (.30, .36, .29), (.42, .35, .26)
+    # wet things stood on it: a rust-brown tide line, rings of two tins, the marks of the roller tray and of a hand wiped dry
+    for x, y, r, sd in ((.62, 1.36, .16, 11), (1.92, .42, .11, 12), (1.30, 1.62, .07, 13)):
+        q = np.hypot(X - x, Y - y) / (r * (1 + .16 * S.n(.12, sd) + .03 * S.n(.012, sd + 20))); S.col *= (1 - np.array([.05, .10, .17], f32) * (smooth(1.02, .97, q) * (.35 + .65 * smooth(.62, 1.0, q)))[..., None])
+    for x, y, sd, col in ((1.02, .66, 14, white), (1.13, .71, 15, cream)): q = np.hypot(X - x, Y - y); lit(col, smooth(.0052, .0026, np.abs(q - .0835) + .0012 * S.n(.006, sd, 1, 3)) * smooth(-.1, .5, S.n(.07, sd + 1)) * .9)
+    def strokes(d, k):
+        for x, y, L, a, n, col in st:
+            for i in range(n):
+                o = (i - n / 2) * .0042 + R.normal(0, .0008); e, b = L * R.uniform(.55, 1), L * R.uniform(0, .25); c_, s_ = math.cos(a), math.sin(a); p = [((x + c_ * t - s_ * (o + .012 * math.sin(3 * t / L))) * k, (y + s_ * t + c_ * (o + .012 * math.sin(3 * t / L))) * k) for t in np.linspace(b, e, 9)]; d.line(p, fill=int(R.uniform(90, 235)), width=max(1, int(R.uniform(.0014, .0046) * k)))
+    for col, st in ((green, [(1.52, 1.08, .24, .35, 13, 0), (1.50, 1.17, .17, .22, 10, 0)]), (cream, [(.30, .52, .30, -.5, 15, 0), (2.02, 1.32, .22, 1.9, 12, 0)]), (white, [(1.70, .22, .36, .1, 26, 0), (.72, 1.02, .28, 2.6, 15, 0)])):
+        m = S.draw(strokes, blur=.0005); lit(col, smooth(.25, .75, m + .30 * S.n(.0035, 21, 1, 3) + .18 * S.n(.05, 22)) * .85)
+    # spatter comes in flicks: one direction, big drops near, a tail of fine ones, and each drop has soaked along the threads
+    for i, (col, n) in enumerate(((white, 13), (cream, 11), (green, 9), (umber, 4))):
+        pts = []
+        for _ in range(n):
+            x, y, a, L = R.uniform(0, W), R.uniform(0, H), R.uniform(0, 2 * math.pi), R.uniform(.05, .45)
+            for t in R.gamma(1.1, .35, int(R.integers(5, 34))): v = max(.0005, R.lognormal(-6.55, .55) * math.exp(-.7 * t)); f = R.normal(0, .16) * L * (.3 + t); pts.append((x + math.cos(a) * t * L - math.sin(a) * f, y + math.sin(a) * t * L + math.cos(a) * f, v, a, 1 + min(1.6, .9 * t)))
+            if R.random() < .5: k = R.uniform(.004, .009); pts += [(x + R.normal(0, k), y + R.normal(0, k), k * R.uniform(.4, 1), a, 1.2) for _ in range(5)]
+        def drops(d, k):
+            for x, y, v, a, st_ in pts: c_, s_ = math.cos(a), math.sin(a); d.polygon([((x + c_ * v * st_ * math.cos(t) - s_ * v * math.sin(t)) * k, (y + s_ * v * st_ * math.cos(t) + c_ * v * math.sin(t)) * k) for t in np.linspace(0, 2 * math.pi, 18)[:-1]], fill=255)
+        m = S.draw(drops, blur=.0005); lit(col, smooth(.30, .62, m + .16 * S.n(.0022, 40 + i, 1, 2) * (m > .02)) * (.72 + .12 * S.n(.03, 50 + i)))
+    S.col *= (1 - .07 * smooth(.5, 2.4, S.n(.018, 61, 1.4, 3) + .8 * S.n(.25, 62)))[..., None]
+    S.save('cloth_dirt', 84, ao=False)
 
 
 @job
