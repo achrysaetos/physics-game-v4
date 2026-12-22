@@ -417,17 +417,42 @@ def height(f):
 
 
 def comb(bm):
-    """Triangles for the faces of more than four corners, and none of them thin as a hair: a corner that lies on the
-    long side of such a triangle becomes a corner of the face beyond. The few that resist are left out, since a gap that
-    narrow never shows and the triangle does."""
-    for turn in range(4):
-        bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if len(e.link_faces) == 1], sides=0)
-        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=HAIR if turn else 1e-3)
-        bmesh.ops.dissolve_degenerate(bm, edges=bm.edges, dist=HAIR if turn else 5e-4)
-        flat = [f for f in bm.faces if len(f.verts) == 4 and any(l.calc_angle() > 3.1 for l in f.loops)]
-        bmesh.ops.triangulate(bm, faces=flat + [f for f in bm.faces if len(f.verts) > 4], quad_method="BEAUTY", ngon_method="BEAUTY")
-    bmesh.ops.delete(bm, geom=[f for f in bm.faces if len(f.verts) == 3 and height(f) < HAIR], context="FACES")
-    bmesh.ops.delete(bm, geom=[e for e in bm.edges if not e.link_faces], context="EDGES")
+    """Triangles for the faces of more than four corners, and as few as can be that are thin as a hair. Where a corner lies
+    on the long side of such a triangle, that side turns to run from the corner into the face beyond. The hairs that
+    resist are closed: their corner moves onto their long side and they are left out."""
+    # Triangles first: a face loses itself when two of its corners that are not neighbours become one.
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4], quad_method="BEAUTY", ngon_method="BEAUTY")
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=HAIR)
+    hairs = lambda: [f for f in bm.faces if len(f.verts) == 3 and height(f) < HAIR]
+    flat = [f for f in bm.faces if len(f.verts) == 4 and any(l.calc_angle() > 3.1 for l in f.loops)]
+    for _ in range(8):
+        beside = {g for f in hairs() for e in f.edges for g in e.link_faces if len(g.verts) == 4}
+        bmesh.ops.triangulate(bm, faces=list(beside.union(flat)), quad_method="BEAUTY", ngon_method="BEAUTY")
+        flat, turned = [], 0
+        for f in hairs():
+            if not f.is_valid or height(f) >= HAIR:
+                continue
+            side = max(f.edges, key=lambda e: e.calc_length())
+            beyond = [g for g in side.link_faces if g is not f]
+            if len(beyond) != 1 or len(beyond[0].verts) != 3:
+                continue
+            (b,), (d,) = ([v for v in g.verts if v not in side.verts] for g in (f, beyond[0]))
+            n, thin = beyond[0].normal.copy(), min(height(f), height(beyond[0]))
+            new = [(v.co - b.co).cross(d.co - b.co) for v in side.verts]
+            tall = [c.length / max((v.co - b.co).length, (d.co - b.co).length, (v.co - d.co).length) for c, v in zip(new, side.verts)]
+            if min(tall) <= thin or new[0].dot(n) * new[1].dot(n) >= 0 or any(e.other_vert(b) is d for e in b.link_edges):
+                continue
+            turned += bmesh.utils.edge_rotate(side) is not None
+        bm.normal_update()
+        if not turned:
+            break
+    shut = hairs()
+    for _ in range(8):  # one corner's move opens its neighbour a little
+        for f in shut:
+            a, c = max(f.edges, key=lambda e: e.calc_length()).verts
+            b, way = next(v for v in f.verts if v not in (a, c)), c.co - a.co
+            b.co = a.co + way * ((b.co - a.co).dot(way) / way.length_squared)
+    bmesh.ops.delete(bm, geom=shut, context="FACES")
 
 
 FIELDS = {}  # what the bodies made so far came from, a list for every node
@@ -455,7 +480,8 @@ def finish(s, name, bevel=0.25, angle=40, segments=2, sharp=32):
     settle(ob)
     bm = bmesh.new()
     bm.from_mesh(ob.data)
-    comb(bm)
+    for _ in range(2):  # closing a hair can leave its neighbour thin
+        comb(bm)
     bm.to_mesh(ob.data)
     bm.free()
     me = ob.data

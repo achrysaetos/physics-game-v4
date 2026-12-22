@@ -36,7 +36,8 @@ A view is `eye/target/width`, or a name from `look.py` or `views.py`.
 - Run `check.py` on the first clay model. Parts that move pass through each other more often than one expects. Then cut the room they need.
 - Hooks, notches and stops have to meet where the mechanism holds them. Look at a posed picture of the parts by themselves.
 - Give booleans 0.05 mm to bite on. Two faces in one plane fail without a word, or leave slivers.
-- A triangle thinner than a few micrometres shows as a row of odd bright pixels, a gap that narrow never does. `kit.comb` takes such triangles out after the edges are rounded. `finish` calls it for every body.
+- A triangle thinner than a few micrometres shows as a row of odd bright pixels, and a gap that narrow as a row of dark ones at the closest zoom. `kit.comb` takes such triangles out and closes the gap after the edges are rounded. `finish` calls it for every body.
+- In Blender, joining two corners of one face that are not neighbours deletes the face without a word. Cut faces into triangles before `remove_doubles`, and look at the baked gun for holes.
 - An outline that crosses itself makes a hole in `sdf.polygon`. Draw it before you use it.
 - A prism with rounded corners and holes in its sides needs `s.field = sdf.Extruded(outline), np.zeros(3)`. Otherwise the light shows the triangles between the holes.
 - Rounding in a distance field also rounds where a body is cut off. Pass a function in place of the silhouette and cut after rounding.

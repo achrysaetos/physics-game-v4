@@ -19,6 +19,6 @@ Cal agreed to pause it until walking, getting up, hit reactions and hands are ri
 Left to do:
 
 - Nobody holds it yet. The grip points are in `spec/carbine.json`.
-- Bake it once more (`bash assets/guns/common/make.sh carbine /tmp/carbine 4096`, about ten minutes). `carbine.glb` is older than the repair of `kit.inset`, so chamfers wider than the rounding of their corner may show a small fold on the trigger, disconnector, bolt catch, latch of the charging handle and rear corners of the upper receiver.
+- Bake it once more (`bash assets/guns/common/make.sh carbine /tmp/carbine 4096`, about ten minutes). `carbine.glb` is older than two repairs in `kit.py`. Chamfers wider than the rounding of their corner may show a small fold (trigger, disconnector, bolt catch, latch of the charging handle, rear corners of the upper receiver), and a face with many corners may be missing.
 - The strip at 0.17 ms stops as the case tips out of the port. Let it run from frame 36 to 155 in `assets/guns/carbine/views.py` to show the case leave.
 - No fresh reviewer has judged it.
