@@ -3,13 +3,13 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Material {
     Concrete, Brick, Plaster, Drywall, Pine, Plywood, Steel, Aluminium, Tile, GlassTempered, GlassAnnealed, Brass,
-    Lead, Copper, Polymer, Rubber, Cardboard, Cloth, Skin, Sole, Leather, MineralWool, Kevlar,
+    Lead, Copper, Polymer, Rubber, Cardboard, Cloth, Skin, Sole, Leather, MineralWool, Kevlar, Shell,
 }
 use Material::*;
 
-pub const MATERIALS: [Material; 23] = [
+pub const MATERIALS: [Material; 24] = [
     Concrete, Brick, Plaster, Drywall, Pine, Plywood, Steel, Aluminium, Tile, GlassTempered, GlassAnnealed, Brass, Lead,
-    Copper, Polymer, Rubber, Cardboard, Cloth, Skin, Sole, Leather, MineralWool, Kevlar,
+    Copper, Polymer, Rubber, Cardboard, Cloth, Skin, Sole, Leather, MineralWool, Kevlar, Shell,
 ];
 
 /// How a material resists a bullet.
@@ -89,6 +89,7 @@ impl Material {
             Leather => p(900.0, bulk(900.0, 25.0, 0.40, 0.10), F::Weave, 5.0, false, 0.0),
             MineralWool => p(30.0, bulk(30.0, 0.05, 0.60, 0.05), F::Wool, 0.0, false, 0.0),
             Kevlar => p(1440.0, Resist::Weave { j_per_kg_m2: 185.0, packing: 0.62 }, F::Weave, 8.0, false, 0.0),
+            Shell => p(950.0, bulk(950.0, 40.0, 0.35, 0.20), F::Polymer, 12.0, false, 0.01),
         }
     }
     pub fn is_glass(self) -> bool {

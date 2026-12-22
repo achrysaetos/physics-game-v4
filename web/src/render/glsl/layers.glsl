@@ -40,6 +40,7 @@ vec3 brokenAlbedo(vec3 q) {
     case MAT_SKIN: return vec3(0.24, 0.035, 0.03);
     case MAT_WOOL: return vec3(0.60, 0.50, 0.26);
     case MAT_KEVLAR: return vec3(0.52, 0.43, 0.16);
+    case MAT_SHELL: return vec3(0.62, 0.60, 0.56);
   }
   return vec3(0.5);
 }
@@ -52,7 +53,7 @@ vec3 layerSurface(inout Surf s, int layer, vec3 q) {
   s.metal = 0.0; s.rough = 0.95; s.coat = 0.0;
   if (layer == LAYER_BROKEN) {
     s.albedo = brokenAlbedo(q);
-    if (uMatId == MAT_POLYMER) s.rough = 0.6;
+    if (uMatId == MAT_POLYMER || uMatId == MAT_SHELL) s.rough = 0.6;
     float f = uMatId == MAT_CONCRETE || uMatId == MAT_BRICK ? 190.0 : 330.0;
     return noiseSlope(q, f, 0.30) + noiseSlope(q + 0.7, f * 2.7, 0.16) + noiseSlope(q + 0.3, f * 7.1, 0.10);
   }

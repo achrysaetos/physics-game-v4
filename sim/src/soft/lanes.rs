@@ -16,6 +16,8 @@ mod reg {
     #[inline(always)] pub fn div(a: R, b: R) -> R { unsafe { _mm_div_ps(a, b) } }
     #[inline(always)] pub fn shorts(a: &[i16; 4]) -> R { unsafe { let x = _mm_loadl_epi64(a.as_ptr() as *const __m128i); _mm_cvtepi32_ps(_mm_srai_epi32::<16>(_mm_unpacklo_epi16(x, x))) } }
     #[inline(always)] pub fn root(a: R) -> R { unsafe { _mm_sqrt_ps(a) } }
+    /// Eight numbers from -1 to 1 as 32767ths, two in a word.
+    #[inline(always)] pub fn halved(a: R, b: R) -> R { unsafe { let k = _mm_set1_ps(32767.0); _mm_castsi128_ps(_mm_packs_epi32(_mm_cvtps_epi32(_mm_mul_ps(a, k)), _mm_cvtps_epi32(_mm_mul_ps(b, k)))) } }
     #[inline(always)] pub fn min(a: R, b: R) -> R { unsafe { _mm_min_ps(a, b) } }
     #[inline(always)] pub fn max(a: R, b: R) -> R { unsafe { _mm_max_ps(a, b) } }
     #[inline(always)] pub fn less(a: R, b: R) -> R { unsafe { _mm_cmplt_ps(a, b) } }
@@ -44,6 +46,7 @@ mod reg {
     #[inline(always)] pub fn div(a: R, b: R) -> R { f32x4_div(a, b) }
     #[inline(always)] pub fn shorts(a: &[i16; 4]) -> R { f32x4_convert_i32x4(unsafe { i32x4_load_extend_i16x4(a.as_ptr()) }) }
     #[inline(always)] pub fn root(a: R) -> R { f32x4_sqrt(a) }
+    #[inline(always)] pub fn halved(a: R, b: R) -> R { let k = f32x4_splat(32767.0); i16x8_narrow_i32x4(i32x4_trunc_sat_f32x4(f32x4_nearest(f32x4_mul(a, k))), i32x4_trunc_sat_f32x4(f32x4_nearest(f32x4_mul(b, k)))) }
     #[inline(always)] pub fn min(a: R, b: R) -> R { f32x4_pmin(a, b) }
     #[inline(always)] pub fn max(a: R, b: R) -> R { f32x4_pmax(a, b) }
     #[inline(always)] pub fn less(a: R, b: R) -> R { f32x4_lt(a, b) }
@@ -72,6 +75,7 @@ mod reg {
     #[inline(always)] pub fn div(a: R, b: R) -> R { each(a, b, |a, b| a / b) }
     #[inline(always)] pub fn shorts(a: &[i16; 4]) -> R { a.map(|x| x as f32) }
     #[inline(always)] pub fn root(a: R) -> R { a.map(f32::sqrt) }
+    #[inline(always)] pub fn halved(a: R, b: R) -> R { let w = |x: f32, y: f32| { let q = [x, y].map(|x| (x.clamp(-1.0, 1.0) * 32767.0).round() as i16 as u16 as u32); f32::from_bits(q[0] | q[1] << 16) }; [w(a[0], a[1]), w(a[2], a[3]), w(b[0], b[1]), w(b[2], b[3])] }
     #[inline(always)] pub fn min(a: R, b: R) -> R { each(a, b, f32::min) }
     #[inline(always)] pub fn max(a: R, b: R) -> R { each(a, b, f32::max) }
     #[inline(always)] pub fn less(a: R, b: R) -> R { each(a, b, |a, b| f32::from_bits(if a < b { !0 } else { 0 })) }
@@ -94,6 +98,15 @@ impl F3 {
     #[inline(always)] pub fn new(x: f32, y: f32, z: f32) -> F3 { F3(reg::load([x, y, z, 0.0])) }
     /// The first three of four; the last must be an ordinary number.
     #[inline(always)] pub fn first(a: [f32; 4]) -> F3 { F3(reg::load(a)) }
+    /// Every one of the three in all places, and a product place by place.
+    #[inline(always)] pub fn lanes(self) -> [F3; 3] { [F3(reg::lane::<0>(self.0)), F3(reg::lane::<1>(self.0)), F3(reg::lane::<2>(self.0))] }
+    #[inline(always)] pub fn by(self, o: F3) -> F3 { F3(reg::mul(self.0, o.0)) }
+    /// Eight numbers from -1 to 1, the fourths of both given apart, as pairs of 16-bit fractions.
+    #[inline(always)] pub fn packed(self, x: f32, o: F3, y: f32) -> [f32; 4] {
+        let (mut a, mut b) = (self.array(), o.array());
+        (a[3], b[3]) = (x, y);
+        reg::store(reg::halved(reg::load(a), reg::load(b)))
+    }
     /// From three small whole numbers and a nought.
     #[inline(always)] pub fn shorts(a: &[i16; 4]) -> F3 { F3(reg::shorts(a)) }
     #[inline(always)] pub fn array(self) -> [f32; 4] { reg::store(self.0) }
@@ -175,6 +188,8 @@ impl Flock {
     #[inline(always)] pub fn all(p: F3) -> Flock { Flock { x: Four(reg::lane::<0>(p.0)), y: Four(reg::lane::<1>(p.0)), z: Four(reg::lane::<2>(p.0)) } }
     #[inline(always)] pub fn dot(self, o: Flock) -> Four { self.x * o.x + self.y * o.y + self.z * o.z }
     #[inline(always)] pub fn square(self) -> Four { self.dot(self) }
+    /// The turn of a frame undone.
+    #[inline(always)] pub fn back(self, f: &Frame) -> Flock { Flock { x: self.dot(Flock::all(f.m[0])), y: self.dot(Flock::all(f.m[1])), z: self.dot(Flock::all(f.m[2])) } }
 }
 impl Add for Flock { type Output = Flock; #[inline(always)] fn add(self, o: Flock) -> Flock { Flock { x: self.x + o.x, y: self.y + o.y, z: self.z + o.z } } }
 impl Sub for Flock { type Output = Flock; #[inline(always)] fn sub(self, o: Flock) -> Flock { Flock { x: self.x - o.x, y: self.y - o.y, z: self.z - o.z } } }
