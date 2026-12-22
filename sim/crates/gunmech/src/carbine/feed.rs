@@ -321,7 +321,7 @@ impl Carbine {
         let rings = if c.round.spent { [0.0003, 0.018, ck.shoulder_z, len] } else { [0.0003, 0.02, ck.shoulder_z, len - 0.002] };
         let mut t = Tumble::new(c, on, &mut self.k.hits, &mut self.k.ext);
         t.ejector(ck, v(s.ejector.x, s.ejector.y, on[PLUNGER].z), PLUNGER, 0.0035);
-        let claw = t.claw(ck, &s.extractor, self.k.q[D::Extractor.at()], BOLT);
+        let claw = t.claw(ck, &s.extractor, self.k.q[D::Extractor.at()], BOLT, 0.0);
         // Face, recess and lip of the bolt, which is cut away where the extractor sits.
         for (i, (x, y)) in SPOKES.into_iter().enumerate() {
             for at in [0.0, len] {

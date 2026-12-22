@@ -2,6 +2,7 @@
 //! becomes targets and expected torques for the arms, neck and trunk. Everything else is left to the muscles.
 pub use super::aim::*;
 pub use super::handle::*;
+use crate::gun::gunmech::Mechanism;
 use super::hands::*;
 use super::limb::*;
 use super::pickup::Seek;
@@ -53,11 +54,17 @@ pub struct Shooter {
     pub stoop: Option<Stoop>,
     /// After fetching a gun: how long the body has stood well, until it is fit to aim. The gun stays close till then.
     pub gather: Option<f64>,
+    /// Off balance on the way up, and not yet caught.
+    pub stumbles: bool,
+    /// Falling, on the floor or getting up: the arms answer to the body, and the gun stays in the right hand.
+    pub sprawls: bool,
     /// Where the gun was when it was taken, and how long ago: it comes to where it belongs from there.
     pub lift: Option<(Pose, f64)>,
     /// How far the magazine in the hand should be from home, along the well.
     pub deep: f64,
     pub pouch: Vec<Spare>,
+    /// Loose rounds on the belt, by their places in `World::rounds`, and the holds that keep them there.
+    pub loops: Vec<(usize, u32)>,
     /// Force the right thumb means to put on the magazine catch and the slide stop, and what it puts on them.
     pub thumb: [f64; 2],
     pub pressed: [f64; 2],
@@ -74,8 +81,9 @@ pub struct Shooter {
     pub ends: ([V3; MAX], Pose),
     /// How far short of its planned place each hand must stay, the arm being as long as it is.
     pub miss: [f64; 2],
-    /// How far the arms are taken over from the balance sense.
+    /// How far the arms are taken over from the balance sense, and how far the neck is.
     taken: [f64; 2],
+    nods: f64,
     felt: Vec<Felt>,
     eyes: (f64, f64),
     pub since_shot: f64,
@@ -101,11 +109,13 @@ const ARM_EASE: [f64; MAX] = [4.0, 0.3, 0.4, 2.5];
 const BRACED: [f64; MAX] = [2.3, 2.55, 2.95, 1.65];
 
 /// Put a gun into a person's hands, both standing at rest. The person must have been spawned and not yet moved.
+/// With a gun that takes no magazine they get a handful of loose rounds.
 pub fn arm(w: &mut World, person: usize, gun: usize, spares: &[usize], order: Order) {
     let mut p = w.people[person].clone();
     let mut s = Shooter::new(&p, w, order);
     s.take_up(&mut p, w, gun);
     s.stock(&p, w, spares);
+    if w.guns[gun].mech.well().is_none() { s.stock_loops(&p, w, gun, 6); }
     p.shooter = Some(Box::new(s));
     w.people[person] = p;
 }
@@ -118,9 +128,9 @@ impl Shooter {
         let gun = w.guns.first().map_or_else(|| std::sync::Arc::new(crate::gun::Shape::pistol()), |g| g.shape.clone());
         Shooter {
             order, gun: None, lost: vec![], known: w.mags.len(), hands: [Hand::new(), Hand::new()], finger: Finger::default(), aim: Aim::new(p.cmd.heading, order.raise),
-            jobs: VecDeque::new(), job_t: 0.0, seek: None, low: 0.0, stoop: None, gather: None, lift: None, deep: 0.0, pouch: vec![], thumb: [0.0; 2], pressed: [0.0; 2], gaze: None,
+            jobs: VecDeque::new(), job_t: 0.0, seek: None, low: 0.0, stoop: None, gather: None, stumbles: false, sprawls: false, lift: None, deep: 0.0, pouch: vec![], loops: vec![], thumb: [0.0; 2], pressed: [0.0; 2], gaze: None,
             grasps: Grasps::new(&shape, &gun), shape, girth: Trunk::girth(p), chain, neck: Chain::new(p, w, CHEST, &[3, 4]),
-            arm: [Plan::still(ARM_REST); 2], ends: (ARM_REST, Pose::IDENTITY), head: Plan::still([V3::ZERO; MAX]), taken: [0.0; 2], miss: [0.0; 2],
+            arm: [Plan::still(ARM_REST); 2], ends: (ARM_REST, Pose::IDENTITY), head: Plan::still([V3::ZERO; MAX]), taken: [0.0; 2], nods: 1.0, miss: [0.0; 2],
             felt: vec![], eyes: (0.0, 0.0), since_shot: 9.0, kick: 4.0, square: p.cmd.heading, hips: p.cmd.heading,
             reach: long(12) + long(11), rng: Rng::new(p.id as u64 * 104_729 + 5), goal: Pose::IDENTITY, gap: Pose::IDENTITY,
         }
@@ -215,6 +225,7 @@ impl Shooter {
             }
         }
 
+        self.sprawl(p, w);
         self.aim_at(p, &chest, dt);
         self.correct(w, dt);
         let (yaw, pitch) = self.aim.bore(&mut self.rng, dt);
@@ -250,7 +261,7 @@ impl Shooter {
         let trunk = Trunk::of(p, w, self.girth);
         for i in 0..2 {
             let h = &self.hands[i];
-            let busy = h.on != On::Nothing || self.sent(i);
+            let busy = !self.sprawls && (h.on != On::Nothing || self.sent(i));
             let mut c = self.arm[i].c;
             let ends = self.chain[i].len();
             if !busy {
@@ -259,6 +270,7 @@ impl Shooter {
                 let j = &self.chain[i].joints;
                 let high = (c[1].x - 0.3).clamp(0.0, 1.0);
                 let mut far = 0.0f64;
+                if self.sprawls { self.taken[i] -= self.taken[i] * dt / 0.04; }
                 for n in 0..MAX {
                     let to = p.muscles[j[n]].want + if n == 1 { V3::Y * (0.6 * high) } else { V3::ZERO };
                     let e = (to - c[n]).clamp_length_max(0.8);
@@ -327,6 +339,22 @@ impl Shooter {
             // Physiological tremor, strongest where the levers are small.
             p.muscles[self.chain[i].joints[3]].push.y += 0.10 * self.aim.drift[2 + i][1];
         }
+    }
+
+    /// Whoever falls or lies there has other uses for the arms than aiming.
+    fn sprawl(&mut self, p: &mut Person, w: &mut World) {
+        let floor = p.life.as_ref().is_some_and(|l| l.on_floor());
+        let falls = p.instinct.as_ref().is_some_and(|d| d.falling() > if self.sprawls { 0.1 } else { 0.7 });
+        let now = self.gun.is_some() && self.seek.is_none() && self.stoop.is_none() && p.life.is_some() && (floor || falls);
+        if now {
+            if !self.sprawls {
+                self.let_go(w, 0);
+                self.jobs.clear();
+                for m in &mut p.muscles[..3] { (m.stiff, m.push, m.bias) = (V3::ONE, V3::ZERO, V3::ZERO); }
+            }
+            (self.gather, self.stumbles) = (Some(0.0), true);
+        } else if self.sprawls { self.lift = self.gun.map(|g| (w.guns[g].pose(w), 0.0)); }
+        self.sprawls = now;
     }
 
     /// Up from the floor with a gun: stand, turn to where it is wanted, and only then hold it out.
@@ -410,7 +438,8 @@ impl Shooter {
         let l = self.neck.reach(chest, &mut c, &[V3::ZERO; MAX], &[1.0; MAX], &g, 2);
         for i in 0..2 { let from = self.head.c[i]; let s = 6.0 * dt; c[i] = from + (c[i] - from).clamp(V3::splat(-s), V3::splat(s)); }
         self.head = self.head.next(&c, 2, dt);
-        drive(p, w, &self.neck, &self.head, &l, &Load::default(), Drive { eager: 0.0, lead: 0.5, taken: 1.0 });
+        self.nods += (!self.sprawls as u8 as f64 - self.nods) * dt / 0.12;
+        drive(p, w, &self.neck, &self.head, &l, &Load::default(), Drive { eager: 0.0, lead: 0.5, taken: self.nods });
     }
 }
 

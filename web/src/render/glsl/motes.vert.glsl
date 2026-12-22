@@ -29,6 +29,8 @@ void main() {
   vec3 l = uSunE * sunHard(p) * dustPhase(dot(v, uSunDir));
   if (uFlashOn > 0.0) l = airGlow(p) + airBeam(p, v);
   vL = l * twinkle * 2.2 * PI * sq(2.0 * r * pxPerM) / (px * px) * 4.0;
+  // One right in front of the lens would be a large faint disc that reads as a stain.
+  vL *= 1.0 - smoothstep(0.012, 0.03, px / uOutSize.y);
   if (luma(vL) < 0.0004) return;
   gl_Position = vec4(c.xy + position.xy * px * 1.2 / uOutSize * 2.0 * c.w * 0.5, 0.0, c.w);
 }

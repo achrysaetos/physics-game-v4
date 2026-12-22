@@ -46,7 +46,7 @@ vec3 bonePoint(int b, vec3 p, bool prev) {
   return qrot(texelFetch(uBones, ivec2(x, uPerson), 0), p) + texelFetch(uBones, ivec2(x + 1, uPerson), 0).xyz;
 }
 #ifdef MORPH
-uniform sampler2D uMorph;    // rows: target; columns wrap at 2048
+uniform sampler2D uMorph;    // rows: target, offsets and how far skin creases, then normal offsets; columns wrap at 2048
 uniform float uMorphWeight[8];
 uniform int uMorphRows;
 #endif
@@ -54,6 +54,16 @@ uniform int uMorphRows;
 uniform sampler2D uFolds;    // like uMorph: offsets of eight targets, then their normal offsets
 uniform float uFoldWeight[16];
 uniform int uFoldRows;
+#endif
+#ifdef SOFT
+uniform sampler2D uSoft, uSoftTurn, uSoftWas;    // where the simulated cloth or flesh has carried every vertex, in rest space
+uniform int uSoftRow;
+uniform float uSoftOn;
+#ifndef SHADOW
+out vec2 vCrease;            // how much the cloth is pushed together, times cosine and sine of twice the way it is
+#endif
+// The direction in a surface that creases are counted from, the same rule as `along` in sim/src/soft/cage.rs.
+vec3 along(vec3 n) { return normalize(vec3(0.0, 1.0, 0.0) - n * n.y + vec3(1e-5)); }
 #endif
 #endif
 uniform int uKind;           // object kind for picking
@@ -72,6 +82,9 @@ out vec4 vClip;
 out vec4 vPrevClip;
 flat out ivec2 vId;
 flat out vec4 vExtra;
+#ifdef MORPH
+out float vWrinkle;
+#endif
 #ifdef BLOOD
 out vec3 vRest;
 out vec3 vNormalRest;
@@ -117,8 +130,16 @@ void main() {
   #endif
 #elif defined(SKINNED)
   #ifdef MORPH
-  for (int k = 0; k < 8; k++) if (uMorphWeight[k] != 0.0)
-    p += uMorphWeight[k] * texelFetch(uMorph, ivec2(gl_VertexID & 2047, (gl_VertexID >> 11) + k * uMorphRows), 0).xyz;
+  float wrinkle = 0.0;
+  for (int k = 0; k < 8; k++) if (uMorphWeight[k] != 0.0) {
+    ivec2 at = ivec2(gl_VertexID & 2047, (gl_VertexID >> 11) + k * uMorphRows);
+    vec4 move = texelFetch(uMorph, at, 0);
+    p += uMorphWeight[k] * move.xyz; wrinkle = max(wrinkle, uMorphWeight[k] * move.w);
+    n += uMorphWeight[k] * texelFetch(uMorph, at + ivec2(0, 8 * uMorphRows), 0).xyz;
+  }
+  #ifndef SHADOW
+  vWrinkle = min(wrinkle, 1.2);
+  #endif
   #endif
   #ifdef FOLDS
   float left = smoothstep(-0.03, 0.03, position.x);
@@ -130,13 +151,35 @@ void main() {
     n += w * texelFetch(uFolds, at + ivec2(0, 8 * uFoldRows), 0).xyz;
   }
   #endif
+  vec3 before = p;
+  #ifdef SOFT
+  if (uSoftOn > 0.0) {
+    ivec2 at = ivec2(gl_VertexID & 2047, (gl_VertexID >> 11) + uSoftRow);
+    vec4 soft = texelFetch(uSoft, at, 0), turning = texelFetch(uSoftTurn, at, 0);
+    vec3 turn = turning.xyz, lay = n;
+    p += soft.xyz;
+    before += texelFetch(uSoftWas, at, 0).xyz;
+    vec4 q = vec4(turn, sqrt(max(1.0 - dot(turn, turn), 0.0)));
+    n = qrot(q, n);
+  #ifndef SHADOW
+    // The way is told against the cloth as it lay and has to be told against it as it lies.
+    float way = 0.5 * atan(turning.w, soft.w + 1e-9);
+    lay = normalize(lay);
+    vec3 from = along(lay), across = qrot(q, cos(way) * from + sin(way) * cross(lay, from)), to = along(normalize(n));
+    way = 2.0 * atan(dot(across, cross(normalize(n), to)), dot(across, to));
+    vCrease = length(vec2(soft.w, turning.w)) * vec2(cos(way), sin(way));
+  } else {
+    vCrease = vec2(0.0);
+  #endif
+  }
+  #endif
   world = vec3(0.0); wn = vec3(0.0); prev = vec3(0.0);
   float best = -1.0; int seg = 0;
   for (int k = 0; k < 4; k++) {
     float w = skinWeight[k]; if (w <= 0.0) continue;
     int b = int(skinIndex[k] + 0.5);
     world += w * bonePoint(b, p, false);
-    prev += w * bonePoint(b, p, true);
+    prev += w * bonePoint(b, before, true);
     wn += w * qrot(texelFetch(uBones, ivec2(b * 2, uPerson), 0), n);
     if (w > best) { best = w; seg = b; }
   }

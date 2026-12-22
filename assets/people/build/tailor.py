@@ -6,6 +6,7 @@ wearer's front centre outward to the back.
 """
 from dataclasses import dataclass, field
 import numpy as np
+from scipy.spatial import cKDTree
 import body as B
 import fit
 from spec_weights import segment_weights
@@ -62,6 +63,29 @@ def perimeter(poly):
     return np.linalg.norm(poly - np.roll(poly, 1, 0), axis=1).sum()
 
 
+def supported(v, W, chest, k, width=.034):
+    """The chest as a bra under a top shapes it: one round form that cloth hangs from without a corner."""
+    trunk = np.flatnonzero((W["torso"] > .5) & (v[:, 2] > chest[2] + .03))
+    d, i = cKDTree(v[trunk]).query(v[trunk], k=160)
+    w = np.exp(-.5 * (d / (width * k)) ** 2)[..., None]
+    q = v[trunk]
+    where = np.exp(-(abs((q[:, 1] - chest[1] + .040 * k) / (.105 * k))) ** 4)[:, None]
+    out = v.copy()
+    out[trunk] = q + ((v[trunk][i] * w).sum(1) / w.sum(1) - q) * where
+    return out
+
+
+def flat_front(v, hip, k, slope):
+    """Below the hip joints the middle of a slim man's front falls back toward the thighs, so his trousers hang without a pouch."""
+    x, y = v[:, 0] / k, (v[:, 1] - hip) / k
+    top = v[(abs(x) < .03) & (abs(y - .03) < .015), 2].max()
+    cap = top - np.clip(.01 - y, 0, None) * slope * k
+    where = smooth(.085 - abs(x), 0, .040) * smooth(y, -.13, -.09) * (1 - smooth(y, .02, .05)) * (v[:, 2] > 0)
+    out = v.copy()
+    out[:, 2] -= np.clip(v[:, 2] - cap, 0, None) * where
+    return out
+
+
 class Form:
     """The dress form: one fitted body with fast horizontal sections of trunk and limbs."""
 
@@ -71,6 +95,10 @@ class Form:
         self.v = self.F["v"][:B.N_BODY]
         self.k = self.F["person"]["height"] / 1.80
         self.W = segment_weights()
+        if self.F["person"]["sex"] == "f":
+            self.v = supported(self.v, self.W, self.J["chest"], self.k)
+        if "fly" in self.F["person"]:
+            self.v = flat_front(self.v, self.J["thigh_l"][1], self.k, self.F["person"]["fly"])
         t = fit.TRIS
         limb = {k: self.W[k][t].min(1) for k in self.W}
         self.sel = {

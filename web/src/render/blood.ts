@@ -57,10 +57,13 @@ export class Blood {
   }
 
   setPeople(specs: (PersonSpec | null)[], meshes: Map<number, BloodMesh[]>): void {
-    this.specs = specs; this.meshes = meshes; this.patches.clear();
+    this.specs = specs; this.meshes = meshes;
     if (this.table.ensure(Math.max(specs.length, 1) * ROW)) this.uniforms.uWounds.value = this.table.texture;
-    this.table.data.fill(0); this.table.upload(); this.bare = true;
+    this.forget();
   }
+
+  /** Everybody is unhurt again. */
+  forget(): void { this.patches.clear(); this.table.data.fill(0); this.table.upload(); this.bare = true; }
 
   /** The patch of a wound: its own, a free one, or the one that was looked after longest ago. */
   private patch(person: number, seed: number, time: number): readonly [number, boolean] {

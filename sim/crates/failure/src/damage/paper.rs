@@ -317,7 +317,10 @@ impl Job<'_, '_> {
             let volume = 0.45 * m::PI * wide * wide * blown.depth;
             self.chips(fan.at(0.05 * speed + 2.0), mat, volume * 0.55, 7, 0.6);
             self.crumbs(fan, GrainKind::Crumb, mat, 46, (0.4e-3, 2.6e-3), 0.0);
-            self.dust(fan, mat, volume * 700.0 * 0.15, 64, 0.022, 1.2);
+            // The plug goes with the bullet; the gypsum that breaks off around it only spills out behind.
+            let fines = volume * 700.0 * 0.15;
+            self.dust(fan, mat, fines * 0.6, 40, 0.022, 1.2);
+            self.dust(fan.at(0.02 * speed + 1.0), mat, fines * 0.4, 28, 0.018, 1.2);
         }
     }
 

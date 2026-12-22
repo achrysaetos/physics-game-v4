@@ -1,10 +1,11 @@
+import { Crane } from '../../app/camera';
 import { memory } from './memory';
 import * as THREE from 'three';
 import type { Batch } from '../surfaces';
 import { levelsOf, pickLevel } from '../lod';
 import { TIERS } from '../quality';
 import { draw } from '../sun';
-import { createRenderer, type CameraState, type DebugView, type RenderOptions, type ScarView, type ShardDef } from '../index';
+import { createRenderer, type CameraState, type DebugView, type FrameInput, type RenderOptions, type ScarView, type ShardDef } from '../index';
 import { gunMoment, gunView } from './guns';
 import { fixture, mockFrame, mockOverlay, model, near, placed, scene, views, world } from './mock';
 
@@ -14,7 +15,14 @@ declare global { interface Window { shoot: (query: string) => Promise<Shot[]> } 
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const page = new URLSearchParams(location.search);
 const renderer = createRenderer(canvas, page.get('assets') ?? './assets/', { compress: page.has('press'), rehearse: page.has('rehearse'), ...(page.has('budget') ? { budget: Number(page.get('budget')) } : {}) });
-const camera = (name: string): CameraState => gunView(name, innerWidth / innerHeight) ?? placed(name) ?? (name.includes(',') ? near(name) : views[name]) ?? views.wide!;
+/** `~x_y_z_yaw_tilt_tall`: the app's own camera, as takes give it. */
+const craned = (name: string): CameraState | null => {
+  if (!name.startsWith('~')) return null;
+  const [x, y, z, yaw, tilt, tall] = name.slice(1).split('_').map(Number) as [number, number, number, number, number, number], crane = new Crane();
+  crane.set({ at: [x, y, z], yaw, tilt, tall });
+  return crane.state();
+};
+const camera = (name: string): CameraState => craned(name) ?? gunView(name, innerWidth / innerHeight) ?? placed(name) ?? (name.includes(',') ? near(name) : views[name]) ?? views.wide!;
 
 /** Reads what `tools/damage` wrote: every array in the JSON is [byte offset, length] in the .bin beside it. */
 async function load<T>(name: string): Promise<T[]> {
@@ -22,6 +30,13 @@ async function load<T>(name: string): Promise<T[]> {
   const read = (v: unknown, k: string): unknown => (k === 'pose' ? v : Array.isArray(v) ? new (k === 'index' ? Uint32Array : Float32Array)(bin, v[0], v[1])
     : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([key, x]) => [key, read(x, key)])) : v);
   return (list as unknown[]).map((x) => read(x, '') as T);
+}
+
+const moments = new Map<string, Promise<FrameInput>>();
+/** Reads what `tools/capture.mjs only=moment` kept. */
+async function moment(file: string): Promise<FrameInput> {
+  const buf = await fetch(`/@fs${file}`).then((r) => r.arrayBuffer()), head = buf.byteLength - new Uint32Array(buf, 0, 1)[0]!, types = { Float32Array, Float64Array, Uint32Array, Uint16Array, Uint8Array, Int32Array };
+  return JSON.parse(new TextDecoder().decode(new Uint8Array(buf, head)), (_, v) => (v?.$ ? new types[v.$ as keyof typeof types](buf, 8 + v.at, v.n) : v));
 }
 
 async function setup(q: URLSearchParams): Promise<RenderOptions> {
@@ -34,6 +49,7 @@ async function setup(q: URLSearchParams): Promise<RenderOptions> {
     fixture.glass = new Float32Array(defs.flatMap((d, i) => [first + i, ...d.pose]));
   }
   model.pose = q.get('pose');
+  model.face = q.get('face')?.split(',').map(Number) ?? null;
   model.at = (q.get('at') ?? '4.8,0.1,-90').split(',').map(Number) as [number, number, number];
   fixture.gun = q.has('gun') ? await gunMoment(q.get('gun')!) : null;
   // `tier` holds one level of quality; it counts for `warm` frames only, because a capture is always at its finest.
@@ -46,7 +62,10 @@ async function setup(q: URLSearchParams): Promise<RenderOptions> {
 window.shoot = async (query) => {
   const q = new URLSearchParams(query), num = (k: string, d: number) => Number(q.get(k) ?? d);
   const options = await setup(q), t = num('t', 2), dt = num('dt', 1 / 60), samples = num('samples', 8), warm = num('warm', 0), shots: Shot[] = [];
-  const frame = mockFrame(t, dt);
+  const file = q.get('file'), kept = scene.has('moment') && file ? await (moments.get(file) ?? moments.set(file, moment(file)).get(file)!) : null;
+  // `drop=clouds,glow` leaves those parts of the moment out, to find which one a fault comes from.
+  if (kept) for (const k of (q.get('drop') ?? '').split(',').filter(Boolean)) if (k === 'wounds') for (const p of kept.people) Object.assign(p, { wounds: new Float32Array(0) }); else Object.assign(kept, { [k]: new Float32Array(0) });
+  const frame = kept ?? mockFrame(t, dt), before = (i: number) => (kept ? { ...kept, paused: true } : mockFrame(t - i * dt, dt));
   if (scene.has('overlay')) options.overlay = mockOverlay(frame);
   renderer.render(frame, camera('wide'), options);
   await renderer.readyPromise;
@@ -64,7 +83,7 @@ window.shoot = async (query) => {
       console.log(`${name}: main thread ${sorted[sorted.length >> 1]!.toFixed(1)} ms, worst ${sorted.at(-1)!.toFixed(1)}`);
     }
     const t0 = performance.now();
-    for (let i = warm; i >= 0 && warm; i--) renderer.render(mockFrame(t - i * dt, dt), camera(name), options);
+    for (let i = warm; i >= 0 && warm; i--) renderer.render(before(i), camera(name), options);
     if (samples) renderer.capture(frame, camera(name), { ...options, samples });
     if (scene.has('pick')) for (const [x, y] of [[0.5, 0.5], [0.3, 0.6], [0.7, 0.4]] as const) console.log(name, x, y, JSON.stringify(renderer.pick(x * innerWidth, y * innerHeight)));
     shots.push({ name: cams.length ? String(k) : name.replaceAll('/', '~'), png: canvas.toDataURL('image/png') });
@@ -81,6 +100,7 @@ window.shoot = async (query) => {
       console.log(costs.sort((x, y) => y.ms - x.ms).slice(0, 24).map((c) => `${c.ms.toFixed(0)} ms ${c.what}`).join('\n'));
     }
     if (q.has('memory')) console.log(memory());
+    if (q.has('meter')) { const d = new Float32Array(4); renderer.three.readRenderTargetPixels((renderer as unknown as { meters: THREE.WebGLRenderTarget[] }).meters[1]!, 0, 0, 1, 1, d); console.log(`${name}: lens opened by ${d[0]!.toFixed(2)} stops, light ${d[1]!.toFixed(2)}`); }
     if (q.has('tally')) {
       // Where the triangles are.
       const sums = new Map<string, number>();

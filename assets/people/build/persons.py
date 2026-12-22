@@ -51,7 +51,7 @@ PEOPLE = {
                 race=dict(african=0.75, caucasian=0.25), details={}, face=FACES["p02"]),
     "p03": dict(limbs=MALE, sex="m", height=1.76, mass=105.0, gender=1.0, age=0.66, muscle=HEAVY, proportions=0.40,
                 race=dict(caucasian=0.6, asian=0.4), details={"stomach/stomach-tone-decr": 0.6, "stomach/stomach-pregnant-incr": 0.22, "neck/neck-double-incr": 0.5}, face=FACES["p03"]),
-    "p04": dict(limbs=LONG, sex="m", height=1.92, mass=78.0, gender=1.0, age=0.53, muscle=0.50, proportions=0.55,
+    "p04": dict(limbs=LONG, sex="m", height=1.92, mass=78.0, gender=1.0, age=0.53, muscle=0.50, proportions=0.55, fly=.45,
                 race=dict(african=1.0), details={}, face=FACES["p04"]),
     "p05": dict(limbs=MALE, sex="m", height=1.70, mass=74.0, gender=1.0, age=0.90, muscle=SOFT, proportions=0.45,
                 race=dict(caucasian=1.0), details={"stomach/stomach-tone-decr": 0.5, "stomach/stomach-pregnant-incr": 0.08}, face=FACES["p05"]),

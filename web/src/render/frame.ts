@@ -56,6 +56,8 @@ export interface PersonView {
    * age s, seed, the way out in rest space xyz, kind (0 a bullet's way in, 1 its way out, 2 blood on a palm).
    */
   wounds?: Float32Array;
+  /** Where every node of the clothes and flesh is, four words each as `Soft::show` in sim/src/soft/mod.rs packs them. Empty: all as skinned. */
+  soft?: Float32Array;
 }
 
 /** (1 + parts) x 7: the frame's pose, then each part in the order of `parts` in the gun's spec. A part with rotation 0, 0, 0, 0 is not there: a magazine on the floor is a gun of which only that is left. */

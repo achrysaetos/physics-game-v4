@@ -16,8 +16,8 @@ job() {
   $py "$here/common/build.py" "$1" "$2" "$work/$1"
   $py "$here/common/paint.py" "$work/$1"
   $py "$here/common/export.py" "$1" "$work/$1" "$out/$3.glb"
-  # To the nearest 3 micrometres, a quarter of a milliradian and a sixteenth of a texel.
-  node "$here/../people/build/pack.mjs" "$out/$3.glb" POSITION=17 NORMAL=12 TEXCOORD_0=16
+  # To the nearest micrometre, a quarter of a milliradian and a sixteenth of a texel.
+  node "$here/../people/build/pack.mjs" "$out/$3.glb" POSITION=19 NORMAL=12 TEXCOORD_0=16
 }
 [ "$PART" = rounds ] || job gun "${3:-4096}" "$gun"
 [ "$PART" = gun ] || job rounds "${4:-2048}" "$($py -c 'import parts; print(parts.ROUNDS_FILE)' | tail -1)"

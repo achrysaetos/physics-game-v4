@@ -6,7 +6,7 @@ use crate::math::*;
 use crate::person::SEGS;
 use crate::world::*;
 
-pub const COUNT: usize = 18;
+pub const COUNT: usize = 19;
 /// Index of each array in `Views::of`.
 pub mod id {
     pub const BODIES: usize = 0;
@@ -34,6 +34,8 @@ pub mod id {
     pub const CLOUDS: usize = 16;
     /// Hot gas and sparks seen since the last frame, 11 each: middle, covariance, joules of light, kelvin.
     pub const GLOW: usize = 17;
+    /// For every person how many nodes follow, then four words each. See `soft::Soft::show`.
+    pub const SOFT: usize = 18;
 }
 
 /// While the crack front runs the pane is drawn as one sheet; after that every shard is drawn on its own.
@@ -79,6 +81,7 @@ impl Views {
             for s in 0..SEGS { pose(&mut of[id::BONES], w.origin(p.seg[s]), w.kin[p.seg[s] as usize].q); }
             for finger in p.fingers().iter().flatten() { put(&mut of[id::FINGERS], finger); }
             put(&mut of[id::FACE], &p.face(w.tick, h));
+            match &p.soft { Some(s) => s.show(p, w, &mut of[id::SOFT]), None => of[id::SOFT].push(0.0) }
             for o in &p.harm.openings {
                 of[id::WOUNDS].push(p.id as f32);
                 of[id::WOUNDS].push(o.seg as f32);
@@ -156,9 +159,12 @@ impl Views {
         }
         // All the burning gas of one shot as one lamp. The share of a glow that eyes see grows about as the seventh power
         // of its temperature.
-        for (id, dir) in w.gas.flashes.clone() {
+        for f in w.gas.flashes.clone() {
             let (mut at, mut joules, mut seen, mut far) = (V3::ZERO, 0.0, 0.0, 0.0);
-            for g in w.gas.glow.iter().filter(|g| g.id == id) {
+            for i in 0..w.gas.glow.len() {
+                if w.gas.glow[i].id != f.id { continue; }
+                w.gas.glow[i].at = f.carry(w, &w.gas.glow[i]);
+                let g = &w.gas.glow[i];
                 let k = g.joules * (g.kelvin / 2000.0).powi(7);
                 at += g.at * k;
                 far += (g.at.length_squared() + g.spread.trace()) * k;
@@ -169,7 +175,7 @@ impl Views {
             let at = at / seen;
             let l = &mut of[id::LIGHT];
             vec(l, at);
-            vec(l, dir);
+            vec(l, f.dir);
             put(l, &[joules, 2000.0 * pow(seen / joules, 1.0 / 7.0), ((far / seen - at.length_squared()).max(0.0) / 3.0).sqrt()]);
         }
         for g in w.gas.glow.drain(..) {
@@ -246,6 +252,8 @@ pub fn overlay(o: &mut Vec<f32>, w: &World) {
         let (c, v) = p.com(w);
         line(c, v3(c.x, p.balance.floor, c.z), 4.0);
         line(c, c + v * 0.25, 4.0);
+        // The hidden help the player's own shooter gets, 1 cm for 3 N or 2 N·m.
+        if let Some(s) = &p.steady { line(c, c + s.push / 300.0, 0.0); line(c, c + s.turn / 200.0, 0.0); }
     }
     for &i in &w.active {
         let p = &w.pairs[i as usize];

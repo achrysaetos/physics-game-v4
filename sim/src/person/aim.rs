@@ -178,7 +178,8 @@ impl Shooter {
         let gun = &w.guns[g];
         let f = &mut self.finger;
         f.on = self.aim.up.x > 0.6 && self.aim.work.x < 0.15 && self.hands[1].squeeze > 0.1 && self.jobs.is_empty();
-        let wall = 0.0072;
+        // The trigger of the shotgun breaks after 3 mm.
+        let wall = if gun.mech.kind() == 2 { 0.0015 } else { 0.0072 };
         let goal = if !f.on { 0.0 } else if self.order.trigger { 0.016 } else { wall };
         let speed = if goal > f.want { if self.order.trigger { 0.24 } else { 0.10 } } else { 0.30 };
         f.want += (goal - f.want).clamp(-speed * dt, speed * dt);

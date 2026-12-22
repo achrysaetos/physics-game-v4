@@ -63,12 +63,15 @@ impl Air {
             if x < 0 || y < 0 || z < 0 || x >= N[0] as i64 || y >= N[1] as i64 || z >= N[2] as i64 { continue; }
             let i = at(x as usize, y as usize, z as usize);
             if !self.open.is_empty() && self.open[i] == 0.0 { continue; }
-            let k = (1.0 - (v3(x as f64, y as f64, z as f64) - g).length_squared() / (4.0 * r * r)).max(0.0);
-            let k = k * k * k;
+            let d = (v3(x as f64, y as f64, z as f64) - g).length_squared();
+            let k = (1.0 - d / (4.0 * r * r)).max(0.0);
+            // Beside a wall every open cell can lie out of reach; then the nearest takes it all.
+            let k = k * k * k + 1e-9 * exp(-8.0 * d);
             near[n] = (i, k);
             n += 1;
             sum += k;
         } } }
+        if sum <= 0.0 { return; }
         for (i, k) in &near[..n] { self.haze[*i] += (area / (CELL * CELL * CELL) * k / sum) as f32; }
     }
 

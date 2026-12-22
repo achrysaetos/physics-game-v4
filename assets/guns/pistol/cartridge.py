@@ -28,6 +28,11 @@ def bullet_profile(z0):
     return out
 
 
+def silhouette(spent):
+    """Outline of the whole round, to look for overlaps."""
+    return case_outside() + ([] if spent else bullet_profile(A.case_length + 0.05))
+
+
 def live():
     """Closed at the mouth by the bullet, so the case is modelled solid."""
     p = case_outside()

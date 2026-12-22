@@ -55,7 +55,7 @@ export class Game {
     const all: readonly Spot[] = spots ?? [{ id: 'shooter', at: shooter.pos, yaw: shooter.yaw, armed: 15 }, ...people.slice(0, 4).map((s, i) => ({ id: `p0${i + 1}`, at: s.pos, yaw: s.yaw }))];
     const cast = all.map(({ id, at = [0, 0, 0], yaw = 0, limp, armed, untaught }): Cast => ({ id, def: personFile(id), x: at[0], y: at[1], z: at[2], yaw, limp, armed, untaught }));
     const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-    const setup: Setup = { wasm: new URL(`${base}sim.wasm`, document.baseURI).href, materials: materialsText, room: roomText, people: cast, brain: brain && new URL(brain, document.baseURI).href, settle };
+    const setup: Setup = { wasm: new URL(`${base}sim.wasm`, document.baseURI).href, materials: materialsText, room: roomText, people: cast, brain: brain && new URL(brain, document.baseURI).href, soft: new URL(`${base}people/soft/`, document.baseURI).href, settle };
     const ready = await new Promise<{ step: number; props: number[]; segments: number[][] }>((yes, no) => {
       worker.onmessage = ({ data }: MessageEvent<FromWorker>) => { if ('ready' in data) yes(data.ready); else if ('failed' in data) no(new Error(data.failed)); };
       worker.onerror = (e) => no(new Error(e.message));
@@ -63,6 +63,8 @@ export class Game {
     });
     return new Game(worker, room, cast, ready.step, ready.props, ready.segments);
   }
+
+  close(): void { this.worker.terminate(); }
 
   get busy(): boolean { return this.waiting !== null; }
 
@@ -87,12 +89,15 @@ export class Game {
       this.scarList = r.scars.map((s) => this.scars.get(s.name)!);
     }
     const view = (n: ViewName) => { const i = VIEW.indexOf(n), from = i ? r.ends[i - 1]! : 0; return new Float32Array(r.data, from * 4, r.ends[i]! - from); };
-    const bones = view('bones'), fingers = view('fingers'), face = view('face'), wounds = view('wounds'), guns = view('guns'), haze = view('air');
+    const bones = view('bones'), fingers = view('fingers'), face = view('face'), wounds = view('wounds'), guns = view('guns'), haze = view('air'), soft = view('soft');
+    let node = 0;
     const mien = face.length / this.world.people.length;
     const people = this.world.people.map((_, i): PersonView => {
       const mine: number[] = [];
       for (let k = 0; k < wounds.length; k += STRIDE.wounds + 1) if (wounds[k] === i) mine.push(...wounds.subarray(k + 1, k + 1 + STRIDE.wounds));
-      return { bones: bones.subarray(i * 154, i * 154 + 154), fingers: fingers.subarray(i * 40, i * 40 + 40), face: face.subarray(i * mien, i * mien + mien), wounds: new Float32Array(mine) };
+      const nodes = soft[node++]!, from = node;
+      node += nodes * 4;
+      return { soft: soft.subarray(from, node), bones: bones.subarray(i * 154, i * 154 + 154), fingers: fingers.subarray(i * 40, i * 40 + 40), face: face.subarray(i * mien, i * mien + mien), wounds: new Float32Array(mine) };
     });
     // A magazine on the floor counts as a gun of which nothing else is there, so the list of guns grows with them.
     const held: Float32Array[] = [];
