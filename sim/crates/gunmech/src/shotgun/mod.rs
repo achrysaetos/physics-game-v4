@@ -554,7 +554,8 @@ impl Works<N> for Shotgun {
         let s = self.spec.clone();
         for slot in &mut self.loose {
             let Some(c) = slot else { continue };
-            let reach = 0.5 * c.len(&s.cartridge) + 0.004;
+            // A hull is long, and turns about a point near its head: outside means that its far end is out too.
+            let reach = c.com.max(c.len(&s.cartridge) - c.com) + s.cartridge.rim_r;
             let floor = s.loading.floor;
             // Out of the loading port, back into the hand or down to the ground.
             if c.fly.is_none() && c.rail == Rail::Under && c.head().y.max(c.at(c.len(&s.cartridge), 0.0).y) < floor - 0.013 {

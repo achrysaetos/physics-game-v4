@@ -51,7 +51,7 @@
     "strike_r": 0.0415, "cock": 0.93, "max": 1.12, "hook_r": 0.0125, "hook_depth": 0.0009, "friction": 0.014, "torque0": 0.62, "rate": 0.62
   },
   "sear": {
-    "mass": 0.011, "inertia": 1.2e-06, "pivot": [0, -0.0585, -0.1165], "nose_r": 0.013, "tab_r": 0.0145, "spring0": 0.05, "spring_rate": 0.25, "max": 0.16,
+    "mass": 0.011, "inertia": 1.2e-06, "pivot": [0, -0.0565, -0.1052], "nose_r": 0.013, "tab_r": 0.0145, "spring0": 0.05, "spring_rate": 0.25, "max": 0.16,
     "mu": 0.13
   },
   "trigger": {
@@ -114,7 +114,7 @@
     {"id": "shell_latch", "index": 10, "node": "shell_latch", "mass": 0.0055, "motion": "springy arm on the left, turns about y at its rear", "origin": [0.0138, -0.0312, -0.098], "travel": [0, 0.0032], "unit": "m at the hook"},
     {"id": "shell_stop", "index": 11, "node": "shell_stop", "mass": 0.0055, "motion": "springy arm on the right, turns about y at its rear", "origin": [-0.0138, -0.0312, -0.098], "travel": [0, 0.0032], "unit": "m at the hook"},
     {"id": "hammer", "index": 12, "node": "hammer", "mass": 0.046, "motion": "turns about x, 0 on the firing pin", "origin": [0, -0.042, -0.0945], "travel": [0, 1.12], "unit": "rad"},
-    {"id": "sear", "index": 13, "node": "sear", "mass": 0.011, "motion": "turns about x", "origin": [0, -0.0585, -0.1165], "travel": [0, 0.16], "unit": "rad"},
+    {"id": "sear", "index": 13, "node": "sear", "mass": 0.011, "motion": "turns about x", "origin": [0, -0.0565, -0.1052], "travel": [0, 0.16], "unit": "rad"},
     {"id": "trigger", "index": 14, "node": "trigger", "mass": 0.021, "motion": "turns about x", "origin": [0, -0.0535, -0.1375], "travel": [0, 0.17], "unit": "rad"},
     {"id": "disconnector", "index": 15, "node": "disconnector", "mass": 0.005, "motion": "link on the trigger, drops along y while the action is open", "origin": [0, -0.0436, -0.1375], "travel": [0, 0.003], "unit": "m", "on": "trigger"},
     {"id": "action_lock", "index": 16, "node": "action_lock", "mass": 0.0125, "motion": "turns about x, front end up behind the left bar", "origin": [0.0133, -0.05, -0.13], "travel": [-0.0042, 0], "unit": "m at the front end"},
@@ -188,7 +188,7 @@
   "hulls": {
     "note": "Boxes for the world contact solver: centre, half size, pitch about x in radians (nose up positive). The slide boxes move with the fore-end.",
     "frame": [
-      {"centre": [0, -0.0155, -0.093], "half": [0.0168, 0.032, 0.107], "pitch": 0},
+      {"centre": [0, -0.01475, -0.095], "half": [0.017, 0.03275, 0.109], "pitch": 0},
       {"centre": [0, -0.0555, -0.122], "half": [0.0105, 0.0085, 0.046], "pitch": 0},
       {"centre": [0, -0.0905, -0.126], "half": [0.006, 0.0022, 0.034], "pitch": 0},
       {"centre": [0, -0.077, -0.0835], "half": [0.006, 0.0135, 0.0025], "pitch": 0},
@@ -196,13 +196,13 @@
       {"centre": [0, -0.0312, 0.222], "half": [0.0129, 0.0129, 0.208], "pitch": 0},
       {"centre": [0, -0.0165, 0.414], "half": [0.0138, 0.0285, 0.012], "pitch": 0},
       {"centre": [0, 0.0135, 0.462], "half": [0.0015, 0.0035, 0.0015], "pitch": 0},
-      {"centre": [0, -0.0365, -0.226], "half": [0.0165, 0.0205, 0.028], "pitch": 0.08},
-      {"centre": [0, -0.066, -0.257], "half": [0.0165, 0.034, 0.018], "pitch": -0.5},
-      {"centre": [0, -0.051, -0.333], "half": [0.0175, 0.03, 0.062], "pitch": 0.19},
-      {"centre": [0, -0.0855, -0.438], "half": [0.0195, 0.047, 0.058], "pitch": 0.17}
+      {"centre": [0, -0.0365, -0.226], "half": [0.0165, 0.0205, 0.028], "pitch": 0.08, "mat": "pine"},
+      {"centre": [0, -0.066, -0.257], "half": [0.0165, 0.034, 0.018], "pitch": -0.5, "mat": "pine"},
+      {"centre": [0, -0.051, -0.333], "half": [0.0175, 0.03, 0.062], "pitch": 0.19, "mat": "pine"},
+      {"centre": [0, -0.0855, -0.438], "half": [0.0195, 0.047, 0.058], "pitch": 0.17, "mat": "pine"}
     ],
     "slide": [
-      {"centre": [0, -0.0312, 0.205], "half": [0.0222, 0.0222, 0.093], "pitch": 0}
+      {"centre": [0, -0.0312, 0.205], "half": [0.0222, 0.0222, 0.093], "pitch": 0, "mat": "pine"}
     ],
     "hammer": [],
     "magazine": [],
