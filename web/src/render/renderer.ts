@@ -55,6 +55,8 @@ export interface Renderer {
 }
 
 const TILE = 24;
+/** Light of this temperature comes out neutral. Above the sun's own, so that the sun stays warm. */
+const WHITE = 6300;
 const DEBUG: Record<DebugView, number> = { albedo: 1, normal: 2, rough: 3, irradiance: 4, ao: 5, sun: 6, ssr: 7, velocity: 9, air: 10, flash: 11 };
 
 export function createRenderer(canvas: HTMLCanvasElement, assetsBase: string): Renderer {
@@ -139,7 +141,6 @@ class ShopRenderer implements Renderer {
     this.tex = { gAlbedo: t(), gNormal: t(), gMotion: t(), gIndirect: t(), gParams: t(), gDepth: t(), uAo: t(), uRaw: t(), uLit: t(), uSsr: t(), uOcclusion: t(), uAir: t() };
     this.flash = new Flash(this.lightU, this.tex, this.out);
     this.gi = new ProbeGi(this.lightU, this.flash.uniforms);
-    this.lightU.uGi!.value = this.gi.sun.texture;
     this.lightU.uFlashGi!.value = this.gi.flash.texture;
 
     this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, (p) => this.blood.uniform(p));
@@ -148,6 +149,7 @@ class ShopRenderer implements Renderer {
     this.occluders = new Occluders(this.lightU, this.tex);
     this.lightU.uSunGlass!.value = this.glass.map.texture;
     const all = { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU, uDebug: this.debug, uOutSize: this.out };
+    const white = kelvinRGB(WHITE);
     this.pass = {
       ao: new Pass('ao', glsl(aoFs), { ...all, uRadius: u(0.42) }),
       aoFilter: new Pass('ao-filter', glsl(aoFilterFs), all),
@@ -161,7 +163,7 @@ class ShopRenderer implements Renderer {
       motion: new Pass('motion-blur', glsl(motionFs), { ...all, uSource: t(), uTiles: t(), uShutter: u(0.5) }),
       down: new Pass('bloom-down', glsl(bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
       up: new Pass('bloom-up', glsl(bloomUpFs), { ...all, uSource: t(), uWeight: u(0.5) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
-      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, uSource: t(), uBloom: t(), uGrain: u(0.012), uSquashed: u(0) }),
+      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, uSource: t(), uBloom: t(), uGrain: u(0.012), uSquashed: u(0), uWhite: u(new THREE.Vector3(1 / white.r, 1 / white.g, 1 / white.b)) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
     this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
@@ -235,6 +237,7 @@ class ShopRenderer implements Renderer {
     this.glass.setRoom(room);
     this.pending = Promise.all([loadWorld(world, this.assetsBase, this.factory, this.poses), this.glass.loadFilm(this.assetsBase)]).then(([loaded]) => {
       if (this.world !== world) return;
+      this.gi.setBaked(loaded.grid);
       this.fixed = loaded.batches; this.scars.clear(); this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces;
       this.skeletons.setPeople(loaded.specs);
       this.blood.setPeople(loaded.specs, loaded.blood);
@@ -257,6 +260,11 @@ class ShopRenderer implements Renderer {
     if (ev !== this.lastEv) { this.giDirty = true; this.lastEv = ev; }
   }
 
+  private settle(r: THREE.WebGLRenderer): void {
+    this.lightU.uGi!.value = this.gi.still(r, this.view.uniforms.uExposure!.value as number);
+    this.giDirty = false;
+  }
+
   private cuts(options: RenderOptions): void {
     const room = this.world!.room, cam = this.view.camera.position, H = room.size[1];
     const auto = (nx: number, nz: number, d: number) => {
@@ -269,7 +277,7 @@ class ShopRenderer implements Renderer {
     };
     for (const g of Object.keys(amount) as CutGroup[]) {
       const a = options.cut?.[g] ?? amount[g];
-      const top = g === 'ceiling' ? H + 1 : H - 0.004, low = g === 'ceiling' ? -1 : 0.16;
+      const top = H + 1, low = g === 'ceiling' ? -1 : 0.16;
       if (g === 'west') this.glass.own.uWestCut!.value = THREE.MathUtils.lerp(H + 1, low, a);
       this.factory.cutPlanes[g].value.set(0, 1, 0, THREE.MathUtils.lerp(top, low, a));
     }
@@ -308,7 +316,7 @@ class ShopRenderer implements Renderer {
     this.sun.render(r, this.batches);
     this.glass.renderSun(r);
     if (this.flash.lit) { this.flash.renderShadow(r, this.batches); this.gi.solve(r, 'flash', 2); }
-    if (this.giDirty) { this.gi.solve(r, 'sun', 4); this.giDirty = false; }
+    if (this.giDirty) this.settle(r);
 
     draw(r, this.scene, this.view.camera, this.g, this.batches, (b) => b.gbuffer, true);
     this.pass.ao.run(r, this.aoRaw);
@@ -349,7 +357,7 @@ class ShopRenderer implements Renderer {
     for (const c of Object.values(this.factory.cutPlanes)) c.value.set(0, 1, 0, 100);
     this.glass.own.uWestCut!.value = 100; this.lightU.uFlashOn!.value = 0; this.debug.value = 0;
     this.sun.render(r, this.fixed); this.glass.renderSun(r);
-    this.gi.solve(r, 'sun', 4); this.giDirty = false;
+    this.settle(r);
     this.mirrors.capture(r, this.view.uniforms.uExposure!.value as number, (camera, rt, face) => {
       this.view.borrow(camera, size);
       draw(r, this.scene, camera, g, this.fixed.filter((b) => b.placement.kind !== 'skinned'), (b) => b.gbuffer, true);

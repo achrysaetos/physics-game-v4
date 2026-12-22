@@ -2,6 +2,7 @@ in vec2 vUv; layout(location = 0) out vec4 o;
 uniform sampler2D uSource, uBloom;
 uniform vec2 uOutSize;
 uniform float uGrain;
+uniform vec3 uWhite;       // white balance
 uniform int uDebug;
 uniform float uSquashed;
 // AgX (Troy Sobotka) worked in Rec. 2020 as Blender does, after Benjamin Wrensch's polynomial fit.
@@ -12,7 +13,10 @@ vec3 agx(vec3 v) {
            0.0482516061458583, 0.101439036467562, 0.811302368396859) * v;
   v = clamp(log2(max(v, 1e-10)), -12.47393, 4.026069);
   v = (v + 12.47393) / 16.5;
-  v = clamp((v - 0.4) * 1.2 + 0.4, 0.0, 1.0);     // the "medium high contrast" look
+  // The "medium high contrast" look, but its shoulder still reaches white only at the end of the range, so that
+  // plaster in full sun keeps its texture.
+  vec3 c = (v - 0.4) * 1.2 + 0.4;
+  v = clamp(mix(c, 0.76 + (v - 0.7) * 0.8, step(0.7, v)), 0.0, 1.0);
   vec3 a = v * v, b = a * a;
   v = 15.5 * b * a - 40.14 * b * v + 31.96 * b - 6.868 * a * v + 0.4298 * a + 0.1191 * v - 0.00232;
   v = mat3(1.1271005818144368, -0.1413297634984383, -0.14132976349843826,
@@ -29,7 +33,7 @@ void main() {
     c = mix(c, textureLod(uBloom, vUv, 0.0).rgb * 0.5, 0.05);
     vec2 q = (vUv - 0.5) * vec2(uOutSize.x / uOutSize.y, 1.0);
     c *= 1.0 / sq(1.0 + 0.10 * dot(q, q));
-    c = srgb(agx(c));
+    c = srgb(agx(c * uWhite));
     // Sensor grain: strongest in the lower mid-tones, soft over about a pixel.
     ivec2 px = ivec2(gl_FragCoord.xy);
     float g = 0.0;

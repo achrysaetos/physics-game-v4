@@ -224,7 +224,7 @@ void main() {
   oMotion = vec4(v, float(vId.x + 16 * (vId.y >> 11)), float(vId.y & 2047));
   oIndirect = vec4(0.0);
 #ifdef LIGHTMAP
-  if (!cap) oIndirect = vec4(texture(uLightMap, vUv1).rgb * uLightMapScale * uExposure, 1.0);
+  if (!cap) oIndirect = vec4(texture(uLightMap, vec2(vUv1.x, 1.0 - vUv1.y)).rgb * uLightMapScale * uExposure, 1.0);
 #endif
   oParams = vec4(params, s.ao);
 }

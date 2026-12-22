@@ -104,9 +104,9 @@ export class DataTex {
 }
 
 /** Black-body colour in linear Rec.709, scaled to luminance 1, seen by a camera balanced for `white`. */
-export function kelvinRGB(kelvin: number, white = 6300): THREE.Color {
-  const a = blackbody(kelvin), b = blackbody(white);
-  const c = [a[0] / b[0], a[1] / b[1], a[2] / b[2]] as const;
+/** Linear Rec. 709 colour of a glowing body, luminance 1. */
+export function kelvinRGB(kelvin: number): THREE.Color {
+  const c = blackbody(kelvin);
   const y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
   return new THREE.Color(c[0] / y, c[1] / y, c[2] / y);
 }

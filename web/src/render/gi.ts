@@ -17,7 +17,7 @@ export interface PatchFace { n: [number, number, number]; color: [number, number
 
 /** Radiosity on the room's shell, solved into a grid of L1 probes. Two cheap passes a bounce. */
 export class ProbeGi {
-  readonly sun = this.atlas();
+  private readonly sun = this.atlas();
   readonly flash = this.atlas();
   private readonly spare = this.atlas();
   private readonly radiosity = target(PATCHES, 1, [{ filter: THREE.NearestFilter }]);
@@ -25,6 +25,8 @@ export class ProbeGi {
   private readonly seen = target(PATCHES, GI_CELLS[0] * GI_CELLS[1] * GI_CELLS[2], [{ type: THREE.UnsignedByteType, format: THREE.RedFormat, filter: THREE.NearestFilter }]);
   private readonly slabs = { lo: u(Array.from({ length: SLABS }, () => new THREE.Vector4())), hi: u(Array.from({ length: SLABS }, () => new THREE.Vector4())) };
   private readonly wall = u(new THREE.Vector4());
+  private baked: Float32Array | null = null;
+  private readonly bakedTex = new THREE.DataTexture(new Uint16Array(GI_CELLS[0] * GI_CELLS[1] * GI_CELLS[2] * 3 * 4), GI_CELLS[0] * GI_CELLS[1], GI_CELLS[2] * 3, THREE.RGBAFormat, THREE.HalfFloatType);
   private count = 0;
   private stale = true;
   private readonly seenPass: Pass;
@@ -33,6 +35,7 @@ export class ProbeGi {
   readonly skyL = u(new THREE.Color());
 
   constructor(shared: Uniforms, flashUniforms: Uniforms) {
+    this.bakedTex.minFilter = this.bakedTex.magFilter = THREE.LinearFilter;
     shared.uGiCells = u(new THREE.Vector3(...GI_CELLS));
     shared.uGiMin = u(new THREE.Vector3(...MIN));
     shared.uGiPerMetre = u(PER_METRE);
@@ -96,6 +99,26 @@ export class ProbeGi {
     this.wall.value.set(wall.isEmpty() ? 1e3 : (wall.min.x + wall.max.x) / 2, wall.min.z, 0, 0);
     this.stale = true;
     this.patches.upload();
+  }
+
+  /** Baked irradiance in kilolux, nine coefficients a colour a probe, x fastest: see assets/room/README.md. */
+  setBaked(coefficients: Float32Array | null): void { this.baked = coefficients; }
+  get isBaked(): boolean { return this.baked !== null; }
+  private expose(exposure: number): void {
+    const c = this.baked!, d = this.bakedTex.image.data as Uint16Array, [nx, ny, nz] = GI_CELLS, half = THREE.DataUtils.toHalfFloat, k = 1000 * exposure;
+    for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) for (let b = 0; b < 3; b++) {
+      const at = (((z * ny + y) * nx + x) * 9) * 3 + b, o = ((z + b * nz) * nx * ny + y * nx + x) * 4;
+      d[o] = half((c[at]! / Math.PI) * k);
+      for (let j = 1; j < 4; j++) d[o + j] = half(((c[at + j * 3]! * 1.5) / Math.PI) * k);
+    }
+    this.bakedTex.needsUpdate = true;
+  }
+
+  /** Brings the still light of sun and sky up to date and returns the atlas that holds it. */
+  still(r: THREE.WebGLRenderer, exposure: number): THREE.Texture {
+    if (this.baked) { this.expose(exposure); return this.bakedTex; }
+    this.solve(r, 'sun', 4);
+    return this.sun.texture;
   }
 
   solve(r: THREE.WebGLRenderer, source: 'sun' | 'flash', bounces: number): void {

@@ -61,7 +61,7 @@ mat3 basisFrom(vec3 n) {
 // SH, L1, coefficients of radiance; irradiance reconstruction after Geomerics (non-negative).
 float shIrradiance(vec4 c, vec3 n) {
   float r0 = max(c.x, 1e-6);
-  vec3 r1 = 0.5 * c.yzw;
+  vec3 r1 = c.yzw / 3.0;     // the mean of radiance times direction
   float l1 = length(r1);
   if (l1 < 1e-7) return r0;
   float q = 0.5 * (1.0 + dot(r1 / l1, n));

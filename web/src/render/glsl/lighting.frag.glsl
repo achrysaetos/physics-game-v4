@@ -117,7 +117,14 @@ void main() {
 
   float ao = textureLod(uAo, vUv, 0.0).r * g4.w;
   float occ = textureLod(uOcclusion, vUv, 0.0).r;
-  vec3 e = g3.a > 0.5 ? g3.rgb : s.p.x < OUTDOORS ? uSkyE * 0.55 * PI * (0.6 + 0.4 * s.n.y) : giIrradiance(uGi, s.p, s.n);
+  vec3 e;
+  if (g3.a > 0.5) {
+    // The map holds light on the flat wall; the grid says how it changes with the bump. It knows the fixed
+    // room's own corners already, so the screen's occlusion only has to add what moves.
+    vec3 flat3 = faceNormal(s.p, depth, s.n);
+    e = g3.rgb * clamp(giIrradiance(uGi, s.p, s.n) / max(giIrradiance(uGi, s.p, flat3), vec3(1e-5)), 0.5, 2.0);
+    ao = pow(ao, 0.6);
+  } else e = s.p.x < OUTDOORS ? uSkyE * 0.55 * PI * (0.6 + 0.4 * s.n.y) : giIrradiance(uGi, s.p, s.n);
   vec3 flash = vec3(0.0);
   if (uFlashOn > 0.0) {
     e += giIrradiance(uFlashGi, s.p, s.n);

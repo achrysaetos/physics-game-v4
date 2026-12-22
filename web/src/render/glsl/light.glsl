@@ -8,7 +8,7 @@ uniform vec3 uSunRight, uSunUp;
 uniform vec3 uSunE;            // exposed irradiance on a surface facing the sun, before any glass
 uniform vec3 uSkyE;            // exposed mean radiance of the street sky
 
-uniform sampler2D uGi;         // probe atlas: nx*ny by nz*3; rows of R, G, B; texel = SH L0, L1xyz
+uniform sampler2D uGi;         // probe atlas: nx*ny by nz*3; rows of R, G, B; texel = mean radiance, 3 * mean of radiance times direction
 uniform sampler2D uFlashGi;
 uniform vec3 uGiMin;
 uniform vec3 uGiCells;
