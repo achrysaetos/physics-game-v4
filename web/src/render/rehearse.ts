@@ -44,6 +44,10 @@ export function rehearsal(world: WorldDefs, specs: readonly (PersonSpec | null)[
   // A chip off each of those faces.
   for (const s of scars) shardDefs.push({ material: s.material, positions: square(0), normals: UP, layer: [0, 0, 1, 1], index: s.index, from: { body: s.body, face: s.frame, lay: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]) } });
 
+  // And one in the air: where a bullet meets something that nobody drew, the scar wears the look of its material.
+  const nowhere = new Float32Array([0, 1.7, 0, 1, 0, 0, 0, 0, -1, 0, 1, 0]);
+  scars.push({ material: mat('concrete'), body: -1, frame: nowhere, through: false, cuts: [{ frame: nowhere, deep: 0, outline: QUAD }], core: { seed: 1, radius: 0.01, pit: 0.004, lead: 1, powder: 1, ragged: 0, strata: [mat('concrete'), 1] }, positions: square(0.0005), normals: UP, index: [0, 1, 2, 0, 2, 3], layer: [0, 1, 2, 11] });
+
   const people = specs.map((spec, i) => {
     const bones = new Float32Array(22 * 7), x = -2 + (i % 5), z = -1 + Math.floor(i / 5);
     if (spec) SEGMENTS.forEach((s, k) => { const j = spec.joints[s]; bones.set([j[0] + x, j[1], j[2] + z, ...still], k * 7); });
