@@ -517,7 +517,7 @@ class ShopRenderer implements Renderer {
         at.fromArray(frame.bodies, o + 1);
         for (const h of l.home) stands = Math.max(stands, 1 - THREE.MathUtils.smoothstep(at.distanceTo(h), 0.03, 0.2));
       }
-      l.plane.value.w = THREE.MathUtils.lerp(H + 1, 0.16, (options.cut?.[l.wall] ?? amount[l.wall]) * stands);
+      l.plane.value.w = THREE.MathUtils.lerp(H + 1, -0.1, (options.cut?.[l.wall] ?? amount[l.wall]) * stands);
     }
     for (const g of Object.keys(amount) as CutGroup[]) {
       const a = options.cut?.[g] ?? amount[g];

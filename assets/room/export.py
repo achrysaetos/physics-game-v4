@@ -62,7 +62,7 @@ TINT_MAX = 1.6      # vertex colour is tint / TINT_MAX, the material's baseColor
 
 def room(groups, uv1):
     g = Glb()
-    for (cut, look), d in sorted(groups.items()): m = LOOKS[look]; g.node(f'{cut}__{look}', [g.primitive(d, look, uv1[(cut, look)])], dict(cut=cut, look=look, mat=m['mat'], core=m['core']))
+    for (cut, look), d in sorted(groups.items()): m = LOOKS[look]; g.node(f'{cut}__{look}', [g.primitive(d, look, uv1[(cut, look)])], dict(cut='west' if cut == 'street' else cut, look=look, mat=m['mat'], core=m['core']))
     g.write(os.path.join(OUT, 'room.glb')); return g
 
 
