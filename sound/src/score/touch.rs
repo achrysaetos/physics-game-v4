@@ -1,7 +1,7 @@
 //! Hard things that knock, slide and roll.
 
 use crate::dsp::*;
-use crate::engine::Engine;
+use crate::engine::{Engine, Voice};
 use crate::materials::{Family, Mat};
 use crate::contact::{blow, scrape, Face, Pulse};
 use crate::objects::*;
@@ -21,8 +21,7 @@ const STICKS: f32 = 0.15;
 
 /// One side of a contact: the voice that rings, if any, and what its surface is like.
 pub(super) struct End {
-    pub body: Option<usize>,
-    pub what: Option<Rc<What>>,
+    pub voice: Option<Voice>,
     pub along: f32,
     pub face: Face<'static>,
     /// Pressure per newton, for the ground.
@@ -85,24 +84,20 @@ impl Engine {
             let direct = give_way(&m, dims[2]);
             // Tiles too: bedded in mortar they have no bending waves of their own that anyone could hear.
             if m.family == Family::Stone {
-                return End { body: None, what: None, along: 0.0, face, direct, gun: None };
+                return End { voice: None, along: 0.0, face, direct, gun: None };
             }
-            let i = self.fixed_body(sid, mat, dims, at);
-            let what = self.bodies[i].what.clone();
-            face.drain = what.as_ref().map_or(0.0, |w| w.drain());
-            return End { body: Some(i), what, along: 2.0 * hash_place(at) - 1.0, face, direct: 0.3 * direct, gun: None };
+            let voice = self.fixed_body(sid, mat, dims);
+            face.drain = voice.what.drain();
+            return End { voice: Some(voice), along: 2.0 * hash_place(at) - 1.0, face, direct: 0.3 * direct, gun: None };
         }
         let gun = (m.family == Family::Metal && (self.guns.contains_key(&id) || light.is_some_and(|l| matches!(kind_of(&m, self.mats.name(mat), l.0, self.known.get(&id)), Kind::Gun { .. })))).then_some(id);
-        let part = gun.and_then(|g| self.outside(g, at, rng));
-        let i = part.unwrap_or_else(|| self.loose_body(id, mat, light.map(|l| l.0), at));
-        let what = self.bodies[i].what.clone();
+        let part = gun.and_then(|g| self.outside(g, rng));
+        let voice = part.unwrap_or_else(|| self.loose_body(id, mat, light.map(|l| l.0)));
         let along = light.map_or_else(|| 2.0 * hash_place(at) - 1.0, |l| l.1);
-        if let Some(w) = &what {
-            let end = ((along.abs() - 0.6) / 0.3).clamp(0.0, 1.0);
-            face.round = w.side * (w.edge / w.side).powf(end) * rng.spread(0.35);
-            face.drain = w.drain();
-        }
-        End { body: Some(i), what, along, face, direct: 0.0, gun }
+        let (w, end) = (&voice.what, ((along.abs() - 0.6) / 0.3).clamp(0.0, 1.0));
+        face.round = w.side * (w.edge / w.side).powf(end) * rng.spread(0.35);
+        face.drain = w.drain();
+        End { voice: Some(voice), along, face, direct: 0.0, gun }
     }
 
     /// True when `pa` at one metre is lost among the things that already sound: 50 dB below them all. A heap of screws that
@@ -111,22 +106,25 @@ impl Engine {
         !self.raw && self.loud(pa) * pa < 0.003 * self.din
     }
 
-    /// How long a light touch lasts, s, remembered for steps of a quarter in each thing it depends on.
-    fn touch_time(&mut self, mats: (usize, usize), faces: [Face; 2], mass: f32, v: f32) -> f32 {
-        let step = |x: f32| (4.0 * x.max(1e-9).ln()).round();
-        let of = [faces[0].round, faces[1].round, mass, v].map(step);
-        let key = (mats, of.map(|x| x as i16));
+    /// The push of a light touch, remembered for steps in each thing it depends on.
+    fn touch(&mut self, faces: [Face; 2], mass: f32, v: f32) -> Pulse {
+        // It takes the fifth root of both sizes and of the speed to tell how long the push lasts.
+        const FINE: [f32; 4] = [1.0, 1.0, 4.0, 2.0];
+        let mut of = [faces[0].round, faces[1].round, mass, v];
+        of.iter_mut().zip(FINE).for_each(|(x, n)| *x = (n * x.max(1e-9).ln()).round());
+        let key = (faces.map(|f| [f.hard, f.rough].map(f32::to_bits)), of.map(|x| x as i16));
         if let Some(x) = self.touches.get(&key) {
             return *x;
         }
-        let [ra, rb, mass, v] = of.map(|x| (x / 4.0).exp());
+        let [ra, rb, mass, v] = [0, 1, 2, 3].map(|k| (of[k] / FINE[k]).exp());
         let [a, b] = faces;
-        let len = blow(Face { round: ra, drain: 0.0, ..a }, Face { round: rb, drain: 0.0, ..b }, 1.0 / mass, v).iter().map(Pulse::length).fold(1e-5, f32::max);
+        let all = blow(Face { round: ra, drain: 0.0, ring: None, ..a }, Face { round: rb, drain: 0.0, ring: None, ..b }, 1.0 / mass, v);
+        let one = all.into_iter().max_by(|a, b| a.length().total_cmp(&b.length())).unwrap_or_else(|| Pulse::smooth(1e-5, mass * v));
         if self.touches.len() > 4096 {
             self.touches.clear();
         }
-        self.touches.insert(key, len);
-        len
+        self.touches.insert(key, one);
+        one
     }
 
     fn solid(&mut self, at: V3, mat: usize) -> (i32, V3) {
@@ -147,23 +145,23 @@ impl Engine {
         x
     }
 
-    pub(super) fn loose_body(&mut self, id: i32, mat: usize, mass: Option<f32>, at: V3) -> usize {
+    pub(super) fn loose_body(&mut self, id: i32, mat: usize, mass: Option<f32>) -> Voice {
         let known = self.known.get(&id).copied();
         let mass = known.map(|k| k.mass).or(mass).or(self.weighed.get(&id).copied()).unwrap_or(0.5);
-        self.thing(key(LOOSE, id), at, |e, rng| what_is(&e.mats.list[mat], e.mats.name(mat), mass, known.as_ref(), rng))
+        self.thing(key(LOOSE, id), |e, rng| what_is(&e.mats.list[mat], e.mats.name(mat), mass, known.as_ref(), rng))
     }
 
     /// Two ends meet at speed `v`, feeling `felt` kilograms and passing on `j` newton seconds.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn meet(&mut self, t: f64, ends: [End; 2], felt: f32, j: f32, v: f32, light: (f32, V3), rng: &mut Rng) {
         let (mass, at) = light;
-        let guess: f32 = ends.iter().map(|e| e.what.as_ref().map_or(0.0, |w| w.loudness * j)).sum::<f32>() + ends[0].direct.max(ends[1].direct) * j / 5e-5;
+        let guess: f32 = ends.iter().map(|e| e.voice.as_ref().map_or(0.0, |x| x.what.loudness * j)).sum::<f32>() + ends[0].direct.max(ends[1].direct) * j / 5e-5;
         if self.lost(at, guess) || self.drowned(guess) {
             return;
         }
         let mut taken = Vec::with_capacity(2);
         for (k, e) in ends.iter().enumerate() {
-            let Some(w) = &e.what else { continue };
+            let Some(Voice { what: w, .. }) = &e.voice else { continue };
             let point = w.point(e.along, rng);
             if e.direct > 0.0 {
                 taken.push(Taken { k, weight: w.weights(point, 1.0, 0.0), thrown: Thrown::default(), spin: 0.0 });
@@ -177,10 +175,11 @@ impl Engine {
             taken.push(Taken { k, weight: w.weights(point, aside.sqrt(), (1.0 - aside).sqrt()), thrown: w.thrown(), spin });
         }
         let face = |k: usize| {
-            let ring = taken.iter().find(|x| x.k == k).and_then(|x| Some((&**(&ends[k].what.as_ref()?.ring), x.weight.as_slice())));
+            let ring = taken.iter().find(|x| x.k == k).and_then(|x| Some((&*ends[k].voice.as_ref()?.what.ring, x.weight.as_slice())));
             Face { ring, ..ends[k].face }
         };
-        let mut pulses = blow(face(0), face(1), 1.0 / felt, v);
+        // Nobody can tell just how a touch went that is 30 dB under all that sounds already.
+        let mut pulses = if guess < 0.03 * self.din && !self.raw { vec![self.touch([0, 1].map(|k| ends[k].face), felt, v)] } else { blow(face(0), face(1), 1.0 / felt, v) };
         let sum: f32 = pulses.iter().map(Pulse::impulse).sum();
         for p in &mut pulses {
             p.scale(j / sum);
@@ -191,9 +190,9 @@ impl Engine {
             }
         }
 
-        let mut loud = ends.iter().filter(|e| e.what.is_none()).flat_map(|e| pulses.iter().map(|p| e.direct * p.force.iter().fold(0.0, |a: f32, b| a.max(*b)))).fold(0.0, f32::max);
+        let mut loud = ends.iter().filter(|e| e.voice.is_none()).flat_map(|e| pulses.iter().map(|p| e.direct * p.force.iter().fold(0.0, |a: f32, b| a.max(*b)))).fold(0.0, f32::max);
         for x in &taken {
-            let Some(w) = &ends[x.k].what else { continue };
+            let Some(Voice { what: w, .. }) = &ends[x.k].voice else { continue };
             for p in &pulses {
                 let ring: f32 = w.ring.modes.iter().zip(&x.weight).filter(|x| x.0.hz < 20e3).map(|(q, s)| (q.gain * s * p.reach(q.hz)).powi(2)).sum();
                 let hum: f32 = w.hums().iter().filter(|h| h.f < 20e3).map(|h| (h.gain * p.reach(h.f)).powi(2)).sum();
@@ -208,7 +207,7 @@ impl Engine {
         for p in &mut pulses {
             p.scale(g);
         }
-        for e in ends.iter().filter(|e| e.what.is_none()) {
+        for e in ends.iter().filter(|e| e.voice.is_none()) {
             let em = self.emitter(at, None);
             for p in &pulses {
                 self.add_ground(Ground { e: em, t0: t + p.from as f64, pulse: *p, direct: e.direct });
@@ -216,8 +215,9 @@ impl Engine {
         }
         for x in taken {
             let e = &ends[x.k];
-            let (Some(i), Some(w)) = (e.body, &e.what) else { continue };
-            let body = &mut self.bodies[i];
+            let Some(voice) = &e.voice else { continue };
+            let i = self.wake(voice, at);
+            let (body, w) = (&mut self.bodies[i], &voice.what);
             for p in &pulses {
                 body.push(Push { t0: t + p.from as f64, pulse: *p, weight: x.weight.clone(), direct: e.direct, thrown: x.thrown, spares: w.spares });
             }
@@ -237,16 +237,17 @@ impl Engine {
     /// A push of a given length on a loose thing, for the other workers' blows.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn knock_loose(&mut self, t: f64, id: i32, _m: &Mat, mat: usize, mass: f32, j: f32, len: f32, at: V3, place: f32, _rng: &mut Rng) {
-        let i = self.loose_body(id, mat, Some(mass), at);
-        let pa = self.bodies[i].mode_sum() * j;
+        let voice = self.loose_body(id, mat, Some(mass));
+        let pa = voice.what.loudness * j;
         if !self.lost(at, pa) {
+            let i = self.wake(&voice, at);
             let g = self.loud(pa);
             self.bodies[i].strike(t, len, j * g, 0.0, 0.0, place, |_| 1.0);
         }
     }
 
-    pub(super) fn fixed_body(&mut self, id: i32, mat: usize, dims: V3, at: V3) -> usize {
-        self.thing(key(FIXED, id), at, |e, rng| {
+    pub(super) fn fixed_body(&mut self, id: i32, mat: usize, dims: V3) -> Voice {
+        self.thing(key(FIXED, id), |e, rng| {
             let m = e.mats.list[mat];
             let (kind, mass) = match m.family {
                 Family::Metal => {
@@ -317,20 +318,11 @@ impl Engine {
         let ends = [self.end(ids.0, mats.0, at, None, rng), self.end(ids.1, mats.1, at, None, rng)];
         let names = [self.mats.name(mats.0), self.mats.name(mats.1)];
         let round = if radius > 0.0 { radius } else { ends[0].face.round.min(ends[1].face.round) };
-        let mass = ends.iter().filter(|e| e.direct == 0.0).filter_map(|e| Some(e.what.as_ref()?.ring.mass)).fold(force / 9.81, f32::min);
+        let mass = ends.iter().filter(|e| e.direct == 0.0).filter_map(|e| Some(e.voice.as_ref()?.what.ring.mass)).fold(force / 9.81, f32::min);
         let mut s = scrape((&ends[0].face, names[0]), (&ends[1].face, names[1]), round, mass, force, speed);
-        let mut up = s.hop.unwrap_or(0.0);
-        if up > 0.0 {
-            let len;
-            (up, len) = ends.iter().find_map(|e| self.bodies[e.body?].knocked(up)).unwrap_or_else(|| {
-                let face = |k: usize| Face { round: if radius > 0.0 && ends[k].direct == 0.0 { radius } else { ends[k].face.round }, ..ends[k].face };
-                (up, self.touch_time(mats, [face(0), face(1)], mass, up))
-            });
-            s.len = [len; 2];
-        }
         // What each side makes of it, if nothing but the load it lies under took the ring out of it.
         let guess = |e: &End| {
-            let w = e.what.as_ref()?;
+            let w = &e.voice.as_ref()?.what;
             let dies = 2.0 * w.rest * (force / (9.81 * w.ring.mass)).max(1.0);
             Some(w.loudness * s.j * (s.rate / dies).max(1.0).sqrt() + w.joint * w.loudness)
         };
@@ -338,10 +330,20 @@ impl Engine {
         if self.lost(at, pa) || self.drowned(pa) {
             return;
         }
+        let mut up = s.hop.unwrap_or(0.0);
+        if up > 0.0 {
+            let len;
+            (up, len) = ends.iter().find_map(|e| self.bodies.iter().find(|b| Some(b.key) == e.voice.as_ref().map(|v| v.key))?.knocked(up)).unwrap_or_else(|| {
+                let face = |k: usize| Face { round: if radius > 0.0 && ends[k].direct == 0.0 { radius } else { ends[k].face.round }, ..ends[k].face };
+                (up, self.touch([face(0), face(1)], mass, up).length().max(1e-5))
+            });
+            s.len = [len; 2];
+        }
         // Stone has no voice of its own: what rubs on it speaks for it.
-        let mute: f32 = ends.iter().filter(|e| e.body.is_none()).map(|e| e.direct).sum();
+        let mute: f32 = ends.iter().filter(|e| e.voice.is_none()).map(|e| e.direct).sum();
         for e in &ends {
-            let (Some(i), Some(w)) = (e.body, &e.what) else { continue };
+            let Some(voice) = &e.voice else { continue };
+            let (i, w) = (self.wake(voice, at), &voice.what);
             // A thing rolls and slides on its ends: a case on its rim and lip, a plank or a leg on its foot.
             let side = if rng.uni() < 0.5 { 1.0 } else { -1.0 };
             let weight = if self.bodies[i].stays(up, s.j) { Vec::new() } else { w.weights(w.point(side, rng), 1.0, 0.0) };

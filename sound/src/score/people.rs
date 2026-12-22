@@ -338,7 +338,8 @@ impl Engine {
     #[allow(clippy::too_many_arguments)]
     fn lean(&mut self, t: f64, mat: usize, more: f32, knocks: &[(f32, f32)], g: f32, at: V3, rng: &mut Rng) {
         let Some((id, dims)) = self.room.solid_at(at, mat).map(|(i, s)| (i as i32, s.dims())) else { return };
-        let i = self.fixed_body(id, mat, dims, at);
+        let voice = self.fixed_body(id, mat, dims);
+        let i = self.wake(&voice, at);
         let place = hash_place(at);
         let body = &mut self.bodies[i];
         // Air slips round the edges of a board that moves slowly, so its lowest modes hardly sound.

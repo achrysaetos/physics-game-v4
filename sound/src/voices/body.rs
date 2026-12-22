@@ -592,8 +592,12 @@ impl Body {
         let pushes = || self.pushes.iter().filter(|p| p.t0 < end);
         let choke = pushes().map(|p| -p.spares.max(0.05).ln() / p.lasts() as f32).fold(0.0, f32::max);
         let mut lanes = self.lanes;
-        self.poles(dt, choke, &mut lanes[..self.top]);
+        if choke > 0.0 {
+            let r = (-choke * dt as f32).exp();
+            lanes[..self.top].iter_mut().flat_map(|l| l.pr.iter_mut().chain(&mut l.pi)).for_each(|x| *x *= r);
+        }
         let mut force: Vec<([f32; MAX_BLOCK], [Lanes; LANES])> = Vec::with_capacity(4);
+        let mut thrown = [0.0f32; MAX_BLOCK];
         for p in pushes() {
             let sums = p.pulse.sums();
             let (mut hits, mut takes) = ([0.0; MAX_BLOCK], [[0.0; 8]; LANES]);
@@ -609,8 +613,9 @@ impl Body {
                 takes[i / 8][i % 8] = if x < 0.1 || x > 1.6 { *w } else { w * x / x.sin() };
             }
             let still: f32 = lanes[..self.top].iter().zip(&takes).map(|(l, w)| l.still(w)).sum();
-            for (o, j) in out.iter_mut().zip(&hits) {
+            for ((o, a), j) in out.iter_mut().zip(&mut thrown).zip(&hits) {
                 *o += j * (p.direct / dt as f32 - still);
+                *a += j * p.thrown.gain;
             }
             force.push((hits, takes));
         }
@@ -645,29 +650,32 @@ impl Body {
         }
         self.live = self.top;
         if self.settles > 0.0 {
-            self.air(t, out);
+            self.air(out, &thrown);
         }
     }
 
     /// The slope of the force through a ball's two poles at 1 / tau: the air round a thing that is thrown back.
-    fn air(&mut self, t: f64, out: &mut [f32]) {
-        let end = t + self.dt * out.len() as f64;
-        let finest = self.pushes.iter().filter(|p| p.t0 < end).map(|p| p.pulse.step).fold(f32::MAX, f32::min) as f64;
-        let sub = ((self.dt / finest.max(0.25 * self.settles as f64)).ceil() as usize).clamp(1, 24);
-        let h = self.dt / sub as f64;
-        let x = h as f32 / self.settles;
+    /// `thrown` holds for each frame its push times how much air it moves, spread evenly over the frame.
+    fn air(&mut self, out: &mut [f32], thrown: &[f32]) {
+        let sub = (4.0 * self.dt as f32 / self.settles).ceil().clamp(1.0, 24.0);
+        let x = self.dt as f32 / sub / self.settles;
         let turn = ((-x).exp() * x.cos(), (-x).exp() * x.sin());
-        for (i, o) in out.iter_mut().enumerate() {
-            for s in 0..sub {
-                let mid = t + self.dt * i as f64 + h * (s as f64 + 0.5);
-                let [a, b] = self.slip;
-                self.slip = [a * turn.0 - b * turn.1, a * turn.1 + b * turn.0];
-                let push: f32 = self.pushes.iter().map(|p| p.pulse.at((mid - p.t0) as f32) * p.thrown.gain).sum();
-                let kick = 2.0 * push * h as f32 / (self.settles * self.settles).max(1e-14);
-                self.slip = [self.slip[0] - kick, self.slip[1] + kick];
+        let kick = 2.0 / sub / (self.settles * self.settles).max(1e-14);
+        // Where one frame takes the air and what is heard of it, from either way it can stand and from a push.
+        let frame = |mut slip: [f32; 2], kick: f32| {
+            let mut heard = 0.0;
+            for _ in 0..sub as usize {
+                slip = [slip[0] * turn.0 - slip[1] * turn.1 - kick, slip[0] * turn.1 + slip[1] * turn.0 + kick];
                 // Half of a kick is still to come in the middle of its step; without that the slow part would not cancel.
-                *o += (self.slip[1] - 0.5 * kick) / sub as f32;
+                heard += (slip[1] - 0.5 * kick) / sub;
             }
+            (slip, heard)
+        };
+        let [(a, ha), (b, hb), (c, hc)] = [frame([1.0, 0.0], 0.0), frame([0.0, 1.0], 0.0), frame([0.0; 2], kick)];
+        for (o, x) in out.iter_mut().zip(thrown) {
+            let [s, t] = self.slip;
+            self.slip = [s * a[0] + t * b[0] + x * c[0], s * a[1] + t * b[1] + x * c[1]];
+            *o += s * ha + t * hb + x * hc;
         }
     }
 
@@ -843,7 +851,8 @@ impl Body {
             let [mut x0, mut v0] = self.foot;
             for (i, x) in hits[..b.n].iter_mut().enumerate() {
                 let slip = r.speed - v0;
-                let hold = r.grip * (slip / sticks).tanh() / (1.0 + slip.abs() / SLIPS);
+                let s = (slip / sticks).clamp(-3.0, 3.0);
+                let hold = r.grip * s * (27.0 + s * s) / (27.0 + 9.0 * s * s) / (1.0 + slip.abs() / SLIPS);
                 v0 += (hold - stiff * x0 - loses * v0) / r.mass * dt;
                 x0 += v0 * dt;
                 *x += loud(i) * hold * dt * self.rub_env;
