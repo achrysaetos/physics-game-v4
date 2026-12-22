@@ -28,3 +28,11 @@ Of 205 random falls (shoves of 120 to 230 N·s and feet pulled away, all six peo
 * Head and shoulders land too hard after the most violent throws. People tuck the chin and roll. Bending neck and trunk away from the floor by a rule made it no softer.
 * After a shove the feet slide about 8 cm for each step taken.
 * Some roll on their back two or three times before they get going, where a healthy person would need one try.
+* Nobody crawls. Somebody whose legs no longer carry him lies where he fell and does not drag himself away.
+
+## Where crawling stands
+
+`Wish::on_floor` already has an ask for it (crouch 1 with a speed) and `dream --crawl SHARE` gives that share of the practice to it. After 900
+rounds at 0.35 the floor network still answers with getting up, and with weak legs with lying still, so `Life::beat` sets the wished speed on
+the floor to nothing. Whoever goes on: practise on weakened legs as well (`hurt`), check with `proof BRAIN OUT floor` (the three rows
+"crawls"), then drop that line in `beat`, and count falls again with `fallen`, because getting up must not suffer.

@@ -244,8 +244,9 @@ impl Skills {
         Some(Skills { feet: Net::read(part(&mut b)?)?, floor: Some(Net::read(part(&mut b)?)?) })
     }
 
-    /// The file `read` reads, from the bytes of its two parts.
+    /// The file `read` reads, from the bytes of its two parts. `feet` may be such a file itself: its floor part is replaced.
     pub fn join(feet: &[u8], floor: &[u8]) -> Vec<u8> {
+        let feet = feet.strip_prefix(b"PGF1").and_then(|mut b| part(&mut b)).unwrap_or(feet);
         let mut o = b"PGF1".to_vec();
         for p in [feet, floor] { o.extend((p.len() as u32).to_le_bytes()); o.extend(p); }
         o

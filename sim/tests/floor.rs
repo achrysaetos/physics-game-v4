@@ -78,3 +78,10 @@ fn most_get_up_again_with_the_pistol() {
     println!("{up} of {tries} up again");
     assert!(tries >= 12 && up * 10 >= tries * 8, "{up} of {tries} got up");
 }
+
+#[test]
+fn a_new_floor_part_replaces_the_old_one() {
+    use sim::person::track::Skills;
+    let old = Skills::join(b"feet", b"old floor");
+    assert_eq!(Skills::join(&old, b"new floor"), Skills::join(b"feet", b"new floor"));
+}
