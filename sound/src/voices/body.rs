@@ -74,18 +74,6 @@ impl Lane {
     fn still(&self, weight: &[f32]) -> f32 {
         (0..weight.len()).map(|k| weight[k] * self.out[k] * self.pi[k] / ((1.0 - self.pr[k]).powi(2) + self.pi[k] * self.pi[k]).max(1e-12)).sum()
     }
-    #[inline(always)]
-    fn turn(&mut self) -> f32 {
-        let mut acc = 0.0;
-        for k in 0..8 {
-            let a = self.re[k] * self.pr[k] - self.im[k] * self.pi[k];
-            let b = self.re[k] * self.pi[k] + self.im[k] * self.pr[k];
-            self.re[k] = a;
-            self.im[k] = b;
-            acc += b * self.out[k];
-        }
-        acc
-    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -594,72 +582,77 @@ impl Body {
         }
     }
 
-    /// The stretch of a block in which something presses on the thing. The modes one can hear move in one or two steps a
-    /// frame, each with all of the force that fell into it; the air round a thing thrown back goes as fine as the force.
-    /// What is too high to hear does not stir from a push this long.
+    /// The stretch of a block in which something presses on the thing. The modes one can hear move in one step a frame, each
+    /// with all of the force that fell into it; the air round a thing thrown back goes as fine as the force. What is too
+    /// high to hear does not stir from a push this long.
     fn driven(&mut self, t: f64, out: &mut [f32], drive: Option<(&Drive, usize)>) {
         self.catch_up();
-        let dt = self.dt;
-        let end = t + dt * out.len() as f64;
-        let finest = self.pushes.iter().filter(|p| p.t0 < end).map(|p| p.pulse.step).fold(f32::MAX, f32::min) as f64;
-        let sub = ((dt / finest).ceil() as usize).clamp(1, 2);
-        let h = dt / sub as f64;
-        let choke = self.pushes.iter().filter(|p| p.t0 < end).map(|p| -p.spares.max(0.05).ln() / p.lasts() as f32).fold(0.0, f32::max);
+        let (dt, n) = (self.dt, out.len());
+        let end = t + dt * n as f64;
+        let pushes = || self.pushes.iter().filter(|p| p.t0 < end);
+        let choke = pushes().map(|p| -p.spares.max(0.05).ln() / p.lasts() as f32).fold(0.0, f32::max);
         let mut lanes = self.lanes;
-        let lanes = &mut lanes[..self.top];
-        self.poles(h, choke, lanes);
-        let still: Vec<f32> = self.pushes.iter().map(|p| lanes.iter().zip(p.weight.chunks(8)).map(|(l, w)| l.still(w)).sum()).collect();
-        // Impulse each push has given so far and in the last step.
-        let sums: Vec<_> = self.pushes.iter().map(|p| p.pulse.sums()).collect();
-        let mut given: Vec<f32> = self.pushes.iter().zip(&sums).map(|(p, s)| p.pulse.given(s, (t - p.t0) as f32)).collect();
-        let mut last = vec![0.0f32; self.pushes.len()];
-        for (i, o) in out.iter_mut().enumerate() {
-            let t1 = t + dt * i as f64;
-            for s in 0..sub {
-                for l in lanes.iter_mut() {
-                    l.turn();
-                }
-                for (((p, sums), given), last) in self.pushes.iter().zip(&sums).zip(&mut given).zip(&mut last) {
-                    let now = p.pulse.given(sums, (t1 + h * (s + 1) as f64 - p.t0) as f32);
-                    let j = now - std::mem::replace(given, now);
-                    *last = j;
-                    if j != 0.0 {
-                        for (l, w) in lanes.iter_mut().zip(p.weight.chunks(8)) {
-                            for (re, w) in l.re.iter_mut().zip(w) {
-                                *re += j * w;
-                            }
-                        }
-                        *o += p.direct * j / dt as f32;
-                    }
-                }
+        self.poles(dt, choke, &mut lanes[..self.top]);
+        let mut force: Vec<([f32; MAX_BLOCK], [Lanes; LANES])> = Vec::with_capacity(4);
+        for p in pushes() {
+            let sums = p.pulse.sums();
+            let (mut hits, mut takes) = ([0.0; MAX_BLOCK], [[0.0; 8]; LANES]);
+            let mut given = p.pulse.given(&sums, (t - p.t0) as f32);
+            for (i, x) in hits[..n].iter_mut().enumerate() {
+                let now = p.pulse.given(&sums, (t + dt * (i + 1) as f64 - p.t0) as f32);
+                *x = now - std::mem::replace(&mut given, now);
             }
-            *o -= last.iter().zip(&still).map(|(j, q)| q * j).sum::<f32>();
-            if let Some((d, from)) = drive {
-                for (l, k) in lanes.iter_mut().zip(&d.kick) {
-                    for (re, w) in l.re.iter_mut().zip(k) {
-                        *re += d.hits[from + i] * w;
-                    }
-                }
+            // Summing a force up over a frame blunts what of it is nearly as fast as the frames.
+            let blunt = if p.pulse.length() > 3.0 * dt as f32 { PI * dt as f32 } else { 0.0 };
+            for (i, (w, m)) in p.weight.iter().zip(&self.modes).enumerate().take(8 * self.top) {
+                let x = blunt * m.f;
+                takes[i / 8][i % 8] = if x < 0.1 || x > 1.6 { *w } else { w * x / x.sin() };
             }
-            for l in lanes.iter() {
-                *o += (0..8).map(|k| l.im[k] * l.out[k]).sum::<f32>();
+            let still: f32 = lanes[..self.top].iter().zip(&takes).map(|(l, w)| l.still(w)).sum();
+            for (o, j) in out.iter_mut().zip(&hits) {
+                *o += j * (p.direct / dt as f32 - still);
             }
+            force.push((hits, takes));
         }
-        for (l, m) in self.lanes.iter_mut().zip(lanes.iter()) {
-            l.re = m.re;
-            l.im = m.im;
+        if let Some((d, from)) = drive {
+            let mut hits = [0.0; MAX_BLOCK];
+            hits[..n].copy_from_slice(&d.hits[from..from + n]);
+            force.push((hits, d.kick));
+        }
+        let mut sum = [[0.0f32; 8]; MAX_BLOCK];
+        for (m, l) in lanes[..self.top].iter().enumerate() {
+            let (mut re, mut im) = (l.re, l.im);
+            for (i, o) in sum[..n].iter_mut().enumerate() {
+                for k in 0..8 {
+                    let a = re[k] * l.pr[k] - im[k] * l.pi[k];
+                    im[k] = re[k] * l.pi[k] + im[k] * l.pr[k];
+                    re[k] = a;
+                    o[k] += im[k] * l.out[k];
+                }
+                for (hits, takes) in &force {
+                    for k in 0..8 {
+                        re[k] += hits[i] * takes[m][k];
+                    }
+                }
+            }
+            (self.lanes[m].re, self.lanes[m].im) = (re, im);
+        }
+        for (o, s) in out.iter_mut().zip(&sum) {
+            *o += s.iter().sum::<f32>();
         }
         for x in &mut self.behind[self.top..] {
-            *x += dt * out.len() as f64;
+            *x += dt * n as f64;
         }
         self.live = self.top;
         if self.settles > 0.0 {
-            self.air(t, out, finest);
+            self.air(t, out);
         }
     }
 
     /// The slope of the force through a ball's two poles at 1 / tau: the air round a thing that is thrown back.
-    fn air(&mut self, t: f64, out: &mut [f32], finest: f64) {
+    fn air(&mut self, t: f64, out: &mut [f32]) {
+        let end = t + self.dt * out.len() as f64;
+        let finest = self.pushes.iter().filter(|p| p.t0 < end).map(|p| p.pulse.step).fold(f32::MAX, f32::min) as f64;
         let sub = ((self.dt / finest.max(0.25 * self.settles as f64)).ceil() as usize).clamp(1, 24);
         let h = self.dt / sub as f64;
         let x = h as f32 / self.settles;

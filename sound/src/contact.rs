@@ -12,7 +12,7 @@ use std::f32::consts::PI;
 
 pub const STEPS: usize = 40;
 /// Modes slower than this many per contact time move enough to matter.
-const REACH: f32 = 7.0;
+const REACH: f32 = 4.5;
 const MOST: usize = 28;
 
 /// Four modes that give way under a blow: how far each moves the spot struck, its stiffness, where it stands, its speed.
@@ -250,7 +250,12 @@ pub fn blow(a: Face, b: Face, give: f32, v: f32) -> Vec<Pulse> {
     let scale = if v * v / give > 2.0 * soft_force * soft_at { hertz.max(punch) } else { hertz };
 
     let rough = a.rough + b.rough;
-    let filled = |deep: f32| 1.0 - (-deep / rough).exp();
+    // One less an exponential, to one part in a hundred.
+    let filled = |deep: f32| {
+        let x = deep / rough;
+        let y = x * (1.0 + x * (0.5 + x * (1.0 / 6.0 + x / 24.0)));
+        y / (1.0 + y)
+    };
 
     let mut modes = [Four::default(); MOST / 4];
     let mut n = 0;
@@ -270,7 +275,7 @@ pub fn blow(a: Face, b: Face, give: f32, v: f32) -> Vec<Pulse> {
     let fastest = modes.iter().flat_map(|m| m.stiff).fold(0.0, f32::max).sqrt();
     let deepest = v * scale * 0.4;
     let tight = (local * 1.5 * k * deepest.min(4.0 * soft_at).sqrt()).sqrt();
-    let h = (scale / 60.0).min(0.35 / fastest.max(1.0)).min(0.35 / tight);
+    let h = (scale / 60.0).min(0.5 / fastest.max(1.0)).min(0.35 / tight);
     let drain = a.drain + b.drain;
 
     let mut out: Vec<Pulse> = Vec::with_capacity(2);

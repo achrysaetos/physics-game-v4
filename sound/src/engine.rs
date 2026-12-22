@@ -90,6 +90,8 @@ pub struct Engine {
     panes_stamp: u32,
     /// How long two materials touch, for touches of about the same size, weight and speed.
     pub(crate) touches: std::collections::HashMap<((usize, usize), [i16; 4]), f32>,
+    /// Knocks of a gun's loose parts by gun, pair and speed.
+    pub(crate) knocked: std::collections::HashMap<(&'static str, usize, i16), Rc<Vec<crate::contact::Pulse>>>,
     /// Loudness of everything solid that rings.
     pub(crate) din: f32,
     /// What lies where, once asked: the solid and its size by material and place, for contacts that go on and on.
@@ -178,6 +180,7 @@ impl Engine {
             panes_stamp: 0,
             found: Default::default(),
             touches: Default::default(),
+            knocked: Default::default(),
             din: 0.0,
             turn: 0,
             offset: 0.0,
