@@ -68,6 +68,7 @@ pub struct Grain {
     pub vel: DVec3,
     pub size: f64,
     pub mass: f64,
+    /// Of dust: optical depth through the middle of the puff.
     pub opacity: f64,
     /// 0 cold to 1 glowing.
     pub heat: f64,

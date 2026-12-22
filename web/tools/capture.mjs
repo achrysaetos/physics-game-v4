@@ -3,7 +3,7 @@
 // node tools/capture.mjs takes/shove.mjs out/dir [key=value ...]
 //   size=1280x720   fps=60       pictures a second in the film; its speed follows from the take's own steps
 //   only=film|frames|sheet|sound|data    sheet=5x4 makes a contact sheet of evenly spaced pictures
-//   stills=t,x,y,z,yaw,tilt,tall;...    single pictures from many sides in one go, put together in sheet.jpg
+//   stills=t,x,y,z,yaw,tilt,tall;...    single pictures from many sides in one go, put together in sheet.jpg, with events.json
 //   from= to= every= samples=    in place of what the take says; other keys go to the take when it is a function
 //
 // Writes film.mp4 with sound, sound.wav, score.json (all events, for sound/render_wav), frames/ when asked, notes.json.
@@ -33,7 +33,7 @@ const [w, h] = size.split('x').map(Number);
 fs.mkdirSync(out, { recursive: true });
 
 const cacheDir = `/tmp/vite-capture-${process.pid}`;
-const server = await createServer({ root: web, logLevel: 'error', cacheDir, server: { host: '127.0.0.1', port: 6200 + (process.pid % 700), hmr: false, watch: null } });
+const server = await createServer({ root: web, logLevel: 'error', cacheDir, server: { host: '127.0.0.1', port: 7200 + (process.pid % 700), hmr: false, watch: null } });
 await server.listen();
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
@@ -70,7 +70,7 @@ try {
   fs.writeFileSync(path.join(out, 'notes.json'), JSON.stringify(notes));
   if (poses) montage(Math.min(2, take.stills.length)); else if (stills && only !== 'frames') montage(cols);
   const score = await ask(() => window.studio.score());
-  sound(score, times);
+  if (poses) fs.writeFileSync(path.join(out, 'events.json'), JSON.stringify(score.events)); else sound(score, times);
   if (film) {
     execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', path.join(out, 'silent.mp4'), '-i', path.join(out, 'sound.wav'), '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k', '-shortest', '-movflags', '+faststart', path.join(out, 'film.mp4')]);
     fs.rmSync(path.join(out, 'silent.mp4'));
