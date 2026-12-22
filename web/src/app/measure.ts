@@ -1,5 +1,5 @@
 import { createRenderer, type CameraState, type FrameInput, type Vec3 } from '../render';
-import { TIERS } from '../render/quality';
+import { STEADY, TIERS } from '../render/quality';
 import { brain, Game, type Moment, type Spot } from '../sim/game';
 import { DO, type Deed } from '../sim/protocol';
 import { Crane } from './camera';
@@ -7,12 +7,12 @@ import { Crane } from './camera';
 interface Scene {
   name: string;
   people: Spot[] | null;
-  /** Empty cases laid on the floor for the picture only. */
-  litter?: number;
+  /** What is done and how long it takes to settle, in seconds, before the clock starts. */
+  first?: { deed: Deed; settle: number };
   deeds(t: number, was: number): Deed[];
   view: { at: Vec3; yaw: number; tilt: number; tall: number };
 }
-interface Played { gaps: number[]; draws: number[]; waits: number[]; sims: number[]; gpu: number[]; levels: number[] }
+interface Played { gaps: number[]; draws: number[]; waits: number[]; sims: number[]; took: number[]; levels: number[] }
 
 const LONGEST = 1 / 30, SECONDS = 9, PICTURES = 24;
 /** An act that falls between two pictures is done in the second. */
@@ -26,7 +26,7 @@ const SCENES: Scene[] = [
     deeds: (t, was) => [[DO.aim, 0, t < 2 ? 5.6 : 2.9, 1.4, t < 2 ? -1.3 : -0.4, 1], ...[1, 1.4, 1.8, 2.6, 3, 3.4, 4.4, 4.8, 5.2, 6.2].flatMap((at) => [...due(t, was, at, [DO.trigger, 0, 1]), ...due(t, was, at + 0.1, [DO.trigger, 0, 0])])],
   },
   {
-    name: 'Ten bodies, 500 cases, broken glass', litter: 500, view: { at: [-1, 0.4, 0], yaw: -0.72, tilt: 0.7, tall: 4.2 },
+    name: 'Ten bodies, 500 cases, broken glass', first: { deed: [DO.cases, 500, -4.6, 0.05, -2.6, 1.8, 0.4, 2, 0], settle: 1.5 }, view: { at: [-1, 0.4, 0], yaw: -0.72, tilt: 0.7, tall: 4.2 },
     people: Array.from({ length: 10 }, (_, i) => ({ id: `p0${(i % 5) + 1}`, at: [-3.5 + (i % 5) * 1.3, 0, -1.6 + Math.floor(i / 5) * 1.6], yaw: i, limp: true })),
     deeds: (t, was) => due(t, was, 0.5, [DO.shot, -5, 1.2, 2.7, 1, 0, 0.02]),
   },
@@ -45,7 +45,7 @@ export async function measure(canvas: HTMLCanvasElement, base: string, query: UR
   await new Promise((go) => (button.onclick = go));
   card.classList.add('away');
 
-  const opened = performance.now(), renderer = createRenderer(canvas, base, { budget: 11 }), gl = renderer.three.getContext() as WebGL2RenderingContext;
+  const opened = performance.now(), renderer = createRenderer(canvas, base, { budget: STEADY }), gl = renderer.three.getContext() as WebGL2RenderingContext;
   renderer.resize(innerWidth, innerHeight, 1, devicePixelRatio);
   const lines: string[] = [], say = (s = '') => lines.push(s), learned = await brain(base);
   const about = gl.getExtension('WEBGL_debug_renderer_info'), refresh = await idle();
@@ -55,7 +55,7 @@ export async function measure(canvas: HTMLCanvasElement, base: string, query: UR
       const game = await Game.start(base, scene.people, 1.2, learned), crane = new Crane();
       crane.set(scene.view);
       const view = crane.state(), kept: FrameInput[] = [];
-      const now = await game.ask({ run: 0 });
+      const now = await game.ask({ run: Math.round((scene.first?.settle ?? 0) / game.step) }, scene.first ? [scene.first.deed] : []);
       renderer.render(now.frame, view);
       await renderer.loading;
       canvas.classList.add('open');
@@ -64,7 +64,7 @@ export async function measure(canvas: HTMLCanvasElement, base: string, query: UR
         say(navigator.userAgent);
         say(String(gl.getParameter(about ? about.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
         say(`window ${innerWidth} x ${innerHeight}, ${devicePixelRatio} screen pixels each, canvas ${canvas.width} x ${canvas.height}, screen ${(1000 / refresh).toFixed(0)} a second`);
-        say(`opened in ${((performance.now() - opened) / 1000).toFixed(0)} s, starts at level ${renderer.state.level}, packed textures ${renderer.state.packed ? 'yes' : 'NO'}, graphics timer ${renderer.clock.works ? 'yes' : 'no'}`);
+        say(`opened in ${((performance.now() - opened) / 1000).toFixed(0)} s, starts at level ${renderer.state.level}, packed textures ${renderer.state.packed ? 'yes' : 'NO'}`);
       }
       const p = await play(scene, game, now, view, (f) => { kept.push(f); if (kept.length > 2) kept.shift(); });
       say(`\n${scene.name}`);
@@ -73,11 +73,12 @@ export async function measure(canvas: HTMLCanvasElement, base: string, query: UR
       say(`  main thread, draw   ${spread(p.draws)}`);
       say(`  wait for simulation ${spread(p.waits)}`);
       say(`  simulation          ${spread(p.sims)}`);
-      if (p.gpu.length) say(`  graphics, playing   ${spread(p.gpu)}`);
+      say(`  picture, begun to done ${spread(p.took)}`);
       say(`  quality levels      ${TIERS.map((_, k) => [k, p.levels.filter((l) => l === k).length / p.levels.length] as const).filter(([, s]) => s > 0).map(([k, s]) => `${k}: ${(100 * s).toFixed(0)} %`).join(', ')}`);
       await new Promise(requestAnimationFrame);
-      for (const level of [0, 3, 6]) { const s = renderer.time(kept, view, level, pictures); say(`  whole picture, level ${level}  ${spread(s.whole)}   ${s.width} x ${s.height}, ${s.draws} draws, ${Math.round(s.triangles / 1000)}k triangles`); }
+      for (const level of [0, 2, 4, 6]) { const s = renderer.time(kept, view, level, pictures); say(`  whole picture, level ${level}  ${spread(s.whole)}   one after another ${s.flow.toFixed(1)}   ${s.width} x ${s.height}, ${s.draws} draws, ${Math.round(s.triangles / 1000)}k triangles`); }
       for (const level of [0, 3]) say(`  parts at level ${level}:  ${[...renderer.time(kept, view, level, Math.ceil(pictures / 2), true).parts].sort((a, b) => b[1] - a[1]).map(([k, ms]) => `${k} ${ms.toFixed(1)}`).join(', ')}`);
+      say(`  shapes, on this thread and done:  ${renderer.dissect(Math.ceil(pictures / 2)).map((d) => `${d.name} ${d.asked.toFixed(1)} ${d.done.toFixed(1)}`).join('; ')}`);
       say(`  held                ${renderer.three.info.memory.textures} textures, ${renderer.three.info.memory.geometries} shapes`);
       game.close();
     }
@@ -94,7 +95,7 @@ export async function measure(canvas: HTMLCanvasElement, base: string, query: UR
 
   /** The loop of the game, without a player. */
   async function play(scene: Scene, game: Game, now: Moment, view: CameraState, keep: (f: FrameInput) => void): Promise<Played> {
-    const p: Played = { gaps: [], draws: [], waits: [], sims: [], gpu: [], levels: [] }, cases = litter(scene.litter ?? 0);
+    const p: Played = { gaps: [], draws: [], waits: [], sims: [], took: [], levels: [] };
     let owed = 0, t = 0, clock = performance.now();
     for (const until = clock + seconds * 1000; clock < until;) {
       await new Promise(requestAnimationFrame);
@@ -104,14 +105,14 @@ export async function measure(canvas: HTMLCanvasElement, base: string, query: UR
       const n = Math.min(Math.floor(owed), Math.ceil(LONGEST / game.step));
       owed = Math.min(owed - n, 60);
       t += n * game.step;
-      const next = game.ask({ run: n }, scene.deeds(t, was)), frame = cases.length ? { ...now.frame, rounds: join(now.frame.rounds, cases) } : now.frame, from = performance.now();
+      const next = game.ask({ run: n }, scene.deeds(t, was)), frame = now.frame, from = performance.now();
       renderer.render(frame, view, {});
       const drawn = performance.now();
       if (!now.frame.paused) keep(copyOf(frame));
       now = await next;
       p.gaps.push(gap); p.draws.push(drawn - from); p.sims.push(now.cost); p.levels.push(renderer.state.level);
       p.waits.push(Math.max(0, performance.now() - drawn));
-      if (renderer.clock.total !== null) p.gpu.push(renderer.clock.total);
+      p.took.push(renderer.pace.took);
     }
     return p;
   }
@@ -126,11 +127,6 @@ async function idle(): Promise<number> {
 const at = (ms: readonly number[], q: number): number => { const s = [...ms].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * s.length))] ?? NaN; };
 const spread = (ms: readonly number[]): string => [0.5, 0.9, 0.99, 1].map((q) => at(ms, q).toFixed(1).padStart(6)).join(' /');
 
-function litter(n: number): Float32Array {
-  const hash = (i: number) => { const x = Math.sin(i * 127.1) * 43758.5453; return x - Math.floor(x); };
-  return Float32Array.from(Array.from({ length: n }, (_, i) => { const a = hash(i + 0.3) * Math.PI; return [1, -4.6 + hash(i) * 6.4, 0.005, -2.6 + hash(i + 0.7) * 4.6, 0, Math.sin(a), 0, Math.cos(a), 0]; }).flat());
-}
-function join(a: Float32Array, b: Float32Array): Float32Array { const all = new Float32Array(a.length + b.length); all.set(a); all.set(b, a.length); return all; }
 /** The simulation uses its arrays again; the world and the scars are known by identity and stay. */
 function copyOf(f: FrameInput): FrameInput {
   const own = <T>(v: T): T => (ArrayBuffer.isView(v) ? (v as unknown as Float32Array).slice() as T : v);
