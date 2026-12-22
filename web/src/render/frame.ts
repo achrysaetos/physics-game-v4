@@ -221,6 +221,8 @@ export interface RenderOptions {
   haze?: number;
   /** 0 lets the wall stand, 1 cuts it away; left out, the camera decides. */
   cut?: Partial<Record<CutGroup, number>>;
+  /** Points the inner wall must not hide. It is cut away while it stands before one of them. */
+  keep?: Vec3[];
   /** Development timings. Never for the player's view. */
   perf?: boolean;
   debug?: DebugView;

@@ -37,7 +37,7 @@ fn main() {
         let px = f.frame();
         for y in 0..ch { let d = ((k / cols * ch + y) * cw * cols + k % cols * cw) * 3; sheet[d..d + cw * 3].copy_from_slice(&px[y * cw * 3..(y + 1) * cw * 3]); }
         for _ in 0..every { w.step(); }
-        let d = w.people[id].drives.as_ref().unwrap();
+        let d = w.people[id].instinct.as_ref().unwrap();
         println!("{:.2} s {}", (k + 1) as f64 * every as f64 / hz, d.tell(&w.people[id], &w));
     }
     for (t, x) in &w.people[id].harm.record { println!("wound at {:.4} s: segment {} energy {:.0} J depth {:.3} m pain {:.2} flow {:.0} mL/min, {:?}", *t as f64 / hz, NAMES[x.segment], x.energy, x.depth, x.pain, x.flow, x.vitals); }

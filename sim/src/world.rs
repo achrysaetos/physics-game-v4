@@ -58,7 +58,7 @@ pub struct World {
     /// Bodies that pass through each other for now: a hand and what it is closed round, a magazine at its well.
     apart: Vec<(u32, u32)>,
     /// The last few shots, for ears.
-    pub bangs: Vec<crate::person::drives::Bang>,
+    pub bangs: Vec<crate::person::instinct::Bang>,
     pub events: Vec<Event>,
     pub record_events: bool,
     pub rng: Rng,
@@ -287,7 +287,7 @@ impl World {
         self.sleep_dirty = true;
     }
 
-    fn collider_pose(&self, c: &Collider) -> Pose { body_pose(&self.kin[c.body as usize]) * c.local }
+    pub fn collider_pose(&self, c: &Collider) -> Pose { body_pose(&self.kin[c.body as usize]) * c.local }
 
     fn refresh_lists(&mut self) {
         if self.grid_dirty {
@@ -417,6 +417,7 @@ impl World {
 
     pub fn step(&mut self) {
         let h = self.rates.h;
+        crate::person::instinct::look_about(self);
         let mut people = std::mem::take(&mut self.people);
         for p in people.iter_mut() { p.update(self); }
         self.people = people;

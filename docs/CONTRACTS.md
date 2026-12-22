@@ -102,13 +102,13 @@ Each segment's joint connects it to its parent at the segment's proximal joint c
 | 4 | muzzle | gun kind, muzzle pressure Pa, powder gas mass kg, bullet speed m/s |
 | 5 | gun_part | part index, energy J, relative speed m/s, contact id from the gun spec's `sounds` |
 | 6 | bullet_hit | energy lost J, speed in m/s, speed out m/s (0 stopped), outcome 0 stop 1 through 2 ricochet 3 breakup |
-| 7 | bullet_pass | closest distance to listener m, speed m/s, 0, 0 |
+| 7 | bullet_pass | closest distance to listener m, speed m/s, 0, 0 (not sent: the sound engine works out the crack from the muzzle) |
 | 8 | craze | pane id in idA, area m², 0, 0 |
 | 9 | shatter | pane id in idA, area m², pieces, 0 |
 | 10 | wound | segment index, energy J, depth m, 1 if it left the body |
 | 11 | breath | flow L/s signed (+ out), effort 0..1, pain 0..1, wetness 0..1 |
-| 12 | cloth | rubbing speed m/s, area m², tension 0..1, 0 |
-| 13 | crack | stress energy J, length m, 0, 0 (wood, plaster, tile giving way) |
+| 12 | cloth | rubbing speed m/s, area m², tension 0..1, 0 sleeves and shirt or 1 trousers |
+| 13 | crack | stress energy J, length m, 0, 0 (wood, plaster, tile giving way; not sent yet) |
 
 `matA`, `matB` index `spec/materials.json`.
 

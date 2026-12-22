@@ -13,7 +13,8 @@ export class Controls {
   pressed: string[] = [];
   x = 0.5; y = 0.5;
   fire = false;
-  speed = 0;
+  /** While the list of keys is up, they do nothing. */
+  idle = false;
   private turning = false;
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly crane: Crane) {
@@ -32,6 +33,7 @@ export class Controls {
     canvas.addEventListener('pointercancel', () => { this.fire = this.turning = false; });
     canvas.addEventListener('wheel', (e) => { e.preventDefault(); this.wheel(e); }, { passive: false });
     addEventListener('keydown', (e) => {
+      if (this.idle) return;
       if (e.metaKey || e.ctrlKey && e.code !== 'ControlLeft') return;
       if (['Space', 'Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Backspace', 'Quote', 'Slash'].includes(e.code)) e.preventDefault();
       if (!e.repeat) this.pressed.push(e.code);
