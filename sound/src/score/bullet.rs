@@ -91,7 +91,7 @@ impl Engine {
             let sign = if rng.next() & 1 == 0 { -1.0 } else { 1.0 };
             list.push(Knock { t: lift + f.tail * s.sqrt() * u, w, p: k * g * sign, f: pitch, sigma, ring, at: 0 });
         }
-        self.add_crackle(Crackle::new([h.e; 3], h.t, list));
+        self.add_knocks(Knocks::new([h.e; 3], h.t, list));
     }
 
     /// Sets a built-in part ringing. `band` is the span of pitches worth having at full speed.

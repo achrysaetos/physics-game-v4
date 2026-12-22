@@ -88,7 +88,7 @@ impl Engine {
                 }
             }
         }
-        self.add_crackle(Crackle::new([e; 3], t, list));
+        self.add_knocks(Knocks::new([e; 3], t, list));
         self.shake_pane(t, pane, at, 0.35 * area, 0.0006, if tough { 160.0 } else { 45.0 });
     }
 
@@ -121,7 +121,7 @@ impl Engine {
             let (f, sigma) = rings(rng.log_range(2800.0, 15_000.0), WEDGED, rng);
             list.push(Knock { t: fall * 1.1 * u, w, p, f, sigma, ring: 0.3 * p, at: (u > 0.45) as u8 });
         }
-        self.add_crackle(Crackle::new([e[0], e[1], e[1]], t, list));
+        self.add_knocks(Knocks::new([e[0], e[1], e[1]], t, list));
     }
 
     pub(super) fn crack(&mut self, t: f64, mat: usize, at: V3, p: [f32; 4], rng: &mut Rng) {
@@ -147,7 +147,7 @@ impl Engine {
             let (f, sigma) = if ring.0 > 0.0 { rings(rng.log_range(ring.0, ring.1), loss, rng) } else { (0.0, 0.0) };
             list.push(Knock { t: tau * (1.0 + 2.0 * long.min(2.0)) * u, w: rng.log_range(w.0, w.1), p, f, sigma, ring: 0.4 * p, at: 0 });
         }
-        self.add_crackle(Crackle::new([e; 3], t, list));
+        self.add_knocks(Knocks::new([e; 3], t, list));
     }
 }
 

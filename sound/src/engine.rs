@@ -18,9 +18,23 @@ const MAX_BODIES: usize = 48;
 const MAX_SHOCKS: usize = 96;
 const MAX_BURSTS: usize = 64;
 const MAX_SHOWERS: usize = 14;
-const MAX_CRACKLES: usize = 40;
+const MAX_KNOCKS: usize = 40;
 const MAX_PANELS: usize = 12;
 const MAX_QUEUE: usize = 6000;
+
+/// Where a voice puts its signal: an emitter as a whole, or one lobe of a muzzle.
+pub fn port(emitter: usize, lobe: usize) -> usize {
+    emitter | (lobe + 1) << 8
+}
+fn split(port: usize) -> (usize, usize) {
+    (port & 255, port >> 8)
+}
+fn slot(em: &mut [Emitter], port: usize) -> &mut [f32; MAX_BLOCK] {
+    match split(port) {
+        (e, 0) => &mut em[e].inp,
+        (e, lobe) => &mut em[e].lobes[lobe - 1],
+    }
+}
 
 pub struct Engine {
     pub mats: Materials,
@@ -39,9 +53,10 @@ pub struct Engine {
     ear: Ear,
     pub shocks: Vec<Shock>,
     pub bursts: Vec<Burst>,
+    pub crackles: Vec<Crackle>,
     pub bodies: Vec<Body>,
     pub showers: Vec<Shower>,
-    pub crackles: Vec<Crackle>,
+    pub knocks: Vec<Knocks>,
     pub panels: Vec<Panel>,
     pub whines: Vec<Whine>,
     pub scuffs: Vec<Scuff>,
@@ -54,6 +69,8 @@ pub struct Engine {
     /// Physical output in pascal at the ears: no loudness law, no ear, no room tone.
     pub raw: bool,
     pub tone_on: bool,
+    /// False leaves the overloaded ear out, so that peaks go past full scale.
+    pub ear_on: bool,
     panes_stamp: u32,
     turn: usize,
     offset: f64,
@@ -100,15 +117,16 @@ impl Engine {
             scale_goal: 1.0,
             now: 0.0,
             map: TimeMap::new(dt, REACH + 0.1),
-            emitters: (0..EMITTERS).map(|_| Emitter::new()).collect(),
+            emitters: (0..EMITTERS).map(|i| Emitter::new(i < MUZZLES)).collect(),
             pools: (0..EMITTERS).map(|_| Pool::new()).collect(),
             tail,
             ear: Ear::new(sr),
             shocks: Vec::with_capacity(MAX_SHOCKS),
             bursts: Vec::with_capacity(MAX_BURSTS),
+            crackles: Vec::with_capacity(12),
             bodies: Vec::with_capacity(MAX_BODIES),
             showers: Vec::with_capacity(MAX_SHOWERS),
-            crackles: Vec::with_capacity(MAX_CRACKLES),
+            knocks: Vec::with_capacity(MAX_KNOCKS),
             panels: Vec::with_capacity(MAX_PANELS),
             whines: Vec::with_capacity(6),
             scuffs: Vec::with_capacity(12),
@@ -120,6 +138,7 @@ impl Engine {
             gun_sounds: BTreeMap::new(),
             raw: false,
             tone_on: true,
+            ear_on: true,
             panes_stamp: 0,
             turn: 0,
             offset: 0.0,
@@ -180,10 +199,6 @@ impl Engine {
     pub fn set_volume(&mut self, v: f32) {
         self.volume = v.clamp(0.0, 2.0);
     }
-    pub fn ear_shift(&self) -> f32 {
-        self.ear.shift()
-    }
-
     /// Queues events polled over simulated `[t0, t1]`. The engine keeps its own clock behind
     /// the simulation by the smallest lag that recent polls have needed.
     pub fn push(&mut self, events: &[f32], t0: f64, t1: f64) {
@@ -216,9 +231,10 @@ impl Engine {
         self.queue.clear();
         self.shocks.clear();
         self.bursts.clear();
+        self.crackles.clear();
         self.bodies.clear();
         self.showers.clear();
-        self.crackles.clear();
+        self.knocks.clear();
         self.panels.clear();
         self.whines.clear();
         self.scuffs.clear();
@@ -245,9 +261,9 @@ impl Engine {
     }
 
     /// The emitter a sound at `pos` should use, waking or sharing one as needed.
-    pub fn emitter(&mut self, pos: V3, axis: Option<V3>) -> usize {
+    pub fn emitter(&mut self, pos: V3, bore: Option<Bore>) -> usize {
         let pos = if pos.iter().all(|x| x.is_finite()) { self.room.clamp_inside(pos, 0.01) } else { self.me.pos };
-        let range = if axis.is_some() { 0..MUZZLES } else { MUZZLES..EMITTERS };
+        let range = if bore.is_some() { 0..MUZZLES } else { MUZZLES..EMITTERS };
         let near = len(sub(pos, self.me.pos)).max(0.3);
         let mut best = (f32::MAX, range.start);
         let mut idle = None;
@@ -258,24 +274,24 @@ impl Engine {
                 continue;
             }
             let mut err = len(sub(e.pos, pos)) / near;
-            if let (Some(a), Some(b)) = (axis, e.axis) {
-                err += 0.5 * (1.0 - dot(a, b));
+            if let (Some(a), Some(b)) = (bore, e.bore) {
+                err += 0.5 * (1.0 - dot(a.dir, b.dir)) + if a.gun == b.gun { 0.0 } else { 1.0 };
             }
             if err < best.0 {
                 best = (err, i);
             }
         }
-        if best.0 < if axis.is_some() { 0.02 } else { 0.10 } {
+        if best.0 < if bore.is_some() { 0.02 } else { 0.10 } {
             return best.1;
         }
         if let Some(i) = idle {
-            self.emitters[i].wake(pos, axis, &self.map, self.now);
+            self.emitters[i].wake(pos, bore, &self.map, self.now);
             return i;
         }
-        if axis.is_some() {
+        if bore.is_some() {
             let i = range.min_by(|a, b| self.emitters[*a].last_loud.total_cmp(&self.emitters[*b].last_loud)).unwrap();
             self.emitters[i].pos = pos;
-            self.emitters[i].axis = axis;
+            self.emitters[i].bore = bore;
             return i;
         }
         best.1
@@ -311,9 +327,9 @@ impl Engine {
         }
         self.showers.push(s);
     }
-    pub fn add_crackle(&mut self, c: Crackle) {
-        if self.crackles.len() < MAX_CRACKLES {
-            self.crackles.push(c);
+    pub fn add_knocks(&mut self, k: Knocks) {
+        if self.knocks.len() < MAX_KNOCKS {
+            self.knocks.push(k);
         } else {
             self.stats.dropped += 1;
         }
@@ -408,7 +424,7 @@ impl Engine {
                 r[i] *= m;
             }
         }
-        self.ear.bypass = self.raw;
+        self.ear.bypass = self.raw || !self.ear_on;
         self.ear.run(l, r, self.scale, self.volume_now);
         self.now = end;
         self.map.w += n as u64;
@@ -416,21 +432,23 @@ impl Engine {
 
     fn voices(&mut self, b: &Block) {
         let n = b.n;
-        self.stats.voices = self.shocks.len() + self.bursts.len() + self.bodies.len() + self.showers.len() + self.crackles.len() + self.panels.len() + self.scuffs.len() + self.breaths.len();
+        self.stats.voices = self.shocks.len() + self.bursts.len() + self.crackles.len() + self.bodies.len() + self.showers.len() + self.knocks.len() + self.panels.len() + self.scuffs.len() + self.breaths.len();
         let em = &mut self.emitters;
-        let one = |e: usize| [e; 3];
+        let one = |e: usize| [split(e).0; 3];
         let held = (self.shocks.iter().map(|v| one(v.e)))
             .chain(self.bursts.iter().map(|v| one(v.e)))
+            .chain(self.crackles.iter().map(|v| one(v.e)))
             .chain(self.bodies.iter().map(|v| one(v.e)))
             .chain(self.whines.iter().map(|v| one(v.e)))
             .chain(self.scuffs.iter().map(|v| one(v.e)))
             .chain(self.breaths.iter().map(|v| one(v.e)))
             .chain(self.panels.iter().map(|v| one(v.e)))
-            .chain(self.crackles.iter().map(|v| v.e))
+            .chain(self.knocks.iter().map(|v| v.e))
             .chain(self.showers.iter().map(|v| v.e));
         held.flatten().for_each(|e| em[e].held = true);
-        self.shocks.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
-        self.bursts.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
+        self.shocks.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
+        self.bursts.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
+        self.crackles.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
         self.bodies.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
         self.whines.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
         self.scuffs.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
@@ -441,7 +459,7 @@ impl Engine {
         let pools = &mut self.pools;
         self.showers.retain_mut(|v| v.render(b, pools, em));
         self.panels.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
-        self.crackles.retain_mut(|v| b.end() < v.t0 || v.render(b, em));
+        self.knocks.retain_mut(|v| b.end() < v.t0 || v.render(b, em));
     }
 
     fn hear(&mut self, b: &Block, l: &mut [f32], r: &mut [f32]) {
@@ -468,7 +486,6 @@ impl Engine {
                 continue;
             }
             e.write(b, &self.map, &k);
-            e.inp[..b.n].fill(0.0);
             // A voice still to sound, such as chips in mid-air, keeps its place in the room.
             let held = std::mem::take(&mut e.held);
             if b.t - e.last_loud > REACH {

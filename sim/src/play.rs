@@ -1,5 +1,6 @@
 //! A running game: the world, everything that was put into it, and the last ten seconds to go back to.
 //! Rewinding restores a saved world and plays the same input again, so what comes back is what happened.
+use crate::gun::{self, gunmech::rig::Stroke, stand::Stand};
 use crate::joint::Hold;
 use crate::math::*;
 use crate::person;
@@ -37,6 +38,12 @@ pub mod input {
     pub const RELEASE: u32 = 8;
     /// body, point, impulse.
     pub const SHOVE: u32 = 9;
+    /// stand, seconds the finger stays.
+    pub const SQUEEZE: u32 = 12;
+    /// stand, seconds back, at the end and forward, how far back in metres, and the strength of the arm in newtons.
+    pub const PUMP: u32 = 13;
+    /// stand. One shell up the tube.
+    pub const FEED: u32 = 14;
 }
 
 pub struct Play {
@@ -161,16 +168,27 @@ fn apply(w: &mut World, i: Input) {
             let dir = v3(a[4], a[5], a[6]).normalize();
             w.fire(&crate::damage::Muzzle { kind, gun: i.kind - 100, dt: 0.0, pos: p, dir, vel: dir * speed, gas_mass: gas, gas_pressure: 35e6, gas_temperature: 1400.0 });
         }
+        input::SQUEEZE | input::PUMP | input::FEED => {
+            let mut stands = std::mem::take(&mut w.stands);
+            if let Some(s) = stands.get_mut(a[0] as usize) {
+                match i.kind {
+                    input::SQUEEZE => s.squeeze(w, a[1]),
+                    input::PUMP => s.pump(w, Stroke { start: 0.0, back: a[1], dwell: a[2], forward: a[3], depth: a[4] }, a[5]),
+                    _ => s.feed(w),
+                }
+            }
+            w.stands = stands;
+        }
         input::SHOVE => w.impulse_at(a[0] as u32, p, v3(a[4], a[5], a[6])),
         _ => {}
     }
 }
 
-/// Put a loaded gun in someone's hands, 0 pistol or 1 carbine, and two full magazines on their belt. For a world not yet shown, before `play_new`.
+/// Put a loaded gun in someone's hands, 0 pistol, 1 carbine or 2 shotgun, and two full magazines or six shells on their belt. For a world not yet shown, before `play_new`.
 #[no_mangle]
 pub unsafe extern "C" fn sim_arm(host: *mut crate::ffi::Host, person: u32, rounds: u32, kind: u32) { arm(&mut (*host).world, person as usize, rounds as usize, kind as usize); }
 
-/// Puts a loaded gun in someone's hands and two spare magazines in their pouch.
+/// Puts a loaded gun in someone's hands and two spare magazines in their pouch, or loose shells where it takes no magazine.
 pub fn arm(w: &mut World, person: usize, rounds: usize, kind: usize) {
     use crate::gun::{self, gunmech::{AnyGun, AnyMagazine, Mechanism}};
     let seed = w.guns.len() as u64 + 1;
@@ -179,9 +197,19 @@ pub fn arm(w: &mut World, person: usize, rounds: usize, kind: usize) {
     let at = w.origin(k) + w.kin[k as usize].q * V3::Z * 0.5;
     let g = gun::add(w, mech, at, w.kin[k as usize].q);
     let ahead = at + w.kin[k as usize].q * v3(0.0, -0.3, 6.0);
-    let full = w.guns[g].mech.well().map_or(0, |m| m.capacity as usize);
-    let spares = [1, 2].map(|n| { gun::add_magazine(w, AnyMagazine::loaded(kind, full, seed * 100 + n), at, Q::IDENTITY); w.mags.len() - 1 });
+    let full = w.guns[g].mech.well().map(|m| m.capacity as usize);
+    let spares = full.map_or(vec![], |full| [1, 2].map(|n| { gun::add_magazine(w, AnyMagazine::loaded(kind, full, seed * 100 + n), at, Q::IDENTITY); w.mags.len() - 1 }).to_vec());
     person::shooter::arm(w, person, g, &spares, person::shooter::Order::at(ahead, 0.0));
+}
+
+/// Put a loaded pump gun on a stand, its bore at this point, `yaw` as for people and `rise` upward from there.
+#[no_mangle]
+pub unsafe extern "C" fn sim_stand(host: *mut crate::ffi::Host, rounds: u32, x: f64, y: f64, z: f64, yaw: f64, rise: f64) {
+    let w = &mut (*host).world;
+    let mech = gun::gunmech::AnyGun::loaded(2, rounds as usize, w.guns.len() as u64 + 1);
+    let g = gun::add(w, mech, v3(x, y, z), rot_y(yaw) * rot_x(-rise));
+    let s = Stand::new(w, g);
+    w.stands.push(s);
 }
 
 /// `host` comes from `sim_new` and is used up: spawn people and set brains first.

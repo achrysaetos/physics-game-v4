@@ -16,6 +16,8 @@ class Skin:
     `part` holds a number per texel, `PART` the number of each part by name."""
 
     PART = {}
+    # Lines to a mm that the texels can still show. Noise finer than that turns into stripes, dashes and lone dots.
+    FINEST = np.inf
 
     def __init__(self, p, n, vis, part, seed):
         self.p, self.n, self.part, self.seed = p, n, part, seed
@@ -28,9 +30,13 @@ class Skin:
         self.metal = np.ones(m, np.float32)
         self.h = np.zeros(m, np.float32)
         self.shade = np.ones(m, np.float32)
-        self.broad = fbm(p * 0.07, 4, seed)
-        self.cloud = fbm(p * 0.35, 5, seed + 30)
-        self.fine = fbm(p * 1.9, 4, seed + 20)
+        self.broad = self.clouds(0.07, 4, seed)
+        self.cloud = self.clouds(0.35, 5, seed + 30)
+        self.fine = self.clouds(1.9, 4, seed + 20)
+
+    def clouds(self, scale, octaves, seed):
+        room = math.log2(max(self.FINEST / scale, 1))
+        return fbm(self.p * scale, octaves if room >= octaves else 1 + int(room), seed)
 
     def named(self, name):
         return self.part == self.PART.get(name, 255)
@@ -60,7 +66,7 @@ class Skin:
 
     def blast(self, depth=0.004, where=1.0):
         """Skin left by blasting with fine glass bead."""
-        self.h += 1.2 * where * depth * (value(self.p * 6.3, self.seed + 1) - 0.5 + 0.8 * (value(self.p * 12.1, self.seed + 2) - 0.5))
+        self.h += 1.2 * where * depth * (value(self.p * min(6.3, self.FINEST), self.seed + 1) - 0.5 + 0.8 * (value(self.p * 12.1, self.seed + 2) - 0.5) * (self.FINEST > 12))
 
     def cut(self, axis, pitch, depth, where=1.0):
         """Tool marks as ridges across an axis, uneven as a real cut is."""
@@ -73,20 +79,24 @@ class Skin:
         """Fine lines of a belt or a stone."""
         self.h += 3.0 * where * depth * (streaks(self.p, along, self.seed + 4, across, length) - 0.5)
 
+    def polish(self, along, amount, where=1.0, across=1.2, length=34.0):
+        """Lines too shallow for the 8 bits of a normal map. They change only how sharp the shine is."""
+        self.rough *= 1 + 2 * amount * where * (streaks(self.p, along, self.seed + 4, across, length, self.FINEST) - 0.5)
+
     def wear(self, amount, col=WORN, rough=0.22, reach=0.0):
         """Finish rubbed off the outside corners, thin and broken up. `reach` lets it creep in from the corner."""
-        nick = 0.55 * (self.fine - 0.5) + 0.8 * (self.cloud - 0.5) + 0.5 * (self.broad - 0.5)
+        nick = 0.55 * min(1, self.FINEST / 7) * (self.fine - 0.5) + 0.8 * (self.cloud - 0.5) + 0.5 * (self.broad - 0.5)
         t = step(0.0, 0.5, self.edge - 0.52 + reach + nick)
         self.lay(t * amount, col, rough, 1.0)
 
     def scratch(self, along, amount, col=WORN, rough=0.2, depth=0.004, **kw):
-        t = hairlines(self.p, self.n, along, self.seed + 40, **kw)
+        t = hairlines(self.p, self.n, along, self.seed + 40, finest=self.FINEST, **kw)
         self.lay(t * amount, col, rough)
         self.h -= depth * t * np.clip(amount, 0, 1)
 
     def rub(self, along, amount, col=WORN, rough=0.2, lo=0.45, hi=0.72, **kw):
         """Where another part slides: bright bands that come and go along the way."""
-        self.lay(step(lo, hi, streaks(self.p, along, self.seed + 50, **kw)) * amount, col, rough, 1.0)
+        self.lay(step(lo, hi, streaks(self.p, along, self.seed + 50, finest=self.FINEST, **kw)) * amount, col, rough, 1.0)
 
     def grime(self, amount, col=CARBON, rough=0.62):
         """Dark dirt that sits in corners and cut letters."""
@@ -96,8 +106,9 @@ class Skin:
     def dust(self, amount):
         """A little lint and grit, most of it caught in corners that look up."""
         up = np.clip(0.2 + 0.8 * self.n[:, 1], 0, 1)
-        speck = step(0.90, 0.95, value(self.p * 5.3, self.seed + 60)) * step(0.56, 0.68, fbm(self.p * 0.22, 3, self.seed + 61))
-        fibre = hairlines(self.p, self.n, (0.4, 0.2, 1), self.seed + 62, spacing=2.5, length=3.0, slope=1.5, keep=0.93, width=0.03, bend=0.6)
+        grit = min(5.3, 0.7 * self.FINEST)
+        speck = grit / 5.3 * step(0.90, 0.95, value(self.p * grit, self.seed + 60)) * step(0.56, 0.68, fbm(self.p * 0.22, 3, self.seed + 61))
+        fibre = hairlines(self.p, self.n, (0.4, 0.2, 1), self.seed + 62, spacing=2.5, length=3.0, slope=1.5, keep=0.93, width=0.03, bend=0.6, finest=self.FINEST)
         film = step(0.3, 1.0, self.pit) * step(0.35, 0.65, self.fine) * 0.5
         self.lay((film + 0.5 * speck + 0.2 * fibre) * up * amount, DUST, 0.9, 0.0)
 

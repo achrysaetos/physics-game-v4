@@ -117,6 +117,6 @@ impl Engine {
             x.p *= k;
             x.ring *= k;
         }
-        self.add_crackle(Crackle::new(e, t, list));
+        self.add_knocks(Knocks::new(e, t, list));
     }
 }
