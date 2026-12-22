@@ -475,11 +475,12 @@ impl Damage {
             let turn = rng.unit3() * 2.5;
             w.debris.add(w.tick, def, &s.hull().verts, s.mass(), s.material as u16, (pos, q), (vel(pos) + rng.unit3() * 0.25, spin + turn), Some(Arc::new(s)));
         }
-        for mut x in broken.grains {
+        let mut grains = broken.grains;
+        for x in &mut grains {
             x.pos = at + q * x.pos;
             x.vel = vel(x.pos) + q * x.vel;
-            w.specks.add(w.tick, Speck::from_grain(&x, rng));
         }
+        crate::gas::settle(w, &grains, V3::Y, rng);
     }
 
     /// Wet a surface with some blood, mL. Drops that fall on a wet spot widen it.

@@ -152,15 +152,23 @@ impl Views {
             put(&mut of[id::CLOUDS], &s.0);
             put(&mut of[id::CLOUDS], &[c.area, if c.of == crate::gas::SMOKE { -1.0 } else { c.of as f64 }]);
         }
-        // Nearly all the light of a flash comes from the hot throat of the jet: one entry for each shot.
+        // All the burning gas of one shot as one lamp. The share of a glow that eyes see grows about as the seventh power
+        // of its temperature.
         for (id, dir) in w.gas.flashes.clone() {
-            let (mut at, mut joules, mut heat) = (V3::ZERO, 0.0, 0.0);
-            for g in w.gas.glow.iter().filter(|g| g.id == id && g.kelvin > 2200.0) { at += g.at * g.joules; joules += g.joules; heat += g.kelvin * g.joules; }
+            let (mut at, mut joules, mut seen, mut far) = (V3::ZERO, 0.0, 0.0, 0.0);
+            for g in w.gas.glow.iter().filter(|g| g.id == id) {
+                let k = g.joules * (g.kelvin / 2000.0).powi(7);
+                at += g.at * k;
+                far += (g.at.length_squared() + g.spread.trace()) * k;
+                joules += g.joules;
+                seen += k;
+            }
             if joules <= 0.0 { continue; }
+            let at = at / seen;
             let l = &mut of[id::LIGHT];
-            vec(l, at / joules);
+            vec(l, at);
             vec(l, dir);
-            put(l, &[joules, heat / joules]);
+            put(l, &[joules, 2000.0 * pow(seen / joules, 1.0 / 7.0), ((far / seen - at.length_squared()).max(0.0) / 3.0).sqrt()]);
         }
         for g in w.gas.glow.drain(..) {
             vec(&mut of[id::GLOW], g.at);

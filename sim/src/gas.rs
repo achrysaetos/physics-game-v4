@@ -72,6 +72,10 @@ pub struct Cloud {
     lights: f64,
     burns: f64,
     kelvin: f64,
+    /// The shot it came from, and what it has given since it was last drawn, J, and where that was.
+    shot: u32,
+    lit: f64,
+    lit_at: V3,
     /// Trace of `spread` when it was last looked at for splitting.
     wide: f64,
     /// Way it may still go before it can meet something new, and the face it met last.
@@ -85,7 +89,7 @@ pub struct Cloud {
 
 impl Cloud {
     fn new(at: V3, v: V3, spread: Sym, area: f64, of: u16) -> Cloud {
-        Cloud { at, v, spread, area, of, sink: 0.0, lift: 0.0, age: 0.0, fuel: 0.0, lights: 0.0, burns: 1.0, kelvin: 0.0, wide: spread.trace(), clear: 0.0, wall: (V3::ZERO, -1.0), born: 0, next: 0, first: 0 }
+        Cloud { at, v, spread, area, of, sink: 0.0, lift: 0.0, age: 0.0, fuel: 0.0, lights: 0.0, burns: 1.0, kelvin: 0.0, shot: 0, lit: 0.0, lit_at: at, wide: spread.trace(), clear: 0.0, wall: (V3::ZERO, -1.0), born: 0, next: 0, first: 0 }
     }
     pub fn now(&self, w: &World) -> V3 { self.at + self.v * ((w.tick - self.born) as f64 * w.rates.h) }
 }
@@ -142,9 +146,9 @@ struct Jet { id: u32, m: Muzzle, since: f64, light: Light }
 #[derive(Clone, Copy, Debug)]
 pub struct Light { pub joules: f64, pub kelvin: f64, pub relight: f64 }
 
-/// A grain of powder still burning as it flies.
+/// A grain of powder still burning as it flies, or a hot crumb of metal: its density and heat.
 #[derive(Clone, Copy, Debug)]
-struct Ember { at: V3, v: V3, size: f64, left: f64, was: V3, new: bool }
+struct Ember { at: V3, v: V3, size: f64, heavy: f64, kelvin: f64, left: f64, was: V3, new: bool }
 
 /// Something that goes on smoking.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -307,7 +311,7 @@ impl Gas {
         let shock = |t: f64| 1.34 * bore * (m.gas_pressure * left(t) / ATM - 1.0).max(0.0).sqrt();
         let whole = m.gas_mass * SOOT[m.gun.min(2) as usize] * HIDES;
         let count = |n: f64, r: f64| (n + r).floor() as usize;
-        let lumps = count(34.0 * share * gas.powf(0.3), rng.f());
+        let lumps = count(34.0 * share * pow(gas, 0.3), rng.f());
         for _ in 0..lumps {
             // Which part of this step's gas it is.
             let u = rng.f();
@@ -319,12 +323,12 @@ impl Gas {
             let angle = 0.27 * out + 0.09 * rng.normal();
             let dir = (m.dir * cos(angle) + side * sin(angle)).normalize();
             let rim = out * out;
-            let start = (230.0 + 780.0 * p.powf(0.45)) * (1.0 - 0.4 * rim) * rng.range(0.75, 1.15);
-            let reach = 0.135 * libm::cbrt(gas) * (0.22 + 0.78 * p.powf(0.6)) * (1.0 - 0.45 * rim) * rng.range(0.75, 1.3);
+            let start = (230.0 + 780.0 * pow(p, 0.45)) * (1.0 - 0.4 * rim) * rng.range(0.75, 1.15);
+            let reach = 0.135 * libm::cbrt(gas) * (0.22 + 0.78 * pow(p, 0.6)) * (1.0 - 0.45 * rim) * rng.range(0.75, 1.3);
             let from = m.pos + m.dir * (0.004 + z * (0.95 - 0.55 * rim) * rng.range(0.8, 1.0)) + side * ((0.0025 + 0.30 * z) * out);
             let size = (0.007 + 0.17 * z) * rng.range(0.7, 1.3);
             let axis = m.dir.cross(side) * 0.62 + toss(&mut rng) * 0.55;
-            let mut e = Eddy { at: from, way: Way { dir, start, reach, gone: 0.0 }, spin: axis * (0.36 * rng.range(0.4, 1.4)), size, widens: 0.085, push: m.gas_mass * 1350.0 / (34.0 * gas.powf(0.3)), shed: 0.05, left: 1.6, v: V3::ZERO, w: V3::ZERO, h2: 1.0 };
+            let mut e = Eddy { at: from, way: Way { dir, start, reach, gone: 0.0 }, spin: axis * (0.36 * rng.range(0.4, 1.4)), size, widens: 0.085, push: m.gas_mass * 1350.0 / (34.0 * pow(gas, 0.3)), shed: 0.05, left: 1.6, v: V3::ZERO, w: V3::ZERO, h2: 1.0 };
             let rest = b - t;
             e.at += dir * e.way.go(rest);
             e.size += e.widens * e.way.gone;
@@ -343,6 +347,7 @@ impl Gas {
                     c.fuel = j.light.joules * rng.range(0.1, 1.9) / (34.0 * n as f64 * some);
                     c.lights = rng.range(0.1e-3, 0.6e-3);
                     c.burns = rng.range(0.3e-3, 0.9e-3);
+                    c.shot = j.id;
                     c.kelvin = j.light.kelvin * rng.range(0.84, 1.0);
                 }
                 self.add(tick, c);
@@ -376,10 +381,10 @@ impl Gas {
             }
         }
         // Grains of powder that did not burn in the barrel.
-        for _ in 0..count(8.0 * share * gas.powf(0.5) * (0.3 + 1.6 * j.light.relight), rng.f()) {
+        for _ in 0..count(8.0 * share * pow(gas, 0.5) * (0.3 + 1.6 * j.light.relight), rng.f()) {
             let turn = 2.0 * PI * rng.f();
             let dir = (m.dir + (sx * cos(turn) + sy * sin(turn)) * (0.30 * rng.f().sqrt())).normalize();
-            self.embers.push(Ember { at: m.pos + m.dir * 0.004, v: dir * rng.range(120.0, 420.0), size: rng.range(0.15e-3, 0.45e-3), left: rng.range(1e-3, 14e-3) * (1.0 + 2.0 * rng.f().powi(6)), was: m.pos, new: true });
+            self.embers.push(Ember { at: m.pos + m.dir * 0.004, v: dir * rng.range(120.0, 420.0), size: rng.range(0.15e-3, 0.45e-3), heavy: 1600.0, kelvin: 2250.0, left: rng.range(1e-3, 14e-3) * (1.0 + 2.0 * rng.f().powi(6)), was: m.pos, new: true });
         }
         self.rng = rng;
         b < 9.0 * drain
@@ -478,8 +483,8 @@ impl Gas {
         let glow = &mut self.glow;
         self.embers.retain_mut(|e| {
             let speed = e.v.length();
-            // Air drag of a flake, density 1600.
-            e.v = e.v / (1.0 + speed * dt * 0.75 * 0.8 * AIR / (1600.0 * e.size)) - V3::Y * (9.81 * dt);
+            // Air drag of a tumbling flake.
+            e.v = e.v / (1.0 + speed * dt * 0.75 * 0.8 * AIR / (e.heavy * e.size)) - V3::Y * (9.81 * dt);
             let by = e.v * dt;
             let len = by.length().max(1e-9);
             if let Some(r) = w.cast(e.at, by / len, len, |_, _| true) {
@@ -491,7 +496,7 @@ impl Gas {
             s.along(e.at - e.was, if e.new { 1.0 / 12.0 } else { 0.2 });
             e.new = false;
             // It burns at its skin, dimmer toward the end.
-            glow.push(Glow { id: 0, at: (e.at + e.was) * 0.5, spread: s, joules: 5.67e-8 * 0.8 * 2250f64.powi(4) * PI * e.size * e.size * dt * (e.left / 3e-3).min(1.0), kelvin: 2250.0 });
+            glow.push(Glow { id: 0, at: (e.at + e.was) * 0.5, spread: s, joules: 5.67e-8 * 0.8 * e.kelvin.powi(4) * PI * e.size * e.size * dt * (e.left / 3e-3).min(1.0), kelvin: e.kelvin });
             e.was = e.at;
             e.left -= dt;
             e.left > 0.0
@@ -617,10 +622,15 @@ impl Gas {
             if c.fuel > 0.0 && c.age > c.lights {
                 let burnt = c.fuel * (1.0 - exp(-dt / c.burns));
                 c.fuel -= burnt;
-                let mut spread = c.spread;
-                spread.along(c.at - from, 1.0 / 12.0);
-                glow.push(Glow { id: 0, at: (c.at + from) * 0.5, spread, joules: burnt, kelvin: c.kelvin });
-                if c.fuel < 1e-7 { c.fuel = 0.0; }
+                if c.lit == 0.0 { c.lit_at = from; }
+                c.lit += burnt;
+                if c.fuel < 0.01 * c.lit { c.fuel = 0.0; }
+                if tick % 3 == 0 || c.fuel == 0.0 {
+                    let mut spread = c.spread;
+                    spread.along(c.at - c.lit_at, 1.0 / 12.0);
+                    glow.push(Glow { id: c.shot, at: (c.at + c.lit_at) * 0.5, spread, joules: c.lit, kelvin: c.kelvin });
+                    c.lit = 0.0;
+                }
             }
             let tr = c.spread.trace();
             let r = (tr / 3.0).sqrt();
@@ -644,6 +654,7 @@ impl Gas {
                     c.wide = c.spread.trace();
                     c.area *= 0.5;
                     c.fuel *= 0.5;
+                    c.lit *= 0.5;
                     let mut d = *c;
                     d.at -= off;
                     c.at += off;
@@ -760,7 +771,8 @@ fn look(w: &World, s: Source) -> (V3, V3, f64) {
 pub fn settle(w: &mut World, grains: &[failure::Grain], n: V3, rng: &mut failure::Rng) {
     let (mut near, mut far) = (vec![], vec![]);
     for g in grains {
-        if g.kind != failure::GrainKind::Dust { w.specks.add(w.tick, crate::specks::Speck::from_grain(g, rng)); }
+        if g.kind == failure::GrainKind::Spark { w.gas.embers.push(Ember { at: g.pos, v: g.vel, size: 2.0 * g.size, heavy: 7800.0, kelvin: 1500.0 + 700.0 * g.heat, left: 0.02 + 0.2 * g.heat * rng.f(), was: g.pos, new: true }); }
+        else if g.kind != failure::GrainKind::Dust { w.specks.add(w.tick, crate::specks::Speck::from_grain(g, rng)); }
         else if g.vel.dot(n) >= 0.0 { near.push(g); } else { far.push(g); }
     }
     w.gas.burst(w.tick, &near, n);
@@ -793,8 +805,8 @@ pub fn sweep(w: &mut World, m: &Muzzle) {
     let gas = m.gas_mass / 0.35e-3;
     let mut rng = Rng::new(w.rng.next());
     // Overpressure falls off as one over distance; what counts for dust is the brief wind behind the front.
-    let reach = 2.2 * gas.powf(0.4);
-    for _ in 0..(90.0 * gas.powf(0.5)).min(220.0) as usize {
+    let reach = 2.2 * pow(gas, 0.4);
+    for _ in 0..(90.0 * pow(gas, 0.5)).min(220.0) as usize {
         let d = (toss(&mut rng) + m.dir * 0.4).normalize_or(m.dir);
         let Some(r) = w.cast(m.pos, d, reach, |_, _| true) else { continue };
         if matches!(w.bodies[r.body as usize].tag, crate::body::Tag::Segment { .. } | crate::body::Tag::Gun(_)) || r.normal.length_squared() < 0.5 { continue; }
