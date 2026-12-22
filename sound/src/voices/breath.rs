@@ -15,10 +15,22 @@ const PARTS: usize = 10;
 /// resonances, 200 Hz wide, that tell a breath from the sea. Signs alternate so that
 /// neighbors do not cancel.
 type Tube = [(f32, f32, f32); PARTS];
-const CALM_IN: Tube = [(160.0, 90.0, 0.10), (459.0, 217.0, -0.44), (1073.0, 151.0, 0.28), (1405.0, 153.0, -0.29), (1790.0, 174.0, 0.41), (2777.0, 700.0, -0.61), (3765.0, 362.0, 0.49), (4480.0, 519.0, -0.30), (5869.0, 556.0, 0.26), (8685.0, 2512.0, -0.12)];
-const CALM_OUT: Tube = [(241.0, 427.0, 0.25), (513.0, 264.0, -0.58), (1101.0, 178.0, 0.15), (1456.0, 202.0, -0.26), (1664.0, 282.0, 0.34), (2690.0, 644.0, -0.58), (3948.0, 330.0, 0.44), (4636.0, 660.0, -0.38), (6287.0, 857.0, 0.46), (9342.0, 4261.0, -0.37)];
-const HARD_IN: Tube = [(290.0, 174.0, 0.38), (542.0, 429.0, -0.45), (1016.0, 241.0, 0.40), (1295.0, 232.0, -0.44), (1699.0, 178.0, 0.56), (2499.0, 296.0, -0.55), (3773.0, 974.0, 0.52), (4552.0, 582.0, -0.37), (5456.0, 886.0, 0.12), (9198.0, 4564.0, -0.02)];
-const HARD_OUT: Tube = [(240.0, 307.0, 0.25), (589.0, 163.0, -0.36), (1073.0, 347.0, 0.17), (1509.0, 171.0, -0.37), (1541.0, 378.0, 0.75), (1935.0, 348.0, -0.97), (3368.0, 277.0, 0.48), (5020.0, 461.0, -0.11), (6423.0, 441.0, 0.04), (11_088.0, 3174.0, -0.02)];
+const CALM_IN: Tube = [
+    (160.0, 90.0, 0.10), (459.0, 217.0, -0.44), (1073.0, 151.0, 0.28), (1405.0, 153.0, -0.29), (1790.0, 174.0, 0.41),
+    (2777.0, 700.0, -0.61), (3765.0, 362.0, 0.49), (4480.0, 519.0, -0.30), (5869.0, 556.0, 0.26), (8685.0, 2512.0, -0.12),
+];
+const CALM_OUT: Tube = [
+    (241.0, 427.0, 0.25), (513.0, 264.0, -0.58), (1101.0, 178.0, 0.15), (1456.0, 202.0, -0.26), (1664.0, 282.0, 0.34),
+    (2690.0, 644.0, -0.58), (3948.0, 330.0, 0.44), (4636.0, 660.0, -0.38), (6287.0, 857.0, 0.46), (9342.0, 4261.0, -0.37),
+];
+const HARD_IN: Tube = [
+    (290.0, 174.0, 0.38), (542.0, 429.0, -0.45), (1016.0, 241.0, 0.40), (1295.0, 232.0, -0.44), (1699.0, 178.0, 0.56),
+    (2499.0, 296.0, -0.55), (3773.0, 974.0, 0.52), (4552.0, 582.0, -0.37), (5456.0, 886.0, 0.12), (9198.0, 4564.0, -0.02),
+];
+const HARD_OUT: Tube = [
+    (240.0, 307.0, 0.25), (589.0, 163.0, -0.36), (1073.0, 347.0, 0.17), (1509.0, 171.0, -0.37), (1541.0, 378.0, 0.75),
+    (1935.0, 348.0, -0.97), (3368.0, 277.0, 0.48), (5020.0, 461.0, -0.11), (6423.0, 441.0, 0.04), (11_088.0, 3174.0, -0.02),
+];
 
 /// Something forced out through the folds.
 #[derive(Clone, Copy)]
@@ -148,21 +160,15 @@ impl Breath {
     /// The chest is struck: air leaves at `flow` L/s, and the folds may catch it.
     pub fn struck(&mut self, t: f64, flow: f32, tau: f32, cry: Option<Cry>) {
         self.gust = Gust { t0: t, flow, tau };
-        if cry.is_some() {
-            self.cry(cry);
-        }
-    }
-    pub fn cry(&mut self, cry: Option<Cry>) {
-        if self.gone {
-            return;
-        }
-        if self.cry.is_some_and(|c| cry.is_some_and(|n| n.t0 > c.t0 + 0.5 * c.len as f64)) {
+        let Some(new) = cry.filter(|_| !self.gone) else { return };
+        // One that comes late in another waits for it.
+        if self.cry.is_some_and(|c| new.t0 > c.t0 + 0.5 * c.len as f64) {
             self.then = cry;
         } else {
             self.cry = cry;
         }
     }
-    pub fn quiet(&self, t: f64) -> bool {
+    fn quiet(&self, t: f64) -> bool {
         self.cry.is_none() && self.then.is_none() && t - self.gust.t0 > 0.6
     }
 
@@ -178,7 +184,9 @@ impl Breath {
             let len = self.rng.range(0.16, 0.5);
             let pa = 0.004 * (1.0 + 2.0 * pain * self.rng.uni()) * (1.0 + effort);
             let (top, open) = (self.rng.range(0.95, 1.25) + 0.3 * pain, self.rng.range(0.05, 0.5));
-            self.cry = Some(Cry { t0: t + self.rng.range(0.02, 0.2) as f64, len, lead: self.rng.range(0.1, 0.4), top, end: 0.78, hard: 0.25 * self.rng.uni() + 0.2 * pain, open, pa });
+            let (t0, lead) = (t + self.rng.range(0.02, 0.2) as f64, self.rng.range(0.1, 0.4));
+            let hard = 0.25 * self.rng.uni() + 0.2 * pain;
+            self.cry = Some(Cry { t0, len, lead, top, end: 0.78, hard, open, pa });
         }
     }
 
@@ -282,9 +290,6 @@ impl Breath {
             }
             *o += y;
         }
-        if self.phase < 1e-20 {
-            self.phase = 0.0;
-        }
         b.t - self.heard < 6.0 || !self.quiet(b.t)
     }
 
@@ -343,9 +348,10 @@ impl Breath {
             let f = (mix(n.0, m.0) * k * (1.0 + 0.05 * own)).min(b.top());
             let q = (f / mix(n.1, m.1)).max(0.5);
             self.air[i].set(f, q, dt);
-            // Openings move gradually, so their shares glide.
+            let share = mix(n.2, m.2) * (0.3 * (self.own[PARTS - 1 - i] + 0.35 * self.lean[PARTS - 1 - i])).exp();
             // Faster air hisses higher.
-            let g = mix(n.2, m.2) * (0.3 * (self.own[PARTS - 1 - i] + 0.35 * self.lean[PARTS - 1 - i])).exp() * push.powf(0.07 * i as f32) * band_noise_amp(f, q, b.rate());
+            let g = share * push.powf(0.07 * i as f32) * band_noise_amp(f, q, b.rate());
+            // Openings move gradually, so their shares glide.
             self.amp[i] = if self.amp[i] == 0.0 { g } else { self.amp[i] + ease * (g - self.amp[i]) };
         }
     }

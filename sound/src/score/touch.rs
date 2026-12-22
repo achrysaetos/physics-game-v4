@@ -17,7 +17,7 @@ impl Engine {
         }
         let (ma, mb) = (self.mats.list[mats.0], self.mats.list[mats.1]);
         if soft(&ma) || soft(&mb) {
-            self.thud(t, ids, mats, at, j, v, mass, rng);
+            self.thud(t, ids, mats, at, j, v, rng);
             return;
         }
         let stiff = pair_stiffness(&ma, &mb);
