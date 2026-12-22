@@ -1,7 +1,8 @@
 //! A gun held by a simple hand, for tests, strips and tuning without the full world.
 //! `Rig::step` is also the reference for how a rigid-body world drives a `Pistol`.
 
-use crate::pistol::{Inputs, Output, Pistol, DT};
+use crate::core::{Inputs, Output, DT};
+use crate::pistol::Pistol;
 use glam::{DMat3, DQuat, DVec3};
 
 /// Hand flesh between grip and hand, and an arm behind the hand.

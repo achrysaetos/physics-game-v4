@@ -3,6 +3,7 @@
 
 mod action;
 mod cart;
+mod core;
 mod events;
 mod feed;
 mod flight;
@@ -17,6 +18,7 @@ pub use cart::Round;
 pub use events::{Event, Hit, Part};
 pub use json::Json;
 pub use magazine::{Magazine, MassProps};
-pub use pistol::{Inputs, Loose, Output, Pistol, DT, SUBSTEPS};
+pub use core::{Inputs, Loose, Output, DT, SUBSTEPS};
+pub use pistol::Pistol;
 pub use shot::Muzzle;
 pub use spec::{Spec, PISTOL_JSON};

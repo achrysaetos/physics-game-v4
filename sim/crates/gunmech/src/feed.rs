@@ -4,7 +4,8 @@ use crate::cart::{at_x, p2, Cart, Hook, Rail};
 use crate::cart::slip;
 use crate::events::{Hit, Hits};
 use crate::magazine::{hull, pair, Tube, NOSE};
-use crate::pistol::{Output, Inputs, Pistol, D};
+use crate::core::{Inputs, Output};
+use crate::pistol::{Pistol, D};
 use crate::shot::Muzzle;
 use crate::spec::Spec;
 use glam::{DVec2, DVec3};
@@ -245,40 +246,40 @@ impl Pistol {
         let s = &*self.spec;
         let g = &s.magazine;
         let tube = Tube {
-            at: self.q[m],
-            v: self.v[m],
-            inv: 1.0 / self.mob.d[m],
-            follower: self.q[f],
-            follower_v: self.v[f],
-            follower_inv: 1.0 / self.mob.d[f],
+            at: self.k.q[m],
+            v: self.k.v[m],
+            inv: 1.0 / self.k.d[m],
+            follower: self.k.q[f],
+            follower_v: self.k.v[f],
+            follower_inv: 1.0 / self.k.d[f],
         };
-        let load = mag.stack(s, &self.col, &mut self.hits, &tube);
-        let squeeze = self.q[f] - self.q[m] + g.follower_empty_rise;
-        let spring = g.spring0 + g.rate * squeeze + 0.25 * (self.v[f] - self.v[m]);
-        let rub = slip(self.v[f] - self.v[m], 0.5, self.mob.d[f]);
-        self.tau[f] += load.follower - spring - rub;
-        self.tau[m] += load.mag + spring + rub;
+        let load = mag.stack(s, &self.col, &mut self.k.hits, &tube);
+        let squeeze = self.k.q[f] - self.k.q[m] + g.follower_empty_rise;
+        let spring = g.spring0 + g.rate * squeeze + 0.25 * (self.k.v[f] - self.k.v[m]);
+        let rub = slip(self.k.v[f] - self.k.v[m], 0.5, self.k.d[f]);
+        self.k.tau[f] += load.follower - spring - rub;
+        self.k.tau[m] += load.mag + spring + rub;
 
         // Follower against the lips, and its shelf under the slide stop.
-        let meff = 1.0 / (1.0 / self.mob.d[f] + 1.0 / self.mob.d[m]);
-        let top = at_x(0.0, self.col.lip + self.col.down * self.q[f]);
-        let n = self.hits.press(Hit::Follower, -squeeze, self.v[m] - self.v[f], meff, top);
-        self.tau[f] += n;
-        self.tau[m] -= n;
+        let meff = 1.0 / (1.0 / self.k.d[f] + 1.0 / self.k.d[m]);
+        let top = at_x(0.0, self.col.lip + self.col.down * self.k.q[f]);
+        let n = self.k.hits.press(Hit::Follower, -squeeze, self.k.v[m] - self.k.v[f], meff, top);
+        self.k.tau[f] += n;
+        self.k.tau[m] -= n;
         let st = &s.slide_stop;
         let shelf0 = self.col.lip - self.col.n * s.cartridge.rim_r;
         let slope = self.col.a.y / self.col.a.x;
-        let y = shelf0.y + (st.tab_z - shelf0.x) * slope + g.stop_shelf + (self.col.down.y - self.col.down.x * slope) * self.q[f];
+        let y = shelf0.y + (st.tab_z - shelf0.x) * slope + g.stop_shelf + (self.col.down.y - self.col.down.x * slope) * self.k.q[f];
         let gear = self.col.down.y - self.col.down.x * slope;
         let arm = st.pivot.z - st.tab_z;
         let stop = D::Stop as usize;
-        let tab = st.tab_y + arm * self.q[stop];
-        if self.q[m] < 0.004 {
-            let rate = gear * self.v[f] - arm * self.v[stop];
-            let meff = 1.0 / (gear * gear / self.mob.d[f] + arm * arm / self.mob.d[stop]);
-            let n = self.hits.press(Hit::FollowerStop, y - tab, rate, meff, DVec3::new(st.tab_x, tab, st.tab_z));
-            self.tau[stop] += n * arm;
-            self.tau[f] -= n * gear;
+        let tab = st.tab_y + arm * self.k.q[stop];
+        if self.k.q[m] < 0.004 {
+            let rate = gear * self.k.v[f] - arm * self.k.v[stop];
+            let meff = 1.0 / (gear * gear / self.k.d[f] + arm * arm / self.k.d[stop]);
+            let n = self.k.hits.press(Hit::FollowerStop, y - tab, rate, meff, DVec3::new(st.tab_x, tab, st.tab_z));
+            self.k.tau[stop] += n * arm;
+            self.k.tau[f] -= n * gear;
         }
     }
 
@@ -290,24 +291,24 @@ impl Pistol {
         let i = |d: D| d as usize;
         let mut w = Works {
             s,
-            slide: self.q[i(D::Slide)],
-            slide_v: self.v[i(D::Slide)],
-            slide_inv: self.inv(D::Slide),
+            slide: self.k.q[i(D::Slide)],
+            slide_v: self.k.v[i(D::Slide)],
+            slide_inv: self.k.inv(D::Slide),
             barrel,
             bore,
-            barrel_v: self.v[i(D::Barrel)],
-            barrel_inv: self.inv(D::Barrel),
-            rise: self.mob.rise,
-            swing: self.mob.swing,
-            claw: self.q[i(D::Extractor)],
-            claw_v: self.v[i(D::Extractor)],
+            barrel_v: self.k.v[i(D::Barrel)],
+            barrel_inv: self.k.inv(D::Barrel),
+            rise: self.rise,
+            swing: self.swing,
+            claw: self.k.q[i(D::Extractor)],
+            claw_v: self.k.v[i(D::Extractor)],
             load_slide: 0.0,
             load_barrel: 0.0,
             load_claw: 0.0,
         };
-        let hits = &mut self.hits;
+        let hits = &mut self.k.hits;
         if let Some(m) = &mut self.mag {
-            let at = self.q[i(D::Mag)];
+            let at = self.k.q[i(D::Mag)];
             if m.n > 0 && at < 0.02 {
                 let top = &mut m.rounds[m.n - 1];
                 w.breech(hits, top);
@@ -336,31 +337,31 @@ impl Pistol {
                 pair(s, hits, &mut m.rounds[m.n - 1], c, col.down, (0.0, 0.0));
             } else {
                 // Riding over the bare follower.
-                let line = col.lip + col.down * self.q[i(D::Follower)] - col.n * s.cartridge.rim_r;
-                let vf = col.down * self.v[i(D::Follower)];
-                let inv = 1.0 / self.mob.d[i(D::Follower)];
+                let line = col.lip + col.down * self.k.q[i(D::Follower)] - col.n * s.cartridge.rim_r;
+                let vf = col.down * self.k.v[i(D::Follower)];
+                let inv = 1.0 / self.k.d[i(D::Follower)];
                 for t in [0.0008, 0.0172] {
                     let p = c.at(t, -hull(&s.cartridge, c.round.spent, t));
                     let along = (p - line).dot(col.a);
                     if along > -0.002 && along < 0.028 {
                         let f = c.contact(hits, Hit::RoundRattle, p, col.n, (line - p).dot(col.n), vf, inv, 0.14);
-                        self.tau[i(D::Follower)] -= f.dot(col.down);
+                        self.k.tau[i(D::Follower)] -= f.dot(col.down);
                     }
                 }
             }
         }
         let (ls, lb, lc) = (w.load_slide, w.load_barrel, w.load_claw);
-        self.tau[i(D::Slide)] += ls;
-        self.tau[i(D::Barrel)] += lb;
+        self.k.tau[i(D::Slide)] += ls;
+        self.k.tau[i(D::Barrel)] += lb;
         let e = &s.extractor;
-        let (x, v) = (self.q[i(D::Extractor)], self.v[i(D::Extractor)]);
-        let at = DVec3::new(e.x_free, e.y, self.q[i(D::Slide)]);
-        let rest = self.hits.press(Hit::ExtractorRest, -x, -v, e.eff_mass, at) - self.hits.press(Hit::ExtractorRest, x - e.max, v, e.eff_mass, at);
-        self.tau[i(D::Extractor)] += lc - e.spring0 - e.rate * x - slip(v, 1.0, e.eff_mass) + rest;
+        let (x, v) = (self.k.q[i(D::Extractor)], self.k.v[i(D::Extractor)]);
+        let at = DVec3::new(e.x_free, e.y, self.k.q[i(D::Slide)]);
+        let rest = self.k.hits.press(Hit::ExtractorRest, -x, -v, e.eff_mass, at) - self.k.hits.press(Hit::ExtractorRest, x - e.max, v, e.eff_mass, at);
+        self.k.tau[i(D::Extractor)] += lc - e.spring0 - e.rate * x - slip(v, 1.0, e.eff_mass) + rest;
 
         // The fixed ejector ends the plane part of a round's life.
         let tip = s.ejector.tip;
-        let bolt = self.q[i(D::Slide)];
+        let bolt = self.k.q[i(D::Slide)];
         for c in self.loose.iter_mut().flatten().filter(|c| c.fly.is_none()) {
             let h = c.head();
             let face = h.x + (tip.y - h.y) * -c.a.y;
@@ -375,10 +376,10 @@ impl Pistol {
     pub(crate) fn shoot(&mut self, inp: &Inputs, out: &mut Output) {
         let Some(mut shot) = self.shot else { return };
         let s = self.spec.clone();
-        let (b, bv) = (self.q[D::Barrel as usize], self.v[D::Barrel as usize]);
+        let (b, bv) = (self.k.q[D::Barrel as usize], self.k.v[D::Barrel as usize]);
         let was = shot.in_bore();
         let push = shot.step(&s, b, bv);
-        let slot = self.loose.iter_mut().flatten().find(|c| c.fly.is_none() && c.head().x > self.q[D::Slide as usize] - 0.001);
+        let slot = self.loose.iter_mut().flatten().find(|c| c.fly.is_none() && c.head().x > self.k.q[D::Slide as usize] - 0.001);
         let mut hold = 0.0;
         if let Some(c) = slot {
             if !c.round.spent && push.breech > 0.0 {
@@ -390,25 +391,25 @@ impl Pistol {
             hold = push.breech.min(300.0);
             c.push(c.head(), p2(-hold, 0.0));
         }
-        self.tau[D::Slide as usize] -= push.breech - hold;
-        self.tau[D::Barrel as usize] += push.barrel;
-        self.ext.0.z += push.barrel - push.breech;
+        self.k.tau[D::Slide as usize] -= push.breech - hold;
+        self.k.tau[D::Barrel as usize] += push.barrel;
+        self.k.ext.0.z += push.barrel - push.breech;
         // Rifling turns the bullet clockwise seen from behind, and the gun the other way.
-        self.ext.1.z -= 8.1e-8 * std::f64::consts::TAU / 0.25 * push.bullet / s.cartridge.bullet_mass;
+        self.k.ext.1.z -= 8.1e-8 * std::f64::consts::TAU / 0.25 * push.bullet / s.cartridge.bullet_mass;
         if was {
-            shot.v -= self.felt.0.z * crate::events::H;
+            shot.v -= self.k.felt.0.z * crate::events::H;
             // The bore carries the bullet along sideways.
             let p = DVec3::Z * (s.cartridge.bullet_base + shot.z);
-            let w = self.ang;
-            let a = self.felt.0 + self.felt.1.cross(p) + w.cross(w.cross(p)) + 2.0 * w.cross(DVec3::Z * shot.v);
-            self.external(p, DVec3::new(a.x, a.y, 0.0) * -s.cartridge.bullet_mass);
+            let w = self.k.ang;
+            let a = self.k.felt.0 + self.k.felt.1.cross(p) + w.cross(w.cross(p)) + 2.0 * w.cross(DVec3::Z * shot.v);
+            self.k.external(p, DVec3::new(a.x, a.y, 0.0) * -s.cartridge.bullet_mass);
         }
         if push.left {
             let (o, a) = self.barrel_pose();
             let pos = at_x(0.0, o + a * s.barrel.length);
             let dir = at_x(0.0, a);
             out.muzzle = Some(Muzzle {
-                dt: self.hits.now,
+                dt: self.k.hits.now,
                 pos,
                 dir,
                 vel: inp.lin + inp.ang.cross(pos) + dir * shot.v,

@@ -2,6 +2,7 @@
 //! round under the feed lips. Its own axes match the gun's when it is seated.
 
 use crate::cart::{p2, pitch, radius, slip, turn, zy, Cart, Rail, Round};
+use crate::core::shifted;
 use crate::events::{Hit, Hits};
 use crate::spec::Spec;
 use glam::{DMat3, DQuat, DVec2, DVec3};
@@ -358,12 +359,6 @@ impl Accumulator {
         let com = self.mc / self.m;
         MassProps { mass: self.m, com, inertia: self.io - shifted(self.m, com) }
     }
-}
-
-/// Inertia of a point mass about the origin.
-fn shifted(m: f64, c: DVec3) -> DMat3 {
-    let outer = DMat3::from_cols(c * c.x, c * c.y, c * c.z);
-    (DMat3::IDENTITY * c.length_squared() - outer) * m
 }
 
 #[derive(Clone)]

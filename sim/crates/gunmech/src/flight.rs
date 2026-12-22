@@ -42,10 +42,10 @@ impl Pistol {
         let ck = &s.cartridge;
         let mut c = self.loose[i].unwrap();
         let mut f = c.fly.unwrap();
-        let sz = self.q[D::Slide as usize];
-        let sv = self.v[D::Slide as usize];
+        let sz = self.k.q[D::Slide as usize];
+        let sv = self.k.v[D::Slide as usize];
         let (bo, _) = self.barrel_pose();
-        let bv = self.v[D::Barrel as usize];
+        let bv = self.k.v[D::Barrel as usize];
         let rot = DMat3::from_quat(f.rot);
         let axis = rot.z_axis;
         let head = f.pos - axis * c.com;
@@ -56,9 +56,9 @@ impl Pistol {
         let mut torque = DVec3::ZERO;
         let mut slide = 0.0;
         let mut barrel = 0.0;
-        let (slide_inv, barrel_inv) = (self.inv(D::Slide), self.inv(D::Barrel));
-        let hits = &mut self.hits;
-        let ext = &mut self.ext;
+        let (slide_inv, barrel_inv) = (self.k.inv(D::Slide), self.k.inv(D::Barrel));
+        let hits = &mut self.k.hits;
+        let ext = &mut self.k.ext;
         let mut press = |hit: Hit, on: On, p: DVec3, n: DVec3, pen: f64, mu: f64| {
             if pen <= 0.0 {
                 return 0.0;
@@ -102,7 +102,7 @@ impl Pistol {
 
         // Claw behind the rim, and its tip in the groove.
         let e = &s.extractor;
-        let claw_x = e.x_free - self.q[D::Extractor as usize];
+        let claw_x = e.x_free - self.k.q[D::Extractor as usize];
         let mut claw_load = 0.0;
         if c.hook == Hook::Under {
             let mut held = false;
@@ -126,7 +126,7 @@ impl Pistol {
                 c.hook = Hook::Free;
             }
         }
-        self.tau[D::Extractor as usize] += claw_load;
+        self.k.tau[D::Extractor as usize] += claw_load;
 
         // Breech block, sill, left wall, front of the port, chamber and hood, and what
         // lies under the port.
@@ -139,7 +139,7 @@ impl Pistol {
                 let top = &m.rounds[m.n - 1];
                 top.at(0.010, ck.body_r).y
             }
-            Some(_) => (self.col.lip - self.col.n * ck.rim_r + self.col.down * self.q[D::Follower as usize]).y,
+            Some(_) => (self.col.lip - self.col.n * ck.rim_r + self.col.down * self.k.q[D::Follower as usize]).y,
             None => -0.2,
         };
         let blocks: [Block; 7] = [
@@ -177,8 +177,8 @@ impl Pistol {
                 }
             }
         }
-        self.tau[D::Slide as usize] += slide;
-        self.tau[D::Barrel as usize] += barrel;
+        self.k.tau[D::Slide as usize] += slide;
+        self.k.tau[D::Barrel as usize] += barrel;
         f.vel += force / c.m * H;
         f.ang += inv_i * torque * H;
         c.fly = Some(f);
