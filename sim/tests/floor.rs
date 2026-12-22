@@ -76,5 +76,5 @@ fn most_get_up_again_with_the_pistol() {
         }
     }
     println!("{up} of {tries} up again");
-    assert!(tries >= 12 && up * 10 >= tries * 6, "{up} of {tries} got up");
+    assert!(tries >= 12 && up * 10 >= tries * 8, "{up} of {tries} got up");
 }

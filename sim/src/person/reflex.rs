@@ -158,7 +158,7 @@ pub fn burst(at: &Place, rng: &mut Rng) -> [V3; JOINTS] {
             b.trunk([8.0, 9.0, 8.0], 18.0 * s, 26.0 * s * if back { -1.0 } else { 1.0 }).neck(14.0, 10.0 * s, -8.0 * s)
                 .arm(i, [18.0, -12.0 * f], [-22.0 - 10.0 * hand, -10.0], 62.0 + 25.0 * hand).arm(1 - i, [10.0, 6.0], [4.0, -4.0], 52.0);
             for i in 0..2 { b.leg(i, 6.0, 12.0, 0.0); }
-            if at.part == Part::Shoulder { b.topple(27.0 * s, 9.0 * f); }
+            if at.part == Part::Shoulder { b.topple(34.0 * s, 9.0 * f); }
         }
         Part::Thigh | Part::Shin | Part::Foot => {
             let low = if at.part == Part::Thigh { 0.0 } else { 1.0 };

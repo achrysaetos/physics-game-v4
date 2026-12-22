@@ -211,3 +211,40 @@ fn a_wall_of_layers_stops_a_bullet_and_throws_little_back() {
     assert!(hits.iter().take(2).all(|h| h.1 < -0.99), "both layers were met square to their face");
     assert!(back < 60.0);
 }
+
+/// How long each breath in lasts and how much it draws, over `t` seconds.
+fn breaths(w: &mut World, p: usize, t: f64) -> Vec<(f64, f64, f64)> {
+    let mut all: Vec<(f64, f64, f64)> = vec![];
+    let (h, mut inn) = (w.rates.h, false);
+    for k in 0..(t / h) as u64 {
+        w.step();
+        w.events.clear();
+        let air = w.people[p].harm.air;
+        if air < -0.02 && !inn { all.push((k as f64 * h, 0.0, 0.0)); }
+        if air < -0.02 { let b = all.last_mut().unwrap(); b.1 += h; b.2 -= air * h; }
+        inn = if inn { air <= 0.005 } else { air < -0.02 };
+    }
+    all
+}
+
+#[test]
+fn a_hit_catches_the_breath_and_then_it_comes_unevenly() {
+    let spread = |x: &[f64]| { let m = x.iter().sum::<f64>() / x.len() as f64; (x.iter().map(|x| (x - m).powi(2)).sum::<f64>() / x.len() as f64).sqrt() / m };
+    let gaps = |b: &[(f64, f64, f64)]| b.windows(2).map(|x| x[1].0 - x[0].0).collect::<Vec<_>>();
+    let mut w = shop();
+    let p = man(&mut w, v3(3.2, 0.0, 0.1), -PI / 2.0);
+    let calm = breaths(&mut w, p, 25.0);
+    let b = w.people[p].seg[6];
+    let to = w.kin[b as usize].x + v3(0.0, 0.03, 0.0);
+    w.fire(&muzzle(v3(-2.0, to.y, to.z), to));
+    run(&mut w, 0.05);
+    assert!(!w.people[p].harm.record.is_empty());
+    let hurt = breaths(&mut w, p, 25.0);
+    for b in &calm { println!("calm {:.2} s: {:.2} s, {:.2} l", b.0, b.1, b.2); }
+    for b in &hurt { println!("hurt {:.2} s: {:.2} s, {:.2} l", b.0, b.1, b.2); }
+    println!("spread {:.2} then {:.2}, first in after {:.2} s", spread(&gaps(&calm)), spread(&gaps(&hurt)), hurt[0].0);
+    assert!(spread(&gaps(&calm)) < 0.15 && spread(&gaps(&hurt)) > 0.2);
+    assert!(hurt[0].0 > 0.25, "the throat shuts first");
+    assert!(hurt[1..4].iter().all(|b| b.1 < 0.7 * calm[1].1), "the first ones are short");
+    assert!(w.people[p].harm.fill.abs() < 2.5);
+}

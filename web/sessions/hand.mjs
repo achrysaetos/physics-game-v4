@@ -4,6 +4,7 @@ import { at, far, say } from './checks.mjs';
 const wrist = { who: 1, seg: 9 }, chest = { who: 4, seg: 3 };
 const zoom = (by) => (t) => [[t, 'wheel', by], [t + 0.12, 'wheel', by]], near = zoom(-240), away = zoom(240);
 export default {
+  fine: true,
   seconds: 9.5,
   play: [
     [0, 'onto', wrist, 1], ...near(0.3), [1, 'down', 'KeyF'], [1.2, 'mouse', 0], [1.3, 'glide', 0.5, 0.6, 1.2], [2.9, 'free', 0], [3, 'up', 'KeyF'],
