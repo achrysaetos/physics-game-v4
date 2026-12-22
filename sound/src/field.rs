@@ -80,6 +80,8 @@ pub struct Field {
     /// Solid angle of each patch at the listener, and the mean time sound takes from there.
     pub seen: Row,
     pub reach: f32,
+    /// Mean time that the spread of the patches adds.
+    pub lag: f32,
     scale: f32,
     stamp: u32,
     quiet: u64,
@@ -113,6 +115,7 @@ impl Field {
             left: 0,
             seen: [0.0; NODES],
             reach: 0.01,
+            lag: 0.0,
             scale: 0.0,
             stamp: 0,
             quiet: LINE as u64,
@@ -194,6 +197,7 @@ impl Field {
         self.short = ((LINE - 4 * MAX_BLOCK) as f64 * dt / longest).min(1.0);
         // The spread of the patches is part of the way round.
         let extra = self.spread_scale(dt) * self.apart.iter().flatten().sum::<f64>() / NODES as f64;
+        self.lag = extra as f32;
         let round = self.short * self.tau.iter().sum::<f64>() / NODES as f64 + extra;
         let edges = bends(s.scale);
         self.edge = edges.map(|f| pole(f, 1.0 / s.sr));
@@ -384,7 +388,7 @@ pub fn store(ring: &mut [f32], size: usize, at: usize, x: &[f32]) {
 
 /// Reads a block at a delay in simulated seconds that goes from `d.0` to `d.1`.
 /// At a steady speed of time it reads whole frames.
-fn read(ring: &[f32], size: usize, b: &Block, map: &TimeMap, d: (f64, f64), out: &mut [f32]) {
+pub fn read(ring: &[f32], size: usize, b: &Block, map: &TimeMap, d: (f64, f64), out: &mut [f32]) {
     let s = map.span(b, d.0);
     if s.whole && d.0 == d.1 {
         let i = s.i0 as usize & (size - 1);
