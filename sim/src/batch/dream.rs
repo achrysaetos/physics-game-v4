@@ -1,6 +1,6 @@
 //! Practice inside a learned model of the body. The real simulator teaches the model what one control step does; the model
 //! then gives exact slopes from muscle commands to where the body ends up, which trial and error in the simulator cannot.
-use super::follow::{arm, jolt, Gym, Lesson, COSTS, CROUCH, DOTS, HIP, OBS, ROW, STATE};
+use super::follow::{aimed, arm, jolt, Gym, Lesson, COSTS, CROUCH, DOTS, HIP, OBS, ROW, STATE};
 use super::{JOINTS, SEGS};
 use super::nn::*;
 use super::simd::*;
@@ -85,13 +85,13 @@ impl Past {
     }
 }
 
-pub struct Clips { rows: Vec<f32>, at: Vec<u32>, rest: Vec<f32>, scale: Vec<f32>, lo: Vec<f32>, hi: Vec<f32>, share: Vec<f32>, builds: Vec<Vec<f32>>, place: [[Option<usize>; 3]; JOINTS], arms: Vec<bool>, shape: super::Shape }
+pub struct Clips { rows: Vec<f32>, at: Vec<u32>, rest: Vec<f32>, scale: Vec<f32>, lo: Vec<f32>, hi: Vec<f32>, share: Vec<f32>, builds: Vec<Vec<f32>>, place: [[Option<usize>; 3]; JOINTS], joint: Vec<usize>, aims: Vec<[f32; A]>, shape: super::Shape, leg: f32 }
 
 impl Clips {
     pub fn of(g: &Gym) -> Self {
         let (rows, at) = g.rows();
         let [rest, scale, lo, hi, w] = g.axes().map(|x| x.to_vec());
-        Clips { rows, at, rest, scale, lo: lo.iter().map(|x| x - 0.4).collect(), hi: hi.iter().map(|x| x + 0.4).collect(), share: w.iter().map(|x| x * 0.25).collect(), builds: g.builds(), place: g.places(), arms: g.shape().act.iter().map(|a| arm(a.0)).collect(), shape: g.shape().clone() }
+        Clips { rows, at, rest, scale, lo: lo.iter().map(|x| x - 0.4).collect(), hi: hi.iter().map(|x| x + 0.4).collect(), share: w.iter().map(|x| x * 0.25).collect(), builds: g.builds(), place: g.places(), joint: g.shape().act.iter().map(|a| a.0).collect(), aims: g.aims.clone(), shape: g.shape().clone(), leg: g.shape().leg }
     }
     fn left(&self, x: &[f32]) -> usize { let t = x[CLIP] as usize; (self.at[t + 1] - self.at[t]) as usize - x[CLIP + 1] as usize }
     /// Whether the body is still near enough to its clip to get back to it.
@@ -539,12 +539,27 @@ fn muscles(t: &mut Tape, cl: &Clips, ax: &Axes, a: X, at: X) -> (X, X) {
 }
 
 /// Random pushes for one block's dream, in body weights, in the same mix as the gym's.
-fn kicks(t: &mut Tape, r: &mut Rng, span: usize, size: f64) -> Vec<X> {
+fn kicks(t: &mut Tape, r: &mut Rng, rows: &[&[f32]; L], span: usize, size: f64) -> Vec<X> {
     let mut o = vec![vec![F::ZERO; 21]; span];
     if size > 0.0 {
         for l in 0..L {
+            if rows[l][BUSY] > 1.5 && r.f() < 0.35 {
+                // Shots, one or two, taken by the hands that hold the pistol.
+                let (mut h, turn, up) = ((r.next() % span as u64) as usize, r.range(-0.7, 0.7) as f32, r.range(0.0, 0.4) as f32);
+                let q = Quat::from_xyzw(rows[l][3] as f64, rows[l][4] as f64, rows[l][5] as f64, rows[l][6] as f64);
+                let y = yaw_of(q) as f32 + turn;
+                let j = (r.range(2.0, 12.0) / 75.0 / 9.81 / DT as f64) as f32;
+                let two = rows[l][STILL.start + 26] > 0.0;
+                for _ in 0..1 + r.next() % 2 {
+                    if h >= span { break; }
+                    for (k, w) in if two { [(3, 0.5), (4, 0.5)] } else { [(4, 1.0), (4, 1.0)] } { for (i, v) in [-y.sin(), up, -y.cos()].into_iter().enumerate() { o[h][k * 3 + i].set(l, v * j * w); } }
+                    h += 5 + (r.next() % 8) as usize;
+                }
+                continue;
+            }
             if r.f() > 0.35 { continue; }
             let k = [1, 1, 1, 1, 0, 0, 3, 4, 2, 5, 6][(r.next() % 11) as usize];
+            let k = if rows[l][BUSY] > 1.5 && (k == 3 || k == 4) { 1 } else { k };
             let f = [1.0, 1.0, 0.35, 0.7, 0.7, 0.35, 0.35][k];
             let a = r.range(0.0, 2.0 * crate::math::PI);
             let dur = if r.f() < 0.35 { 1 + r.next() % 4 } else { 5 + r.next() % 16 } as usize;
@@ -575,6 +590,9 @@ pub fn compare(past: &Past, cl: &Clips, r: &mut Rng) -> [f32; 4] {
     far
 }
 
+/// Whether a real body is doing something the clips also show.
+fn plain(x: &[f32]) -> bool { plight(x) == 0 && x[WISH + 3] == 0.0 && x[BUSY] < 0.5 && x[PUSH].iter().all(|p| *p == 0.0) }
+
 /// 0 for a body on its feet, 1 for one falling, 2 for one lying.
 fn plight(x: &[f32]) -> usize {
     let q = Quat::from_xyzw(x[3] as f64, x[4] as f64, x[5] as f64, x[6] as f64);
@@ -582,11 +600,28 @@ fn plight(x: &[f32]) -> usize {
     if x[DOWN] > 0.5 { if v < 0.25 { 2 } else { 1 } } else if x[1] > x[LEG] * (HIP as f32 * (1.0 - CROUCH as f32 * x[WISH + 3]) - 0.2) && (q * crate::math::V3::Y).y > 0.75 { 0 } else { 1 }
 }
 
-/// Which axes the mind moves, and where the others are held.
-fn busy(t: &mut Tape, cl: &Clips, rows: &[&[f32]; L]) -> (X, X) {
+/// Which axes the mind moves, and where the others are held or how far they are bent besides. A pistol may swing to a new target.
+fn busy(t: &mut Tape, cl: &Clips, rows: &[&[f32]; L], r: &mut Rng, span: usize) -> (X, Vec<X>) {
     let (mut on, mut to) = (vec![F::ONE; A], vec![F::ZERO; A]);
-    for (i, a) in cl.arms.iter().enumerate() { if *a { for l in 0..L { if rows[l][BUSY] > 0.5 { on[i].set(l, 0.0); to[i].set(l, rows[l][HELD + i]); } } } }
-    (t.put(&on), t.put(&to))
+    let mut next: [Option<(usize, usize)>; L] = [None; L];
+    for l in 0..L {
+        let b = rows[l][BUSY];
+        for (i, &j) in cl.joint.iter().enumerate() {
+            if if b > 1.5 { aimed(j) } else { b > 0.5 && arm(j) } { on[i].set(l, 0.0); to[i].set(l, rows[l][HELD + i]); } else if b > 1.5 && j < 3 { to[i].set(l, rows[l][HELD + i]); }
+        }
+        if b > 1.5 && !cl.aims.is_empty() && r.f() < 0.4 { next[l] = Some(((r.next() % span as u64) as usize, (r.next() % cl.aims.len() as u64) as usize)); }
+    }
+    let mut held = vec![];
+    for h in 0..span {
+        let mut new = false;
+        for l in 0..L { if let Some((_, k)) = next[l].filter(|n| h >= n.0) {
+            new = true;
+            for (i, &j) in cl.joint.iter().enumerate() { if aimed(j) || j < 3 { let x = to[i].get(l); to[i].set(l, x + (cl.aims[k][i] - x) * 0.2); } }
+        } }
+        let x = if new || h == 0 { t.put(&to) } else { held[h - 1] };
+        held.push(x);
+    }
+    (t.put(&on), held)
 }
 
 /// Flinches for one block's dream, `rate` a second.
@@ -605,20 +640,20 @@ fn twitches(t: &mut Tape, cl: &Clips, r: &mut Rng, span: usize, rate: f64) -> Ve
 }
 
 /// Parts of falling short of what was asked, and their weights.
-pub const ASKED: [(&str, f32); 19] = [("speed", 1.0), ("spin", 0.4), ("face", 0.2), ("high", 1.0), ("lean", 0.5), ("tip", 0.6), ("feet", 0.5), ("slip", 1.5), ("hit", 0.1), ("effort", 0.06), ("power", 0.06), ("brace", 0.08), ("rate", 0.3), ("back", 0.2),
+pub const ASKED: [(&str, f32); 21] = [("speed", 1.0), ("spin", 0.4), ("face", 0.2), ("high", 1.0), ("lean", 0.8), ("tip", 0.6), ("feet", 0.5), ("look", 0.4), ("base", 0.4), ("slip", 1.5), ("hit", 0.1), ("effort", 0.06), ("power", 0.06), ("brace", 0.08), ("rate", 0.3), ("back", 0.2),
     ("head", 1.5), ("trunk", 0.5), ("knock", 0.5), ("hands", 0.4), ("rest", 0.6)];
 /// How many of those are about standing.
-const UPRIGHT: usize = 7;
+const UPRIGHT: usize = 9;
 
 /// What sixteen bodies are asked to do, changing at most once in a dream.
-struct Task { wall: X, near: X, gap: X, down: X, held: X, low: Vec<bool>, vel: Vec<X>, face: Vec<X>, crouch: Vec<X>, spot: Vec<X>, still: Vec<X>, moving: Vec<X>, tall: Vec<X>, busy: X }
+struct Task { plain: Vec<X>, wall: X, near: X, gap: X, down: X, held: X, low: Vec<bool>, vel: Vec<X>, face: Vec<X>, crouch: Vec<X>, spot: Vec<X>, still: Vec<X>, moving: Vec<X>, tall: Vec<X>, slack: Vec<X>, busy: X, free: X }
 
 impl Task {
     fn of(t: &mut Tape, r: &mut Rng, rows: &[&[f32]; L], span: usize) -> Self {
         let mut a: [[f32; 6]; L] = std::array::from_fn(|l| rows[l][WISH..WISH + 6].try_into().unwrap());
         let when: [usize; L] = std::array::from_fn(|_| if r.f() < 0.3 { (r.next() % span as u64) as usize } else { span });
         let f = |k: usize| { let mut o = F::ZERO; for l in 0..L { o.set(l, rows[l][k]); } o };
-        let mut k = Task { wall: t.put(&[f(WALL), F::ZERO, f(WALL + 1)]), near: t.all(NEAR as f32, 1), gap: t.put(&[f(WALL + 2)]), down: t.put(&[f(DOWN)]), held: t.put(&[f(STILL.start + 26), f(STILL.start + 27)]), low: (0..L).map(|l| rows[l][DOWN] > 0.5).collect(), vel: vec![], face: vec![], crouch: vec![], spot: vec![], still: vec![], moving: vec![], tall: vec![], busy: t.put(&[{ let mut b = F::ZERO; for l in 0..L { b.set(l, rows[l][BUSY]); } b }]) };
+        let mut k = Task { plain: vec![], wall: t.put(&[f(WALL), F::ZERO, f(WALL + 1)]), near: t.all(NEAR as f32, 1), gap: t.put(&[f(WALL + 2)]), down: t.put(&[f(DOWN)]), held: t.put(&[f(STILL.start + 26), f(STILL.start + 27)]), low: (0..L).map(|l| rows[l][DOWN] > 0.5).collect(), vel: vec![], face: vec![], crouch: vec![], spot: vec![], still: vec![], moving: vec![], tall: vec![], slack: vec![], busy: t.put(&[f(BUSY).min(F::ONE)]), free: t.put(&[{ let mut b = F::ZERO; for l in 0..L { b.set(l, (rows[l][BUSY] < 1.5) as u32 as f32); } b }]) };
         for h in 0..span {
             if h == 0 || when.contains(&h) {
                 for l in 0..L { if when[l] == h {
@@ -638,9 +673,12 @@ impl Task {
                 k.spot.push(t.put(&[g(&|l| a[l][4]), F::ZERO, g(&|l| a[l][5])]));
                 k.still.push(t.put(&[g(&|l| halt(l) as u32 as f32)]));
                 k.moving.push(t.put(&[g(&|l| !halt(l) as u32 as f32)]));
-                k.tall.push(t.put(&[g(&|l| rows[l][LEG] * HIP as f32 * (1.0 - CROUCH as f32 * a[l][3]))]));
+                k.plain.push(t.put(&[g(&|l| (plight(rows[l]) == 0 && a[l][3] == 0.0 && rows[l][BUSY] < 0.5) as u32 as f32)]));
+                // Knees are all but straight in standing and bend with every step.
+                k.tall.push(t.put(&[g(&|l| rows[l][LEG] * if halt(l) { HIP as f32 } else { HIP as f32 - 0.015 } * (1.0 - CROUCH as f32 * a[l][3]))]));
+                k.slack.push(t.put(&[g(&|l| if halt(l) { 1.0 / 0.008 } else { 1.0 / 0.025 })]));
             } else {
-                for v in [&mut k.vel, &mut k.face, &mut k.crouch, &mut k.spot, &mut k.still, &mut k.moving, &mut k.tall] { let x = v[h - 1]; v.push(x); }
+                for v in [&mut k.vel, &mut k.face, &mut k.crouch, &mut k.spot, &mut k.still, &mut k.moving, &mut k.tall, &mut k.slack, &mut k.plain] { let x = v[h - 1]; v.push(x); }
             }
         }
         k
@@ -702,14 +740,20 @@ impl Task {
         let d = t.row(&[d, zero]);
         p.push(far(t, d, 0.3));
         let y = t.sub(m.p.at(1, 1), self.tall[h]);
-        // A few centimetres either way are nobody's business.
-        let y = band(t, y, 0.025);
+        // A little either way is nobody's business.
+        let b = t.mul(y, self.slack[h]);
+        let b = t.clip(b, &[-1.0], &[1.0]);
+        let b = t.div(b, self.slack[h]);
+        let y = t.sub(y, b);
         p.push(t.soft(y, 1.0 / 0.04));
         let c = m.geo;
         let l = t.row(&[c.at(0, 1), zero, c.at(2, 1)]);
         let l = t.len3(l);
-        let l = band(t, l, 0.12);
-        p.push(t.soft(l, 1.0 / 0.15));
+        let l = band(t, l, 0.10);
+        let b = t.scale(self.crouch[h], 0.35);
+        let l = t.sub(l, b);
+        let l = t.clip(l, &[0.0], &[2.0]);
+        p.push(t.soft(l, 1.0 / 0.12));
         // Where the body will be carried by its own speed, against the middle of its feet; only for standing.
         let r = t.scale(c.at(9, 3), 1.0 / 3.0);
         let g = t.scale(cv, 0.32);
@@ -731,6 +775,20 @@ impl Task {
         let q = t.mul(q, self.still[h]);
         let q = t.scale(q, 0.25);
         p.push(q);
+        // The face is upright unless someone else has the neck.
+        let l = t.row(&[c.at(6, 1), zero, c.at(8, 1)]);
+        let l = t.len3(l);
+        let l = band(t, l, 0.12);
+        let l = t.soft(l, 1.0 / 0.15);
+        p.push(t.mul(l, self.free));
+        // A standing body ends up with its feet side by side, about as wide as the hips.
+        let d = t.sub(m.ends.at(0, 3), m.ends.at(3, 3));
+        let long = band(t, d.at(2, 1), 0.13);
+        let wide = t.line(d.at(0, 1), 1.0, -0.23);
+        let wide = band(t, wide, 0.09);
+        let d = t.row(&[long, zero, wide]);
+        let d = far(t, d, 0.1);
+        p.push(t.mul(d, self.still[h]));
         p.push(t.clip(cost.at(0, 1), &[0.0], &[9.0]));
         let y = t.line(cost.at(1, 1), 1.0, -2.0);
         p.push(t.clip(y, &[0.0], &[5.0]));
@@ -791,7 +849,7 @@ impl Task {
         let a = t.clip(a, &[0.0], &[6.0]);
         p.push(t.mul(a, lost));
         for i in 0..UPRIGHT { p[i] = t.mul(p[i], hope); }
-        p[13] = t.mul(p[13], hope);
+        p[15] = t.mul(p[15], hope);
         let mut all = t.all(0.0, 1);
         for (i, x) in p.iter().enumerate() { let y = t.clip(*x, &[-1.0], &[20.0]); let y = t.scale(y, ASKED[i].1); all = t.add(all, y); }
         parts.extend(p);
@@ -801,6 +859,59 @@ impl Task {
 
 /// x with everything within `k` of zero counted as zero.
 fn band(t: &mut Tape, x: X, k: f32) -> X { let c = t.clip(x, &[-k], &[k]); t.sub(x, c) }
+
+/// What the judge sees of one moment: joints and their speeds, tilt, travel, turning, trunk, head and centre of mass, feet and hands, height.
+const GLANCE: usize = 2 * A + 3 + 3 + 1 + 12 + 12 + 1;
+/// Steps between the two moments it compares.
+const GAP: usize = 5;
+/// Tells people from the simulated ones by two moments a tenth of a second apart, and so what looks human.
+pub struct Judge { pub net: Net, frames: Vec<u32>, cum: Vec<f32> }
+
+impl Judge {
+    /// `worth` is how good an example each clip is, by its name.
+    pub fn new(g: &Gym, worth: impl Fn(&str) -> f32, r: &mut Rng) -> Self {
+        let (mut frames, mut cum, mut a, mut at) = (vec![], vec![], 0.0, 0);
+        for (name, n) in g.clips() {
+            let w = worth(&name);
+            for i in GAP + 1..n - 1 { if w > 0.0 { a += w; frames.push((at + i) as u32); cum.push(a); } }
+            at += n;
+        }
+        Judge { net: Net::new(&[2 * GLANCE, 512, 256, 1], 0.1, 2e6, r), frames, cum }
+    }
+
+    fn clip(&self, cl: &Clips, i: usize, o: &mut Vec<f32>) {
+        let f = |i: usize| &cl.rows[i * ROW..(i + 1) * ROW];
+        let (x, a, b) = (f(i), f(i - 1), f(i + 1));
+        o.extend(&x[F_C..F_C + A]);
+        o.extend((0..A).map(|k| (b[F_C + k] - a[F_C + k]) * 0.05 / DT));
+        o.extend(&x[F_UP..F_UP + 3]);
+        o.extend(x[F_V..F_V + 3].iter().map(|v| v * 0.7));
+        o.push(x[F_SPIN] * 0.3);
+        o.extend(&x[F_GEO..F_GEO + 24]);
+        o.push(x[F_P + 1] * 4.0 / cl.leg);
+    }
+
+    /// Blocks of examples, raw.
+    pub fn people(&self, cl: &Clips, n: usize, r: &mut Rng) -> Vec<Vec<F>> {
+        (0..n).map(|_| {
+            let rows: Vec<Vec<f32>> = (0..L).map(|_| {
+                let x = r.f() as f32 * self.cum[self.cum.len() - 1];
+                let i = self.frames[self.cum.partition_point(|c| *c < x).min(self.frames.len() - 1)] as usize;
+                let mut o = vec![];
+                self.clip(cl, i - GAP, &mut o);
+                self.clip(cl, i, &mut o);
+                o
+            }).collect();
+            let mut x = vec![F::ZERO; 2 * GLANCE];
+            turn_in(std::array::from_fn(|l| &rows[l][..]), &mut x);
+            x
+        }).collect()
+    }
+}
+
+fn glance(m: &Body) -> Vec<Seg> {
+    vec![seg(m.c, 1.0), seg(m.cd, 0.1), m.felt[1], m.felt[2], seg(m.w.at(1, 1), 0.3), seg(m.geo.at(0, 12), 1.0), seg(m.ends, 1.0), Seg { c: 0.0, ..m.felt[0] }]
+}
 
 /// Numbers in the space of skills, and the spread of each when practising.
 pub const Z: usize = 32;
@@ -877,18 +988,18 @@ impl Mind {
 struct Thought { sees: Vec<Seg>, tells: Vec<Seg>, nudge: X, habit: X, marks: [usize; 2] }
 
 /// One thread's desk.
-pub struct Worker { tapes: Vec<Tape>, world: Memo, mind: Vec<Memo>, live: Vec<Memo>, pub gw: Grad, pub gm: Vec<Grad>, pub rng: Rng, noise: Vec<F>, nb: usize }
+pub struct Worker { tapes: Vec<Tape>, world: Memo, mind: Vec<Memo>, live: Vec<Memo>, pub gw: Grad, pub gm: Vec<Grad>, look: Memo, seen: Memo, pub gj: Grad, pub rng: Rng, noise: Vec<F>, nb: usize }
 
 /// Sums over a pass: the whole, then the parts.
 pub type Tally = Vec<f64>;
 
 impl Worker {
-    pub fn new(seed: u64, blocks: usize, span: usize, live: usize, world: &World, mind: &Mind) -> Self {
+    pub fn new(seed: u64, blocks: usize, span: usize, live: usize, world: &World, mind: &Mind, judge: &Judge) -> Self {
         let mut rng = Rng::new(seed);
         let mut noise = vec![F::ZERO; 1 << 14];
         for x in &mut noise { for l in 0..L { x.set(l, rng.normal() as f32); } }
         let memos = |b: usize, s: usize| mind.nets.iter().map(|n| n.memo(b, s)).collect();
-        Worker { tapes: (0..blocks).map(|_| Tape::default()).collect(), world: world.net.memo(blocks, span), mind: memos(blocks, span), live: memos(live.next_multiple_of(2), 1), gw: world.net.grads(), gm: mind.nets.iter().map(|n| n.grads()).collect(), rng, noise, nb: blocks }
+        Worker { tapes: (0..blocks).map(|_| Tape::default()).collect(), world: world.net.memo(blocks, span), mind: memos(blocks, span), live: memos(live.next_multiple_of(2), 1), gw: world.net.grads(), look: judge.net.memo(blocks, span), seen: judge.net.memo(blocks, 4), gj: judge.net.grads(), gm: mind.nets.iter().map(|n| n.grads()).collect(), rng, noise, nb: blocks }
     }
 
     /// Slopes of the model's error over `k` steps of real motion; `share` scales the loss to a mean over all threads.
@@ -939,6 +1050,46 @@ impl Worker {
         }
         w.net.slopes(&mut self.world, k, &mut self.gw);
         vec![sum]
+    }
+
+    /// The judge's slopes from clips and from bodies on their feet that were not asked to crouch or hold anything. Gives its mean mark for each.
+    pub fn teach(&mut self, j: &Judge, past: &Past, cl: &Clips, share: f32) -> Tally {
+        let (n, k) = (self.nb, 4);
+        let half = n / 2;
+        let mut marks = vec![0.0; 2];
+        for h in 0..k {
+            let mut x = j.people(cl, half, &mut self.rng);
+            for t in &mut self.tapes[half..] {
+                t.clear();
+                let r = &mut self.rng;
+                let pick: [(usize, usize); L] = std::array::from_fn(|_| loop {
+                    let (i, e) = past.run(GAP, r);
+                    let x = past.at(i + GAP, e);
+                    if plain(x) { break (i, e); }
+                });
+                let (a, b) = (gather(t, |l| past.at(pick[l].0, pick[l].1)), gather(t, |l| past.at(pick[l].0 + GAP, pick[l].1)));
+                let s = set(t, cl, a, &std::array::from_fn(|l| past.at(pick[l].0, pick[l].1)));
+                let mut v = glance(&Body::of(t, a, &s));
+                v.extend(glance(&Body::of(t, b, &s)));
+                x.push(v.iter().flat_map(|g| t.get(g.x).iter().map(|x| x.mla(F::of(g.k), F::of(g.c))).collect::<Vec<_>>()).collect());
+            }
+            for (b, x) in x.iter().enumerate() {
+                let i = (self.rng.next() % (self.noise.len() - 2 * GLANCE) as u64) as usize;
+                for (q, (o, v)) in j.net.slot(&mut self.seen, h, b).iter_mut().zip(x).enumerate() { *o = j.net.scaled(q, *v) + self.noise[i + q] * 0.15; }
+            }
+            j.net.forward(&mut self.seen, h);
+        }
+        for h in (0..k).rev() {
+            for b in 0..n {
+                let (i, want) = if b < half { (0, F::ONE) } else { (1, F::of(-1.0)) };
+                let y = j.net.out(&self.seen, h, b)[0];
+                marks[i] += y.sum() as f64 / (half * k * L) as f64;
+                j.net.out_slope(&mut self.seen, h, b)[0] = (y - want) * (share / (n * k * L) as f32);
+            }
+            j.net.backward(&mut self.seen, h);
+        }
+        j.net.slopes(&mut self.seen, k, &mut self.gj);
+        marks
     }
 
     /// From what each block sees at step `h` to its muscle outputs, on the tapes.
@@ -997,8 +1148,8 @@ impl Worker {
     }
 
     /// Slopes of the miss over `span` dreamt steps.
-    pub fn dream(&mut self, w: &World, mind: &Mind, past: &Past, cl: &Clips, span: usize, push: f64, jolts: f64, share: f32) -> Tally {
-        struct D { set: Set, ax: Axes, f: Vec<Frame>, task: Option<Task>, twitch: Vec<Option<X>>, idle: X, held: X, kick: Vec<X>, hist: Vec<Body>, all: X, last: Option<X>, parts: Vec<X>, marks: Vec<[usize; 3]>, th: Vec<(X, Thought)>, sw: Vec<Vec<Seg>>, y: Vec<X>, mid: Vec<(X, X)> }
+    pub fn dream(&mut self, w: &World, mind: &Mind, judge: Option<(&Judge, f32)>, past: &Past, cl: &Clips, span: usize, push: f64, jolts: f64, share: f32) -> Tally {
+        struct D { set: Set, ax: Axes, f: Vec<Frame>, task: Option<Task>, twitch: Vec<Option<X>>, idle: X, held: Vec<X>, kick: Vec<X>, hist: Vec<Body>, all: X, last: Option<X>, parts: Vec<X>, marks: Vec<[usize; 3]>, th: Vec<(X, Thought)>, style: X, looks: Vec<(Vec<Seg>, X, usize, usize)>, sw: Vec<Vec<Seg>>, y: Vec<X>, mid: Vec<(X, X)> }
         let mut st: Vec<D> = vec![];
         let will = mind.kind == Kind::Will;
         for t in &mut self.tapes {
@@ -1024,10 +1175,10 @@ impl Worker {
             let f = if will { vec![] } else { (0..span + ROOM).map(|h| frame(t, cl, &rows, &set, h)).collect() };
             let task = if will { Some(Task::of(t, r, &rows, span)) } else { None };
             let twitch = twitches(t, cl, r, span, jolts);
-            let kick = kicks(t, r, span, push);
+            let kick = kicks(t, r, &rows, span, push);
             let all = t.all(0.0, 1);
-            let (idle, held) = busy(t, cl, &rows);
-            st.push(D { set, ax, f, task, twitch, idle, held, kick, hist, all, last: None, parts: vec![], marks: vec![], th: vec![], sw: vec![], y: vec![], mid: vec![] });
+            let (idle, held) = busy(t, cl, &rows, r, span);
+            st.push(D { set, ax, f, task, twitch, idle, held, kick, hist, all, last: None, parts: vec![], marks: vec![], th: vec![], style: all, looks: vec![], sw: vec![], y: vec![], mid: vec![] });
         }
         for h in 0..span {
             let mut sees = vec![];
@@ -1042,7 +1193,7 @@ impl Worker {
                 let at = if mind.kind != Kind::Follow { d.ax.rest } else { d.f[h + 2].c };
                 let (want, brace) = muscles(t, cl, &d.ax, th.0, at);
                 let want = t.mul(want, d.idle);
-                let want = t.add(want, d.held);
+                let want = t.add(want, d.held[h]);
                 let want = match d.twitch[h] { Some(j) => t.add(want, j), None => want };
                 let v = w.inputs(t, &d.hist[h + DELAY], want, brace, d.kick[h], &d.set);
                 feed(t, &w.net, &v, w.net.slot(&mut self.world, h, b), None);
@@ -1066,14 +1217,55 @@ impl Worker {
                 d.hist.push(m);
             }
         }
+        if let (Some((j, k)), true) = (judge, will) {
+            for h in 1..span {
+                for (b, (t, d)) in self.tapes.iter_mut().zip(&mut st).enumerate() {
+                    let m = t.mark();
+                    let mut v = glance(&d.hist[h + 1 + DELAY - GAP]);
+                    v.extend(glance(&d.hist[h + 1 + DELAY]));
+                    feed(t, &j.net, &v, j.net.slot(&mut self.look, h, b), None);
+                    d.looks.push((v, d.all, m, 0));
+                }
+                j.net.forward(&mut self.look, h);
+                for (b, (t, d)) in self.tapes.iter_mut().zip(&mut st).enumerate() {
+                    let y = t.put(j.net.out(&self.look, h, b));
+                    let q = d.looks.last_mut().unwrap();
+                    (q.1, q.3) = (y, t.mark());
+                    let e = t.line(y, -0.5, 0.5);
+                    let e = t.clip(e, &[0.0], &[2.0]);
+                    let e = t.mul(e, e);
+                    let e = t.mul(e, d.task.as_ref().unwrap().plain[h]);
+                    d.style = t.add(d.style, e);
+                }
+            }
+            for (t, d) in self.tapes.iter_mut().zip(&mut st) { let e = t.scale(d.style, k); d.all = t.add(d.all, e); }
+        }
         let np = if will { ASKED.len() } else { PARTS.len() } + 1;
-        let mut sum = vec![0.0; 2 + PARTS.len().max(ASKED.len())];
+        let mut sum = vec![0.0; 3 + PARTS.len().max(ASKED.len())];
         let one = 1.0 / (span * self.nb * L) as f32;
         let mut at = vec![];
         for (t, d) in self.tapes.iter_mut().zip(&st) {
             t.open(); t.seed(d.all, F::of(one * share)); at.push(t.mark());
             sum[0] += (t.get(d.all)[0].sum() * one) as f64;
             for (i, p) in d.parts.iter().enumerate() { sum[1 + i % np] += (t.get(*p)[0].sum() * one) as f64; }
+            sum[1 + np] += (t.get(d.style)[0].sum() * one) as f64;
+        }
+        if let (Some((j, _)), true) = (judge, will) {
+            for h in (1..span).rev() {
+                for (b, (t, d)) in self.tapes.iter_mut().zip(&st).enumerate() {
+                    let (_, y, _, m) = &d.looks[h - 1];
+                    t.back(*m, at[b]);
+                    j.net.out_slope(&mut self.look, h, b).copy_from_slice(t.slope(*y));
+                }
+                j.net.backward(&mut self.look, h);
+                for (b, (t, d)) in self.tapes.iter_mut().zip(&st).enumerate() {
+                    let (v, _, m, end) = &d.looks[h - 1];
+                    let g: Vec<F> = j.net.in_slope(&self.look, b).to_vec();
+                    pull(t, &j.net, v, j.net.slot(&mut self.look, h, b), &g);
+                    t.back(*m, *end);
+                    at[b] = *m;
+                }
+            }
         }
         for h in (0..span).rev() {
             for (b, (t, d)) in self.tapes.iter_mut().zip(&st).enumerate() { t.back(d.marks[h][2], at[b]); w.unread(t, d.y[h], &mut self.world, h, b); }

@@ -183,6 +183,13 @@ impl Shooter {
         w.sleep_now_dirty();
     }
 
+    /// Kilograms of the gun in each hand.
+    pub fn carried(&self, w: &World) -> [f64; 2] {
+        let on = [0, 1].map(|i| (self.hands[i].on == On::Gun) as u8 as f64);
+        let m = self.gun.map_or(0.0, |g| w.bodies[w.guns[g].body as usize].m);
+        on.map(|x| m * x / (on[0] + on[1]).max(1.0))
+    }
+
     pub fn update(&mut self, p: &mut Person, w: &mut World) {
         let h = w.rates.h;
         let every = (1.0 / (RATE * h)).round() as u64;
@@ -349,8 +356,12 @@ impl Shooter {
         // Only a foot that bears weight can turn the body.
         let on = [FOOT_L, FOOT_R].map(|s| p.load[s] + p.load[s + 1]);
         let left = if on[0] + on[1] > 0.05 { on[0] / (on[0] + on[1]) } else { 0.5 };
-        p.muscles[13].push.z = -left * hips;
-        p.muscles[17].push.z = (1.0 - left) * hips;
+        // A learned body knows raised arms and their load, and does all of its own work below the shoulders but the twist.
+        let learned = p.life.is_some();
+        if !learned {
+            p.muscles[13].push.z = -left * hips;
+            p.muscles[17].push.z = (1.0 - left) * hips;
+        }
         let pel = yaw_of(w.kin[p.seg[0] as usize].q);
         // Only a real turn of the hips changes the twist asked of the spine, not their sway.
         let gone = turn(pel - self.hips);
@@ -364,9 +375,11 @@ impl Shooter {
                 ax.conjugate() * (at - w.origin(p.seg[j + 1])).cross(v3(0.0, m * G, 0.0))
             });
             let m = &mut p.muscles[j];
-            m.stiff = V3::ONE + v3(1.5, 1.5, 3.0) * up;
-            // Bracing stiffens the trunk about its own posture and leaves what balance asks for as it was.
-            m.push = push + V3::Z * chest - (m.stiff - V3::ONE) * m.kp * m.want;
+            if !learned {
+                m.stiff = V3::ONE + v3(1.5, 1.5, 3.0) * up;
+                // Bracing stiffens the trunk about its own posture and leaves what balance asks for as it was.
+                m.push = push + V3::Z * chest - (m.stiff - V3::ONE) * m.kp * m.want;
+            }
             m.bias = v3(up * (0.03 - 0.10 * self.aim.pitch.x), 0.0, twist * z);
         }
     }
