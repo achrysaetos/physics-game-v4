@@ -115,7 +115,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     return walls[0] && walls.every((w) => w === walls[0]) ? { mesh, wall: walls[0], home: homes.map((p) => new THREE.Vector3(...p.pos)), plane: u(new THREE.Vector4(0, 1, 0, 100)) } : null;
   };
   const register = (keys: string[], node: THREE.Object3D, mat: number, object: Kind, cls: (n: string) => Cls) => {
-    const parts = meshes(node).map((m) => [m, coarsen(bake(m, node))] as const);
+    const parts = meshes(node).map((m) => [m, coarsen(bake(m, node), object === Kind.Gun ? 10 : 1)] as const);
     const lean = object === Kind.Prop ? leans(keys[0]!.slice(5), parts.map(([, g]) => g)) : null; if (lean) leaning.push(lean);
     const looks = parts.map(([m]): Surface => { const material = Array.isArray(m.material) ? m.material[0]! : m.material; return { ...surfaceOf(material, mat, cls(material.name)), ...detail(material), ...(lean ? { cutPlane: lean.plane } : {}) }; });
     const placement = { kind: 'instanced', object, marks: object === Kind.Prop } as const;
