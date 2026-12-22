@@ -5,6 +5,7 @@ pub mod damage;
 pub mod debris;
 pub mod events;
 pub mod grid;
+pub mod gun;
 pub mod joint;
 pub mod math;
 pub mod person;
