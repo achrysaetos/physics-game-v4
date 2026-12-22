@@ -7,6 +7,7 @@ use crate::grid::Grid;
 use crate::gun::{self, Gun, LooseMag, LooseRound};
 use crate::joint::*;
 use crate::math::*;
+use crate::out::Out;
 use crate::person::Person;
 use crate::specks::Specks;
 use crate::gas::Gas;
@@ -79,6 +80,8 @@ pub struct World {
     pub specks: Specks,
     pub gas: Gas,
     pub air: Air,
+    /// What lies past the shop's walls, when an area is open.
+    pub out: Option<Arc<Out>>,
     /// The player's hold on something, an index into `holds`.
     pub hand: Option<u32>,
     /// Contacts that ended their first few milliseconds during this step.
@@ -108,7 +111,7 @@ impl World {
             bangs: vec![], events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], awake_joints: vec![],
             statics: Arc::new(Grid::default()), sleepers: Arc::new(Grid::default()), movers: Arc::new(Grid::default()), tracking: false,
             grid_dirty: true, sleep_dirty: true, next_group: 1,
-            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), gas: Gas::default(), air: Air::default(), knocks: vec![], hand: None,
+            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), gas: Gas::default(), air: Air::default(), knocks: vec![], hand: None, out: None,
         };
         w.add_body(0.0, V3::ZERO, M3::ZERO, V3::ZERO, Q::IDENTITY, Tag::Static);
         w
@@ -579,8 +582,31 @@ impl World {
         let _ = h;
     }
 
+    /// Take away what has fallen off the edge of the world. Someone who has lies still there, out of sight.
+    fn lose(&mut self) {
+        let Some(pit) = self.out.as_ref().map(|o| o.pit) else { return };
+        let gone: Vec<u32> = self.awake.iter().copied().filter(|&b| self.kin[b as usize].x.y < pit).collect();
+        for b in gone {
+            if !self.bodies[b as usize].alive { continue; }
+            let whole = match self.bodies[b as usize].tag {
+                Tag::Segment { person, .. } => {
+                    let mut p = self.people[person as usize].clone();
+                    p.set_tone(self, 0.0);
+                    p.set_brain(None);
+                    (p.shooter, p.instinct, p.steady) = (None, None, None);
+                    let all = p.seg.to_vec();
+                    self.people[person as usize] = p;
+                    all
+                }
+                _ => vec![b],
+            };
+            for b in whole { self.remove_body(b); let k = &mut self.kin[b as usize]; k.v = V3::ZERO; k.w = V3::ZERO; }
+        }
+    }
+
     /// Put quiet islands to sleep.
     fn rest(&mut self, dt: f64) {
+        self.lose();
         let n = self.bodies.len();
         let mut root: Vec<u32> = (0..n as u32).collect();
         fn find(r: &mut [u32], mut i: u32) -> u32 {
@@ -684,6 +710,14 @@ impl World {
         let h = col.shape.cast_ray_and_get_normal(&pose, &Ray::new(o, d), 100.0, false)?;
         let n = if h.normal.dot(d) < 0.0 { -h.normal } else { h.normal };
         Some((h.time_of_impact, n))
+    }
+
+    /// Has this fallen off the edge of the world? The shop alone has none.
+    pub fn lost(&self, p: V3) -> bool { self.out.as_ref().is_some_and(|o| p.y < o.pit) }
+
+    /// Height of what is under a point, no more than `down` below it, that will not move: ground, floors, steps, walls. Glass does not count.
+    pub fn under(&self, p: V3, down: f64) -> Option<f64> {
+        self.cast(p, -V3::Y, down, |c, _| { let c = &self.colliders[c as usize]; c.body == 0 && !crate::damage::stuff(c.mat).is_glass() }).map(|h| p.y - h.t)
     }
 
     /// Is a small ball of the room's fabric at this point?

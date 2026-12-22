@@ -156,5 +156,7 @@ pub fn load(w: &mut World, room: &Room) -> Placed {
         for (c, s) in cs.iter().zip(&p.shapes) { if let Some(n) = &s.mat { w.colliders[*c as usize].mat = w.mat(n); } }
         out.props.push(b);
     }
+    w.out = crate::out::Out::of(w).map(std::sync::Arc::new);
+    w.air.out = w.out.clone();
     out
 }

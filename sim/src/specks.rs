@@ -95,6 +95,7 @@ fn fall(s: &mut Speck, w: &mut World) -> bool {
     let dt = (w.tick - s.born) as f64 * h;
     s.pos += s.vel * dt;
     s.born = w.tick;
+    if w.lost(s.pos) { return false; }
     if s.kind == SPARK {
         s.heat *= exp(-dt / 0.16);
         if s.heat < 0.03 { return false; }
@@ -172,6 +173,7 @@ fn drift(s: &mut Speck, w: &mut World) -> bool {
     let dt = (w.tick - s.born) as f64 * w.rates.h;
     s.pos += s.vel * dt;
     s.born = w.tick;
+    if w.lost(s.pos) { return false; }
     let wind = w.air.at(s.pos);
     let k = 18e-6 * 9.0 / (2.0 * 1060.0 * s.size * s.size);
     s.vel = wind + (s.vel - wind) * exp(-k * dt) + w.gravity * ((1.0 - exp(-k * dt)) / k);
