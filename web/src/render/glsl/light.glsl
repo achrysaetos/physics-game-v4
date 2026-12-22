@@ -98,6 +98,7 @@ float sunGlassSoft(vec3 c, vec3 p, float phi) {
   }
   return sum / 8.0;
 }
+#define CLOTH_WRAP 0.12      // how far past the edge of the light, as a cosine, cloth still catches some
 #ifdef OUTSIDE
 /** Sun beside the fine map. */
 float sunFar(vec3 p) {
