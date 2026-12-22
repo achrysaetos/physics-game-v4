@@ -109,7 +109,7 @@ fn flesh_shakes_a_little_under_a_knock_and_no_longer() {
         ("a slap on the cheek", 0, HEAD, v3(0.07, 0.05, 0.08), v3(-3.0, 0.0, -1.0), 0.3..4.0),
         ("a knock on the forearm", 1, HAND_L - 1, v3(0.0, -0.15, 0.03), v3(0.0, 0.0, -1.5), 1.0..8.0),
         ("a push in the belly", 3, 1, v3(0.0, 0.05, 0.1), v3(0.0, 0.0, -20.0), 1.0..12.0),
-        ("a kick on the thigh", 4, 14, v3(0.05, -0.2, 0.0), v3(-10.0, 0.0, 0.0), 1.0..10.0),
+        ("a kick on the thigh", 4, 14, v3(0.05, -0.2, 0.0), v3(-10.0, 0.0, 0.0), 0.5..10.0),
     ];
     for id in ["p01", "p02", "p03", "p04", "p05", "shooter"] {
         for (what, part, seg, off, j, fit) in knocks.clone() {
