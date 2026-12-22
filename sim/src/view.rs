@@ -81,7 +81,7 @@ impl Views {
             for b in p.seg { let (x, q) = w.shown(b); pose(&mut of[id::BONES], x, q); }
             for finger in p.fingers().iter().flatten() { put(&mut of[id::FINGERS], finger); }
             put(&mut of[id::FACE], &p.face(w.tick, h));
-            match &p.soft { Some(s) => s.show(p, w, &mut of[id::SOFT]), None => of[id::SOFT].push(0.0) }
+            crate::soft::show(p, w, &mut of[id::SOFT]);
             for o in &p.harm.openings {
                 of[id::WOUNDS].push(p.id as f32);
                 of[id::WOUNDS].push(o.seg as f32);

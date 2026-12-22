@@ -58,7 +58,7 @@ uniform int uFoldRows;
 #ifdef SOFT
 uniform sampler2D uSoft, uSoftTurn, uSoftWas;    // where the simulated cloth or flesh has carried every vertex, in rest space
 uniform int uSoftRow;
-uniform float uSoftOn;
+uniform float uSoftOn, uSoftOver;
 #ifndef SHADOW
 out vec2 vCrease;            // how much the cloth is pushed together, times cosine and sine of twice the way it is
 #endif
@@ -218,5 +218,10 @@ void main() {
   vClip = uViewProjNJ * vec4(world, 1.0);
   vPrevClip = uPrevViewProjNJ * vec4(prev, 1.0);
   gl_Position = uViewProj * vec4(world, 1.0);
+  #ifdef SOFT
+  // Cloth stays in front of what it is worn over, also where their coarse cages let the two meet.
+  vec4 nearer = uViewProj * vec4(world + normalize(uCam - world) * uSoftOver, 1.0);
+  gl_Position.z = nearer.z / nearer.w * gl_Position.w;
+  #endif
 #endif
 }

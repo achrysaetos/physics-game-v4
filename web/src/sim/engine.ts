@@ -10,6 +10,7 @@ interface Exports {
   sim_add_person(h: number, p: number, n: number, kind: number, x: number, y: number, z: number, yaw: number): number;
   sim_person_brain(h: number, person: number, p: number, n: number): number;
   sim_person_soft(h: number, person: number, p: number, n: number): number;
+  sim_gun_field(h: number, kind: number, p: number, n: number): number;
   sim_person_tone(h: number, person: number, tone: number): void;
   sim_arm(h: number, person: number, rounds: number, kind: number): void;
   sim_stand(h: number, rounds: number, x: number, y: number, z: number, yaw: number, rise: number): void;
@@ -30,6 +31,10 @@ interface Exports {
 interface Strip { from: number; to: number; gap: number; overlay: boolean; kept: Kept[]; /** The world stands at the last picture or on the way to the next. */ begun: boolean }
 /** What is looked at in the past, and which way time is being wound. */
 interface Wish { tick: number; gap: number; way: number; moved: number; overlay: boolean }
+
+type File = Uint8Array<ArrayBuffer> | null;
+/** Clothes and flesh of each person, and the shape of each kind of gun for skin to press on. */
+interface Soft { people: Map<string, File[]>; guns: File[] }
 
 /** Pictures this far apart, in base steps, are kept as they are shown. Anything slower is worked out again when it is looked back on. */
 const KEEP = 50;
@@ -65,23 +70,25 @@ export class Engine {
       const weights: ArrayBuffer = await fetch(s.brain).then((r) => r.arrayBuffer());
       brain = new Uint8Array(weights);
     }
-    const cages = new Map<string, Uint8Array<ArrayBuffer>>();
-    if (s.soft) await Promise.all([...new Set(s.people.map((p) => p.id))].map(async (id) => {
-      const r = await fetch(`${s.soft}${id}.cage`), b = r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
-      if (b && b[0] === 0x53 && b[1] === 0x4f) cages.set(id, b);
-    }));
-    return new Engine(instance.exports as unknown as Exports, s, brain, cages);
+    // A page server may answer for a missing file with a page of its own.
+    const whole = async (url: string) => { const r = await fetch(url), b = r.ok ? new Uint8Array(await r.arrayBuffer()) : null; return b?.[0] === 0x53 && b[1] === 0x4f ? b : null; };
+    const soft: Soft = { people: new Map(), guns: [] };
+    if (s.soft) await Promise.all([
+      ...[...new Set(s.people.map((p) => p.id))].map(async (id) => soft.people.set(id, await Promise.all(['cage', 'flesh'].map((k) => whole(`${s.soft}${id}.${k}`))))),
+      ...s.fields.map(async (url, kind) => { soft.guns[kind] = await whole(url); }),
+    ]);
+    return new Engine(instance.exports as unknown as Exports, s, brain, soft);
   }
 
-  private constructor(private readonly x: Exports, private readonly s: Setup, brain: Uint8Array<ArrayBuffer> | null, cages: ReadonlyMap<string, Uint8Array<ArrayBuffer>>) {
+  private constructor(private readonly x: Exports, private readonly s: Setup, brain: Uint8Array<ArrayBuffer> | null, soft: Soft) {
     const text = (t: string) => new TextEncoder().encode(t) as Uint8Array<ArrayBuffer>;
     const world = this.lend(text(s.materials), (m, mn) => this.lend(text(s.room), (r, rn) => x.sim_new(m, mn, r, rn, 0)));
     this.step = x.sim_dt(world);
+    soft.guns.forEach((file, kind) => { if (file && !this.lend(file, (b, n) => x.sim_gun_field(world, kind, b, n))) throw new Error(`unreadable shape of gun ${kind}`); });
     for (const p of s.people) {
       const i = this.lend(text(p.def), (d, n) => x.sim_add_person(world, d, n, 0, p.x, p.y, p.z, p.yaw));
       if (brain && !p.untaught && !this.lend(brain, (b, n) => x.sim_person_brain(world, i, b, n))) throw new Error('unreadable balance controller');
-      const cage = cages.get(p.id);
-      if (cage && !this.lend(cage, (b, n) => x.sim_person_soft(world, i, b, n))) throw new Error(`unreadable clothes of ${p.id}`);
+      for (const file of soft.people.get(p.id) ?? []) if (file && !this.lend(file, (b, n) => x.sim_person_soft(world, i, b, n))) throw new Error(`unreadable clothes or flesh of ${p.id}`);
       if (p.limp) x.sim_person_tone(world, i, 0);
       if (p.armed !== undefined) x.sim_arm(world, i, p.armed, 0);
     }

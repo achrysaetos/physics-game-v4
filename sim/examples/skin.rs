@@ -1,7 +1,7 @@
 //! skin OUT.jpg WHO TIMES [key=value ...]: the drawn skin of two hands against the drawn pistol. Prints how deep it sinks into the metal
 //! and how far pads stay off it, and draws the hands: red where skin is in metal, blue where it is within a millimetre.
 //! TIMES: seconds from the shot, as -0.1,0.004,...  view=x,y,z (from the gun)  look=x,y,z  tall=METRES  size=WxH  cols=
-//! hide (leave out the gun)  plain (skin in its own colour)
+//! bunch (red where skin is pushed together)  wave (red where it has moved on its bones since the first picture, full at 2 mm)  cuffs (the simulated sheet of the sleeves too, blue left, green right)  hide (leave out the gun)  plain (skin in its own colour)  stiff (skin as it was before it gave way)
 //! Needs the people unpacked: assets/people/build/unpack.mjs into /tmp/people/soft/<id>.
 use sim::film::{art::Art, Film};
 use sim::gun::{self, field::Field, gunmech};
@@ -15,6 +15,21 @@ use std::sync::Arc;
 fn floats(p: &str) -> Vec<f32> { std::fs::read(p).unwrap().chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect() }
 
 const DIGITS: [&str; 5] = ["thumb", "index", "middle", "ring", "little"];
+
+/// Which vertices of the drawn skin hang on which nodes, as the page reads it.
+struct Hung { nodes: usize, at: Vec<u16>, node: Vec<[u16; 4]>, share: Vec<[u8; 4]> }
+impl Hung {
+    fn read(b: &[u8]) -> Hung {
+        let n = u32::from_le_bytes(b[4..8].try_into().unwrap()) as usize;
+        let head: serde_json::Value = serde_json::from_slice(&b[8..8 + n]).unwrap();
+        let raw = |k: &str, wide: usize| { let p = &head["places"][k]; let (at, len) = (p[0].as_u64().unwrap() as usize, p[1].as_u64().unwrap() as usize); &b[8 + n + at..8 + n + at + len * wide] };
+        let halves = |k: &str| raw(k, 2).chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>();
+        Hung {
+            nodes: (head["flesh"]["count"].as_u64().unwrap() + head["flesh"]["hide"].as_u64().unwrap()) as usize,
+            at: halves("skin.at"), node: halves("skin.node").chunks_exact(4).map(|c| c.try_into().unwrap()).collect(), share: raw("skin.share", 1).chunks_exact(4).map(|c| c.try_into().unwrap()).collect(),
+        }
+    }
+}
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -30,8 +45,13 @@ fn main() {
     let id = person::spawn(&mut w, Arc::new(def), V3::ZERO, 0.0);
     w.people[id].set_brain(Brain::read(&std::fs::read(format!("{root}/web/public/assets/brain.bin")).unwrap()));
     let g = gun::add(&mut w, gunmech::AnyGun::loaded(0, 15, 1), v3(0.0, 1.5, 0.5), Q::IDENTITY);
-    shooter::arm(&mut w, id, g, &[], Order::at(v3(0.0, 1.45, 7.0), 1.0));
-    let field = Field::read(&std::fs::read(format!("{root}/web/public/assets/guns/pistol.field")).unwrap()).unwrap();
+    shooter::arm(&mut w, id, g, &[], Order::at(v3(0.0, get("aim").map_or(1.45, |a| a.parse().unwrap()), 7.0), 1.0));
+    let metal = std::fs::read(format!("{root}/web/public/assets/guns/pistol.field")).unwrap();
+    w.know(0, &metal);
+    let field = Field::read(&metal).unwrap();
+    let flesh = std::fs::read(format!("{root}/web/public/assets/people/soft/{who}.flesh")).unwrap();
+    if !flag("stiff") { for file in [std::fs::read(format!("{root}/web/public/assets/people/soft/{who}.cage")).unwrap(), flesh.clone()] { assert!(sim::soft::dress(&mut w, id, &file)); } }
+    let hung = Hung::read(&flesh);
     let art = Art::load(&format!("{root}/web/public/assets"), &[]);
     let d = format!("/tmp/people/soft/{who}/skin");
     let v: Vec<F3> = floats(&format!("{d}.v")).chunks_exact(3).map(|c| F3::new(c[0], c[1], c[2])).collect();
@@ -47,7 +67,7 @@ fn main() {
     let cols = list("cols", "3")[0].min(times.len() as f64) as usize;
     let (cw, ch) = (size[0], size[1]);
     let mut sheet = vec![0u8; cw * cols * ch * times.len().div_ceil(cols) * 3];
-    let (hz, mut shot) = (1.0 / w.rates.h, None);
+    let (hz, mut shot, mut lay) = (1.0 / w.rates.h, None, None);
     for (n, t) in times.iter().enumerate() {
         while w.tick < shot.map_or(((1.5 + t.min(0.0)) * hz) as u64, |s| s + (t * hz) as u64) || shot.is_none() && *t >= 0.0 {
             w.people[id].shooter.as_mut().unwrap().order.trigger = w.tick as f64 > 1.5 * hz && shot.is_none();
@@ -56,11 +76,36 @@ fn main() {
         }
         let p = &w.people[id];
         let bones = Skeleton::of(p, &w, true);
-        let at: Vec<F3> = (0..v.len()).map(|i| Frame::blend(&bones.frames, &bone[i], &weight[i]).point(v[i])).collect();
+        let mut sent = vec![];
+        let clock = std::time::Instant::now();
+        sim::soft::show(p, &w, &mut sent);
+        let took = clock.elapsed();
+        let nodes = &sent[1..];
+        let cloth = nodes.len() / 4 - if flag("stiff") { nodes.len() / 4 } else { hung.nodes };
+        let part16 = |i: usize, k: usize| { let w = nodes[4 * (cloth + i) + k / 2].to_bits(); ((w >> (16 * (k % 2))) as i16) as f32 / 32767.0 };
+        let mut moved = v.clone();
+        let mut bunch = vec![0.0f32; v.len()];
+        if !flag("stiff") { for (n, &i) in hung.at.iter().enumerate() {
+            let sum = |from: usize| { let mut s = F3::ZERO; for (node, share) in hung.node[n].iter().zip(hung.share[n]) { if share > 0 { s += F3::new(part16(*node as usize, from), part16(*node as usize, from + 1), part16(*node as usize, from + 2)) * (share as f32 / 255.0); } } s };
+            moved[i as usize] = v[i as usize] + sum(0) * sim::soft::REACH;
+            bunch[i as usize] = hung.node[n].iter().zip(hung.share[n]).map(|(node, share)| { let k = *node as usize; part16(k, 3).hypot(part16(k, 7)) * share as f32 / 255.0 }).sum();
+        } }
+        let at: Vec<F3> = (0..v.len()).map(|i| Frame::blend(&bones.frames, &bone[i], &weight[i]).point(moved[i])).collect();
+        // How far the skin has come from where it lay in the first picture, beyond what its bones do.
+        let off: Vec<F3> = (0..v.len()).map(|i| moved[i] - v[i]).collect();
+        let first = lay.get_or_insert_with(|| off.clone());
+        for (side, name) in ["left", "right"].iter().enumerate() {
+            let arm = |i: usize| { let k = (0..4).max_by(|&p, &q| weight[i][p].total_cmp(&weight[i][q])).unwrap(); bone[i][k] == [8, 12][side] || bone[i][k] == [52 + 2 + 1, 52 + 2 + 5][side] };
+            let show = |what: &str, on: &dyn Fn(usize) -> bool| { let mut d: Vec<f32> = (0..v.len()).filter(|&i| on(i)).map(|i| (off[i] - first[i]).len() * 1e3).collect(); d.sort_by(f32::total_cmp); if !d.is_empty() { print!("  {name} {what} {:.2} {:.2}", d[d.len() / 2], d[d.len() * 99 / 100]); } };
+            show("fingers", &|i| part[i].is_some_and(|p| p / 16 == side && p % 16 > 0));
+            show("hand", &|i| part[i] == Some(16 * side));
+            show("arm", &arm);
+        }
+        println!("  mm (middle, most)");
         let metal = w.guns[g].metal(&w, &field);
         let gap: Vec<Option<(f32, F3)>> = (0..v.len()).map(|i| part[i].and_then(|_| metal.gap(at[i]))).collect();
         let pose = w.guns[g].pose(&w);
-        println!("{t:.4} s after the shot, gun at {:.4?}", pose.translation.to_array());
+        println!("{t:.4} s after the shot, gun at {:.4?}, laid in {took:.1?}", pose.translation.to_array());
         for side in 0..2 {
             for f in 0..6 {
                 let mine = |i: &usize| part[*i].is_some_and(|p| p / 16 == side && if f == 0 { p % 16 == 0 } else { p % 16 != 0 && (p % 16 - 1) / 3 == f - 1 });
@@ -80,14 +125,23 @@ fn main() {
         film.begin();
         let mut nrm = vec![V3::ZERO; at.len()];
         for t in &tris { let [a, b, c] = t.map(|i| V3::from(at[i])); let x = (b - a).cross(c - a); for i in *t { nrm[i] += x; } }
-        let l = v3(0.55, 0.55, 0.6).normalize();
+        let l_ = (to * 0.5 + V3::Y * 0.6 + to.cross(V3::Y).normalize() * 0.9).normalize();
         for t in tris.iter().filter(|t| t.iter().any(|&i| part[i].is_some())) {
             let n: V3 = t.iter().map(|&i| nrm[i]).sum::<V3>().normalize_or_zero();
             let g = t.iter().map(|&i| gap[i].map_or(0.007, |g| g.0)).sum::<f32>() / 3.0;
-            let col = if flag("plain") { [0.8, 0.6, 0.5] } else if g < -0.0002 { let k = (-g / 0.005).min(1.0) as f64; [0.9, 0.55 * (1.0 - k), 0.4 * (1.0 - k)] } else if g < 0.001 { [0.45, 0.55, 0.9] } else { [0.8, 0.68, 0.6] };
-            let s = 0.25 + 0.8 * n.dot(l).max(0.0) + 0.15 * n.dot(to).max(0.0);
+            let col = if flag("wave") { let k = (t.iter().map(|&i| (off[i] - lay.as_ref().unwrap()[i]).len()).sum::<f32>() / 3.0 / 0.002).min(1.0) as f64; [0.85, 0.75 - 0.7 * k, 0.7 - 0.65 * k] } else if flag("bunch") { let k = (t.iter().map(|&i| bunch[i]).sum::<f32>() / 3.0 * 5.0).min(1.0) as f64; [0.85, 0.75 - 0.7 * k, 0.7 - 0.65 * k] } else if flag("plain") { [0.8, 0.6, 0.5] } else if g < -0.0002 { let k = (-g / 0.005).min(1.0) as f64; [0.9, 0.55 * (1.0 - k), 0.4 * (1.0 - k)] } else if g < 0.001 { [0.45, 0.55, 0.9] } else { [0.8, 0.68, 0.6] };
+            let s = 0.25 + 0.8 * n.dot(l_).max(0.0) + 0.15 * n.dot(to).max(0.0);
             film.tri(t.map(|i| at[i].into()), col.map(|c| c * s), false, 0.0);
         }
+        if let (true, Some(soft)) = (flag("cuffs"), &p.soft) { for (l, sheet) in soft.layers.iter().zip(&soft.cage.sheets) {
+            if l.node.is_empty() { println!("   cloth asleep"); continue; }
+            for t in sheet.tri.iter().filter(|t| t.iter().all(|&i| (i as usize) < sheet.held)) {
+                let q = t.map(|i| V3::from(l.node[i as usize].aim + l.node[i as usize].off));
+                let col = match sheet.bone[t[0] as usize][0] { 8 | 9 | 55 | 22..=36 => [0.3, 0.4, 0.9], 12 | 13 | 59 | 37..=51 => [0.3, 0.8, 0.3], _ => continue };
+                let n = (q[1] - q[0]).cross(q[2] - q[0]).normalize_or_zero();
+                film.tri(q, col.map(|c| c * (0.3 + 0.7 * n.dot(l_).abs())), false, 0.0);
+            }
+        } }
         if !flag("hide") { film.gun(&w, &w.guns[g], &art); }
         let px = film.frame();
         for y in 0..ch { let d = ((n / cols * ch + y) * cw * cols + n % cols * cw) * 3; sheet[d..d + cw * 3].copy_from_slice(&px[y * cw * 3..(y + 1) * cw * 3]); }
