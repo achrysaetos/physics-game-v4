@@ -18,9 +18,6 @@ fn floats(p: &str) -> Vec<f32> { std::fs::read(p).unwrap_or_default().chunks_exa
 
 type Person = (Vec<Mesh>, Cage);
 
-/// Sleeves go with the forearm, not with the hand: WRIST in assets/people/build/soft.py.
-fn wrist(b: u32) -> u32 { match b as usize { HAND_L | 22..=36 => 8, HAND_R | 37..=51 => 12, _ => b } }
-
 fn load(root: &str, id: &str) -> (Vec<Mesh>, Vec<u8>, Vec<u8>) {
     let d = format!("/tmp/people/soft/{id}");
     let hang = std::fs::read(format!("{root}web/public/assets/people/soft/{id}.hang")).unwrap();
@@ -39,7 +36,7 @@ fn load(root: &str, id: &str) -> (Vec<Mesh>, Vec<u8>, Vec<u8>) {
         let sheet = head["sheets"].as_array().unwrap().iter().position(|s| s["mesh"] == name).map(|k| (k,
             raw(&format!("{k}.node"), 2).chunks_exact(16).map(|c| std::array::from_fn(|i| u16::from_le_bytes([c[2 * i], c[2 * i + 1]]))).collect(),
             raw(&format!("{k}.weight"), 1).chunks_exact(8).map(|c| c.try_into().unwrap()).collect()));
-        out.push(Mesh { name: name.into(), t, bone: four("j").iter().map(|j| j.map(|x| if cloth { wrist(x as u32) } else { x as u32 })).collect(), weight: four("w"), v, folds, sheet, col });
+        out.push(Mesh { name: name.into(), t, bone: four("j").iter().map(|j| j.map(|x| x as u32)).collect(), weight: four("w"), v, folds, sheet, col });
     }
     // Skin hangs on the nodes after those of the clothes: the bytes are laid out like a page reads them.
     let flesh = std::fs::read(format!("{root}web/public/assets/people/soft/{id}.flesh")).unwrap();

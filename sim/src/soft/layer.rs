@@ -170,7 +170,7 @@ pub struct Moment<'a> {
     /// The same for the trousers, which a shirt may hang over.
     pub under: [[f32; TARGETS]; 2],
     /// Gravity beyond what the rest shape already hangs under.
-    pub lean: F3,
+    pub lean: [F3; LIMBS],
     pub dt: f32,
     /// Greatest speed at which an error is made good, m/s.
     pub haste: f32,
@@ -257,7 +257,7 @@ fn carry(folded: &[F3], node: &mut [Node], s: &Sheet, m: &Moment, desk: &mut Des
         node[i] = Node { off: F3::ZERO, u: F3::ZERO, aim: goal, with };
     }
     let all = Four::all;
-    let lean = Flock::all(m.lean);
+    let trunk = Flock::all(m.lean[0]);
     let (mut lo, mut hi) = (F3::new(1e9, 1e9, 1e9), F3::new(-1e9, -1e9, -1e9));
     for (g, four) in s.fours.iter().enumerate() {
         let own: [usize; 4] = std::array::from_fn(|l| (4 * g + l).min(n - 1));
@@ -272,6 +272,10 @@ fn carry(folded: &[F3], node: &mut [Node], s: &Sheet, m: &Moment, desk: &mut Des
             centre[l] = c.point(if t.dressed == 0 { t.back() } else { folded[held + t.dressed as usize - 1] }) + shaken;
         }
         let (goal, normal, centre, axis) = (Flock::of(goal), Flock::of(normal), Flock::of(centre), Flock::of(axis));
+        let lean = four.sleeve.as_ref().map_or(trunk, |(from, share)| {
+            let [a, b] = [0, 1].map(|e| Flock::of(from[e].map(|k| m.lean[k as usize % LIMBS])));
+            a + (b - a) * *share
+        });
         let old = own.map(|i| &node[i]);
         let part = |f: fn(&Node) -> F3| Flock::of(std::array::from_fn(|l| f(old[l])));
         let with = (goal - part(|n| n.aim)) * all(rate);

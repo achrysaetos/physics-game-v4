@@ -11,7 +11,7 @@ use crate::math::*;
 use crate::person::{Person, CHEST, HAND_L, HAND_R, PELVIS, SEGS};
 use crate::world::World;
 use bones::{fold_weights, Joints, Skeleton};
-use cage::{draped, facing, Cage, Sheet};
+use cage::{draped, facing, Cage, Sheet, LIMBS};
 use lanes::*;
 use layer::*;
 use parry3d_f64::bounding_volume::Aabb;
@@ -54,7 +54,7 @@ pub struct Soft {
     /// Running mean of every segment's speed; speed and turn at the last step; the lean the cloth went to sleep under.
     mean: [F3; SEGS],
     before: [[F3; 2]; SEGS],
-    lean: F3,
+    lean: [F3; LIMBS],
     /// Belly and thighs: how far off their bones and how fast against them.
     quiver: [[F3; 2]; 3],
 }
@@ -62,18 +62,25 @@ pub struct Soft {
 impl Soft {
     pub fn new(cage: Arc<Cage>, lumps: Vec<Lump>, joints: Joints) -> Soft {
         let layers = Arc::new(cage.sheets.iter().map(Layer::still).collect());
-        Soft { cage, layers, lumps: Arc::new(lumps), joints: Arc::new(joints), seen: Arc::new(vec![0.0]), asleep: true, last: 0, fresh: false, calm: 0.0, idle: 0.0, due: 0.0, mean: [F3::ZERO; SEGS], before: [[F3::ZERO; 2]; SEGS], lean: F3::ZERO, quiver: [[F3::ZERO; 2]; 3] }
+        Soft { cage, layers, lumps: Arc::new(lumps), joints: Arc::new(joints), seen: Arc::new(vec![0.0]), asleep: true, last: 0, fresh: false, calm: 0.0, idle: 0.0, due: 0.0, mean: [F3::ZERO; SEGS], before: [[F3::ZERO; 2]; SEGS], lean: [F3::ZERO; LIMBS], quiver: [[F3::ZERO; 2]; 3] }
     }
 }
 
-/// The rest shape hangs from the shoulders under its own weight. The tension that carries it goes when the weight does, but never pushes:
-/// in someone who falls, or whose speed grows by `gain` m/s2, cloth has no more weight than he has.
-fn lean(p: &Person, w: &World, gain: F3) -> F3 {
-    let up = |s: usize| w.kin[p.seg[s] as usize].q * V3::Y;
-    let trunk = F3::from((up(PELVIS) + up(CHEST)).normalize_or(V3::Y));
+/// The rest shape hangs from the shoulders under its own weight, and a sleeve from the elbow and the shoulder. The tension that carries it goes
+/// when the weight does, but never pushes: in someone who falls, or whose speed grows by `gain(segment)` m/s2, cloth has no more weight than he has.
+/// So a sleeve lies on top of an arm that is held out, and hangs below it.
+fn lean(p: &Person, w: &World, gain: impl Fn(usize) -> F3) -> [F3; LIMBS] {
     let g = F3::from(w.gravity);
-    let carried = (-g.dot(trunk)).max(0.0);
-    g + trunk * (carried + gain.dot(trunk)).clamp(0.0, carried)
+    let beyond = |up: V3, gain: F3| {
+        let up = F3::from(up.normalize_or(V3::Y));
+        let carried = (-g.dot(up)).max(0.0);
+        g + up * (carried + gain.dot(up)).clamp(0.0, carried)
+    };
+    let turn = |s: usize| w.kin[p.seg[s] as usize].q;
+    std::array::from_fn(|k| match k {
+        0 => beyond(turn(PELVIS) * V3::Y + turn(CHEST) * V3::Y, (gain(PELVIS) + gain(CHEST)) * 0.5),
+        _ => { let s = [7, 8, 11, 12][k - 1]; beyond(turn(s) * (p.def.joint(s) - p.def.joint(s + 1)), gain(s)) }
+    })
 }
 
 thread_local! { static DESK: std::cell::RefCell<Desk> = Default::default(); }
@@ -148,7 +155,7 @@ impl Soft {
             stir = stir.max((v - self.mean[s]).square());
         }
         if self.asleep {
-            if stir < STIR * STIR && (lean(p, w, F3::ZERO) - self.lean).square() < TILT * TILT { return; }
+            if stir < STIR * STIR && lean(p, w, |_| F3::ZERO).iter().zip(&self.lean).all(|(a, b)| (*a - *b).square() < TILT * TILT) { return; }
             let bones = Skeleton::of(&self.joints, p, w, self.cage.fingers);
             let cage = self.cage.clone();
             for (l, s) in Arc::make_mut(&mut self.layers).iter_mut().zip(&cage.sheets) {
@@ -162,8 +169,7 @@ impl Soft {
         let dt = passed as f64 * h;
         if passed < EASY && dt < self.due as f64 && astray.sqrt() * (dt as f32) < ASTRAY { return; }
         self.shake(p, &now, dt as f32);
-        let gain = [PELVIS, CHEST].iter().fold(F3::ZERO, |a, &s| a + (now[s][0] - self.before[s][0]) * (0.5 / dt as f32));
-        let lean = lean(p, w, gain);
+        let lean = lean(p, w, |s| (now[s][0] - self.before[s][0]) * (1.0 / dt as f32));
         self.before = now;
         self.idle = if stir < 0.25 * STIR * STIR { self.idle + dt } else { 0.0 };
         let bones = Skeleton::of(&self.joints, p, w, self.cage.fingers);
