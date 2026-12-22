@@ -555,10 +555,13 @@ impl Person {
                 j.tpos[k] = (m.tpos[k] * live * cp * hill(v)).max(m.dry);
                 j.tneg[k] = (m.tneg[k] * live * cn * hill(-v)).max(m.dry);
                 let share = 0.5 * (cn + cp);
+                // Dry rubbing alone holds a joint that no muscle pulls at. One that still pulls has its own damping,
+                // and with its force as the limit this much more would turn a weak leg into a slow one.
+                let rubs = (1.0 - live * (m.tpos[k] * cp).max(m.tneg[k] * cn) / (8.0 * m.dry).max(1e-6)).max(0.0);
                 let b = b * m.stiff[k];
                 j.kp[k] = m.kp[k] * b * self.tone * share;
                 if j.kp[k] > 0.0 { j.target[k] += m.push_lag[k] * self.tone * share / j.kp[k]; }
-                j.kd[k] = m.kd[k] * b.sqrt() * self.tone * share + m.dry * 400.0 * (1.0 - self.tone * share);
+                j.kd[k] = m.kd[k] * b.sqrt() * self.tone * share + m.dry * 400.0 * rubs;
                 let t = j.tau[k];
                 let use_n = (-t).max(0.0) / m.tneg[k].max(1e-3);
                 let use_p = t.max(0.0) / m.tpos[k].max(1e-3);

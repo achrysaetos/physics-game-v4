@@ -27,7 +27,7 @@ impl Stagger {
     pub fn new(at: &Place, away: V3, left: V3, hurt: f64, wall: Option<(V3, f64)>, now: u64, h: f64, rng: &mut Rng) -> Self {
         // How far it drives them back, how far to the side it struck, for how long, how much the near knee gives, and the turn.
         let (back, aside, long, knee, turn): (f64, f64, f64, f64, f64) = match at.part {
-            Part::Shoulder => (0.8, 1.2, 1.4, 1.5, 0.9),
+            Part::Shoulder => (0.8, 1.8, 1.4, 1.5, 0.9),
             Part::Arm | Part::Hand => (0.6, 0.35, 0.6, 0.35, 0.5),
             Part::Chest => (0.9, 0.35, 0.9, 0.6, 0.25),
             Part::Belly => (0.7, 0.2, 0.6, 0.65, 0.1),

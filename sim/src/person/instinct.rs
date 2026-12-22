@@ -92,6 +92,10 @@ struct Arm {
     was: Plan,
     bend: [Bend; 5],
     prop: Option<Prop>,
+    /// Where on the floor it has been put down to hold the trunk up.
+    plant: Option<V3>,
+    /// Whether it still has to come round from behind the back.
+    round: bool,
     /// Until when it hangs dead: a bullet through or near its nerves takes the feeling and the strength at once.
     numb: u64,
 }
@@ -170,7 +174,7 @@ impl Instinct {
 
     pub fn new(p: &Person, w: &World) -> Self {
         let mut rng = Rng::new(p.id as u64 * 15_485_863 + 11);
-        let still = Arm { task: Task::Free, rest: Task::Free, doing: Task::Free, from: 0, share: 0.0, at: V3::ZERO, v: V3::ZERO, was: Plan::still(HANG), bend: LAX, prop: None, numb: 0 };
+        let still = Arm { task: Task::Free, rest: Task::Free, doing: Task::Free, from: 0, share: 0.0, at: V3::ZERO, v: V3::ZERO, was: Plan::still(HANG), bend: LAX, prop: None, plant: None, round: false, numb: 0 };
         Instinct {
             chain: [[5, 6, 7, 8], [9, 10, 11, 12]].map(|j| Chain::new(p, w, CHEST, &j)), shape: [p.def.hand(0), p.def.hand(1)],
             front: std::array::from_fn(|s| p.def.hulls[NAMES[s]].iter().map(|x| x[2]).fold(f64::NEG_INFINITY, f64::max) - p.def.joint(s).z), arm: [still.clone(), still],
@@ -660,6 +664,8 @@ impl Instinct {
             for a in &mut self.arm { if matches!(a.task, Task::Guard(_) | Task::Join(_) | Task::Lean | Task::Tuck) { a.task = Task::Free; } }
         }
         if p.harm.awake * p.tone < 0.4 || self.posture.limp() > 0.5 { for a in &mut self.arm { a.task = Task::Free; } return; }
+        // The wall behind holds up whoever leans on it. That needs no hand, and there is a wound to hold.
+        let backed = self.mood == Mood::Wall && p.drives.wall[2] < 0.45 && self.falling < 0.3 && self.sore.is_some();
         for i in 0..2 {
             // An arm that has lost its strength lets go of whatever it was on.
             if w.tick < self.arm[i].numb && matches!(self.arm[i].task, Task::Brace | Task::Land | Task::Ward | Task::Cover) { self.arm[i].task = Task::Free; self.arm[i].from = soon; }
@@ -668,7 +674,8 @@ impl Instinct {
                 let x = self.arm[i].prop.unwrap();
                 let k = &w.kin[x.body as usize];
                 let gone = (k.x + k.q * x.at - w.origin(p.seg[[7, 11][i]])).length() > 0.42 * p.def.height;
-                if gone || since > 0.7 + 0.5 * i as f64 || self.down || self.posture.lowers() == Some(i) { self.arm[i].task = Task::Free; self.arm[i].from = soon; }
+                let held = w.tick.saturating_sub(self.arm[i].from) as f64 * w.rates.h;
+                if gone || backed && held > 0.5 || since > 0.7 + 0.5 * i as f64 || self.down || self.posture.lowers() == Some(i) { self.arm[i].task = Task::Free; self.arm[i].from = soon; }
                 continue;
             }
             // Sitting, one arm holds up what sinks to its side, until it slips.
@@ -685,7 +692,7 @@ impl Instinct {
             if w.tick < self.arm[i].numb || self.sore.map_or(false, |s| s.0.on_arm() && s.0.limb() == i) { continue; }
             // The hand on a wound stays there unless the fall is a hard one.
             let busy = matches!(self.arm[i].task, Task::Guard(_) | Task::Tuck) && self.arm[i].from <= w.tick;
-            if !(busy && self.mood == Mood::Wall) && self.lean.length() > if busy { 0.14 } else if self.arm[i].task != Task::Land { 0.05 } else { 0.10 } && !self.down && !rises(p) {
+            if !(busy && self.mood == Mood::Wall) && !backed && self.lean.length() > if busy { 0.14 } else if self.arm[i].task != Task::Land { 0.05 } else { 0.10 } && !self.down && !rises(p) {
                 if let Some(x) = self.support(i, p, w) {
                     let a = &mut self.arm[i];
                     if a.prop.is_none() { a.task = Task::Brace; a.from = soon; a.prop = Some(x); continue; }
@@ -766,6 +773,8 @@ impl Instinct {
         // Where the arm comes from when it hangs bent at the side: fingers point on from there, and the elbow stays down.
         let elbow = sh + ck.q * v3(0.09 * s, -0.27, 0.02);
         let press = 0.4 + 0.6 * p.harm.pain;
+        let palm_at = ho + hq * palm;
+        if task != Task::Post { self.arm[i].plant = None; }
         // Where the palm goes, what it faces, how stiff the arm is, which way the fingers point if it matters, how much the elbow hangs, and with how many newtons the hand presses.
         let (goal, face, firm, along, drop, force) = match task {
             Task::Free | Task::Hang => (V3::ZERO, V3::ZERO, 0.0, V3::ZERO, 0.6, 0.0),
@@ -800,11 +809,18 @@ impl Instinct {
                 let heave = self.posture.heaves();
                 let across = ck.q * V3::X * s;
                 let slip = self.posture.slipped();
-                let to = sh + v3(across.x, 0.0, across.z).normalize_or_zero() * (0.26 + slip) - flat(ck.q * V3::Z) * 0.08;
+                let out = v3(across.x, 0.0, across.z).normalize_or_zero();
                 if heave > 0.0 {
                     let to = sh + flat(ck.q * V3::Z).clamp_length_max(0.8) * 0.28 + v3(across.x, 0.0, across.z) * 0.10;
                     (v3(to.x, p.balance.floor + 0.01, to.z), -V3::Y, 1.6, V3::ZERO, 0.6, 260.0 * heave)
-                } else { (v3(to.x, p.balance.floor + 0.015, to.z), -V3::Y, 1.3, V3::ZERO, 0.2, if slip > 0.0 { 0.0 } else { 60.0 + 200.0 * self.posture.carries() }) }
+                } else {
+                    // It goes down where the trunk is headed and stays there while that comes over it.
+                    let plant = &mut self.arm[i].plant;
+                    if plant.map_or(false, |x| flat(x - sh).length() > 0.62) { *plant = None; }
+                    if palm_at.y - p.balance.floor < 0.05 { plant.get_or_insert(palm_at); }
+                    let to = plant.map_or_else(|| sh + out * 0.26 - flat(ck.q * V3::Z) * 0.08 + flat(ck.v) * 0.12, |x| x) + out * slip;
+                    (v3(to.x, p.balance.floor + 0.015, to.z), -V3::Y, 1.3, V3::ZERO, 0.2, if slip > 0.0 { 0.0 } else { (80.0 + 240.0 * self.posture.carries() + 260.0 * (-ck.v.y).max(0.0)).min(420.0) })
+                }
             }
             Task::Brace => {
                 let x = self.arm[i].prop.as_mut().unwrap();
@@ -839,6 +855,7 @@ impl Instinct {
             a.at = chest.inverse_transform_point(ho + hq * palm);
             a.v = V3::ZERO;
         }
+        if a.doing != task { a.round = matches!(task, Task::Guard(_) | Task::Join(_) | Task::Tuck) && w.joints[p.joint[self.chain[i].joints[1]] as usize].c.x < -0.12; }
         a.doing = task;
         a.share += (want - a.share) * (dt / if task == Task::Hang { 0.12 } else { 0.05 }).min(1.0);
         if a.share < 0.02 {
@@ -865,6 +882,10 @@ impl Instinct {
             let loose = if task == Task::Ward { 1.0 } else { 0.15 };
             let stir = |k: f64| 0.011 * loose * (sin(1.7 * t * k + k) + sin(2.9 * t + 4.0 * k)) + 0.0011 * self.fear * sin(2.0 * PI * (7.5 + k) * t);
             let g = chest.inverse_transform_point(goal) + v3(stir(1.0), stir(1.3), stir(0.8));
+            // An arm that is behind the back comes round the side first, not through the ribs.
+            let side = v3(0.27 * s, -0.16, 0.32);
+            if (a.at - side).length() < 0.07 { a.round = false; }
+            let g = if a.round { side } else { g };
             let hurry = matches!(task, Task::Land | Task::Brace);
             let swift = if hurry { 26.0 } else { 15.0 };
             let e = g - a.at;

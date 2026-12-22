@@ -27,8 +27,10 @@ impl Giving {
         if rng.f() > odds { return None; }
         let when = when * exp(0.4 * rng.normal()) * (0.65 + 0.7 * bold);
         let i = at.limb();
-        let mut left = [rng.range(0.05, 0.18), rng.range(0.05, 0.18)];
-        let mut over = rng.range(0.5, 1.5);
+        // With sound legs they let themselves down rather than drop.
+        let (least, most) = match at.part { Part::Shoulder | Part::Arm | Part::Hand => (0.22, 0.45), Part::Belly | Part::Chest => (0.12, 0.32), _ => (0.05, 0.18) };
+        let mut left = [rng.range(least, most), rng.range(least, most)];
+        let mut over = rng.range(0.7, 1.6);
         if at.on_leg() || at.part == Part::Hip {
             left[i] = 0.05;
             left[1 - i] = rng.range(0.16, 0.34);
@@ -69,6 +71,8 @@ pub struct Posture {
     hung: f64,
     /// The arm someone lets themselves down on.
     lowers: Option<usize>,
+    /// How far each leg that was left in the air is being let down, 0 to 1.
+    drops: [f64; 2],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -204,7 +208,7 @@ fn curled_up(at: &Place, back: f64, left: f64, tight: f64, heel: (usize, f64)) -
 }
 
 impl Posture {
-    pub fn new(rng: &mut Rng) -> Self { Posture { c: [V3::ZERO; JOINTS], share: [0.0; JOINTS], firm: 1.0, lain: 0.0, turn: [rng.f() * 6.0, rng.f() * 6.0, rng.f() * 6.0], effort: None, last: Stir::Curl, rest: 0.0, sit: None, hung: 0.0, lowers: None } }
+    pub fn new(rng: &mut Rng) -> Self { Posture { c: [V3::ZERO; JOINTS], share: [0.0; JOINTS], firm: 1.0, lain: 0.0, turn: [rng.f() * 6.0, rng.f() * 6.0, rng.f() * 6.0], effort: None, last: Stir::Curl, rest: 0.0, sit: None, hung: 0.0, lowers: None, drops: [0.0; 2] } }
 
     pub fn tell(&self) -> String { self.sit.map_or(String::new(), |s| format!(" sits {:.1} of {:.1} to {}{}", s.since, s.lasts, if s.side > 0.0 { "left" } else { "right" }, if s.rests { ", back rests" } else { "" })) }
 
@@ -305,12 +309,24 @@ impl Posture {
             }
         };
         self.firm += (firm - self.firm) * (dt / 0.12).min(1.0);
+        // Nobody lies there with a leg in the air: it is let down, whatever it was doing.
+        let mut goal = goal;
+        for l in 0..2 {
+            let high = w.origin(p.seg[[16, 20][l]]).y - p.balance.floor > if self.drops[l] > 0.0 { 0.14 } else { 0.24 };
+            self.drops[l] = (self.drops[l] + if down && high && limp == 0.0 { dt / 0.25 } else { -dt / 0.5 }).clamp(0.0, 1.0);
+            let k = self.drops[l];
+            // Towards the other one too, or it goes on leaning against whatever is beside it.
+            let inward = if l == 0 { -0.17 } else { 0.17 };
+            for (j, x, y) in [(13, 0.05, inward), (14, 0.35, 0.0)] { let g = &mut goal[j + 4 * l]; *g += (v3(x, y, 0.0) - *g) * k; }
+        }
         for j in TRUNK.into_iter().chain(LEGS) {
-            let to = if j >= 13 && !down { if limp > 0.0 { limp } else if slides { 0.85 } else { 0.0 } } else { on };
+            let to = if j >= 13 && !down { if limp > 0.0 { limp } else if slides { 0.85 } else { 0.0 } } else if j >= 13 { on.max(self.drops[(j >= 17) as usize]) } else { on };
             if self.share[j] < 0.01 && to > 0.0 { self.c[j] = w.joints[p.joint[j] as usize].c; }
             self.share[j] += (to - self.share[j]) * (dt / if down { 0.25 } else { 0.18 }).min(1.0);
             let m = &mut p.muscles[j];
-            m.stiff = V3::splat(1.0 + (self.firm - 1.0) * self.share[j]);
+            let firm = if j < 13 { self.firm } else { self.firm + (0.12 - self.firm) * self.drops[(j >= 17) as usize] };
+            m.stiff = V3::splat(1.0 + (firm - 1.0) * self.share[j]);
+            if matches!(j, 13 | 17) { let k = self.drops[(j == 17) as usize]; m.stiff.y += (1.0 - m.stiff.y) * k; }
             if self.share[j] < 0.01 { m.over_w = V3::ZERO; self.share[j] = 0.0; continue; }
             if slides && !down && limp == 0.0 && j >= 13 {
                 let c = w.joints[p.joint[j] as usize].c;

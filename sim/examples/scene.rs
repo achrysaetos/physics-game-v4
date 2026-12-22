@@ -158,6 +158,20 @@ fn main() {
                 let sum = |f: &dyn Fn(usize) -> V3| { let s = (0..3).fold(V3::ZERO, |a, j| a + f(j)); format!("({:.0} {:.0} {:.0})", s.x, s.y, s.z) };
                 println!("      trunk is {} told {} wanted {} share {:.2} jolt {} | pain {:.2} awake {:.2} vigor {:.2} lost {:.0} | knees {:.0} {:.0} stand {:.2} {:.2} load {:.2} {:.2}", sum(&c), sum(&|j| m(j).over * 57.3), sum(&|j| m(j).want * 57.3), m(1).over_w.x, sum(&|j| m(j).jolt * 57.3), q.harm.pain, q.harm.awake, q.vigor, q.harm.lost, c(14).x, c(18).x, q.stand[0], q.stand[1], q.load[16] + q.load[17], q.load[20] + q.load[21]);
             }
+            if get("legs").is_some() && i > 0 {
+                for j in [13, 14, 17, 18] { let m = &q.muscles[j]; print!("  {j}: is {:.0} y {:.0} z {:.0} told y {:.0} told {:.0} wanted {:.0} share {:.2} stiff {:.2} jolt {:.2} |", w.joints[q.joint[j] as usize].c.x * 57.3, w.joints[q.joint[j] as usize].c.y * 57.3, w.joints[q.joint[j] as usize].c.z * 57.3, m.over.y * 57.3, m.over.x * 57.3, m.want.x * 57.3, m.over_w.x, m.stiff.x, m.jolt.x); }
+                let at = |i: u32| match w.bodies[i as usize].tag { sim::body::Tag::Segment { person, seg } => format!("{person}/{}", NAMES[seg as usize]), t => format!("{t:?}") };
+                let legs = (14..22).map(|s| q.seg[s]).collect::<Vec<_>>();
+                for &c in &w.active { let c = &w.pairs[c as usize]; if legs.contains(&c.a) || legs.contains(&c.b) { print!("{} on {} {:.0} N, ", at(c.a), at(c.b), c.load() / w.rates.h); } }
+                println!("strain {:.2} tone {:.2}", q.strain, q.tone);
+            }
+            if get("arms").is_some() && i > 0 {
+                let at = |i: u32| match w.bodies[i as usize].tag { sim::body::Tag::Segment { person, seg } => format!("{person}/{}", NAMES[seg as usize]), t => format!("{t:?}") };
+                for j in 9..13 { let (m, c) = (&q.muscles[j], w.joints[q.joint[j] as usize].c * 57.3); print!("  {}: is ({:.0} {:.0} {:.0}) told ({:.0} {:.0} {:.0}) push ({:.0} {:.0} {:.0}) |", NAMES[j + 1], c.x, c.y, c.z, m.over.x * 57.3, m.over.y * 57.3, m.over.z * 57.3, m.push.x, m.push.y, m.push.z); }
+                let arms = (10..14).map(|s| q.seg[s]).collect::<Vec<_>>();
+                for &c in &w.active { let c = &w.pairs[c as usize]; if arms.contains(&c.a) || arms.contains(&c.b) { print!("{} on {} {:.0} N, ", at(c.a), at(c.b), c.load() / w.rates.h); } }
+                println!();
+            }
             println!("{t:.2} s  {i} at ({:.2} {:.2} {:.2}) wants ({:.1} {:.1}) crouch {:.1}  {}", c.x, c.y, c.z, q.cmd.vel[0], q.cmd.vel[1], q.cmd.crouch, q.instinct.as_ref().map_or(String::new(), |d| d.tell(q, w)));
         }
     }
