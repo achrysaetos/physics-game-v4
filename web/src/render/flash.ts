@@ -56,7 +56,7 @@ export class Flash {
       cam.updateMatrixWorld(true);
       vp.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
       r.setRenderTarget(this.cube, i);
-      draw(r, this.scene, cam, this.cube, batches, (b) => b.cube, true, i);
+      draw(r, this.scene, cam, this.cube, batches, (b) => b.cube, true, i, 0.003);
     });
     r.setClearColor(0x000000, 0);
   }

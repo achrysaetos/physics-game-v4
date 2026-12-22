@@ -122,7 +122,8 @@ impl Mien {
         let w = self.wave.as_ref().map_or(0.0, |x| x.at(tick, h));
         let cry = self.wave.as_ref().map_or(false, |x| x.cry);
         let sore = 0.35 * pain * self.shows * (1.0 - w);
-        let fright = fear * (1.0 - 0.7 * w);
+        // Whoever has been hit is busy with that: what is left of the fright is in the eyes.
+        let fright = fear * (1.0 - 0.7 * w) * if self.wounds > 0 { 0.35 } else { 1.0 };
         let faint = (0.5 * (1.0 - harm.pressure)).min(0.4);
         let t: f64 = (tick as f64 - self.gasp.0 as f64) * h;
         let gasp = if t < 0.0 { 0.0 } else { self.gasp.1 * (t / 0.09).min(1.0) * (1.0 - ((t - 0.25) / 0.45).clamp(0.0, 1.0)) };
@@ -132,12 +133,13 @@ impl Mien {
         let mut to = self.idle.map(|x| x * (1.0 - w) * (1.0 - fear));
         let lids = blink.max(jump).max(0.12 * w + 0.75 * ((w - 0.45) / 0.55).max(0.0));
         to[0] = (to[0] + 0.12 * sore + faint - 0.16 * fright).max(-0.16) * (1.0 - lids) + lids;
-        to[1] += gasp + 0.16 * work + 0.16 * (0.4 + work.max(harm.winded)).min(1.0) * fear.max(pain) * inward + 0.08 * fright + 0.18 * harm.winded + if cry { 0.42 * w } else { 0.0 } + 0.10 * faint;
-        to[3] += 0.9 * w + 0.6 * sore + 0.42 * fright + 0.35 * jump;
+        to[1] += gasp + 0.16 * work + 0.16 * (0.4 + work.max(harm.winded)).min(1.0) * fear.max(pain) * inward + 0.08 * fright + 0.18 * harm.winded + if cry { 0.48 * w } else { 0.10 * w } + 0.10 * faint;
+        // `to[2]`, the whole grimace at once, is the sum of the ones below and stays out of it.
+        to[3] += w + 0.7 * sore + 0.42 * fright + 0.45 * jump;
         to[4] += 0.55 * fright * (1.0 - jump);
-        to[5] += 0.85 * w + 0.4 * sore + 0.6 * jump;
-        to[6] += 0.75 * ((w - 0.25) / 0.75).max(0.0) + 0.1 * sore + 0.15 * jump;
-        to[7] += (if cry { 0.8 } else { 0.45 }) * w + 0.25 * fright + 0.5 * jump;
+        to[5] += 0.9 * w + 0.45 * sore + 0.75 * jump;
+        to[6] += 0.8 * ((w - 0.25) / 0.75).max(0.0) + 0.1 * sore + 0.25 * jump;
+        to[7] += (if cry { 0.85 } else { 0.6 }) * w + 0.12 * sore + 0.25 * fright + 0.55 * jump;
         for x in &mut to { *x *= awake; }
         to[0] += (1.0 - awake) * self.rest.0;
         to[1] += (1.0 - awake) * self.rest.1;

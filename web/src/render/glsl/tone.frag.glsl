@@ -53,10 +53,11 @@ float held(float c) {
     float a = log2(mean / all); soft = smoothstep(0.75, 2.5, wide);
     own = mix(own, a, soft); lo = mix(lo, y - a - 0.5, soft); hi = mix(hi, y - a + 0.5, soft);
   }
-  vec2 size = vec2(textureSize(uAround, 0)), at = vUv * size - 0.5, f = smoothstep(0.0, 1.0, fract(at)); ivec2 b = ivec2(floor(at)), last = ivec2(size) - 1;
-  vec2 sum = vec2(y - own, own) * 0.004; float w = 0.004;
-  for (int i = 0; i < 4; i++) {
-    ivec2 o = ivec2(i & 1, i >> 1); vec2 a = texelFetch(uAround, clamp(b + o, ivec2(0), last), 0).rg, g = mix(1.0 - f, f, vec2(o));
+  // Nine cells in a smooth window: with fewer, a cell beside a dark thing that holds only the bright floor behind it shows as a block.
+  vec2 size = vec2(textureSize(uAround, 0)), at = vUv * size, f = fract(at) - 0.5; ivec2 b = ivec2(floor(at)), last = ivec2(size) - 1;
+  vec2 sum = vec2(y - own, own) * 0.02; float w = 0.02;
+  for (int i = 0; i < 9; i++) {
+    ivec2 o = ivec2(i % 3, i / 3) - 1; vec2 a = texelFetch(uAround, clamp(b + o, ivec2(0), last), 0).rg, g = mix(0.75 - f * f, 0.5 * (0.5 + vec2(o) * f) * (0.5 + vec2(o) * f), abs(vec2(o)));
     float k = g.x * g.y * exp(-sq((a.x - clamp(a.x, lo, hi)) / mix(1.1, 2.0, soft))); sum += a * k; w += k;
   }
   sum /= w;
