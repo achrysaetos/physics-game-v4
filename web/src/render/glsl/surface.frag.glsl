@@ -173,6 +173,9 @@ void main() {
     picture = textureGrad(uMaps, at, ax, ay); bumps = textureGrad(uNormals, at, ax, ay); finish = textureGrad(uOrms, at, ax, ay);
   }
   base.rgb *= uLookTint[look].rgb * picture.rgb;
+#ifdef ALPHA
+  base.a *= picture.a;
+#endif
 #endif
 #ifdef ALPHA
   // Hashed alpha: noise turns coverage into dither that the temporal filter resolves.

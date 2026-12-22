@@ -50,9 +50,9 @@ export async function loadArea(area: Area, world: WorldDefs, factory: SurfaceFac
   const roofs = new Map<House, number>(), travel = world.room.sun.dir, open: Batch[] = [], feet = new Map<House, THREE.Vector3[]>(), book = new LookBook();
   const [still, fixed] = await Promise.all(['static', 'fixed'].map((n) => loadGlb(`${area.base}${n}.glb`)));
   /** Everything of one house in one square, by what the shader has to read for it. */
-  const squares = new Map<string, { house: House | null; art: boolean; parts: THREE.BufferGeometry[] }>();
-  const put = (g: THREE.BufferGeometry, house: House | null, cell: string, art: boolean) => {
-    const key = `${house?.id ?? ''}|${cell}|${art}|${g.hasAttribute('uv1')}`, q = squares.get(key) ?? { house, art, parts: [] };
+  const squares = new Map<string, { house: House | null; art: boolean; cut: boolean; parts: THREE.BufferGeometry[] }>();
+  const put = (g: THREE.BufferGeometry, house: House | null, cell: string, art: boolean, cut = false) => {
+    const key = `${house?.id ?? ''}|${cell}|${art}|${cut}|${g.hasAttribute('uv1')}`, q = squares.get(key) ?? { house, art, cut, parts: [] };
     squares.set(key, q); q.parts.push(g);
   };
   const houseOf = (id: unknown) => houses.find((h) => h.id === id) ?? null;
@@ -72,11 +72,11 @@ export async function loadArea(area: Area, world: WorldDefs, factory: SurfaceFac
   }
   for (const root of [still, fixed]) for (const m of root ? meshes(root) : []) {
     const [cut, , cell] = (m.name || m.parent?.name || '').split('__'), material = Array.isArray(m.material) ? m.material[0]! : m.material;
-    put(worn(bake(m, root!), book.add(material)), houseOf(cut), cell ?? '', true);
+    put(worn(bake(m, root!), book.add(material)), houseOf(cut), cell ?? '', true, material.transparent || material.alphaTest > 0);
   }
   await book.upload(r);
-  for (const { house, art, parts } of squares.values()) {
-    const batch = factory.batch(mergeGeometries(parts)!, { mat, rough: 0.85, ...(lightMap && parts[0]!.hasAttribute('uv1') ? { lightMap, lightMapScale: 1000 } : {}), ...(art ? { looks: { uniforms: book.uniforms, defines: LookBook.defines } } : {}), ...(house ? { cutPlane: house.plane } : {}) }, { kind: 'static' });
+  for (const { house, art, cut, parts } of squares.values()) {
+    const batch = factory.batch(mergeGeometries(parts)!, { mat, rough: 0.85, ...(lightMap && parts[0]!.hasAttribute('uv1') ? { lightMap, lightMapScale: 1000 } : {}), ...(art ? { looks: { uniforms: book.uniforms, defines: LookBook.defines } } : {}), ...(house ? { cutPlane: house.plane } : {}), ...(cut ? { alpha: true } : {}) }, { kind: 'static' }, cut ? { sun: false, cube: false } : {});
     (house?.batches ?? open).push(batch);
   }
   for (const h of houses) { const p = feet.get(h); if (p && !h.with) { h.ring = outline(p); h.plan = planOf(h, factory, mat); 
