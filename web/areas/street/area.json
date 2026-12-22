@@ -1,7 +1,7 @@
 {
  "id": "street",
  "replaces": ["pavement", "kerb", "road"],
- "sound": {"lo": [-18.3, -0.045, -14.0], "hi": [-6.33, 10.0, 14.0], "faces": ["brick", "brick", "concrete", null, null, null], "relief": 0.3},
+ "sound": {"lo": [-18.3, -0.045, -14.0], "hi": [-6.33, 10.0, 14.0], "faces": ["brick", "brick", "concrete", null, null, null], "relief": 0.3, "also": [{"lo": [-6.33, -0.02, 3.983], "hi": [6.333, 10.0, 6.4], "faces": [null, "pine", "brick", null, "brick", "brick"]}]},
  "spawns": {"shooter": {"pos": [-8.05, -0.02, -0.35], "yaw": -1.36056}, "people": [{"pos": [-13.4, 0.0, 1.4], "yaw": 1.886929}, {"pos": [-16.9, -0.02, -6.4], "yaw": 0.971151}, {"pos": [-7.7, -0.02, 5.4], "yaw": -1.432157}, {"pos": [-12.6, 0.0, -4.9], "yaw": 0.7299}, {"pos": [-16.8, -0.02, 7.4], "yaw": 1.494024}]},
  "cuts": [
   {"id":"gate","lo":[6.333,1.0,3.983],"hi":[6.453,3.25,6.4],"down":1.16},

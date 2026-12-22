@@ -161,7 +161,8 @@ def spawns():
     return dict(shooter=at(*me, FOOT, (-20, 2.2)), people=[at(-13.4, 1.4, CROWN), at(-16.9, -6.4, FOOT), at(-7.7, 5.4, FOOT, (-12, 6)), at(-12.6, -4.9, CROWN, (-10.9, -3)), at(-16.8, 7.4, FOOT, (-9, 8))])
 
 
-META = dict(replaces=['pavement', 'kerb', 'road'], sound=dict(lo=[FAR, ROAD, -END], hi=[FX, 10.0, END], faces=['brick', 'brick', 'concrete', None, None, None], relief=.3))
+META = dict(replaces=['pavement', 'kerb', 'road'], sound=dict(lo=[FAR, ROAD, -END], hi=[FX, 10.0, END], faces=['brick', 'brick', 'concrete', None, None, None], relief=.3,
+    also=[dict(lo=[FX, FOOT, PASS[0]], hi=[BX + .10, 10.0, PASS[1]], faces=[None, 'pine', 'brick', None, 'brick', 'brick'])]))
 
 
 def build():
