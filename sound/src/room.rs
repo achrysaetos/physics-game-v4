@@ -4,6 +4,7 @@ use crate::dsp::Rng;
 use crate::json::Json;
 use crate::materials::{absorb_at, air_db_per_m, Mat, Materials};
 use crate::objects::Known;
+use crate::things::named;
 
 pub type V3 = [f32; 3];
 pub const C: f32 = 344.0;
@@ -408,7 +409,7 @@ fn read_prop(p: &Json, id: usize, mat: &Mat) -> Known {
     }
     let mass = p.get("mass").f32_or(0.1);
     let half = if volume > 0.0 { mul(sub(hi, lo), 0.5) } else { [0.5 * (mass / mat.rho).cbrt(); 3] };
-    Known::weighed(mat, id, mass, half, volume, round)
+    Known { thing: named(p.get("mesh").str()), ..Known::weighed(mat, id, mass, half, volume, round) }
 }
 
 fn read_solid(s: &Json, m: &Materials) -> Option<Slab> {

@@ -9,7 +9,7 @@ mod people;
 mod rubble;
 mod touch;
 
-pub use action::{part_class, part_name, PARTS};
+pub use action::{contact_named, Contact, CONTACTS};
 pub use people::People;
 
 use crate::dsp::*;
