@@ -121,17 +121,17 @@ vec3 broken(inout Surf s, Core c, int look, vec3 q, float deep, vec3 n, vec3 up)
     hollow = max(hollow, 0.75 * (1.0 - top)); colour *= mix(0.80, mix(1.16, 0.98, torn), top);
   }
   if (c.known && look != MAT_POLYMER && look != MAT_RUBBER && look != MAT_SKIN) {
-    float r = length(q.xy), blot = noised(vec3(normalize(q.xy + 1e-6) * 2.6, c.seed + r * 90.0)).x;
+    float r = length(q.xy), blot = noised(vec3(q.xy * 150.0, c.seed * 0.37)).x;
     // The nose crushed what lay under it to flour, and flour settles on whatever faces up.
     float crushed = smoothstep(2.1, 0.6, r / c.pit + 1.6 * (blot - 0.5) + 0.8 * (high - 0.5)), lies = mix(smoothstep(0.35, 0.95, dot(n, up)), 0.35, abs(up.z)) * smoothstep(0.75, 0.35, high);
     float flour = max(0.55 * crushed, 0.36 * lies);
     // Brick that shows through a coat of plaster only does so where the bullet ground its way in: dull and smeared.
-    if (look == MAT_BRICK && int(c.looks.x) != MAT_BRICK) { colour = mix(vec3(0.5 * luma(colour)), 0.5 * colour, 0.75); flour = max(flour, 0.25); }
+    if (look == MAT_BRICK && int(c.looks.x) != MAT_BRICK) { colour = mix(vec3(0.5 * luma(colour)), 0.5 * colour, 0.75); flour = max(flour, 0.20 + 0.45 * smoothstep(0.35, 0.7, f.x * 0.5 + 0.5 * a.x)); }
     // Most of what fell in came from the coats above.
     colour = mix(colour, mix(powderOf(look), powderOf(int(c.to.x < 0.004 ? c.looks.y : c.looks.x)), 0.6) * (0.88 + 0.2 * f.x), flour); lean *= 1.0 - 0.35 * flour; hollow *= 1.0 - 0.5 * flour;
     // Lead and copper wiped off on the stone, thickest where the bullet came to rest.
     float wipe = mix(c.lead, 1.0, 0.4) * smoothstep(1.75, 0.45, r / c.pit + 1.5 * (blot - 0.5) + 0.9 * (m.x - 0.5));
-    colour = mix(colour, vec3(0.075, 0.075, 0.08), 0.88 * wipe); s.rough = mix(s.rough, 0.5, wipe); s.metal = 0.35 * wipe;
+    colour = mix(colour, vec3(0.075, 0.075, 0.08), 0.88 * wipe); s.rough = mix(s.rough, 0.62, wipe); s.metal = 0.12 * wipe;
   }
   s.albedo = colour; s.ao *= 1.0 - (look == LOOK_BASE ? 0.32 : 0.58) * hollow;
   return lean;
@@ -192,7 +192,7 @@ vec3 layerSurface(inout Surf s, Core c, int layer, vec3 q, float deep, vec3 n, v
     s.albedo = dark ? s.albedo * 0.7 : mix(s.albedo, vec3(0.80), 0.13 + 0.17 * s.albedo.g); s.rough = mix(s.rough, 0.7, 0.6); s.coat *= 0.4; return vec3(0.0);
   }
   s.metal = 0.0; s.rough = 0.95; s.coat = 0.0;
-  if (layer == LAYER_BROKEN) return broken(s, c, lookAt(c, deep + min(1.4e-3, 0.4 * c.to.x) * (vnoise(ASKEW * q * 380.0) - 0.03)), q, deep, n, up);
+  if (layer == LAYER_BROKEN) return broken(s, c, lookAt(c, deep + min(1.4e-3, 0.4 * c.to.x) * (vnoise(ASKEW * q * 380.0) - 0.03 + 0.8 * (vnoise(ASKEW * q * 1500.0) - 0.5))), q, deep, n, up);
   if (layer == LAYER_BEHIND) { s.albedo = vec3(0.022, 0.021, 0.020); s.ao *= 0.35; return vec3(0.0); }
   bool pressed = layer == LAYER_CRUSHED && (uMatId == MAT_PINE || uMatId == MAT_PLY);
   if (layer == LAYER_CRUSHED && !pressed) { vec3 lean = broken(s, c, uMatId, q, deep, n, up); s.albedo = mix(s.albedo, powderOf(uMatId), uMatId == MAT_SKIN || uMatId == MAT_RUBBER ? 0.1 : 0.6); return 0.6 * lean; }
