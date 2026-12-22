@@ -23,7 +23,7 @@ fn room(who: &[(&str, V3)]) -> World {
 
 fn shown(w: &World, who: usize) -> Vec<f32> {
     let (p, mut o) = (&w.people[who], vec![]);
-    sim::soft::show(p, w, &mut o);
+    sim::soft::show(p, w, true, &mut o);
     o
 }
 

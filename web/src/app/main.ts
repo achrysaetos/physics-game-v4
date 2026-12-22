@@ -3,7 +3,7 @@ import { createRenderer, type PickResult, type RenderOptions, type Vec3 } from '
 import { STEADY } from '../render/quality';
 import { brain, Game, type Moment } from '../sim/game';
 import { DO, type Deed } from '../sim/protocol';
-import { CLOSE, Crane } from './camera';
+import { CLOSE, Crane, nearSkin } from './camera';
 import { Controls } from './controls';
 import { Mark, posesOf, type Poses, type Spot } from './cursor';
 import { Grip } from './grip';
@@ -128,7 +128,7 @@ async function play(): Promise<void> {
       } else if (acts.length) away = true;
 
       // The next moment is worked out while this one is drawn.
-      const next = game.ask(move, deeds, overlay), wanted = crane.goal;
+      const next = game.ask(move, deeds, overlay, nearSkin(crane.tall, canvas.clientHeight)), wanted = crane.goal;
       if (moving && riding && !mine(riding, poses) || crane.goal > CLOSE) close.clear();
       view = crane.update(dt, { aspect, room: game.room.size, pointer: [hands.x, hands.y], under: spot?.point ?? null, self: chest, walking: moving && !past, ride: close.spot(poses)?.point ?? null, turning: hands.turning });
       if (crane.goal < crane.tall && wanted < CLOSE && spot) { if (spot.hit.kind === 'room') close.clear(); else close.set(spot, poses); }

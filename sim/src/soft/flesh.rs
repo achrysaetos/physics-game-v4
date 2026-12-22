@@ -1,5 +1,5 @@
 //! Skin that gives: flesh that shakes on the bones after a knock, and hands whose skin yields to what they close on. See README.md.
-use super::bones::Skeleton;
+use super::bones::{Joints, Skeleton};
 use super::hide::{Hide, Raw, DIGIT};
 use super::lanes::*;
 use super::REACH;
@@ -47,6 +47,7 @@ struct Dot { off: F3, u: F3, aim: F3, with: F3 }
 #[derive(Clone)]
 pub struct Flesh {
     pub give: Arc<Give>,
+    joints: Arc<Joints>,
     dots: Arc<Vec<Dot>>,
     /// The body that touches each node, and how firmly, 0 to 1.
     held: Arc<Vec<(u32, f32)>>,
@@ -115,7 +116,7 @@ fn held<'a>(p: &Person, w: &World, fields: &'a [Option<Arc<Field>>]) -> Vec<(u32
 }
 
 impl Flesh {
-    pub fn new(give: Arc<Give>) -> Flesh { Flesh { dots: Arc::new(vec![Dot::default(); give.rest.len()]), held: Arc::new(vec![(0, 0.0); give.rest.len()]), give, last: 0, awake: [false; 3], calm: [0.0; 3], before: [F3::ZERO; 3] } }
+    pub fn new(give: Arc<Give>, joints: Joints) -> Flesh { Flesh { joints: Arc::new(joints), dots: Arc::new(vec![Dot::default(); give.rest.len()]), held: Arc::new(vec![(0, 0.0); give.rest.len()]), give, last: 0, awake: [false; 3], calm: [0.0; 3], before: [F3::ZERO; 3] } }
 
     pub fn asleep(&self) -> bool { self.awake == [false; 3] }
 
@@ -131,7 +132,7 @@ impl Flesh {
         }
         if self.asleep() { return; }
         self.last = w.tick;
-        let bones = Skeleton::of(p, w, self.give.hide.is_some());
+        let bones = Skeleton::of(&self.joints, p, w, self.give.hide.is_some());
         let g = self.give.clone();
         if fresh != [false; 3] || w.tick % LOOK == 0 { self.feel(p, w, &bones); }
         let dots = Arc::make_mut(&mut self.dots);
@@ -186,11 +187,11 @@ impl Flesh {
     fn close(&self, p: &Person) -> bool { self.give.hide.is_some() && p.shooter.is_some() }
 
     /// Four words a node, as for cloth. Returns how many nodes it wrote.
-    pub fn show(&self, p: &Person, w: &World, o: &mut Vec<f32>) -> usize {
-        let close = self.close(p);
+    pub fn show(&self, p: &Person, w: &World, fine: bool, o: &mut Vec<f32>) -> usize {
+        let close = fine && self.close(p);
         let (all, few) = self.give.nodes();
         if !close && self.asleep() { return 0; }
-        let bones = Skeleton::of(p, w, self.give.hide.is_some());
+        let bones = Skeleton::of(&self.joints, p, w, self.give.hide.is_some());
         let late = ((w.tick - self.last) as f64 * w.rates.h) as f32;
         let soft: Vec<F3> = if self.asleep() { vec![] } else { self.dots.iter().map(|d| d.off + d.u * late).collect() };
         for i in 0..few {

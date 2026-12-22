@@ -10,6 +10,10 @@ const LOOSE = [0.52, 0.42] as const, TIGHT = [0.3, 0.3] as const;
 const SLIDE = 0.34, EDGE = 0.6;
 /** Nearer than this, the picture belongs to what was zoomed in on and not to the shooter. */
 export const CLOSE = 2.4;
+/** Metres that one point of the screen may show for the way skin gives to be seen: it moves by one to four millimetres. */
+const SKIN = 0.0015;
+/** Whether the skin of a hand is worth laying point by point, in a picture that shows `tall` metres in `points` of the screen. */
+export const nearSkin = (tall: number, points: number): boolean => tall < SKIN * points;
 /** Everybody in the room, seen like a stage from a corner. */
 const HOME = { at: [-0.2, 1, 0.2], yaw: -0.3, tilt: 0.6, tall: 7 } as const;
 

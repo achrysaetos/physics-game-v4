@@ -19,7 +19,7 @@ interface Exports {
   play_run(p: number, ticks: number): void; play_seek(p: number, tick: number): void;
   play_toward(p: number, tick: number, most: number): number;
   play_tick(p: number, which: number): number;
-  play_view(p: number): void; play_ptr(p: number, which: number): number; play_len(p: number, which: number): number;
+  play_view(p: number, fine: number): void; play_ptr(p: number, which: number): number; play_len(p: number, which: number): number;
   play_count(p: number, which: number): number; play_name(p: number, which: number, i: number): number;
   play_describe(p: number, which: number, i: number): number; play_blob(p: number): number;
   play_body(p: number, person: number, seg: number): number;
@@ -28,9 +28,9 @@ interface Exports {
 }
 
 /** A stretch of the past worked out again, one picture every `gap` base steps, for looking at it slowly. */
-interface Strip { from: number; to: number; gap: number; overlay: boolean; kept: Kept[]; /** The world stands at the last picture or on the way to the next. */ begun: boolean }
+interface Strip { from: number; to: number; gap: number; overlay: boolean; fine: boolean; kept: Kept[]; /** The world stands at the last picture or on the way to the next. */ begun: boolean }
 /** What is looked at in the past, and which way time is being wound. */
-interface Wish { tick: number; gap: number; way: number; moved: number; overlay: boolean }
+interface Wish { tick: number; gap: number; way: number; moved: number; overlay: boolean; fine: boolean }
 
 type File = Uint8Array<ArrayBuffer> | null;
 /** Clothes and flesh of each person, and the shape of each kind of gun for skin to press on. */
@@ -107,7 +107,7 @@ export class Engine {
 
   /** Body ids of the room's props, in the order of the room file. */
   props(): number[] {
-    this.x.play_view(this.play);
+    this.x.play_view(this.play, 0);
     return Array.from(this.view(VIEW.indexOf('ids')));
   }
 
@@ -131,7 +131,7 @@ export class Engine {
 
   answer(a: Ask): Reply {
     const t0 = performance.now(), was = this.now;
-    const next = 'run' in a.move ? this.go(a.move, a.deeds, a.overlay) : this.look(a.move.look, a.move.spacing, a.overlay);
+    const next = 'run' in a.move ? this.go(a.move, a.deeds, a.overlay, a.fine) : this.look(a.move.look, a.move.spacing, a.overlay, a.fine);
     const passed = next && was && next.span >= KEEP && !('run' in a.move) ? this.reel.between(was.tick, next.tick) : [];
     if (next) this.now = next;
     const now = this.now!, reply: Reply = {
@@ -143,10 +143,12 @@ export class Engine {
   }
 
   /** Lets time run. Whoever acts or lets time run while looking back does it from the moment on screen. */
-  private go(move: Extract<Move, { run: number }>, deeds: readonly Deed[], overlay: boolean): Kept | null {
+  private go(move: Extract<Move, { run: number }>, deeds: readonly Deed[], overlay: boolean, fine: boolean): Kept | null {
     const x = this.x, was = this.now;
     if (was && !move.run && !deeds.length && !move.cues?.length) {
       if (overlay && !was.overlay && was.tick === this.tick) was.overlay = this.sketch();
+      // The camera has come near while time stands still.
+      if (fine && !was.fine && was.tick === this.tick) return this.closer(was);
       return null;
     }
     this.wish = this.half = null;
@@ -162,11 +164,18 @@ export class Engine {
     if (this.head < head) this.rewrite();
     if (move.run > done) x.play_run(this.play, move.run - done);
     if (was && this.tick === was.tick) return null;
-    const next = this.take(was ? this.tick - was.tick : 1, overlay, false);
+    const next = this.take(was ? this.tick - was.tick : 1, overlay, fine, false);
     if (next.span >= KEEP) this.reel.add(next);
     this.reel.forget(this.oldest, Infinity);
     if (next.tick === this.head) this.latest = next;
     return next;
+  }
+
+  /** The same moment again with the skin of the hands. What only happened on the way to it stays. */
+  private closer(was: Kept): Kept {
+    const went = [LIGHT, GLOW, EVENTS].map((i) => [i, was.views[i]!.slice()] as const), k = this.take(was.span, false, true, false), views = [...k.views];
+    for (const [i, v] of went) views[i] = v;
+    return { ...k, views, overlay: was.overlay };
   }
 
   /** What was to come after this moment has not happened any more. */
@@ -181,8 +190,8 @@ export class Engine {
   private blob(n: number): Float32Array { return new Float32Array(this.x.memory.buffer, this.x.play_blob(this.play), n).slice(); }
 
   /** Copies every view out of the world, with shapes renumbered to the renderer's list. Unless it is to be kept, the next copy may write over it. */
-  private take(span: number, overlay: boolean, keep: boolean): Kept {
-    this.x.play_view(this.play);
+  private take(span: number, overlay: boolean, fine: boolean, keep: boolean): Kept {
+    this.x.play_view(this.play, +fine);
     this.learn();
     const from = VIEW.map((_, i) => this.view(i)), n = from.reduce((n, v) => n + v.length, 0);
     const room = keep ? new ArrayBuffer(n * 4) : (this.room = this.room && this.room.byteLength >= n * 4 ? this.room : new ArrayBuffer(Math.ceil(n * 1.25) * 4));
@@ -190,7 +199,7 @@ export class Engine {
     const views = from.map((v) => { const w = new Float32Array(room, at * 4, v.length); w.set(v); at += v.length; return w; });
     const shards = views[VIEW.indexOf('shards')]!;
     for (let i = 0; i < shards.length; i += 8) shards[i] = this.local[shards[i]!]!;
-    return { tick: this.tick, span, views, scars: this.scarNames, overlay: overlay ? this.sketch() : null };
+    return { tick: this.tick, span, views, scars: this.scarNames, overlay: overlay ? this.sketch() : null, fine };
   }
 
   /** One buffer to send. Light of pictures passed over on the way is still seen; noises are only heard forward. */
@@ -258,21 +267,21 @@ export class Engine {
   }
 
   /** A moment that has been. When it takes longer than the player should wait, the picture stays and it comes with a later question. */
-  private look(tick: number, spacing: number, overlay: boolean): Kept | null {
+  private look(tick: number, spacing: number, overlay: boolean, fine: boolean): Kept | null {
     const t0 = performance.now(), last = this.wish, t = Math.min(this.head, Math.max(this.oldest, Math.round(tick))), way = Math.sign(t - (last?.tick ?? this.now!.tick));
     // From here on the newest picture is kept, so nothing may write over it.
     if (!last) this.room = null;
     const resting = !way && (!last || t0 - last.moved > 300);
-    const w = this.wish = { tick: t, gap: Math.min(200, Math.max(1, Math.round(spacing))), way: way || (resting ? 0 : last!.way), moved: way ? t0 : last?.moved ?? 0, overlay };
+    const w = this.wish = { tick: t, gap: Math.min(200, Math.max(1, Math.round(spacing))), way: way || (resting ? 0 : last!.way), moved: way ? t0 : last?.moved ?? 0, overlay, fine };
     let k = this.find(w);
     while (!k && performance.now() < t0 + WAIT) { this.bite(this.strip(w, t)); k = this.find(w); }
-    return k && (k.tick !== this.now!.tick || k.overlay !== this.now!.overlay && overlay) ? k : null;
+    return k && (k.tick !== this.now!.tick || k.overlay !== this.now!.overlay && overlay || k.fine && !this.now!.fine) ? k : null;
   }
 
-  private find({ tick, gap, overlay }: Wish): Kept | null {
-    if (this.latest?.tick === tick && (!overlay || this.latest.overlay)) return this.latest;
+  private find({ tick, gap, overlay, fine }: Wish): Kept | null {
+    if (this.latest?.tick === tick && (!overlay || this.latest.overlay) && (!fine || this.latest.fine)) return this.latest;
     for (const s of this.strips) {
-      if (tick < s.from || tick >= s.to || s.gap > gap || overlay && !s.overlay) continue;
+      if (tick < s.from || tick >= s.to || s.gap > gap || overlay && !s.overlay || fine && !s.fine) continue;
       const k = s.kept.reduce((a, b) => (Math.abs(b.tick - tick) < Math.abs(a.tick - tick) ? b : a));
       // A strip made when this was the end of time stops short.
       if (Math.abs(k.tick - tick) <= s.gap) return k;
@@ -282,7 +291,7 @@ export class Engine {
 
   private strip(w: Wish, tick: number): Strip {
     const long = STRIPS.find((l) => l >= 24 * w.gap) ?? STRIPS.at(-1)!, from = Math.floor(tick / long) * long;
-    return { from, to: from + long, gap: w.gap, overlay: w.overlay, kept: [], begun: false };
+    return { from, to: from + long, gap: w.gap, overlay: w.overlay, fine: w.fine, kept: [], begun: false };
   }
 
   /** One bite of the work that will be wanted next. False when there is none. */
@@ -299,7 +308,7 @@ export class Engine {
   }
 
   private bite(want: Strip): true {
-    const x = this.x, h = this.half, s = h && h.from === want.from && h.gap === want.gap && h.overlay === want.overlay ? h : (this.half = want);
+    const x = this.x, h = this.half, s = h && h.from === want.from && h.gap === want.gap && h.overlay === want.overlay && h.fine === want.fine ? h : (this.half = want);
     const oldest = this.oldest, head = this.head, first = Math.min(head, Math.max(oldest, Math.ceil(s.from / s.gap) * s.gap)), last = s.kept.at(-1);
     // Every picture shows what flashed on the way to it, the first one too.
     const from = last?.tick ?? Math.max(oldest, first - s.gap), to = last ? last.tick + s.gap : first;
@@ -309,7 +318,7 @@ export class Engine {
     }
     x.play_run(this.play, Math.min(BITE, to - this.tick));
     if (this.tick < to) return true;
-    s.kept.push(this.take(Math.max(1, to - from), s.overlay, true));
+    s.kept.push(this.take(Math.max(1, to - from), s.overlay, s.fine, true));
     const next = s.kept.at(-1)!.tick + s.gap;
     if (next < s.to && next <= head) return true;
     this.strips = [...this.strips.filter((o) => o.from !== s.from || o.to !== s.to || o.gap !== s.gap), s];

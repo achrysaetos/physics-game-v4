@@ -10,7 +10,7 @@ fn main() {
     let d: PersonDef = serde_json::from_slice(&std::fs::read(format!("{root}spec/people/shooter.json")).unwrap()).unwrap();
     person::spawn(&mut w, Arc::new(d), V3::ZERO, 0.0);
     let cage = Cage::read(&std::fs::read(format!("{root}web/public/assets/people/soft/shooter.cage")).unwrap()).unwrap();
-    let bones = Skeleton::of(&w.people[0], &w, true);
+    let bones = Skeleton::of(&Joints::of(&w.people[0].def), &w.people[0], &w, true);
     let folds: Vec<_> = cage.sheets.iter().map(|s| fold_weights(s.drive.as_ref().unwrap(), &bones.turns)).collect();
     let mut layers: Vec<Layer> = cage.sheets.iter().map(Layer::still).collect();
     for ((l, s), f) in layers.iter_mut().zip(&cage.sheets).zip(&folds) { l.wake(s, &bones.frames, f); }

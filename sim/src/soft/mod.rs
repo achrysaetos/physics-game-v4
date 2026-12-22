@@ -10,7 +10,7 @@ use crate::body::Tag;
 use crate::math::*;
 use crate::person::{Person, CHEST, HAND_L, HAND_R, PELVIS, SEGS};
 use crate::world::World;
-use bones::{fold_weights, Skeleton};
+use bones::{fold_weights, Joints, Skeleton};
 use cage::{draped, facing, Cage, Sheet};
 use lanes::*;
 use layer::*;
@@ -40,6 +40,7 @@ pub struct Soft {
     /// One for each sheet of the cage. Shared by saved worlds until it moves.
     pub layers: Arc<Vec<Layer>>,
     lumps: Arc<Vec<Lump>>,
+    joints: Arc<Joints>,
     /// What `show` says while it is asleep.
     seen: Arc<Vec<f32>>,
     pub asleep: bool,
@@ -59,9 +60,9 @@ pub struct Soft {
 }
 
 impl Soft {
-    pub fn new(cage: Arc<Cage>, lumps: Vec<Lump>) -> Soft {
+    pub fn new(cage: Arc<Cage>, lumps: Vec<Lump>, joints: Joints) -> Soft {
         let layers = Arc::new(cage.sheets.iter().map(Layer::still).collect());
-        Soft { cage, layers, lumps: Arc::new(lumps), seen: Arc::new(vec![0.0]), asleep: true, last: 0, fresh: false, calm: 0.0, idle: 0.0, due: 0.0, mean: [F3::ZERO; SEGS], before: [[F3::ZERO; 2]; SEGS], lean: F3::ZERO, quiver: [[F3::ZERO; 2]; 3] }
+        Soft { cage, layers, lumps: Arc::new(lumps), joints: Arc::new(joints), seen: Arc::new(vec![0.0]), asleep: true, last: 0, fresh: false, calm: 0.0, idle: 0.0, due: 0.0, mean: [F3::ZERO; SEGS], before: [[F3::ZERO; 2]; SEGS], lean: F3::ZERO, quiver: [[F3::ZERO; 2]; 3] }
     }
 }
 
@@ -146,7 +147,7 @@ impl Soft {
         let lean = lean(p, w);
         if self.asleep {
             if stir < STIR * STIR && (lean - self.lean).square() < TILT * TILT { return; }
-            let bones = Skeleton::of(p, w, self.cage.fingers);
+            let bones = Skeleton::of(&self.joints, p, w, self.cage.fingers);
             let cage = self.cage.clone();
             for (l, s) in Arc::make_mut(&mut self.layers).iter_mut().zip(&cage.sheets) {
                 l.wake(s, &bones.frames, &s.drive.as_ref().map_or(Default::default(), |d| fold_weights(d, &bones.turns)));
@@ -161,7 +162,7 @@ impl Soft {
         self.shake(p, &now, dt as f32);
         self.before = now;
         self.idle = if stir < 0.25 * STIR * STIR { self.idle + dt } else { 0.0 };
-        let bones = Skeleton::of(p, w, self.cage.fingers);
+        let bones = Skeleton::of(&self.joints, p, w, self.cage.fingers);
         let (solids, worn) = solids(p, w);
         let cage = self.cage.clone();
         let layers = Arc::make_mut(&mut self.layers);
@@ -213,7 +214,7 @@ impl Soft {
         if self.asleep { o.extend_from_slice(&self.seen); return; }
         o.push(self.cage.nodes() as f32);
         let late = ((w.tick - self.last) as f64 * w.rates.h) as f32;
-        let bones = Skeleton::of(p, w, self.cage.fingers);
+        let bones = Skeleton::of(&self.joints, p, w, self.cage.fingers);
         let quiver = self.quiver.map(|q| q[0] + q[1] * late);
         let shakes = quiver.iter().any(|q| q.square() > 1e-8);
         for (l, s) in self.layers.iter().zip(&self.cage.sheets) {
@@ -287,11 +288,11 @@ fn lump(w: &World, body: u32) -> Lump {
 }
 
 /// Every node of a person's clothes and skin, their number first: what `SOFT` in the view has for each.
-pub fn show(p: &Person, w: &World, o: &mut Vec<f32>) {
+pub fn show(p: &Person, w: &World, fine: bool, o: &mut Vec<f32>) {
     let at = o.len();
     let Some(s) = &p.soft else { return o.push(0.0) };
     s.show(p, w, o);
-    if let Some(f) = &p.flesh { o[at] += f.show(p, w, o) as f32; }
+    if let Some(f) = &p.flesh { o[at] += f.show(p, w, fine, o) as f32; }
 }
 
 /// Reads a person's `.cage` or `.flesh` file.
@@ -301,7 +302,7 @@ pub fn dress(w: &mut World, person: usize, file: &[u8]) -> bool {
     let lumps: Vec<Lump> = (0..SEGS).map(|s| lump(w, p.seg[s])).collect();
     let twin = w.people.iter().filter_map(|p| p.soft.as_ref()).find(|s| s.cage.person == cage.person).map(|s| s.cage.clone());
     let cage = twin.unwrap_or_else(|| { cage.trim(|s, at| lumps[s].apart(at - p.def.joint(s).into())); cage.pad(|s| p.def.joint(s).into()); Arc::new(cage) });
-    w.people[person].soft = Some(Box::new(Soft::new(cage, lumps)));
+    w.people[person].soft = Some(Box::new(Soft::new(cage, lumps, Joints::of(&w.people[person].def))));
     true
 }
 
@@ -311,6 +312,6 @@ fn give(w: &mut World, person: usize, file: &[u8]) -> bool {
         let def = &w.people[person].def;
         flesh::Give::read(file, &[0, 1].map(|s| def.hand(s).fingers.map(|f| f.map(|p| p + def.joint([HAND_L, HAND_R][s]))))).map(Arc::new)
     }) else { return false };
-    w.people[person].flesh = Some(Box::new(flesh::Flesh::new(g)));
+    w.people[person].flesh = Some(Box::new(flesh::Flesh::new(g, Joints::of(&w.people[person].def))));
     true
 }

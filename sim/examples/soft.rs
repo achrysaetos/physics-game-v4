@@ -137,9 +137,9 @@ fn main() {
         film.begin();
         let l = v3(num("lx", 0.55), num("ly", 0.55), num("lz", 0.6)).normalize();
         for (q, (meshes, cage)) in w.people.iter().zip(&meshes) {
-            let bones = Skeleton::of(q, w, true);
+            let bones = Skeleton::of(&Joints::of(&q.def), q, w, true);
             let mut view = vec![];
-            sim::soft::show(q, w, &mut view);
+            sim::soft::show(q, w, true, &mut view);
             let nodes: Vec<[f32; 8]> = view.get(1..).unwrap_or(&[]).chunks_exact(4).map(|c| { let mut o = [0.0; 8]; for i in 0..4 { let b = c[i].to_bits(); o[2 * i] = (b as u16 as i16) as f32 / 32767.0; o[2 * i + 1] = ((b >> 16) as u16 as i16) as f32 / 32767.0; } o }).collect();
             let mut base = 0;
             let mut starts = vec![];
