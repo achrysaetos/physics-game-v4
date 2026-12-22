@@ -80,13 +80,13 @@ bool applyMarks(uint run, inout Surf s, vec3 p) {
     float inside = (1.0 - edge) * m.size;           // metres from the rim
     if (inside <= 0.0) continue;
     float film = smear ? smoothstep(0.0, 0.06, 1.0 - edge) * saturate(m.depth * 6000.0) * (0.45 + 0.55 * streak) : smoothstep(0.0, 0.0006, inside);
-    wet.film = max(wet.film, film * 0.97); wet.depth = max(wet.depth, m.depth * (smear ? 1.0 : smoothstep(0.0, 0.004, inside)));
+    wet.film = max(wet.film, film * 0.97); wet.depth = max(wet.depth, m.depth * (smear ? 1.0 : smoothstep(0.0, min(0.004, 0.9 * m.size), inside) * mix(0.25, 1.0, smoothstep(0.004, 0.02, m.size))));
     face = m.n;
-    if (!smear) { wet.flat_ = max(wet.flat_, film); if (inside > wet.inside) { wet.inside = inside; wet.lean = fromLocal(m, vec3(q.xy / max(r, 1e-6), 0.0)); } }
+    if (!smear) { wet.flat_ = max(wet.flat_, film); if (inside > wet.inside) { wet.inside = inside; wet.lean = fromLocal(m, vec3(q.xy / max(r, 1e-6), 0.0)) * smoothstep(0.003, 0.02, m.size); } }
   }
   if (wet.film > 0.0) {
     // Pools that touch are one pool: a level mirror with a rounded rim, clear red where it is thin and nearly black where it is deep.
-    s.albedo = mix(s.albedo, mix(vec3(0.21, 0.013, 0.008), vec3(0.052, 0.0022, 0.0016), 1.0 - exp(-wet.depth * 2600.0)), wet.film);
+    s.albedo = mix(s.albedo, under(s.albedo, max(wet.depth, 6e-5), 0.0), wet.film);
     s.rough = mix(s.rough, mix(0.32, 0.07, wet.flat_), wet.film); s.metal *= 1.0 - wet.film;
     s.n = normalize(mix(s.n, normalize(face), max(wet.flat_, 0.4 * wet.film)) + wet.lean * 0.75 * (1.0 - smoothstep(0.0, 0.0028, wet.inside)) * wet.flat_);
     s.ao = mix(s.ao, 1.0, wet.flat_);

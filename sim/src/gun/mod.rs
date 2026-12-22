@@ -103,12 +103,15 @@ pub struct Gun {
     pub last: Option<Shot>,
     /// Muzzle in gun axes when the last bullet left it, and how many recent shots' heat the barrel still holds.
     pub nose: V3,
+    /// Head of the round in the chamber when it last fired, in the frame, and whether the breech has opened since.
+    pub breech: V3,
+    pub vented: bool,
     pub warm: f64,
 }
 
 /// A cartridge or case out in the world.
 #[derive(Clone, Copy, Debug)]
-pub struct LooseRound { pub body: u32, pub kind: u8, pub spent: bool, pub dent: f64, heat: f64, born: f64, roll: f64 }
+pub struct LooseRound { pub body: u32, pub kind: u8, pub spent: bool, pub dent: f64, heat: f64, pub born: f64, roll: f64 }
 
 impl LooseRound {
     /// Head centre and the way it points, +Z to the mouth.
@@ -149,7 +152,7 @@ pub fn add(w: &mut World, mech: impl Into<AnyGun>, pos: V3, q: Q) -> usize {
     let base = put(&shape.magazine, polymer, 0.0);
     w.colliders[frame[1] as usize].mat = polymer;
     if !mech.has_magazine() { for &c in &base { w.colliders[c as usize].alive = false; } }
-    w.guns.push(Gun { body, mech, touch: Touch::default(), shape, slide, base, slide_at, fired: 0, last: None, nose: V3::ZERO, warm: 0.0 });
+    w.guns.push(Gun { body, mech, touch: Touch::default(), shape, slide, base, slide_at, fired: 0, last: None, nose: V3::ZERO, breech: V3::ZERO, vented: true, warm: 0.0 });
     w.guns.len() - 1
 }
 
@@ -306,12 +309,21 @@ impl Gun {
         let q = at.rotation;
         if let Some(m) = out.muzzle {
             self.nose = m.pos;
+            let off = |p: &V3| (p.y - m.pos.y).abs();
+            if let Some(c) = self.mech.cartridges().iter().map(|c| c.1).min_by(|a, b| off(a).total_cmp(&off(b))) { self.breech = c; }
+            self.vented = false;
             self.warm += 1.0;
             let m = Muzzle { pos: at.transform_point(m.pos), dir: q * m.dir, vel: q * m.vel, ..m };
             self.fired += 1;
             self.last = Some(Shot { tick: w.tick, at: m });
             let kind = [failure::Kind::Nine, failure::Kind::FiveFiveSix, failure::Kind::Buck][self.mech.kind()];
             w.fire(&damage::Muzzle { kind, gun: self.mech.kind() as u32, dt: m.dt, pos: m.pos, dir: m.dir, vel: m.vel, gas_mass: m.gas_mass, gas_pressure: m.gas_pressure, gas_temperature: m.gas_temperature });
+        }
+        if !self.vented && self.mech.worked().0 < -0.005 {
+            self.vented = true;
+            let side = [v3(-0.35, 0.93, 0.0), v3(-0.95, 0.3, -0.1)][self.mech.kind()];
+            let from = at.transform_point(self.breech + side * 0.009 + V3::Z * 0.004);
+            crate::gas::vent(w, from, q * side, w.point_vel(self.body, from), self.mech.kind() as u32);
         }
         for l in &out.rounds {
             add_round(w, self.mech.kind(), self.mech.cartridge(), l, at.transform_point(l.pos), (q * l.rot).normalize(), q * l.vel, q * l.ang);

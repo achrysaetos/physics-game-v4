@@ -126,6 +126,15 @@ export function whiteBalance(kelvin: number): THREE.Matrix3 {
   return XYZ_TO_RGB.clone().multiply(BRADFORD.clone().invert()).multiply(gain).multiply(BRADFORD).multiply(XYZ_TO_RGB.clone().invert());
 }
 
+/** Lumens per watt of a black body's whole output. */
+export function efficacy(kelvin: number): number {
+  let y = 0;
+  for (let l = 380; l <= 780; l += 10) {
+    const m = l * 1e-9, v = Math.exp(-0.5 * ((l - 556) / 44) ** 2);
+    y += v * (3.7418e-16 / (m ** 5 * (Math.exp(0.014387769 / (m * kelvin)) - 1))) * 1e-8;
+  }
+  return (683 * y) / (5.670374e-8 * kelvin ** 4);
+}
 /** Linear Rec. 709 colour of a glowing body, luminance 1. */
 export function kelvinRGB(kelvin: number): THREE.Color {
   const c = blackbody(kelvin);

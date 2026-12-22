@@ -13,12 +13,15 @@ export const levelsOf = (g: THREE.BufferGeometry): readonly Level[] | undefined 
 /** Must be awaited before the first `coarsen`. */
 export const ready = simplifier.ready;
 
-/** Adds coarser versions of a mesh behind its own index. They use the same vertices, so skinning, folds and baked light still fit. */
-export function coarsen(g: THREE.BufferGeometry): THREE.BufferGeometry {
+/**
+ * Adds coarser versions of a mesh behind its own index. They use the same vertices, so skinning, folds and baked light still fit.
+ * `care` multiplies the weight of a turned normal: machined flats show a normal that leans a few degrees as a crease.
+ */
+export function coarsen(g: THREE.BufferGeometry, care = 1): THREE.BufferGeometry {
   if (!g.index || levelsOf(g) || g.index.count < 900) return g;
   const n = g.getAttribute('position').count, full = Uint32Array.from(g.index.array), P = floats(g, 'position', 3);
   g.computeBoundingSphere();
-  const radius = g.boundingSphere!.radius, most = Math.min(0.05, radius * 0.2), turn = Math.min(NORMAL, radius * SHARE);
+  const radius = g.boundingSphere!.radius, most = Math.min(0.05, radius * 0.2), turn = care * Math.min(NORMAL, radius * SHARE);
   const parts: [Float32Array, number, number][] = [[floats(g, 'normal', 3), 3, turn]];
   if (g.hasAttribute('uv')) { const uv = floats(g, 'uv', 2); parts.push([uv, 2, spread(full, P, uv)]); }
   if (g.hasAttribute('color')) parts.push([floats(g, 'color', 3), 3, turn / 2]);
