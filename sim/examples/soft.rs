@@ -71,7 +71,8 @@ fn main() {
         let q = w.kin[c].q;
         let g = gun::add(&mut w, AnyGun::loaded(0, 15, 1), at, q);
         let ahead = at + q * v3(0.0, 0.05, 6.0);
-        person::shooter::arm(&mut w, 0, g, &[], person::shooter::Order::at(ahead, 1.0));
+        let spares = [1, 2].map(|n| { gun::add_magazine(&mut w, gun::gunmech::AnyMagazine::loaded(0, 15, n), at, Q::IDENTITY); w.mags.len() - 1 });
+        person::shooter::arm(&mut w, 0, g, &spares, person::shooter::Order::at(ahead, 1.0));
     }
     let t0 = std::time::Instant::now();
     for _ in 0..(num("settle", 1.2) / h) as u64 { w.step(); }

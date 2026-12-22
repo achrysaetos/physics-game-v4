@@ -4,6 +4,7 @@ pub mod cage;
 pub mod lanes;
 pub mod layer;
 
+use crate::body::Tag;
 use crate::math::*;
 use crate::person::{Person, CHEST, PELVIS, SEGS};
 use crate::world::World;
@@ -60,8 +61,8 @@ fn lean(p: &Person, w: &World) -> F3 {
     F3::from(w.gravity - trunk * w.gravity.dot(trunk).min(0.0))
 }
 
-/// Boxes a person's clothes may touch.
-fn solids(p: &Person, w: &World) -> Vec<Solid> {
+/// Boxes a person's clothes may touch, and those that hang on the belt over them.
+fn solids(p: &Person, w: &World) -> (Vec<Solid>, Vec<Solid>) {
     let (mut lo, mut hi) = (V3::splat(1e9), V3::splat(-1e9));
     for s in 0..SEGS { let x = w.origin(p.seg[s]); lo = lo.min(x); hi = hi.max(x); }
     let pelvis = p.seg[PELVIS];
@@ -69,14 +70,23 @@ fn solids(p: &Person, w: &World) -> Vec<Solid> {
     let bb = Aabb::new(lo - V3::splat(0.25), hi + V3::splat(0.25));
     let mut near: Vec<u32> = vec![];
     w.around(&bb, |c| near.push(c));
+    // What moves is on no list unless bullets are about.
+    for &b in &w.awake {
+        let body = &w.bodies[b as usize];
+        if matches!(body.tag, Tag::Segment { .. } | Tag::Round(_)) || (w.kin[b as usize].x - (lo + hi) * 0.5).length() > (hi - lo).length() * 0.5 + 0.6 { continue; }
+        near.extend(&body.colliders);
+    }
     near.sort_unstable();
     near.dedup();
-    near.iter().filter_map(|&c| {
+    let (mut free, mut on) = (vec![], vec![]);
+    for c in near {
         let col = &w.colliders[c as usize];
-        let h = col.half.filter(|h| col.alive && h.min_element() > 0.008)?;
+        let Some(h) = col.half.filter(|h| col.alive && h.min_element() > 0.008) else { continue };
         let (at, k) = (w.collider_pose(col), &w.kin[col.body as usize]);
-        Some(Solid { frame: Frame::new(at.rotation, at.translation), half: [h.x as f32, h.y as f32, h.z as f32], vel: (k.v + k.w.cross(at.translation - k.x)).into(), spin: k.w.into(), worn: worn.contains(&col.body) })
-    }).collect()
+        let solid = Solid { frame: Frame::new(at.rotation, at.translation), half: [h.x as f32, h.y as f32, h.z as f32], vel: (k.v + k.w.cross(at.translation - k.x)).into(), spin: k.w.into() };
+        if worn.contains(&col.body) { on.push(solid) } else { free.push(solid) }
+    }
+    (free, on)
 }
 
 pub fn step(w: &mut World) {
@@ -118,7 +128,7 @@ impl Soft {
         let dt = passed as f64 * h;
         self.idle = if stir < 0.25 * STIR * STIR { self.idle + dt } else { 0.0 };
         let bones = Skeleton::of(p, w);
-        let solids = solids(p, w);
+        let (solids, worn) = solids(p, w);
         let cage = self.cage.clone();
         let layers = Arc::make_mut(&mut self.layers);
         let flesh: Vec<Flesh> = self.lumps.iter().enumerate().map(|(s, lump)| {
@@ -131,7 +141,7 @@ impl Soft {
         let folds: Vec<_> = cage.sheets.iter().map(|s| s.drive.as_ref().map_or(Default::default(), |d| fold_weights(d, &bones.turns))).collect();
         let under = cage.sheets.iter().position(|s| s.name == "legs").map_or(Default::default(), |k| folds[k]);
         for (k, (l, s)) in layers.iter_mut().zip(&cage.sheets).enumerate() {
-            let m = Moment { bones: &bones.frames, folds: folds[k], under, lean, dt: dt as f32, haste: HASTE * (-ease).exp() + 4.0 * stir.sqrt(), torn: TORN + ease * ease, solids: &solids, flesh: &flesh, flip: (w.tick / BRISK) & 1 == 0, fresh: self.fresh };
+            let m = Moment { bones: &bones.frames, folds: folds[k], under, lean, dt: dt as f32, haste: HASTE * (-ease).exp() + 4.0 * stir.sqrt(), torn: TORN + ease * ease, solids: &solids, worn: &worn, flesh: &flesh, flip: (w.tick / BRISK) & 1 == 0, fresh: self.fresh };
             fastest = fastest.max(l.step(s, &m, &mut desk));
         }
         self.fresh = false;

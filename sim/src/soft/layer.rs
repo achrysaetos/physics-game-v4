@@ -32,11 +32,27 @@ pub struct Solid {
     pub half: [f32; 3],
     pub vel: F3,
     pub spin: F3,
-    /// Hung on the body over the cloth, which it keeps down.
-    pub worn: bool,
 }
 /// How far beside a worn thing the cloth is still held down by it, m.
 const HEM: f32 = 0.02;
+
+impl Solid {
+    /// How far a point under or in this has to go outward from the body, along `out`, to touch its inside; less than nothing when it is past it.
+    fn over(&self, at: F3, out: F3) -> Option<f32> {
+        let r = at - self.frame.o;
+        if r.square() > 0.04 { return None; }
+        let (p, u) = (self.frame.back(r).array(), self.frame.back(out).array());
+        let (mut near, mut far) = (-0.12f32, 0.15f32);
+        for k in 0..3 {
+            let wide = self.half[k] + HEM * (1.0 - u[k].abs());
+            if u[k].abs() < 1e-3 { if p[k].abs() > wide { return None; } continue; }
+            let (a, c) = ((-wide - p[k]) / u[k], (wide - p[k]) / u[k]);
+            near = near.max(a.min(c));
+            far = far.min(a.max(c));
+        }
+        (near < far).then_some(near)
+    }
+}
 
 /// The hull of one body segment in its own frame, for cloth that has strayed from the patch of skin it was cut for.
 #[derive(Default)]
@@ -62,6 +78,8 @@ pub struct Moment<'a> {
     /// `TORN`, or more over a body that has long been at rest.
     pub torn: f32,
     pub solids: &'a [Solid],
+    /// Things hung on the body over the cloth, which they keep down.
+    pub worn: &'a [Solid],
     pub flesh: &'a [Flesh<'a>],
     /// Which way the edges are swept, so that no end of a chain is favoured.
     pub flip: bool,
@@ -191,9 +209,13 @@ impl Layer {
             let (gap, slid) = (r - s.back[i].radius, (along.abs() - STRAY).max(0.0) + d.bent);
             // Deep inside, the way out is the side it came from.
             let way = if gap < 0.0 { (w * (1.0 / s.back[i].radius) - d.out * (gap / s.back[i].radius)).unit() } else { w * (1.0 / r) };
-            bound(&mut vel[i], d.with, way, gap - s.back[i].room + slid, rate, m.haste);
+            // How far out a thing worn over it leaves it, and which.
+            let under = m.worn.iter().filter_map(|b| Some((b.over(at[i], d.out)?, b))).min_by(|a, b| a.0.total_cmp(&b.0));
+            let room = if under.is_some() { 0.0 } else { s.back[i].room };
+            bound(&mut vel[i], d.with, way, gap - room + slid, rate, m.haste);
+            if let Some((far, b)) = under { bound(&mut vel[i], b.vel + b.spin.cross(at[i] - b.frame.o), -d.out, far - 0.002, rate, m.haste.max(HASTE)); }
             if slid > 0.0 || gap > STRAY {
-                let mut held_by = if gap - s.back[i].room + slid < 0.0 { way } else { F3::ZERO };
+                let mut held_by = if gap - room + slid < 0.0 { way } else { F3::ZERO };
                 for (k, f) in m.flesh.iter().enumerate() {
                     if s.back[i].near >> k & 1 == 0 { continue; }
                     let p = at[i] - f.centre;
@@ -223,20 +245,6 @@ impl Layer {
             }
             for b in m.solids {
                 let p = b.frame.back(at[i] - b.frame.o).array();
-                if b.worn {
-                    let u = b.frame.back(d.out).array();
-                    // Where the line outward from the body through the node enters it.
-                    let (mut near, mut far) = (-0.12f32, 0.15f32);
-                    for k in 0..3 {
-                        let wide = b.half[k] + HEM * (1.0 - u[k].abs());
-                        let (a, c) = ((-wide - p[k]) / u[k], (wide - p[k]) / u[k]);
-                        if u[k].abs() < 1e-3 { if p[k].abs() > wide { far = -1.0; } continue; }
-                        near = near.max(a.min(c));
-                        far = far.min(a.max(c));
-                    }
-                    if near < far { bound(&mut vel[i], b.vel + b.spin.cross(at[i] - b.frame.o), -d.out, near - 0.002, rate, m.haste); }
-                    continue;
-                }
                 let q: [f32; 3] = std::array::from_fn(|k| p[k].abs() - b.half[k]);
                 let k = if q[0] >= q[1] && q[0] >= q[2] { 0 } else if q[1] >= q[2] { 1 } else { 2 };
                 if q[k] > 0.05 || q[(k + 1) % 3] > 0.0 || q[(k + 2) % 3] > 0.0 { continue; }

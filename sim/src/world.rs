@@ -64,7 +64,7 @@ pub struct World {
     pub record_events: bool,
     pub rng: Rng,
     pub active: Vec<u32>,
-    awake: Vec<u32>,
+    pub(crate) awake: Vec<u32>,
     awake_joints: Vec<u32>,
     statics: Arc<Grid>,
     sleepers: Arc<Grid>,
