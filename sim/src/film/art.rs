@@ -4,7 +4,7 @@ use crate::gun::{Gun, LooseMag};
 use crate::math::*;
 use crate::person::*;
 use crate::world::World;
-use gunmech::Part;
+use gunmech::{Mechanism, Part};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -189,7 +189,7 @@ impl Film {
             if matches!(p, Part::RecoilSpring | Part::MagSpring) { continue; }
             if let (Some((x, q)), Some(k)) = (g.mech.part_pose(p), m.mesh(p.name())) { self.placed(k, at.transform_point(x), at.rotation * q); }
         }
-        for (r, x, q) in g.mech.rounds() { self.round(at.transform_point(x), at.rotation * q, r.spent, art); }
+        for (r, x, q) in g.mech.cartridges() { self.round(at.transform_point(x), at.rotation * q, r.spent, art); }
     }
 
     /// `at` is the head centre, the mouth lies along +Z.
@@ -201,7 +201,7 @@ impl Film {
         if !w.bodies[m.body as usize].alive { return; }
         let (o, q) = (w.origin(m.body), w.kin[m.body as usize].q);
         if let Some(k) = art.pistol.as_ref().and_then(|a| a.mesh("magazine")) { self.placed(k, o, q); }
-        for (r, x, rq) in m.mag.rounds(&m.spec) { self.round(o + q * x, q * rq, r.spent, art); }
+        for (r, x, rq) in m.mag.rounds() { self.round(o + q * x, q * rq, r.spent, art); }
     }
 
     /// Every gun, cartridge and magazine in the world.

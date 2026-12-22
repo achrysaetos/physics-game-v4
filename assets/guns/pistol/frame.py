@@ -4,7 +4,7 @@ import math
 import dims as d
 import numpy as np
 import sdf
-from kit import Solid, box, engrave, hull, lathe, outline, prism, rod, stack
+from kit import Solid, box, engrave, hull, lathe, outline, prism, rod, section, stack
 
 HALF = 12.9
 DECK = -13.25
@@ -23,10 +23,6 @@ def leaned(s):
         return np.column_stack([v[:, 0], o[1] + d.DOWN[1] * k + d.ACROSS[1] * e, o[2] + d.DOWN[0] * k + d.ACROSS[0] * e])
 
     return s.mapped(f)
-
-
-def section(half, e0, e1, r0, r1, seg=8):
-    return outline([(half, e0, r0), (half, e1, r1), (-half, e1, r1), (-half, e0, r0)], seg)
 
 
 def well(grow=0.35):
@@ -122,8 +118,8 @@ def frame():
     # Trigger, its bar, and the way for the bar's pin.
     cuts.append(box(-5.2, 5.2, -40, -22, 9.6, 25.6))
     cuts.append(prism("x", outline([(29.0, -24.6, 4), (29.0, -14.2, 1), (4, -14.2, 4), (-34, -14.2), (-62, -14.2), (-62, -30.8), (-50.5, -30.8, 2), (-47, -28.4, 3), (4, -24.0, 6)][::-1], 5), -14, -10.6))
-    cuts.append(prism("x", outline([(11.6, -34.4, 3), (22.4, -34.4, 3), (30.0, -14.2, 3), (12.6, -14.2, 1)], 5), -11, -7.9))
-    cuts.append(rod("x", (d.trigger.pivot[2], d.trigger.pivot[1]), 4.4, -11, -4, n=36))
+    cuts.append(prism("x", outline([(11.9, -33.4, 3), (22.1, -33.4, 3), (30.0, -14.2, 3), (12.6, -14.2, 1)], 5), -11, -7.9))
+    cuts.append(rod("x", (d.trigger.pivot[2], d.trigger.pivot[1]), 3.7, -11, -4, n=48))
     cuts.append(box(-11, -4, -31, -16.0, -62.5, -49.8))
     cuts.append(box(-14, -10.6, -17, -12.6, -62.5, -49))
     cuts.append(rod("y", (-10.8, d.disc.z), 1.45, -22, -12.6, n=20))
@@ -161,7 +157,8 @@ PINS = [((q.pivot[2], q.pivot[1]), r, lo, hi) for q, r, lo, hi in ((d.trigger, 1
 def pins():
     out = []
     for (z, y), r, lo, hi in PINS:
-        out.append(lathe("x", [(lo - 0.15, 0), (lo - 0.15, r * 0.4), (lo, r - 0.25), (lo + 0.25, r), (hi - 0.25, r), (hi, r - 0.25), (hi + 0.15, r * 0.4), (hi + 0.15, 0)], (z, y), 32).paint("pin"))
+        end = [(0.0, 0.0), (0.0, r - 0.4), (0.1, r - 0.12), (0.22, r)]
+        out.append(lathe("x", [(lo + h, w) for h, w in end] + [(hi - h, w) for h, w in end[::-1]], (z, y), 64).paint("pin"))
     return out
 
 

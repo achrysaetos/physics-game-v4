@@ -33,6 +33,33 @@ const helper = P.clone().multiply(swing).multiply(new Quaternion().slerp(roll, 0
 const knee = P.clone().multiply(new Quaternion().slerp(rel, 0.5));
 ```
 
+## Cloth folds that follow the joints
+
+Shirts and trousers carry blend targets named `fold_<key>`. Each one is the garment simulated on the body with one joint bent, minus what skinning already does, stored in rest space. The runtime adds them before skinning.
+
+- A vertex takes the weights of its own side: `x > 0` in rest pose uses the left limb's weights, `x < 0` the right limb's.
+- `mesh.extras.drive` says how joint directions become weights. `target` is an index into the targets, `reach_m` the metres that a stored 1.0 stands for.
+- `drive.hinge` entries: turn `rest` by the parent's rotation and by the child's. The weight is the angle between them, measured toward `toward`, over `full`, clamped to 0..1.15.
+- `drive.reach` (upper arms): take the child's direction in the parent's frame and mirror it to the left side. Compute `exp(sharp * (dot(direction, keys[i]) - 1))` for every key, multiply by `mix`, and clamp each weight to 0..1.1.
+- `web/src/render/people.ts` (`foldWeights`) and `glsl/surface.vert.glsl` (`FOLDS`) are the reference.
+
+| Garment | Keys |
+|---|---|
+| Shirt, sweater | `down`, `fwd`, `up` (upper arm), `elbow`, `stoop` (trunk) |
+| Trousers | `hip`, `knee` |
+
+A vest is stiff. It follows the trunk without targets, and the cloth under it keeps still.
+
+## Looking at people
+
+`poses.json` holds `stand`, `aim`, `armup`, `clutch`, `slump`, `prone`, `fold`, `crawl` and `supine` for everyone in `spec/people`. Rebuild it with `poses.py` after a skeleton changes. From `web/`:
+
+```
+node tools/shot.mjs out.png "pose=aim&at=-3.4,1.2,-90&ev=12&cam=0,1.5,0.05,10,3,1.6,20" 1280 800
+```
+
+`at` is `x,z,yaw` in the room. `cam` is `x,y,z,azimuth,elevation,distance,fov` about the posed person. Azimuth 0 is in front of them and 90 is on their left. `-3.4,1.2,-90` stands in full sun, where skin and pale cloth need `ev` near 12. `4.8,0.1,-90` stands in shade at the default exposure.
+
 ## Extra fields in `spec/people/<id>.json`
 
 | Field | Meaning |
@@ -46,4 +73,4 @@ const knee = P.clone().multiply(new Quaternion().slerp(rel, 0.5));
 
 ## Rebuild
 
-`assets/people/build/persons.py` lists who the people are. The scripts read raw downloads from `/tmp/dl/people` (`PEOPLE_DL`). Sources and licenses are in `assets/LICENSES.md`.
+`assets/people/build/persons.py` lists who the people are, and `looks.py` what they wear. `people.py <id>` builds one person in about ten minutes on four cores. Name stages to repeat only those, such as `people.py p01 hair glb`. Afterwards `cover.py <id>` measures the finished clothes and `spec.py <id>` wraps the collision hulls round them. `detail.py` makes the tiling close-ups in `web/public/assets/people/tex`. The scripts read raw downloads from `/tmp/dl/people` (`PEOPLE_DL`). Sources and licenses are in `assets/LICENSES.md`.

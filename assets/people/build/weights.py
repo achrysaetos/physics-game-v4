@@ -124,6 +124,14 @@ ALLOW = {
 
 def garment(form, Wb, v, part, side, rounds=8, faces=None, k=10):
     """Weights for cloth vertices from the nearest skin. `side` is an array of 'l', 'r' or '' per vertex."""
+    if part == "loose":
+        # a trunk that hangs free below the waist: the hem goes with the thighs under it
+        s = np.full(len(v), "")
+        hem = .85 * smooth(form.J["thigh_l"][1] + .03 * form.k - v[:, 1], 0, .10 * form.k)[:, None]
+        left = smooth(v[:, 0], -.06, .06)[:, None]
+        legs = left * garment(form, Wb, v, "leg", s + "l", 0) + (1 - left) * garment(form, Wb, v, "leg", s + "r", 0)
+        W = (1 - hem) * garment(form, Wb, v, "trunk", side, 0) + hem * legs
+        return relax(v, faces, W, rounds) if rounds and faces is not None else W
     out = np.zeros((len(v), len(JOINTS)))
     tot = Wb
     for sd in np.unique(side):

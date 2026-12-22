@@ -59,7 +59,8 @@ def complete(path, work):
         blob += b"\0" * (-len(blob) % 4)
         doc["bufferViews"].append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(f.getvalue())})
         blob += f.getvalue()
-        im.update(bufferView=len(doc["bufferViews"]) - 1, mimeType="image/avif")
+        # The renderer packs a picture once per name, so every file needs names of its own.
+        im.update(name=f"{Path(path).stem}_{kind}", bufferView=len(doc["bufferViews"]) - 1, mimeType="image/avif")
     for t in doc["textures"]:
         t["extensions"] = {"EXT_texture_avif": {"source": t.pop("source")}}
     for k in ("extensionsUsed", "extensionsRequired"):

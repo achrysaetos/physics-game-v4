@@ -10,7 +10,7 @@ import weights as Wt
 
 SIZE = 1024
 SPAN = .40            # metres across the atlas
-SHOWN = .054          # half width of the chest an open collar can show, for a 1.80 m man
+SHOWN = .038          # half width of the chest an open collar can show, for a 1.80 m man
 BAND = .10            # share of the atlas's height that holds the neckband
 
 
@@ -75,7 +75,7 @@ def build(P, colour=(.3, .3, .29), rib=.019, thick=.0021):
     hi = S1 @ height[used]
     over = hi > -.002          # tuck the raw edge under the band
     x[over] -= n[over] * .0016
-    x += n * (raise_off(P, x) - .0045 * T.smooth(abs(x[:, 0]), .036 * k, (SHOWN - .004) * k))[:, None]
+    x += n * (raise_off(P, x) - .0075 * T.smooth(abs(x[:, 0]), .020 * k, (SHOWN - .004) * k))[:, None]
     W = [S1 @ P.Wb[used]]
     V, N, T_ = [x], [Fl.normals(x, t)], [t]
     U = [np.stack([.5 + x[:, 0] / SPAN, np.clip((form.J["neck"][1] + .02 - x[:, 1]) / SPAN, 0, 1) * (1 - BAND)], 1)]
@@ -88,7 +88,7 @@ def build(P, colour=(.3, .3, .29), rib=.019, thick=.0021):
     out = A.unit(np.cross(np.gradient(L, axis=0), up))
     out *= np.sign((out * o).sum(1, keepdims=True))
     h = rib * k
-    prof = [(-.10, .2, (-.5, 1)), (0, 1.25, (-.3, 1)), (.18, 1.5, (0, 1)), (.75, 1.45, (.05, 1)), (.95, 1.1, (.6, .8)), (1.0, .55, (1, 0)), (.93, .1, (.6, -.8)), (.4, 0, (0, -1))]
+    prof = [(-.36, .15, (-.2, 1)), (-.12, .5, (-.3, 1)), (0, 1.25, (-.3, 1)), (.18, 1.5, (0, 1)), (.75, 1.45, (.05, 1)), (.95, 1.1, (.6, .8)), (1.0, .55, (1, 0)), (.93, .1, (.6, -.8)), (.4, 0, (0, -1))]
     run = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
     G = np.array([L + up * a * h + out * (b * thick + .0008) for a, b, _ in prof])
     M = np.array([A.unit(up * a + out * b) for _, _, (a, b) in prof])
@@ -102,7 +102,7 @@ def build(P, colour=(.3, .3, .29), rib=.019, thick=.0021):
     U.append(np.stack([np.tile(run / run[-1], R), np.repeat(1 - BAND + BAND * (.04 + .92 * np.arange(R) / (R - 1)), C)], 1))
     lift = raise_off(P, g, .0006).reshape(R, C).max(0)
     G += out * T.smooth(lift, 0, .001)[None, :, None] * lift[None, :, None]
-    G -= out * (.006 * T.smooth(abs(L[:, 0]), .036 * k, SHOWN * k))[None, :, None]
+    G -= out * (.006 * T.smooth(abs(L[:, 0]), .026 * k, SHOWN * k))[None, :, None]
     g = G.reshape(-1, 3)
     idx, w = Fl.locate(g, v, fit.TRIS)
     W.append((P.Wb[fit.TRIS[idx]] * w[..., None]).sum(1))

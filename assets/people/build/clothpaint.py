@@ -76,11 +76,19 @@ class Canvas:
         h = np.zeros(self.mask.shape, np.float32)
         for k, (size, a) in enumerate(((1.0, 1.0), (.47, .42), (.22, .15))):
             f = 1 / (pitch * size)
-            w = q + pitch * size * .55 * np.stack([A.noise(q, f * .8, seed + 31 * k + j, 2) for j in range(3)], -1)
+            w = q + pitch * size * .30 * np.stack([A.noise(q, f * .8, seed + 31 * k + j, 2) for j in range(3)], -1)
             n = A.noise(w, f, seed + 7 * k, 2)
-            h += a * (np.exp(-np.sqrt(n * n + .0025) / .16) - .45) * np.clip(.55 + 1.3 * A.noise(q, 7, seed + 90 + k, 2), 0, 1.4)
+            h += a * (np.exp(-np.sqrt(n * n + .006) / .34) - .55) * np.clip(.55 + 1.3 * A.noise(q, 7, seed + 90 + k, 2), 0, 1.4)
         self.height += amp * h * where
         return h
+
+    def wiped(self, seed, across=9.0, along=6.0):
+        """Where hands and walls left dust: soft broad patches, thin at the edges, caught on the raised yarns."""
+        q = np.stack([self.flat[..., 0] * across, self.flat[..., 1] * along, self.id * 1.3], -1)
+        broad = np.clip(A.noise(q, 1.0, seed, 3) + .10, 0, 1)
+        drag = .72 + .55 * A.noise(q * [6, 1.6, 1], 1.0, seed + 1, 4, .6)
+        yarn = .75 + .6 * A.noise(np.stack([self.flat[..., 0], self.flat[..., 1], self.id * .37], -1), 620, seed + 2, 2)
+        return np.clip(broad * drag * yarn, 0, 1)
 
     def dust(self, amount, colour, seed=5, rough=.95):
         a = np.clip(amount, 0, 1)[..., None]
@@ -229,7 +237,7 @@ def denim(c, info, dark=(.0145, .0215, .040), light=(.100, .143, .205), thread=(
         for r in rows:
             c.stitch(d - r, s, w * (1 - c.inner), np.asarray(thread) * (.8 + .4 * A.noise(q, 60, 3, 1))[..., None], pitch=.0036)
     # plaster hand-wipes on the thighs and scuffs on the knees
-    wipe = np.clip(A.noise(np.stack([c.flat[..., 0] * 34, c.flat[..., 1] * 20, c.id * 1.3], -1), 1.0, seed + 60, 5, .62) - .14, 0, 1) * 1.1
+    wipe = c.wiped(seed + 60)
     area = np.exp(-(((mid + .02) / .07) ** 2 + ((y - yk - .15) / .16) ** 2)) + .9 * np.exp(-((mid / .06) ** 2 + ((y - yk) / .06) ** 2))
     c.dust(dirt * leg * wipe * area * (x < .02) * .55, (.34, .32, .28))
     c.dust(dirt * leg * flecks(q, seed + 70), (.62, .60, .56), rough=.6)
@@ -343,7 +351,7 @@ def shirting(c, info, warp=None, weft=None, dye=(.30, .33, .36), thread=(.55, .5
     for d, s, w, rows in seams:
         for r in rows:
             c.stitch(d - r, s, w, np.asarray(thread), pitch=.0026, width=.0005, lift=.00012)
-    wipe = np.clip(A.noise(np.stack([x * 45, y * 20, c.id * 1.3], -1), 1.0, seed + 60, 4) - .22, 0, 1) * 1.6
+    wipe = c.wiped(seed + 60)
     c.dust(dirt * .18 * wipe * smooth(-y, .1, .45) * out, (.36, .34, .30))
     return c
 
@@ -384,7 +392,7 @@ def fleece(c, info, dye=(.045, .047, .052), heather=.35, wear=.4, dirt=.4, seed=
     c.rough[:] = .94
     for d, s, w in seams:
         c.stitch(d, s, w, np.asarray(dye) * 1.25, pitch=.0030, width=.0007, lift=.00018, dash=.8)
-    wipe = np.clip(A.noise(np.stack([x * 40, y * 26, c.id * 1.3], -1), 1.0, seed + 60, 5, .62) - .16, 0, 1) * 1.2
+    wipe = c.wiped(seed + 60)
     c.dust(dirt * wipe * out * (.5 + .5 * smooth(-y, .1, .5)), (.45, .43, .39))
     c.dust(dirt * out * flecks(q, seed + 70), (.60, .58, .54))
     return c

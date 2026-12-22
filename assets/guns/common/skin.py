@@ -35,6 +35,10 @@ class Skin:
     def named(self, name):
         return self.part == self.PART.get(name, 255)
 
+    def like(self, ending):
+        """Texels of every part whose name ends so."""
+        return np.isin(self.part, [i for n, i in self.PART.items() if n.endswith(ending)])
+
     def base(self, col, rough, metal=1.0, vary=0.05):
         self.col[:] = np.asarray(col, np.float32) * (1 + 2 * vary * (self.broad - 0.5) + vary * (self.fine - 0.5))[:, None]
         self.rough[:] = rough * (1 + 0.22 * (self.broad - 0.5) + 0.16 * (self.cloud - 0.5) + 0.10 * (self.fine - 0.5))

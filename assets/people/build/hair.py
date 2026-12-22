@@ -63,6 +63,7 @@ def strands(path, colour, grey=0.0, seed=1, curl=0.0, density=1.0):
                 y = y + .030 * rng.normal() * u * u * (1 if kind not in ("upper", "lower") else .25) + .008 * np.sin(u * rng.uniform(3, 8) + rng.uniform(0, 6)) * head
                 if curl:
                     y = y + curl * np.sin(u * rng.uniform(22, 34) + rng.uniform(0, 6))
+                begin = rng.uniform(0, .30) if head else 0          # hairs root at different depths, so no card shows a straight cut edge
                 taper = np.clip((end[i] - u) / (.5 if head else .85), 0, 1) ** .55
                 lum = np.clip(rng.normal(1, .22), .5, 1.6) * tint[j]
                 g = float(rng.random() < grey)
@@ -71,7 +72,7 @@ def strands(path, colour, grey=0.0, seed=1, curl=0.0, density=1.0):
                 r0 = wide[i] * ss * taper
                 for k in range(-3, 4):
                     r = np.round(yy).astype(int) + k
-                    cov = np.clip(r0 + .5 - abs(r - yy), 0, 1) * (u < end[i])
+                    cov = np.clip(r0 + .5 - abs(r - yy), 0, 1) * (u < end[i]) * (u >= begin)
                     ok = (r >= lo) & (r < hi) & (cov > .03)
                     rr, xx, cc = r[ok], x[ok], cov[ok]
                     # round hairs: lit along the middle
@@ -149,9 +150,9 @@ STYLES = {
     # length on top, at the front, on the sides, at the nape (m); lift (degrees) top and sides; sweep of the front to one side;
     # cards in the undercoat, in the locks and among the loose hairs; card width; how strongly neighbours gather into locks
     "short": dict(top=.032, front=.037, side=.0125, nape=.006, lift=(25, 20), sweep=.75, count=(1700, 1500, 500), width=.0074, gather=.6),
-    "crop": dict(top=.015, front=.018, side=.008, nape=.005, lift=(40, 20), sweep=.1, count=(1900, 1200, 400), width=.0062, gather=.25),
+    "crop": dict(top=.015, front=.018, side=.008, nape=.005, lift=(40, 20), sweep=.1, count=(2900, 1300, 500), width=.0056, gather=.25),
     "swept": dict(top=.055, front=.068, side=.022, nape=.016, lift=(28, 13), sweep=.9, count=(1300, 1500, 500), width=.0088, gather=.55),
-    "back": dict(top=.085, front=.095, side=.075, nape=.060, lift=(10, 7), sweep=0, count=(1200, 1500, 400), width=.0110, gather=.5, back=True),
+    "back": dict(top=.085, front=.095, side=.080, nape=.060, lift=(10, 7), sweep=0, count=(800, 620, 140), width=.0120, gather=.5, back=True),
     "buzz": dict(top=.0065, front=.0060, side=.0035, nape=.0025, lift=(58, 50), sweep=.1, count=(3000, 0, 700), width=.0042, gather=.1),
     "thin": dict(top=.026, front=.026, side=.016, nape=.010, lift=(18, 12), sweep=.3, count=(900, 900, 700), width=.0070, gather=.4),
 }
@@ -181,16 +182,24 @@ def growth(p, m, d, L, st, up, k):
     return unit(g - m * (g * m).sum(1, keepdims=True))
 
 
+def off_ears(v, L, k):
+    """0 on the ears, which stand wider than the head above them, else 1."""
+    over = abs(v[:, 1] - L["eye"][1] - .062 * k) < .006
+    return 1 - smooth(abs(v[:, 0]) - abs(v[over, 0]).max(), -.001, .002) * (v[:, 1] < L["eye"][1] + .056 * k)
+
+
 def head_hair(P, sk, st, rng):
     f = P.form
     L = K.landmarks(f)
     v, n, t = sk["hi"], sk["hi_n"], sk["hi_t"]
     G = K.regions(v, f)
     dens = G["scalp"] * (v[:, 1] > f.J["neck"][1] + .02)
+    dens = dens * off_ears(v, L, f.k)
     if "recede" in st:
         crown = np.exp(-(((v[:, 0]) / .055) ** 2 + ((v[:, 2] - L["axis"][2] - st.get("bald_z", -.01)) / .07) ** 2)) * (n[:, 1] > .5)
         dens = dens * (1 - st["recede"] * crown)
     rim = cKDTree(v)
+    scalp = (rim, v, n)
     out = []
     locks = scatter(v, n, t, np.clip(dens - .1, 0, 1), 420, rng, .0085 * f.k)[0]
     knots = cKDTree(locks)
@@ -218,10 +227,94 @@ def head_hair(P, sk, st, rng):
         lift *= {"dense": .75, "lock": 1.0, "wisp": 1.35}[kind]
         if not st.get("back"):
             lift = lift * (1 + .7 * front)
+        if st.get("back"):
+            out.append(combed(p, m, scalp, L["axis"] + np.array([0, .040, -.098]) * f.k, ln, st, kind, rng))
+            continue
         rows = 3 if st["top"] > .02 and kind != "dense" else 2
         out.append(cards(p, m, g, ln, np.full(len(p), st["width"]) * rng.uniform(.75, 1.2, len(p)) * (1.15 if kind == "dense" else 1), lift,
                          rng.choice(KINDS[kind], len(p)), rng, rows=rows, droop=.8, roll=np.where(up > .5, 22, 9) if kind != "wisp" else 45, sink=.0004))
+    if "bun" in st:
+        out.append(bun(L["axis"] + np.array([0, .040, -.098]) * f.k, st["bun"] * f.k, rng))
     return merge(out)
+
+
+def combed(p, m, scalp, knot, length, st, kind, rng, rows=5):
+    """Long hair drawn back over the head to a knot: every strip keeps to the scalp and ends where the knot begins."""
+    tree, v, n = scalp
+    count = len(p)
+    layer = {"dense": .0012, "lock": .0030, "wisp": .0042}[kind] * rng.uniform(.6, 1.5, count)
+    far = np.linalg.norm(knot - p, axis=1)
+    ln = np.minimum(length * 1.25, np.maximum(far - .6 * st.get("bun", 0), .012))
+    P, N = [p - m * .0006], [m]
+    drift = rng.normal(0, .06 if kind != "wisp" else .16, p.shape)
+    q, nn = p, m
+    for j in range(rows):
+        g = unit(knot - q)
+        g = unit(g - nn * (g * nn).sum(1, keepdims=True) + drift)
+        q = q + g * (ln / rows)[:, None]
+        i = tree.query(q, k=6)[1]
+        nn = unit(n[i].mean(1))
+        base = v[i].mean(1)
+        off = ((q - base) * nn).sum(1)
+        want = layer * min(1, (j + 1) / 2)
+        q = q + nn * (want - off)[:, None]
+        P.append(q), N.append(nn)
+    P, N = np.stack(P, 1), np.stack(N, 1)
+    side = unit(np.cross(np.gradient(P, axis=1), N))
+    w = (st["width"] * (.8 if kind != "wisp" else .5) * rng.uniform(.7, 1.2, count))[:, None, None] * .5
+    s = np.linspace(0, 1, rows + 1)
+    w = w * (1 - .45 * s)[None, :, None]
+    b = rng.choice(KINDS["dense" if kind == "dense" else kind], count)
+    V = np.stack([P - side * w, P + side * w], 2).reshape(-1, 3)
+    uv = np.stack([np.broadcast_to((.04 + .80 * s)[None, :, None], (count, rows + 1, 2)), row(b[:, None, None], np.arange(2)[None, None] + np.zeros((count, rows + 1, 2)))], -1)
+    N = unit(N + .35 * unit(np.gradient(N, axis=1) + 1e-9) * rng.normal(0, .4, (count, 1, 1)))
+    i = np.arange(count * (rows + 1) * 2).reshape(count, rows + 1, 2)
+    f = np.stack([i[:, :-1, 0], i[:, :-1, 1], i[:, 1:, 1], i[:, 1:, 0]], -1).reshape(-1, 4)
+    return V, np.repeat(N[:, :, None], 2, 2).reshape(-1, 3), uv.reshape(-1, 2), np.vstack([f[:, [0, 1, 2]], f[:, [0, 2, 3]]])
+
+
+def bun(c, r, rng, count=480):
+    """A knot of long hair: flat strands wound over a slightly squashed ball."""
+    p = unit(rng.normal(0, 1, (count, 3)))
+    axis = unit(np.array([0, .45, -1.0]))
+    turn = unit(np.cross(axis, p))
+    g = unit(turn + .35 * np.cross(p, turn) * np.sign(rng.normal(0, 1, (count, 1))) + rng.normal(0, .12, p.shape))
+    squash = np.array([1.0, .92, .80])
+    layer = rng.uniform(.93, 1.05, count)
+    # each strip follows the ball for a third of a turn
+    rows, s = 5, np.linspace(-.5, .5, 6)
+    ln = rng.uniform(1.4, 2.4, count)
+    ahead = unit(g - p * (g * p).sum(1, keepdims=True))
+    P = np.stack([np.cos(q * ln)[:, None] * p + np.sin(q * ln)[:, None] * ahead for q in s], 1)
+    side = unit(np.cross(np.gradient(P, axis=1), P))
+    N = unit(P / squash)
+    P = c + P * squash * r * layer[:, None, None]
+    w = rng.uniform(.0045, .0080, count)[:, None, None]
+    V = np.stack([P - side * w, P + side * w], 2).reshape(-1, 3)
+    b = rng.choice(KINDS["dense"], count)
+    u = np.broadcast_to(np.linspace(.12, .72, rows + 1)[None, :, None], (count, rows + 1, 2))
+    uv = np.stack([u, row(b[:, None, None], np.arange(2)[None, None] + np.zeros((count, rows + 1, 2)))], -1)
+    i = np.arange(count * (rows + 1) * 2).reshape(count, rows + 1, 2)
+    q = np.stack([i[:, :-1, 0], i[:, :-1, 1], i[:, 1:, 1], i[:, 1:, 0]], -1).reshape(-1, 4)
+    return V, np.repeat(N[:, :, None], 2, 2).reshape(-1, 3), uv.reshape(-1, 2), np.vstack([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])
+
+
+def beard(P, sk, rng, length=.006, count=1600, width=.0050):
+    """Beard and moustache over the painted stubble. Rides on the skin like the brows, so the jaw carries it."""
+    f = P.form
+    L = K.landmarks(f)
+    v, n, t = sk["hi"], sk["hi_n"], sk["hi_t"]
+    G = K.regions(v, f)
+    w = np.clip(G["beard"] - .25, 0, 1) * smooth(v[:, 1] - f.J["neck"][1], .030, .055) * np.clip(1 - 1.2 * K.lip_mask(sk), 0, 1) * off_ears(v, L, f.k)
+    p, m = scatter(v, n, t, w, count, rng, .0016)
+    d = p - L["axis"]
+    lip = np.exp(-((p[:, 1] - L["mouth"][1] - .012) / .010) ** 2) * (d[:, 2] > .06)
+    g = np.stack([np.sign(p[:, 0]) * (.25 + 1.1 * lip) * smooth(abs(p[:, 0]), 0, .006), -np.ones(len(p)), .15 * np.ones(len(p))], 1) + rng.normal(0, .22, p.shape)
+    g = unit(g - m * (g * m).sum(1, keepdims=True))
+    ln = length * rng.uniform(.6, 1.25, len(p)) * (.45 + .55 * smooth(G["beard"][cKDTree(v).query(p)[1]], .3, .95)) * (1 - .35 * lip)
+    mix = rng.random(len(p))
+    band = np.where(mix < .55, rng.choice(KINDS["dense"], len(p)), np.where(mix < .85, rng.choice(KINDS["lock"], len(p)), rng.choice(KINDS["wisp"], len(p))))
+    return cards(p, m, g, ln, width * rng.uniform(.7, 1.2, len(p)), np.radians(rng.uniform(14, 34, len(p))), band, rng, rows=2, droop=.6, roll=16, sink=.0003)
 
 
 def brows(P, sk, rng, count=300, thick=1.0, length=.0088):
