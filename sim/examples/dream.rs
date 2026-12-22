@@ -101,19 +101,21 @@ mod run {
         let noise: Vec<f32> = (0..envs).map(|i| if i % 4 == 0 { 0.0 } else { 0.25 * rng.f() as f32 }).collect();
         let (mut falls, mut aim_falls, mut seen, mut ends) = (0usize, 0usize, 0usize, Vec::<[f32; INFO]>::new());
         let mut spent = [0f64; 3];
-        let mut live = |k: usize, mind: &Mind, desks: &mut [Worker], past: &mut Past, g: &mut Gym, obs: &mut Vec<f32>, falls: &mut usize, aim_falls: &mut usize, seen: &mut usize, ends: &mut Vec<[f32; INFO]>| {
+        let mut live = |k: usize, lead: Option<&[f32]>, mind: &Mind, desks: &mut [Worker], past: &mut Past, g: &mut Gym, obs: &mut Vec<f32>, falls: &mut usize, aim_falls: &mut usize, seen: &mut usize, ends: &mut Vec<[f32; INFO]>| {
             for _ in 0..k {
                 let per = envs / threads;
                 let parts: Vec<std::sync::Mutex<&mut [f32]>> = act.chunks_mut(per * OUT).map(std::sync::Mutex::new).collect();
                 each(desks, |i, w| w.act(mind, &obs[i * per * OBS..][..per * OBS], &mut parts[i].lock().unwrap(), &noise[i * per..][..per]));
                 drop(parts);
+                // An elder leads half of the bodies, so that the pupil sees what goes well.
+                if let Some(x) = lead { for (a, x) in act.chunks_mut(16 * OUT).zip(x.chunks(16 * OUT)).step_by(2) { a.copy_from_slice(x); } }
                 g.step(&act, obs, &mut pri, &mut rew, &mut done, &mut last, &mut info, past.next());
                 past.took();
                 *seen += envs;
                 for (e, d) in done.iter().enumerate() { if *d > 0 { *falls += (*d == 1 || *d == 4) as usize; *aim_falls += (*d == 4) as usize; if ends.len() < 20000 { ends.push(info[e * INFO..][..INFO].try_into().unwrap()); } } }
             }
         };
-        live(40, &mind, &mut desks, &mut past, &mut g, &mut obs, &mut falls, &mut aim_falls, &mut seen, &mut ends);
+        live(40, None, &mind, &mut desks, &mut past, &mut g, &mut obs, &mut falls, &mut aim_falls, &mut seen, &mut ends);
         if fresh { for _ in 0..6 { world.measure(&past, &cl, &mut rng); } }
         if a.0.iter().any(|x| x == "--check") { check(&mut desks, &mut world, &mut mind, (style > 0.0).then_some((&judge, style)), &past, &cl, span); return; }
         let (t0, first, mut tick) = (Instant::now(), it, Instant::now());
@@ -124,14 +126,16 @@ mod run {
         let mut mean = { let mut o = vec![]; mind.save(&mut o); Mind::load(&mut &o[..]) };
         while t0.elapsed().as_secs_f64() < minutes * 60.0 {
             let s = Instant::now();
-            live(every, &mind, &mut desks, &mut past, &mut g, &mut obs, &mut falls, &mut aim_falls, &mut seen, &mut ends);
+            live(every, (elder.is_some() && it > start && it < start + copying).then_some(&said[..]), &mind, &mut desks, &mut past, &mut g, &mut obs, &mut falls, &mut aim_falls, &mut seen, &mut ends);
             if it < 4000 && it % 4 == 0 && mind.kind == Kind::Follow { mind.nets[0].norm.learn(&blocks_of(&obs, envs)); }
             spent[0] += s.elapsed().as_secs_f64();
             let s = Instant::now();
             let share = 1.0 / threads as f32;
             let age = if fresh { it - start } else { 1000 };
             let k = if age < 200 { 1 } else if age < 400 { 4 } else { 8 };
-            for _ in 0..lessons {
+            // While it only copies, nobody dreams, so the model and the judge can wait.
+            let only = elder.is_some() && it < start + copying;
+            for _ in 0..if only { 0 } else { lessons } {
                 let t = each(&mut desks, |_, w| w.study(&world, &past, &cl, k, share));
                 for x in &t { err += x[0] / threads as f64; }
                 let g_: Vec<Grad> = desks.iter_mut().map(|w| std::mem::take(&mut w.gw)).collect();
@@ -139,7 +143,7 @@ mod run {
                 for (w, g) in desks.iter_mut().zip(g_) { w.gw = g; }
                 m += 1;
             }
-            if will && style > 0.0 {
+            if will && style > 0.0 && !only {
                 let t = each(&mut desks, |_, w| w.teach(&judge, &past, &cl, share));
                 for x in &t { mark[0] += x[0] / threads as f64; mark[1] += x[1] / threads as f64; }
                 let g_: Vec<Grad> = desks.iter_mut().map(|w| std::mem::take(&mut w.gj)).collect();
@@ -148,7 +152,7 @@ mod run {
             }
             spent[1] += s.elapsed().as_secs_f64();
             let s = Instant::now();
-            let copy = elder.is_some() && (it < start + copying || it % 2 == 0);
+            let copy = elder.is_some() && (only || it % 2 == 0);
             if let (Some(e), true) = (&elder, copy) {
                 let per = envs / threads;
                 let parts: Vec<std::sync::Mutex<&mut [f32]>> = said.chunks_mut(per * OUT).map(std::sync::Mutex::new).collect();
@@ -182,7 +186,7 @@ mod run {
                 let q = n.max(1) as f64;
                 let n5 = if will { ["speed", "turn", "high", "lean", "feet"] } else { ["joint", "key", "root", "tilt", "vel"] };
                 let line = format!("{it} {:.1}min {:.0}ms {ms:?} lvl {lvl:.2} falls/min {pm:.2} ({:.0}% aiming) len {:.1}s rew {:.3} {} {:.2} {} {:.2} {} {:.2} {} {:.2} {} {:.2} slip {:.3} eff {:.2} pow {:.2} rate {:.1} hit {:.2} off {:.1}cm mark {:.2} {:.2} | model {:.2} dream {:.3} size {:.1} {}",
-                    t0.elapsed().as_secs_f64() / 60.0, tick.elapsed().as_secs_f64() * 10.0, of_aim, e[13] * 0.02, e[0], n5[0], e[1], n5[1], e[2], n5[2], e[3], n5[3], e[4], n5[4], e[5], e[6], e[7], e[8], e[9], e[11], e[12] * 100.0, mark[0] / m as f64 * lessons as f64, mark[1] / m as f64 * lessons as f64, err / m as f64, sum[0] / q, size as f64 / q,
+                    t0.elapsed().as_secs_f64() / 60.0, tick.elapsed().as_secs_f64() * 10.0, of_aim, e[13] * 0.02, e[0], n5[0], e[1], n5[1], e[2], n5[2], e[3], n5[3], e[4], n5[4], e[5], e[6], e[7], e[8], e[9], e[11], e[12] * 100.0, mark[0] / m.max(1) as f64 * lessons as f64, mark[1] / m.max(1) as f64 * lessons as f64, err / m.max(1) as f64, sum[0] / q, size as f64 / q,
                     if will { ASKED.iter() } else { PARTS.iter() }.map(|p| p.0).chain(["tell", "style"]).enumerate().map(|(i, p)| format!("{p} {:.3}", sum[1 + i] / q)).collect::<Vec<_>>().join(" "));
                 let line = if copies > 0 { format!("{line} | apart {:.3}", apart / copies as f64) } else { line };
                 (apart, copies) = (0.0, 0);
