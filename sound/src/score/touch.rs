@@ -148,8 +148,8 @@ impl Engine {
         for p in &mut pulses {
             p.scale(j / sum);
             for e in &ends {
-                if e.face.hard < 0.5e9 && e.what.as_ref().is_none_or(|w| w.drain() == 0.0) {
-                    p.grind(0.35, 60e-6 / v, rng);
+                if e.face.grain > 0.0 {
+                    p.grind(&e.face, v, rng);
                 }
             }
         }

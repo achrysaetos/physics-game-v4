@@ -32,6 +32,8 @@ pub struct Face<'a> {
     pub round: f32,
     /// Height of the grit and the grain on it: until the surfaces are that close they meet at few spots only, m.
     pub rough: f32,
+    /// Force that one of its grains bears before it breaks or slips, N, or zero where nothing crumbles.
+    pub grain: f32,
     /// The thing behind it and the point of the thing.
     pub ring: Option<(&'a Thing, &'a [f32])>,
     /// Speed per newton, for energy that runs off into something wide and never comes back.
@@ -43,7 +45,10 @@ impl Face<'_> {
         // Wood is met across its grain.
         let e = if m.family == Family::Wood { m.e * 0.09 } else { m.e };
         let fiber = if m.family == Family::Wood { 1.5e-3 } else { 0.0 };
-        Face { stiff: e / (1.0 - m.nu * m.nu), hard: hardness(name), fiber, round, rough: roughness(name), ring: None, drain: 0.0 }
+        let (hard, rough) = (hardness(name), roughness(name));
+        let crumbles = matches!(m.family, Family::Stone | Family::Board) && hard < 1e9;
+        let grain = if crumbles { grain_force(hard, rough, pitch(name)) } else { 0.0 };
+        Face { stiff: e / (1.0 - m.nu * m.nu), hard, fiber, round, rough, grain, ring: None, drain: 0.0 }
     }
 }
 
@@ -90,8 +95,12 @@ impl Pulse {
     pub fn scale(&mut self, by: f32) {
         self.force.iter_mut().for_each(|f| *f *= by);
     }
-    /// Grains that break or slip under the blow make its force uneven, by `much` and for `long` seconds each.
-    pub fn grind(&mut self, much: f32, long: f32, rng: &mut Rng) {
+    /// Grains of the floor `f` that break or slip under a blow of `v` make its force uneven: each by a third of
+    /// what it bears, and the more of them bear it the less it tells.
+    pub fn grind(&mut self, f: &Face, v: f32, rng: &mut Rng) {
+        let most = self.force.iter().fold(0.0, |a: f32, b| a.max(*b));
+        let much = 0.35 * (f.grain / most.max(1e-9)).sqrt().min(1.0);
+        let long = f.rough / v;
         let whole = self.impulse();
         let keep = (-self.step / long.max(1e-7)).exp();
         let fresh = (1.0 - keep * keep).sqrt();
@@ -154,6 +163,11 @@ fn pitch(name: &str) -> f32 {
     }
 }
 
+/// Force that sinks one grain of a rough floor as deep as it is high, N: a cap of a ball half a pitch wide.
+fn grain_force(hard: f32, high: f32, apart: f32) -> f32 {
+    PI * hard * high * apart
+}
+
 /// Knocks that sliding or rolling over a rough thing is made of.
 #[derive(Clone, Copy)]
 pub struct Scrape {
@@ -178,7 +192,7 @@ pub fn scrape(a: (&Face, &str), b: (&Face, &str), round: f32, force: f32, speed:
     let up = 0.5 * slope * speed;
     let aloft = 2.0 * up / 9.81;
     let hops = 1.0 / aloft.max(apart / speed);
-    let grain = 2.0 * PI * a.0.hard.min(b.0.hard) * high * 0.5 * apart;
+    let grain = grain_force(a.0.hard.min(b.0.hard), high, apart);
     let grains = force / grain * speed / apart;
     if grains > hops {
         // Under a steady load the furrow of a grain is a third deeper here and shallower there, and its tip is a tenth
@@ -323,7 +337,7 @@ mod tests {
     use crate::things::named;
 
     fn plain(stiff: f32, hard: f32, round: f32) -> Face<'static> {
-        Face { stiff, hard, fiber: 0.0, round, rough: 1e-9, ring: None, drain: 0.0 }
+        Face { stiff, hard, fiber: 0.0, round, rough: 1e-9, grain: 0.0, ring: None, drain: 0.0 }
     }
 
     #[test]
