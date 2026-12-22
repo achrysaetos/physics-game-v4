@@ -1,5 +1,5 @@
 //! scene OUT.jpg SECONDS [key=value ...]: people in the real room, seen from above with the walls cut away; a sheet of 24 pictures.
-//! people=x,z,yaw,id;...  armed (the first aims a pistol at the second)  shots=t,x,y,z,tx,ty,tz;...  shoves=t,person,seg,jx,jy,jz;...  brain=FILE  at=x,z  tall=METRES  yaw=  tilt=  from=
+//! people=x,z,yaw,id[,limp[,height of the floor there]];...  drag=t0,t1,person,seg,x,y,z (pulls a segment to a point);...  armed (the first aims a pistol at the second)  shots=t,x,y,z,tx,ty,tz;...  shoves=t,person,seg,jx,jy,jz;...  brain=FILE  at=x,z  tall=METRES  yaw=  tilt=  from=
 use sim::film::{art::Art, faces, Film};
 use sim::math::*;
 use sim::person::{self, policy::Policy, *};
@@ -23,8 +23,9 @@ fn main() {
     let brain = get("brain").map(|b| Arc::new(Policy::read(&std::fs::read(b).unwrap()).unwrap()));
     for r in rows("people") {
         let d: PersonDef = serde_json::from_slice(&read(&format!("people/{}.json", r[3]))).unwrap();
-        let i = person::spawn(&mut w, Arc::new(d), v3(f(&r[0]), 0.0, f(&r[1])), f(&r[2]));
+        let i = person::spawn(&mut w, Arc::new(d), v3(f(&r[0]), r.get(5).map_or(0.0, f), f(&r[1])), f(&r[2]));
         w.people[i].policy = brain.clone();
+        if r.len() > 4 { let mut b = w.people[i].clone(); b.set_tone(&mut w, 0.0); w.people[i] = b; }
     }
     let hz = 1.0 / w.rates.h;
     if a.iter().any(|x| x == "armed") {
@@ -36,7 +37,7 @@ fn main() {
         let target = w.origin(w.people[1].seg[CHEST]);
         person::shooter::arm(&mut w, 0, g, person::shooter::Order { target, raise: 1.0, trigger: false });
     }
-    for _ in 0..hz as u64 { w.step(); }
+    for _ in 0..(num("settle", 1.0) * hz) as u64 { w.step(); }
     let art = Art::load(&format!("{root}web/public/assets"), &["p01"]);
     let mut acts: Vec<(f64, Input)> = rows("shots").iter().map(|r| { let v: Vec<f64> = r.iter().map(f).collect(); (v[0], Input { kind: 100, a: [0.0, v[1], v[2], v[3], v[4] - v[1], v[5] - v[2], v[6] - v[3], 0.0] }) }).collect();
     acts.extend(rows("shoves").iter().map(|r| {
@@ -45,6 +46,15 @@ fn main() {
         let x = w.kin[b as usize].x;
         (v[0], Input { kind: 9, a: [b as f64, x.x, x.y, x.z, v[3], v[4], v[5], 0.0] })
     }));
+    for r in rows("drag") {
+        let v: Vec<f64> = r.iter().map(f).collect();
+        let b = w.people[v[2] as usize].seg[v[3] as usize];
+        let x = w.kin[b as usize].x;
+        acts.push((v[0], Input { kind: 6, a: [b as f64, x.x, x.y, x.z, 900.0, 0.0, 0.0, 0.0] }));
+        let n = ((v[1] - v[0]) * 60.0) as usize;
+        for k in 1..=n { let t = k as f64 / n as f64; let q = x + (v3(v[4], v[5], v[6]) - x) * t; acts.push((v[0] + (v[1] - v[0]) * t, Input { kind: 7, a: [q.x, q.y, q.z, 0.0, 0.0, 0.0, 0.0, 0.0] })); }
+        acts.push((v[1] + 0.02, Input { kind: 8, a: [0.0; 8] }));
+    }
     acts.sort_by(|a, b| a.0.total_cmp(&b.0));
     let (cw, ch, cols, n) = (640usize, 440usize, 6usize, 24usize);
     let (from, secs) = (num("from", 0.0), a[2].parse::<f64>().unwrap());
@@ -80,7 +90,7 @@ fn main() {
             let q: Vec<V3> = pts.iter().map(|&x| pose.transform_point(x)).collect();
             let lo = q.iter().fold(9.0f64, |m, x| m.min(x.y));
             let top = q.iter().fold(-9.0f64, |m, x| m.max(x.y));
-            if c.body == 0 && (lo > 1.2 || top < 0.03) { continue; }
+            if c.body == 0 && (lo > if q[0].x > 3.0 && q[0].z < -1.9 { 2.2 } else { 1.2 } || top < 0.03) { continue; }
             // What reaches the ceiling is cut off at the shin.
             let cut = if c.body == 0 && top > 1.9 { 0.35 } else { 9.0 };
             for t in tri { film.tri(t.map(|i| v3(q[i].x, q[i].y.min(cut), q[i].z)), [0.66, 0.63, 0.56], true, 0.0); }

@@ -378,11 +378,11 @@ impl Instinct {
     }
 
     /// Catch hold where a hand has got to something it can close on, and let go when it is done.
-    fn grasp(&mut self, i: usize, p: &Person, w: &mut World, palm: V3, awake: f64) {
+    fn grasp(&mut self, i: usize, p: &Person, w: &mut World, palm: V3) {
         let hand = p.seg[[HAND_L, HAND_R][i]];
         let a = &mut self.arm[i];
         let Some(x) = &mut a.prop else { return };
-        let wanted = a.task == Task::Brace && awake > 0.5;
+        let wanted = a.task == Task::Brace;
         match x.hold {
             Some(h) if !wanted || w.holds[h as usize].slip > 0.0 => { w.holds[h as usize].alive = false; x.hold = None; if !wanted { a.prop = None; } }
             None if !wanted => a.prop = None,
@@ -404,6 +404,7 @@ impl Instinct {
     fn choose(&mut self, p: &Person, w: &World) {
         let soon = w.tick + (0.02 / w.rates.h) as u64;
         let since = (w.tick - self.unsteady) as f64 * w.rates.h;
+        if p.harm.awake * p.tone < 0.4 { for a in &mut self.arm { a.task = Task::Free; } return; }
         for i in 0..2 {
             // A hand on something solid is worth more than one held out, for as long as it reaches.
             if self.arm[i].task == Task::Brace {
@@ -452,7 +453,7 @@ impl Instinct {
         let shape = &self.shape[i];
         // Middle of the palm's skin.
         let palm = shape.grip - shape.palm * 0.016;
-        self.grasp(i, p, w, palm - w.bodies[hand as usize].com, awake);
+        self.grasp(i, p, w, palm - w.bodies[hand as usize].com);
         let shape = &self.shape[i];
         let k = &w.kin[p.seg[CHEST] as usize];
         let a = &mut self.arm[i];
