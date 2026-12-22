@@ -244,7 +244,7 @@ def s_white():
     # dirt keeps to the joints and to what lies under each course, and runs a little below it
     rec = smooth(.0003, -.0022, S.hgt - blur(S.hgt, .012 * S.ppm)); under = np.exp(-((o['ed'] - .001) / .0028) ** 2) * smooth(.000, .02, o['ly']); d = (rec * .55 + under * .35) * smooth(-1.4, .9, S.n(.12, 6) + .5 * w); S.lay((.20, .185, .155), .9, mask=(d * .62).clip(0, .7)); S.lay((.33, .31, .265), .85, mask=smooth(.2, 2.2, S.n((.5, .10), 7, 1.4) + .6 * w) * .30)
     # an older cream coat, then brick, where it has lifted: from the edges of the bricks inwards
-    q = S.n(.22, 8, 1.5) + .75 * S.n(.03, 9, 1.0) + .75 * np.exp(-(o['ed'].clip(0) / .006)) + .3 * w; coat = smooth(1.95, 2.07, q); bare = smooth(2.28, 2.38, q); lip = (blur(coat, 1.6) - coat).clip(0, 1); shade(S, lip, .55); S.lay((.50, .44, .32), .85, None, -.0004, mask=coat); show(S, raw, bare, .0002); S.lay((.45, .43, .38), .95, mask=bare * smooth(-.2, 1.4, S.n(.02, 10, 1.0)) * .5)
+    q = .55 * S.n(.45, 8, 1.2) + 1.0 * S.n(.035, 9, 1.1) + .75 * np.exp(-(o['ed'].clip(0) / .006)) + .3 * w; coat = smooth(2.02, 2.14, q); bare = smooth(2.42, 2.52, q); lip = (blur(coat, 1.6) - coat).clip(0, 1); shade(S, lip, .55); S.lay((.50, .44, .32), .85, None, -.0004, mask=coat); show(S, raw, bare, .0002); S.lay((.45, .43, .38), .95, mask=bare * smooth(-.9, 1.2, S.n(.02, 10, 1.0)) * .6)
     fixings(S, 42, 12); S.save('s_white', (80, 82, 70))
 
 
@@ -349,7 +349,7 @@ def s_steel():
     """Grey paint on sheet steel, .35 bright: shutter boxes, lamp columns, gates."""
     S = Wrap(1.2, 1.2, 1024 / 1.2, 129); w = S.wear('SurfaceImperfections003', .8, 1, kind='opacity'); w2 = S.wear('blue_metal_plate', 1.3, 2); p = S.n(.0045, 3, .8, 3); S.lay(np.array((.350, .352, .350), f32) * (1 + .04 * w2 + .03 * S.n(.4, 4))[..., None], .46 + .06 * np.tanh(w)); S.hgt += .00005 * p + .0009 * S.n(.35, 5, 2.6)
     q = S.wear('green_metal_rust', 1.0, 6) * .5 + S.n(.12, 7, 1.4) + .4 * S.n(.008, 8, 1.0); a, b = smooth(2.45, 2.6, q), smooth(2.7, 3.0, q); rn = S.run(a, .07, 9, .005); S.lay((.24, .115, .050), .85, mask=(rn * (1 - a) * .6 * smooth(-1.2, .8, S.n(.03, 10))).clip(0, .6)); S.lay((.22, .185, .15), .7, None, -.0001, mask=a * .9); S.lay(np.array((.155, .062, .026), f32) * (1 + .2 * p)[..., None], .92, None, .0002, mask=b)
-    R = np.random.default_rng(11); d = S.draw(lambda k: [k.line(wander((x, y), (x + l * math.cos(t), y + l * math.sin(t)), .002, 9, R), R.uniform(.0004, .0012), R.uniform(60, 230)) for x, y, l, t in ((R.uniform(0, 1.2), R.uniform(0, 1.2), R.gamma(2, .03), R.uniform(0, 3.1)) for _ in range(60))]); S.lay((.20, .19, .175), .6, None, -.0001, mask=d * .6); S.lay((.17, .155, .13), .85, mask=smooth(.0, 2.3, w + .5 * S.n((.4, .1), 12)) * .30); S.save('s_steel', (84, 92, 78))
+    R = np.random.default_rng(11); d = S.draw(lambda k: [k.line(wander((x, y), (x + l * math.cos(t), y + l * math.sin(t)), .002, 9, R), R.uniform(.0004, .0012), R.uniform(60, 230)) for x, y, l, t in ((R.uniform(0, 1.2), R.uniform(0, 1.2), R.gamma(2, .03), R.uniform(0, 3.1)) for _ in range(60))]); S.lay((.20, .19, .175), .6, None, -.0001, mask=d * .6); S.lay((.17, .155, .13), .85, mask=smooth(.0, 2.3, w + .5 * S.n((.4, .1), 12)) * .17); S.save('s_steel', (84, 92, 78))
 
 
 @job
@@ -395,7 +395,7 @@ def s_tiles():
 def s_boards():
     """Rough sawn boards with old green paint, grain along v. No gaps are drawn: each board is a solid of its own."""
     S = Wrap(2.4, 1.2, 1024 / 2.4, 133); c, n, r = S.grid('raw_plank_wall', 1.2, kinds=('diff', 'nor', 'rough')); src, h = S.hexed('wood_peeling_paint_weathered', .762, 1, spin=False, kinds=('diff', 'disp')); w = S.wear('concrete_floor_02', 1.4, 2); gr = S.n((.0045, .20), 3, .9, 4); band = S.n((.16, .9), 4, 1.2)
-    S.lay(np.array((.200, .172, .138), f32) * (1 + .22 * gr + .10 * band + .08 * w)[..., None], .92); S.hgt += .00035 * gr; saw = np.sin((S.X + .02 * np.sin(S.Y * 40)) * 2 * math.pi / .0052) * smooth(-.3, .8, S.n(.3, 5)); S.hgt += .00012 * saw; ck = smooth(2.0, 2.5, gr + .8 * S.n((.08, .5), 6)); S.hgt -= .0012 * ck; shade(S, ck, .6)
+    S.lay(np.array((.138, .132, .118), f32) * (1 + .30 * gr + .10 * band + .08 * w)[..., None], .92); S.hgt += .00020 * gr; saw = np.sin((S.X + .02 * np.sin(S.Y * 40)) * 2 * math.pi / .0052) * smooth(-.3, .8, S.n(.3, 5)); S.hgt += .00007 * saw; ck = smooth(2.0, 2.5, gr + .8 * S.n((.08, .5), 6)); S.hgt -= .0012 * ck; shade(S, ck, .6)
     R = np.random.default_rng(7); kn = stain(S, [(R.uniform(0, 2.4), R.uniform(0, 1.2), a * 1.4, a) for a in R.uniform(.007, .016, 22)], .012, 8, .15); S.lay((.085, .055, .035), .8, mask=kn * .8); raw = keep(S)
     q = unit((src[..., 0] - src[..., 2]) / (lum(src) + .02)) + .55 * S.n((.25, .5), 9) + .35 * gr + .5 * ck; on = smooth(1.05, .85, q); S.lay(np.array((.046, .088, .058), f32) * (1 + .06 * gr + .06 * band + .09 * w)[..., None], .56, None, .00030, mask=on); S.lay(np.array((.085, .135, .105), f32) * (1 + .06 * gr)[..., None], .85, mask=on * smooth(-.3, 2.0, S.n((.10, .22), 10, 1.2) + .6 * w + .2 * gr) * .5); lip = (blur(on, 1.4) - on).clip(0, 1); shade(S, lip * (1 - on), .4)
     S.lay((.10, .115, .055), .95, mask=smooth(1.0, 2.2, S.n(.2, 11) + .5 * gr) * .35); upright(S).save('s_boards', (82, 88, 74))

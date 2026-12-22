@@ -22,6 +22,7 @@ LOOKS = {
     'flags': L('s_flags', 'concrete', 'core_concrete', rep=(4.8, 4.8), detail=('concrete', 1.0, .7)),
     'asphalt': L('s_asphalt', 'concrete', 'core_concrete', rep=(6.5, 6.5), detail=('brick', .8, .7)),
     'asphalt_patch': L('s_patch', 'concrete', 'core_concrete', rep=(2.4, 2.4), detail=('brick', .8, .6)),
+    'felt': L('s_patch', 'concrete', 'core_concrete', rep=(2.4, 2.4), detail=('brick', .8, .6), color=(1.35, 1.4, 1.5)),
     'kerb': L('s_kerb', 'concrete', 'core_concrete', rep=(3.66, .45), detail=('brick', .5, .5)),
     'setts': L('s_setts', 'brick', 'core_brick', rep=(2.7, 2.7), detail=('concrete', .8, .5)),
     'yard_concrete': L('s_yard', 'concrete', 'core_concrete', rep=(4.0, 4.0), detail=('concrete', 1.0, .9)),
@@ -42,7 +43,7 @@ LOOKS = {
     'paint_blue': paint(.030, .055, .120), 'paint_blue_sign': pale(.60, .56, .46), 'paint_cream': pale(.62, .54, .38, rough=.9), 'paint_cream_sign': paint(.100, .240, .200),
     'paint_red': paint(.200, .022, .018, rough=.9), 'paint_red_sign': paint(.200, .022, .018, rough=.9), 'paint_black': paint(.018, .018, .020, rough=.85), 'paint_black_sign': paint(.022, .022, .024, rough=.85),
     'sash_white': pale(.68, .66, .60), 'gate_paint': paint(.050, .090, .070, rough=1.3), 'gate_boards': L('s_boards', 'pine', 'core_endgrain', rep=(1.2, 2.4)),
-    'stall_tiles': tiles(.55, .52, .44), 'stall_green': tiles(.030, .130, .085), 'stall_oxblood': tiles(.150, .026, .020),
+    'stall_tiles': tiles(.55, .52, .44), 'stall_green': tiles(.022, .080, .052), 'stall_oxblood': tiles(.095, .019, .015),
     'shutter': L('s_shutter', 'steel', 'core_steel', rep=(4.8, 2.4)), 'shutter_box': steel(.34, .35, .35), 'signs': L('s_signs', 'pine', 'core_endgrain', rep=(1, 1)),
     # metal
     'cast_iron': iron(.030, .032, .032), 'bollard': iron(.024, .025, .025, rough=.9), 'shelter': iron(.060, .065, .070, mat='aluminium'), 'column_paint': steel(.100, .110, .110, rough=1.05), 'lead': steel(.20, .21, .22, rough=1.2),
