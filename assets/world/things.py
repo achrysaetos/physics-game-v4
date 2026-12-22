@@ -9,7 +9,8 @@ from typing import Callable
 from site_plan import *
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-GROUPS = [g for g in ('things_skip', 'things_rubble', 'things_car', 'things_cover', 'things_works', 'things_metal', 'things_loose', 'things_green', 'things_flat') if os.path.exists(f'{HERE}/{g}.py')]
+GROUPS = [g for g in ('things_skip', 'things_rubble', 'things_car', 'things_cover', 'things_works', 'things_metal', 'things_loose', 'things_green', 'things_flat') if os.path.exists(f'{HERE}/{g}.py') and g in os.environ.get('ONLY', g).split(',')]
+for _m in ('lead', 'mineral_wool', 'rubber', 'polymer', 'leather', 'cardboard', 'cloth'): SHOP.CORE.setdefault(_m, dict(lead='core_steel').get(_m, 'cloth'))      # what shows inside a hole, for materials the shop has no solids of
 
 
 @dataclass
