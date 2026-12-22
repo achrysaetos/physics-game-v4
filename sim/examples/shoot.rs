@@ -70,7 +70,7 @@ fn main() {
     let mut step = None;
     for i in 0..(d.end * hz) as u64 {
         let t = i as f64 / hz;
-        if let Some(sh) = w.people[id].shooter.as_mut() { sh.order = Order { target: (d.target)(t) + aside, raise: (d.raise)(t), trigger: (d.trigger)(t), firm: env("FIRM", 1.0) * (d.firm)(t) }; if let Some((at, what)) = d.act { if (t - at).abs() < 0.5 / hz { sh.ask(what); } } }
+        if let Some(mut sh) = w.people[id].shooter.take() { sh.order = Order { target: (d.target)(t) + aside, raise: (d.raise)(t), trigger: (d.trigger)(t), firm: env("FIRM", 1.0) * (d.firm)(t) }; if let Some((at, what)) = d.act { if (t - at).abs() < 0.5 / hz { sh.ask(&w, what); } } w.people[id].shooter = Some(sh); }
         if film && t >= from && t < to && i % every == 0 {
             let p = w.people[id].clone();
             let ch_ = w.origin(p.seg[CHEST]);

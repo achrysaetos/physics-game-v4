@@ -101,9 +101,9 @@ impl Shooter {
         if work <= 0.0 { return out; }
         // Drawn in before the chin, muzzle up and the well turned toward the other hand.
         // Close to the body the gun goes along with every quick turn of the shoulders, as the other hand does.
-        let yaw = yaw + num("SW", 1.0) * turn(yaw_of(chest.rotation) - self.square);
+        let yaw = yaw + turn(yaw_of(chest.rotation) - self.square);
         let level = facing(yaw, 0.25 * pitch);
-        let near = Pose::from_parts(s + level * v3(num("WX", -0.051), num("WY", -0.027), num("WZ", 0.770) * self.reach), facing(yaw + num("WT", 0.033), 0.25 * pitch + num("WP", 0.505)) * qexp(V3::Z * num("WR", 0.845)));
+        let near = Pose::from_parts(s + level * v3(-0.051, -0.027, 0.770 * self.reach), facing(yaw + 0.033, 0.25 * pitch + 0.505) * qexp(V3::Z * 0.845));
         let u = work * work * (3.0 - 2.0 * work);
         Pose::from_parts(out.translation.lerp(near.translation, u), mix(out.rotation, near.rotation, u))
     }
@@ -132,7 +132,7 @@ impl Shooter {
         a.pitch.to(goal.1.clamp(-1.35, 1.1), a.chase.1, 14.0, 0.9, 30.0, dt);
         a.up.to(self.order.raise, 0.0, 13.0, 0.9, 45.0, dt);
         a.up.x = a.up.x.clamp(0.0, 1.0);
-        a.work.to(work, 0.0, num("WW", 8.0), 0.95, num("WA", 22.0), dt);
+        a.work.to(work, 0.0, 8.0, 0.95, 22.0, dt);
         a.work.x = a.work.x.clamp(0.0, 1.0);
     }
 

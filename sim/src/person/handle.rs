@@ -8,7 +8,11 @@ use parry3d_f64::query::Ray;
 
 /// What a person can be asked to do with the gun.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Act { Reload, Rack, PressCheck, Clear, Drop }
+pub enum Act {
+    Reload, Rack, PressCheck, Clear, Drop,
+    /// Whatever it takes for the gun to shoot again: clear it when it has rounds but none ready, reload it otherwise.
+    Ready,
+}
 
 /// What a hand has hold of.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,10 +81,10 @@ impl Hand {
         self.along += (went - self.along) * (dt / 0.02);
         let e = self.goal.translation - self.at.translation;
         let l = e.length();
-        let want = self.along + if l > 1e-6 { e / l * (16.0 * l).min((1.3 * 38.0 * l).sqrt()).min(num("VM", 2.8)) } else { V3::ZERO };
+        let want = self.along + if l > 1e-6 { e / l * (16.0 * l).min((1.3 * 38.0 * l).sqrt()).min(2.8) } else { V3::ZERO };
         // Go round the belly, not through it.
         let (r, out) = round(&self.at);
-        let short = (round(&self.goal).0 + num("RK", 4.0) * (l - 0.03).max(0.0)).min(1.0) - r;
+        let short = (round(&self.goal).0 + 4.0 * (l - 0.03).max(0.0)).min(1.0) - r;
         let want = if short > 0.0 { want - out * want.dot(out).min(0.0) + out * (8.0 * short).min(2.0) } else { want };
         let a = (want - self.vel) * 34.0;
         self.vel += a * (60.0 / a.length().max(60.0)) * dt;
@@ -125,7 +129,8 @@ impl Grasps {
         // Base in the heel of the palm, first finger up the front edge.
         let tilt = rot_x(atan2(UP.z, UP.y));
         let body = Solid { at: Pose::from_parts(UP * -0.062 + FORE * 0.0125, tilt), half: v3(0.0112, 0.0622, 0.0165), round: 0.004 };
-        let (a, b) = (num("HA", -0.638), num("HB", 0.941));
+        // Turns of the hand about the well and up along it that keep the wrist easy from belt to gun.
+        let (a, b) = (-0.638, 0.941);
         let across = V3::X * cos(a) - FORE * sin(a);
         let palm = -(FORE * cos(a) + V3::X * sin(a)) * cos(b) + UP * sin(b);
         let mag = seat(l.facing(across, palm), UP * -0.106 + FORE * 0.012 - across * 0.010);
@@ -134,14 +139,15 @@ impl Grasps {
         mb[INDEX] = [0.12, 0.10, 0.05];
         mb[THUMB] = [0.25, 0.2, 0.2];
         // Over the top from the left, thumb toward the shooter.
-        let slide = seat(l.facing(-V3::Z * cos(num("SA", 1.076)) - V3::X * sin(num("SA", 1.076)), -V3::Y), v3(0.004, -0.004, -0.040));
+        let skew = 1.076;
+        let slide = seat(l.facing(-V3::Z * cos(skew) - V3::X * sin(skew), -V3::Y), v3(0.004, -0.004, -0.040));
         let blocks: Vec<Solid> = shape.slide.iter().map(|b| Solid { at: b.at, half: b.half, round: 0.002 }).collect();
         let mut sb = LAX;
         for f in 1..5 { sb[f] = l.wrap(f, &slide, &blocks); }
         sb[THUMB] = [0.3, 0.35, 0.3];
         // Heel of the palm under the base plate.
         let base = UP * -0.1245 + FORE * 0.0125;
-        let q = l.facing((V3::X * cos(num("PA", -0.139)) - FORE * sin(num("PA", -0.139)) - UP * num("PB", -0.600)).normalize(), UP);
+        let q = l.facing((V3::X * cos(0.139) + FORE * sin(0.139) + UP * 0.6).normalize(), UP);
         let palm = Pose::from_parts(base - UP * 0.018 - q * l.grip, q);
         Grasps { gun: grip_pair(hands, shape), mag: (mag, mb), slide: (slide, sb), palm: (palm, FLAT) }
     }
@@ -158,15 +164,21 @@ pub fn body_pose(w: &World, b: u32) -> Pose { Pose::from_parts(w.origin(b), w.ki
 fn off(want: &Pose, is: &Pose) -> (f64, f64) { ((want.translation - is.translation).length(), qlog(want.rotation * is.rotation.conjugate()).length()) }
 
 impl Shooter {
-    pub fn ask(&mut self, act: Act) {
+    pub fn ask(&mut self, w: &World, act: Act) {
         use Step::*;
-        if self.gun.is_none() || (!self.jobs.is_empty() && act != Act::Drop) { return; }
+        let Some(g) = self.gun else { return };
+        if !self.jobs.is_empty() && act != Act::Drop { return; }
+        let gun = &w.guns[g].mech;
+        let stuck = !gun.slide_locked() && !(gun.in_battery() && gun.chambered().is_some_and(|r| !r.spent)) && gun.magazine().is_some_and(|m| m.count() > 0);
+        let act = if act == Act::Ready { if stuck { Act::Clear } else { Act::Reload } } else { act };
+        if act == Act::Reload && self.pouch.is_empty() { return; }
         let row: &[Step] = match act {
             Act::Reload => &[Fetch, Bring, Seat, Latch, Regrip],
             Act::Rack => &[Reach, Pull, LetGo, Regrip],
             Act::PressCheck => &[Reach, Peek, LetGo, Regrip],
             Act::Clear => &[Tap, Reach, Pull, LetGo, Regrip],
             Act::Drop => &[Drop],
+            Act::Ready => unreachable!(),
         };
         self.jobs = row.iter().copied().collect();
         self.job_t = 0.0;
@@ -260,7 +272,7 @@ impl Shooter {
             let (hand, com) = (p.seg[HANDS[i]] as usize, w.bodies[body as usize].com);
             let hc = w.bodies[hand].com;
             let t = &mut w.holds[t as usize];
-            let (k, c, ka, ca, f, m) = match (h.on, i) { (On::Mag(_), _) => (2.0e4, 90.0, num("MK", 60.0), num("MC", 0.4), 140.0, 6.0), (_, 1) => (3.0e4, 140.0, 42.0, 0.75, 380.0, 15.0), _ => (1.7e4, 90.0, 24.0, 0.45, 260.0, 9.0) };
+            let (k, c, ka, ca, f, m) = match (h.on, i) { (On::Mag(_), _) => (2.0e4, 90.0, 60.0, 0.4, 140.0, 6.0), (_, 1) => (3.0e4, 140.0, 42.0, 0.75, 380.0, 15.0), _ => (1.7e4, 90.0, 24.0, 0.45, 260.0, 9.0) };
             let soft = s.max(0.0).powf(1.5);
             t.k = k * (0.03 + 0.97 * soft);
             t.c = c * (0.05 + 0.95 * soft);
@@ -313,6 +325,10 @@ impl Shooter {
         let k = dt / 0.12;
         self.gap = Pose::from_parts(self.gap.translation.lerp(gap.translation, k), mix(self.gap.rotation, gap.rotation, k));
         let calm = self.goal * self.gap;
+        // Without a left hand that can hold there is only shooting to be done, and it comes back when it can.
+        let able = p.tone * p.harm.grip(w.tick, w.rates.h)[0];
+        if able < 0.2 { self.jobs.retain(|j| *j == Step::Drop); }
+        if self.jobs.is_empty() && self.hands[0].on == On::Nothing && able > 0.4 && !p.instinct.as_ref().is_some_and(|d| d.at_work(0)) { self.jobs.push_back(Step::Regrip); self.job_t = 0.0; }
         let spec = w.guns[g].mech.spec.clone();
         let m = &spec.magazine;
         let mouth = m.well_length + 0.013;
@@ -359,7 +375,7 @@ impl Shooter {
                 // Come at it from below, not through the side of the grip.
                 let plan = (self.hands[0].goal.translation - self.hands[0].at.translation).length();
                 let near = if t < 0.02 || plan > 0.05 { mouth + 0.09 } else { mouth + 0.025 };
-                self.deep = if t < 0.02 { near } else { self.deep + (near - self.deep).clamp(-num("DS", 0.8) * dt, 2.0 * dt) };
+                self.deep = if t < 0.02 { near } else { self.deep + (near - self.deep).clamp(-0.8 * dt, 2.0 * dt) };
                 let wait = self.deep;
                 self.hands[0].goal = calm * in_well(wait) * self.grasps.mag.0;
                 self.hands[0].steer(&(gun * in_well(wait)), &body_pose(w, b), 5.0, dt);
@@ -373,7 +389,7 @@ impl Shooter {
                         let b = w.mags[i].body;
                         let (is, aside, tilt) = w.guns[g].line_up(w, b);
                         // Wait at the mouth until it will go in, and back off when it catches on the lip.
-                        let stop = if is > mouth - num("SI", 0.008) && (aside > 0.0045 || tilt > 0.13) { mouth + num("SO", 0.006) } else { is - num("SP", 0.05) };
+                        let stop = if is > mouth - 0.008 && (aside > 0.0045 || tilt > 0.13) { mouth + 0.006 } else { is - 0.05 };
                         self.deep = (self.deep - 0.8 * dt).max(stop);
                         let deep = self.deep;
                         self.hands[0].goal = calm * in_well(deep) * self.grasps.mag.0;
@@ -477,7 +493,6 @@ impl Shooter {
             }
             Some(Step::Drop) => { for h in &mut self.hands { h.grip = 0.0; h.to = OPEN; } }
         }
-        if std::env::var("DBG").is_ok() && w.tick % 120 == 0 && !self.jobs.is_empty() { let h = &self.hands[0]; let (d, a) = off(&h.goal, &hand); let g3 = |q: V3| { let d = yaw_of(w.kin[p.seg[0] as usize].q); let e = rot_y(-d) * (q - w.origin(p.seg[0])) * 100.0; format!("{:.0},{:.0},{:.0}", e.x, e.y, e.z) }; println!("   gun pitch meant {:.2} is {:.2}, yaw meant {:.2} is {:.2}, off {:.0} mm, right miss {:.0}, right c {:.2?}", angles(self.goal.rotation * V3::Z).1, angles(gun.rotation * V3::Z).1, angles(self.goal.rotation * V3::Z).0, angles(gun.rotation * V3::Z).0, (gun.translation - self.goal.translation).length() * 1e3, self.miss[1] * 1e3, [9, 10, 11, 12].map(|j| { let c = w.joints[p.joint[j] as usize].c; [c.x, c.y, c.z] })); { let q = self.goal.rotation.conjugate(); let a = q * (hand.translation - h.sent().translation) * 1e3; let b = q * (gun.translation - self.goal.translation) * 1e3; println!("   ERR {:.2} hand from sent {:.0} {:.0} {:.0}, gun from plan {:.0} {:.0} {:.0}; chest yaw rate {:.2}, chest yaw {:.3}, wrists hand is {:.2?} sent {:.2?}", w.time(), a.x, a.y, a.z, b.x, b.y, b.z, w.kin[p.seg[CHEST] as usize].w.y, yaw_of(w.kin[p.seg[CHEST] as usize].q), { let e = qlog(h.sent().rotation.conjugate() * hand.rotation); [e.x, e.y, e.z] }, { let e = self.arm[0].c[1] - w.joints[p.joint[6] as usize].c; [e.x, e.y, e.z] }); } println!("   cm from hips: goal {} plan {} hand {}", g3(h.goal.transform_point(self.shape[0].grip)), g3(h.at.transform_point(self.shape[0].grip)), g3(hand.transform_point(self.shape[0].grip))); println!("   {:.2} {:?} on {:?} squeeze {:.2} off goal {:.0} mm {:.2} rad, plan off {:.0} mm, nudge {:.0} mm lean {:.2} push {:.0}; miss {:.0} c {:.2?}; mag in {} thumb {:.0} work {:.2}", w.time(), self.jobs[0], h.on, h.squeeze, d * 1e3, a, (h.goal.translation - h.at.translation).length() * 1e3, h.nudge.length() * 1e3, h.lean.length(), h.push.length(), self.miss[0] * 1e3, [5, 6, 7, 8].map(|j| { let c = w.joints[p.joint[j] as usize].c; [c.x, c.y, c.z] }), w.guns[g].mech.magazine().is_some(), self.pressed[0], self.aim.work.x); for j in 5..13 { let m = &p.muscles[j]; let jt = &w.joints[p.joint[j] as usize]; println!("        {:8} is {:.2?} over {:.2?} w {:.1?} push {:.1?} tau {:.1?} lo {:.2?} hi {:.2?}", NAMES[j + 1], [jt.c.x, jt.c.y, jt.c.z], [m.over.x, m.over.y, m.over.z], m.over_w.x, [m.push.x, m.push.y, m.push.z], [jt.tau.x, jt.tau.y, jt.tau.z], jt.lo, jt.hi); } if let On::Mag(i) = h.on { let l = w.guns[g].line_up(w, w.mags[i].body); println!("        deep {:.1} aside {:.1} tilt {:.3} mouth {:.1}  steer {:?}", l.0 * 1e3, l.1 * 1e3, l.2, mouth * 1e3, (h.nudge * 1e3, h.lean)); } }
         // The thumb goes where it has to press.
         let gr = &self.grasps.gun[1].0;
         let grips = &w.guns[g].shape.grips;

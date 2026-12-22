@@ -281,7 +281,10 @@ impl Person {
     }
 
     /// Bends of each finger's joints, thumb to little, left hand then right.
-    pub fn fingers(&self) -> [[hands::Bend; 5]; 2] { match (&self.shooter, &self.instinct) { (Some(s), _) => s.bends(), (_, Some(d)) => d.bends(), _ => [hands::LAX; 2] } }
+    pub fn fingers(&self) -> [[hands::Bend; 5]; 2] {
+        let own = self.instinct.as_ref().map_or([hands::LAX; 2], |d| d.bends());
+        self.shooter.as_ref().map_or(own, |s| { let (busy, b) = (s.busy(), s.bends()); [0, 1].map(|i| if busy[i] { b[i] } else { own[i] }) })
+    }
 
     /// Lids, jaw, grimace, gaze yaw, gaze pitch, pallor.
     pub fn face(&self, tick: u64, h: f64) -> [f64; 6] {

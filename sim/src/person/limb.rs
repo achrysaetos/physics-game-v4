@@ -1,7 +1,6 @@
 //! Chains of joints: where they put a hand or a head, which coordinates reach a goal, and the torque that
 //! carries a planned movement.
 use super::*;
-use super::hands::num;
 
 pub const MAX: usize = 4;
 
@@ -125,7 +124,7 @@ impl Chain {
             }
             for (k, &(i, d)) in self.dofs.iter().enumerate() {
                 for m in 0..=k { a[k][m] = jv[k].0.dot(jv[m].0) + jv[k].1.dot(jv[m].1) + je[k] * je[m]; a[m][k] = a[k][m]; }
-                a[k][k] += ease[i] + num("LD", 1.5);
+                a[k][k] += ease[i] + 1.5;
                 b[k] += ease[i] * (rest[i][d] - c[i][d]);
             }
             // A joint that the step would take past its stop goes to the stop, and the others make up for it.
@@ -203,17 +202,23 @@ impl Plan {
 }
 
 /// Give a chain's muscles their targets and the torque the planned motion needs, ahead of the lag of activation.
-/// `eager` is the share of the planned acceleration that is paid for in advance.
-#[allow(clippy::too_many_arguments)]
-pub fn drive(p: &mut Person, w: &World, ch: &Chain, plan: &Plan, l: &Laid, load: &Load, eager: f64) {
+/// `eager` is the share of the planned acceleration that is paid for in advance, all of it on a deliberate throw. A
+/// chain that rides on a swaying body only leads its own speed by `lead`, or it would drive the sway on. `taken` is how
+/// far the chain is taken over from whoever else moves it.
+#[derive(Clone, Copy, Debug)]
+pub struct Drive { pub eager: f64, pub lead: f64, pub taken: f64 }
+
+pub fn drive(p: &mut Person, w: &World, ch: &Chain, plan: &Plan, l: &Laid, load: &Load, d: Drive) {
     const LAG: f64 = 0.040;
-    let tau = ch.torque(p, w, l, &plan.v, &plan.a.map(|a| a * eager), load);
+    let tau = ch.torque(p, w, l, &plan.v, &plan.a.map(|a| a * d.eager), load);
     for i in 0..ch.len() {
         let n = ch.joints[i];
         let j = &w.joints[p.joint[n] as usize];
-        let slow = j.kd + j.damp + j.kp * p.reflex_gain * p.muscles[n].quick;
+        let v = plan.v[i] * d.lead;
         let m = &mut p.muscles[n];
-        m.over = plan.c[i] + plan.v[i] * LAG;
-        m.push = tau[i] + slow * plan.v[i];
+        let slow = j.kd + j.damp + j.kp * p.reflex_gain * m.quick;
+        m.over = plan.c[i] + v * LAG;
+        m.over_w = V3::splat(d.taken);
+        m.push = (tau[i] + slow * v) * d.taken;
     }
 }
