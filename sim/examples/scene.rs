@@ -1,6 +1,7 @@
 //! scene OUT.jpg SECONDS [key=value ...]: people in the real room, seen from above with the walls cut away; a sheet of 24 pictures, or pics= of them.
 //! area=street[,yard] opens those places too, and shows the pieces and the smoke as well; at=x,z,y then also takes a height, and cut= is how high walls are shown there.
 //! audit=1 tells in numbers what the first one shot does (parts/audit.rs)
+//! hands=1 prints every hand that catches hold of something, each 10 ms
 //! take=FILE: people and deeds of a web take, `node -e` its default export as JSON, played step for step as the browser plays it
 //! people=x,z,yaw,id[,limp[,height of the floor there]];...  drag=t0,t1,person,seg,x,y,z (pulls a segment to a point);...  armed (the first aims a pistol at the second)  shots=t,x,y,z,tx,ty,tz;...  shoves=t,person,seg,jx,jy,jz;...  brain=FILE  walk=t,person,vx,vz,heading,crouch;...  at=x,z  tall=METRES  yaw=  tilt=  from=
 use sim::film::{art::Art, faces, Film};
@@ -113,6 +114,7 @@ fn main() {
     let mut sat: Vec<Option<f64>> = vec![None; p.world.people.len()];
     let mut audit: Option<(f64, usize, usize, audit::Audit)> = None;
     let audits = get("audit").is_some();
+    let hands = get("hands").is_some();
     let mut run = |p: &mut Play, to: f64| {
         let to = (to * hz) as u64;
         while p.world.tick - begun < to {
@@ -135,6 +137,7 @@ fn main() {
             w.events.clear();
             if (w.tick - begun) % 60 > 0 { continue; }
             let t = (w.tick - begun) as f64 / hz;
+            if hands { for (i, q) in w.people.iter().enumerate() { for x in q.instinct.iter().map(|d| d.tell(q, w)).flat_map(|t| t.split(" | ").filter(|h| h.contains(" off ")).map(str::to_string).collect::<Vec<_>>()) { println!("hand {t:.2} s  {i} {x}"); } } }
             if let Some((_, who, _, a)) = &mut audit { a.look(t, &w.people[*who], w); }
             for (b, was) in stood.iter().enumerate().filter(|(b, _)| matches!(w.bodies[*b].tag, sim::body::Tag::Prop(_))) { if knocked[b].is_none() && (w.kin[b].x - *was).length() > 0.03 { knocked[b] = Some(t); } }
             for (i, q) in w.people.iter().enumerate() { if sat[i].is_none() && w.kin[q.seg[0] as usize].x.y < 0.45 { sat[i] = Some(t); } }

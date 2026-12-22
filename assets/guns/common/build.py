@@ -116,9 +116,45 @@ def sample(me, most=2500):
     return np.sort(np.concatenate([big[:most // 2], big[most // 2::max(1, 2 * len(area) // most)]]))
 
 
+def across(a):
+    """Two directions square to `a` and to each other."""
+    ref = np.where(np.abs(a[..., 2:3]) < 0.8, [0, 0, 1.0], [0, 1.0, 0])
+    u = np.cross(ref, a)
+    u /= np.linalg.norm(u, axis=-1)[..., None]
+    return u, np.cross(a, u)
+
+
+class Sheet:
+    """What a chart covers once it is laid flat, in squares of a tenth of a millimetre."""
+
+    def __init__(self, co, axis):
+        q = np.column_stack([co @ d for d in across(axis)]) / 0.1
+        self.q = q - q.min(0) + 1
+        w, h = self.q.max(0).astype(int) + 2
+        self.held = np.zeros((h, w), bool)
+
+    def lay(self, tris):
+        """Put a face down unless it would lie on one that is there already."""
+        new = []
+        for a, b, c in self.q[tris]:
+            (x0, y0), (x1, y1) = np.minimum(np.minimum(a, b), c).astype(int), np.maximum(np.maximum(a, b), c).astype(int) + 1
+            d = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+            if d < 1e-3:
+                continue
+            x, y = np.arange(x0, x1) + 0.5 - a[0], np.arange(y0, y1)[:, None] + 0.5 - a[1]
+            i, j = (x * (c[1] - a[1]) - (c[0] - a[0]) * y) / d, ((b[0] - a[0]) * y - x * (b[1] - a[1])) / d
+            new.append(((y0, y1, x0, x1), (i > 0) & (j > 0) & (i + j < 1)))
+        if sum((self.held[y0:y1, x0:x1] & m).sum() for (y0, y1, x0, x1), m in new) > 1:
+            return False
+        for (y0, y1, x0, x1), m in new:
+            self.held[y0:y1, x0:x1] |= m
+        return True
+
+
 def charts(me, limit=52.0):
     """Chart number of every face. A chart grows from its biggest face over neighbours that look
-    the same way, so a flat keeps its broken edges. Scraps join the neighbour they share most with."""
+    the same way, so a flat keeps its broken edges, but never over itself: two levels that look the same
+    way would share their paint. Scraps join the neighbour they share most with."""
     nf = len(me.polygons)
     _, nrm, area = shape(me)
     wire = wire_mask(me)
@@ -135,6 +171,12 @@ def charts(me, limit=52.0):
             w = float(np.linalg.norm(co[a] - co[b]))
             near[fs[0]].append((fs[1], w))
             near[fs[1]].append((fs[0], w))
+    me.calc_loop_triangles()
+    tris, owner = np.empty(len(me.loop_triangles) * 3, int), np.empty(len(me.loop_triangles), int)
+    me.loop_triangles.foreach_get("vertices", tris)
+    me.loop_triangles.foreach_get("polygon_index", owner)
+    order = np.argsort(owner, kind="stable")
+    tris, ends = tris.reshape(-1, 3)[order], np.searchsorted(owner[order], np.arange(nf + 1))
     chart = np.full(nf, -1)
     axis = []
     cos = math.cos(math.radians(limit))
@@ -144,10 +186,12 @@ def charts(me, limit=52.0):
         c, ax = len(axis), nrm[seed]
         axis.append(ax)
         chart[seed] = c
+        sheet = Sheet(co, ax)
+        sheet.lay(tris[ends[seed]:ends[seed + 1]])
         todo = [seed]
         while todo:
             for g, _ in near[todo.pop()]:
-                if chart[g] < 0 and not wire[g] and nrm[g] @ ax > cos:
+                if chart[g] < 0 and not wire[g] and nrm[g] @ ax > cos and sheet.lay(tris[ends[g]:ends[g + 1]]):
                     chart[g] = c
                     todo.append(g)
     for _ in range(4):
@@ -177,11 +221,7 @@ def project(o, weight):
     np.maximum.at(k, chart[ok], (weight * (area > 0.02))[ok])
     mean = np.bincount(chart[ok], (weight * area)[ok], minlength=len(axis)) / np.maximum(np.bincount(chart[ok], area[ok], minlength=len(axis)), 1e-9)
     k = np.maximum(mean, 0.85 * k)
-    a = axis[c]
-    ref = np.where(np.abs(a[:, 2:3]) < 0.8, [[0, 0, 1.0]], [[0, 1.0, 0]])
-    u = np.cross(ref, a)
-    u /= np.linalg.norm(u, axis=1)[:, None]
-    v = np.cross(a, u)
+    u, v = across(axis[c])
     uv = np.column_stack([(p * u).sum(1), (p * v).sum(1)]) * k[c][:, None]
     # Apart from each other, so the packer sees separate islands.
     uv[:, 0] += 400.0 * c

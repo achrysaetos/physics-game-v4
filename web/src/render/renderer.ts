@@ -409,7 +409,7 @@ class ShopRenderer implements Renderer {
     const { room, areas = [], bodyMeshes, people, guns } = world, made = JSON.stringify([room, bodyMeshes, people, guns.map((g) => g.id), ...areas.map((a) => a.id)]);
     if (this.open && made === this.made) {
       // The same room from the start again: everything that was built for it still fits.
-      this.world = world; this.shards.forget(); this.blood.forget(); this.resetHistory(); this.lastTime = NaN;
+      this.world = world; this.shards.forget(); this.blood.forget(); this.aside.forget(); this.away = { partition: 0, column: 0 }; this.resetHistory(); this.lastTime = NaN;
       return;
     }
     this.made = made;
@@ -513,7 +513,7 @@ class ShopRenderer implements Renderer {
       return THREE.MathUtils.smoothstep((v.x * nx + v.y * nz) / Math.max(v.length(), 0.01), -0.05, 0.12);
     };
     const soon = options.dt === undefined ? 1 : 1 - Math.exp(-9 * options.dt);
-    let moving = this.aside.update(cam, options.watch ?? [], frame, soon);
+    let moving = this.aside.update(cam, options.watch ?? [], frame, options.hold, options.dt);
     for (const [g, box] of [['partition', inner], ['column', pillar]] as const) {
       const d = this.between(keep, box) - this.away[g];
       if (Math.abs(d) < 1e-3) this.away[g] += d; else { this.away[g] += d * soon; moving = true; }

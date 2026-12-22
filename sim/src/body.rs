@@ -1,5 +1,6 @@
 use crate::math::*;
 use parry3d_f64::shape::SharedShape;
+use std::sync::Arc;
 
 /// What a body is, for filters, views and events.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -108,6 +109,15 @@ pub struct Collider {
 }
 
 impl Collider {
+    /// Take on a shape, with all that is worked out from it.
+    pub fn form(&mut self, shape: SharedShape) {
+        self.half = shape.as_cuboid().map(|c| c.half_extents);
+        self.verts = shape.as_convex_polyhedron().map(|c| Arc::new(c.points().to_vec()));
+        self.planes = shape.as_convex_polyhedron().map(|c| Arc::new(c.faces().iter().map(|f| (f.normal, f.normal.dot(c.points()[c.vertices_adj_to_face()[f.first_vertex_or_edge as usize] as usize]))).collect::<Vec<_>>()));
+        let bb = shape.compute_local_aabb();
+        (self.bc, self.bh, self.shape) = (bb.center(), bb.half_extents(), shape);
+    }
+
     /// Distance from the surface (negative inside) and the way out, for a point in the shape's own axes.
     /// Outside a corner the distance is an underestimate, which is all that near contacts need.
     pub fn surface(&self, p: V3) -> (f64, V3) {

@@ -25,8 +25,8 @@ impl Engine {
 
     pub(crate) fn hold(&self, p: V3) -> V3 {
         match &self.outside {
-            None => self.room.clamp_inside(p, 0.01),
-            Some(o) => o.hold(&self.room, p, 0.01),
+            None => self.room.clamp_inside(p, 1e-3),
+            Some(o) => o.hold(&self.room, p, 1e-3),
         }
     }
     pub(crate) fn together(&self, a: V3, b: V3) -> bool {

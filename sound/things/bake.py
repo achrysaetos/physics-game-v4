@@ -48,11 +48,10 @@ def read(path=OUT):
     return out
 
 
-def store(name, body, known):
-    """Puts one thing into the file and drops those that the catalogue no longer has."""
+def store(name, body):
     with open("/tmp/things.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        all_ = {k: v for k, v in read().items() if k in known}
+        all_ = read()
         all_[name] = body
         b = b"THG1" + struct.pack("<H", len(all_))
         for k in sorted(all_):
@@ -81,7 +80,7 @@ def main():
             print(f"{name}: FAILED", flush=True)
             bad += 1
             continue
-        size = store(name, record(m), THINGS)
+        size = store(name, record(m))
         os.makedirs(f"{shapes.CACHE}/out", exist_ok=True)
         np.savez_compressed(f"{shapes.CACHE}/out/{name}.npz", hz=m.hz, eta=m.eta, air=m.eta_air, hollow=m.hollow, gain=m.gain, phi=m.phi, at=m.at, nrm=m.nrm,
                             ids=m.ids, mass=m.mass, com=m.com, axis=m.axis, half=m.half, scale=m.scale, inertia=m.inertia,
