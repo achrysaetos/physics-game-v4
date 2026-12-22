@@ -69,6 +69,8 @@ export interface Renderer {
 }
 
 const TILE = 24;
+/** Where in `PersonView.face` the weight of each blend shape of `FACE` stands. */
+const PULLS = [0, 1, 2, 6, 7, 8, 9, 10] as const;
 /** Anything wider than this many metres from its middle is a wall, a floor or the street. */
 const BROAD = 2.2;
 /** The camera is set for midday daylight, so the low sun stays warm and the sky a little blue. */
@@ -95,8 +97,6 @@ function filmGrain(): THREE.DataTexture {
   const t = new THREE.DataTexture(d, N, N, THREE.RedFormat); t.needsUpdate = true;
   return t;
 }
-
-function blank(): THREE.Texture { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true; return t; }
 
 function join(list: readonly Float32Array[]): Float32Array {
   const all = new Float32Array(list.reduce((n, a) => n + a.length, 0));
@@ -151,7 +151,7 @@ class ShopRenderer implements Renderer {
   private readonly pickRt = target(2, 1, [{ type: THREE.FloatType, filter: THREE.NearestFilter }]);
   private readonly pickPass: Pass;
   private readonly skeletons = new Skeletons();
-  private readonly blood = new Blood(this.skeletons.uniform, blank());
+  private readonly blood = new Blood(this.skeletons.uniform);
   private faces: THREE.IUniform<number[]>[] = [];
   private folds: Awaited<ReturnType<typeof loadWorld>>['folds'] = [];
   private readonly mirrors = new Reflections();
@@ -201,7 +201,7 @@ class ShopRenderer implements Renderer {
     this.gi = new ProbeGi(this.lightU, this.flash.uniforms);
     this.lightU.uFlashGi!.value = this.gi.flash.texture;
 
-    this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, (p) => this.blood.uniform(p), this.press);
+    this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, this.blood.uniforms, this.press);
     this.haze = new Air(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.out);
     this.veil = new Veil({ ...this.lightU, ...this.flash.uniforms, ...this.haze.box, ...this.haze.lens }, this.tex, this.out, this.sun.dir);
     this.glass = new Glass(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.sun);
@@ -436,7 +436,7 @@ class ShopRenderer implements Renderer {
     this.simplify(options.detail ?? 1);
     this.occluders.update(frame);
     this.blood.update(r, frame);
-    frame.people.forEach((p, i) => { const f = this.faces[i]; if (f) for (let k = 0; k < 3; k++) f.value[k] = p.face[k] ?? 0; });
+    frame.people.forEach((p, i) => { const f = this.faces[i]; if (f) PULLS.forEach((at, k) => { f.value[k] = p.face[at] ?? 0; }); });
 
     for (const f of this.folds) { const p = frame.people[f.person]; if (p) foldWeights(p.bones, f.drive, f.weights); }
 

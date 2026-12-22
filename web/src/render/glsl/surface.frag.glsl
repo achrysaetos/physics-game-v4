@@ -54,10 +54,7 @@ uniform float uLightMapScale;
 uniform sampler2D uDetail;   // brightness ratio / 2, normal x, normal y
 uniform vec3 uDetailInfo;    // repeats per uv, strength
 #endif
-#ifdef BLOOD
-uniform sampler2D uBlood;
-uniform vec3 uBloodTile;
-#endif
+//BLEED
 #ifdef CUT
 uniform vec4 uCut;           // keep where dot(xyz, p) < w
 #endif
@@ -182,13 +179,7 @@ void main() {
 
   vec3 params = vec3(s.coat, 0.0, 0.0);
 #ifdef BLOOD
-  vec4 blood = texture(uBlood, uBloodTile.xy + fract(vUv) * uBloodTile.z);    // wet film, stain, dryness, torn
-  float film = saturate(blood.r * 1.4), stain = saturate(blood.g * 1.2);
-  vec3 stainColor = mix(vec3(0.16, 0.008, 0.006), vec3(0.055, 0.010, 0.006), blood.b);
-  s.albedo = mix(s.albedo, s.albedo * stainColor * 2.2 + stainColor * 0.35, stain);
-  s.albedo = mix(s.albedo, stainColor * 0.8, film);
-  s.rough = mix(s.rough, mix(0.12, 0.6, blood.b), max(film, stain * 0.45 * (1.0 - blood.b)));
-  s.albedo = mix(s.albedo, vec3(0.045, 0.004, 0.003), blood.a * 0.9); s.ao *= 1.0 - 0.6 * blood.a;
+  bleed(s, int(vExtra.y), cls == CLASS_SKIN);
 #endif
   float dust = 0.0;
   if (uDust > 0.0) {
