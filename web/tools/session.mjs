@@ -13,7 +13,7 @@
  *   wheel dy [dx] [pinch]
  *   note TEXT                     a line in the log
  * A session's `watch` names places like those of `onto`; the log then has where they are, in the world (`places`) and in the picture (`screen`).
- * Writes film.mp4 (silent), log.json (one entry a picture, what main.ts tells `window.seen`) and prints what the session's own `check(log)` finds.
+ * Writes film.mp4 (silent), log.json (one entry a picture, what main.ts tells `window.seen`, and everyone's wounds) and prints what the session's own `check(log)` finds.
  */
 import { createServer } from 'vite';
 import { createRequire } from 'node:module';
@@ -53,7 +53,7 @@ await page.addInitScript(({ late, draws }) => {
   Element.prototype.setPointerCapture = function (id) { try { capture.call(this, id); } catch { /* A made-up pointer cannot be captured. */ } };
   window.seen = (what, canvas, frame) => {
     if (!c.on) return;
-    c.seen = structuredClone(what);
+    c.seen = { ...structuredClone(what), wounds: frame.people.map((p) => p.wounds.length / 12) };
     c.poses = { people: frame.people.map((p) => p.bones.slice()), guns: frame.guns.map((g) => g.slice()), bodies: frame.bodies.slice(), props: frame.world.room.props };
     if (draws) c.picture = canvas.toDataURL('image/jpeg', 0.92);
   };

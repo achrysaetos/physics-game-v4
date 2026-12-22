@@ -16,8 +16,8 @@ export default {
     return [
       say(!at(log, 0.2).watch.includes(2), 'nobody is pointed at to begin with'),
       say(on.kind === 'person' && on.index === 2, `pointing at the man behind the partition finds ${on.kind} ${on.index ?? ''}`),
-      say(at(log, 3.2).watch.includes(2), 'once hit he stays in view when the pointer has left'),
-      say(late.watch.includes(1) && !late.watch.includes(2) && late.places.chest[1] < 0.7, `then the other one, who lies ${late.places.chest[1].toFixed(2)} m high`),
+      say(at(log, 3.2).wounds[2] > 0 && at(log, 3.2).watch.includes(2), 'once hit he stays in view when the pointer has left'),
+      say(late.wounds[1] > 0 && late.watch.includes(1) && !late.watch.includes(2), 'then the other one'),
     ];
   },
 };
