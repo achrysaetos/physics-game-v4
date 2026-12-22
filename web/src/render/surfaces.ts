@@ -98,7 +98,7 @@ export class SurfaceFactory {
   readonly cutPlanes: Record<CutGroup, THREE.IUniform<THREE.Vector4>>;
   constructor(readonly shared: Uniforms, readonly sunU: Uniforms, readonly cubeU: Uniforms, readonly blood: Uniforms, private readonly press: TexturePress) {
     const plane = () => u(new THREE.Vector4(0, 1, 0, 1e6));
-    this.cutPlanes = { west: plane(), east: plane(), north: plane(), south: plane(), ceiling: plane(), partition: plane() };
+    this.cutPlanes = { west: plane(), east: plane(), north: plane(), south: plane(), ceiling: plane(), partition: plane(), column: plane() };
   }
 
   private pressed(s: Surface): Surface {

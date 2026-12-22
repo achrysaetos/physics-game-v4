@@ -10,6 +10,9 @@ use std::collections::VecDeque;
 /// Seconds between saved worlds, and how many are kept.
 const KEY: f64 = 0.1;
 const KEYS: usize = 103;
+/// Worlds saved between two of those while time is wound a little at a time, and how many stay.
+const PER_KEY: u64 = 6;
+const NEAR: usize = 12;
 
 /// One thing the player, or a script in the player's place, does at one tick.
 #[derive(Clone, Copy, Debug)]
@@ -46,6 +49,7 @@ pub struct Play {
     pub world: World,
     log: Vec<(u64, Input)>,
     keys: VecDeque<World>,
+    near: VecDeque<World>,
     /// Newest tick reached. The world is behind it while looking back.
     head: u64,
     next: usize,
@@ -57,7 +61,7 @@ pub struct Play {
 impl Play {
     pub fn new(world: World) -> Self {
         let head = world.tick;
-        let mut p = Play { world, log: vec![], keys: VecDeque::new(), head, next: 0, views: Views::default(), seen: head, blob: vec![] };
+        let mut p = Play { world, log: vec![], keys: VecDeque::new(), near: VecDeque::new(), head, next: 0, views: Views::default(), seen: head, blob: vec![] };
         p.keys.push_back(p.world.clone());
         p
     }
@@ -70,6 +74,7 @@ impl Play {
         if t < self.head {
             self.log.truncate(self.next);
             self.keys.retain(|k| k.tick <= t);
+            self.near.retain(|k| k.tick <= t);
             self.head = t;
         }
         self.log.push((t, i));
@@ -87,11 +92,7 @@ impl Play {
             if self.world.tick > self.head {
                 self.head = self.world.tick;
                 if self.world.tick % every == 0 {
-                    let w = &mut self.world;
-                    let (events, glow) = (std::mem::take(&mut w.events), std::mem::take(&mut w.gas.glow));
-                    self.keys.push_back(w.clone());
-                    w.events = events;
-                    w.gas.glow = glow;
+                    self.keys.push_back(still(&mut self.world));
                     if self.keys.len() > KEYS { self.keys.pop_front(); }
                 }
             }
@@ -101,19 +102,38 @@ impl Play {
     pub fn oldest(&self) -> u64 { self.keys.front().map_or(self.head, |k| k.tick) }
 
     /// Go to any tick between the oldest saved world and the newest one reached.
-    pub fn seek(&mut self, tick: u64) {
+    pub fn seek(&mut self, tick: u64) { self.toward(tick, u64::MAX); }
+
+    /// At most `most` steps of the way to a tick. True once there.
+    pub fn toward(&mut self, tick: u64, most: u64) -> bool {
         let tick = tick.clamp(self.oldest(), self.head);
-        let k = self.keys.iter().rposition(|k| k.tick <= tick).unwrap_or(0);
-        if tick < self.world.tick || self.keys[k].tick > self.world.tick {
-            self.world = self.keys[k].clone();
+        let near = self.every() / PER_KEY;
+        let saved = self.keys.iter().chain(&self.near).filter(|k| k.tick <= tick).max_by_key(|k| k.tick);
+        if let Some(k) = saved.filter(|k| tick < self.world.tick || k.tick > self.world.tick) {
+            self.world = k.clone();
             let t = self.world.tick;
             self.next = self.log.partition_point(|l| l.0 < t);
         }
-        while self.world.tick < tick { self.run(1); }
+        for _ in 0..most.min(tick - self.world.tick) {
+            self.run(1);
+            let t = self.world.tick;
+            if t % near != 0 || t % self.every() == 0 || self.near.iter().any(|k| k.tick == t) { continue; }
+            self.near.push_back(still(&mut self.world));
+            if self.near.len() > NEAR { self.near.pop_front(); }
+        }
         self.world.events.clear();
         self.world.gas.glow.clear();
         self.seen = self.world.tick;
+        self.world.tick == tick
     }
+}
+
+/// A copy to go back to. What flashed and sounded on the way there has been shown.
+fn still(w: &mut World) -> World {
+    let (events, glow) = (std::mem::take(&mut w.events), std::mem::take(&mut w.gas.glow));
+    let k = w.clone();
+    (w.events, w.gas.glow) = (events, glow);
+    k
 }
 
 fn apply(w: &mut World, i: Input) {
@@ -193,6 +213,9 @@ pub unsafe extern "C" fn play_input(p: *mut Play, kind: u32, a: f64, b: f64, c: 
 pub unsafe extern "C" fn play_run(p: *mut Play, ticks: u32) { (*p).run(ticks as u64); }
 #[no_mangle]
 pub unsafe extern "C" fn play_seek(p: *mut Play, tick: f64) { (*p).seek(tick.max(0.0) as u64); }
+/// 1 once the tick is reached, 0 when it takes more than `most` steps from here.
+#[no_mangle]
+pub unsafe extern "C" fn play_toward(p: *mut Play, tick: f64, most: u32) -> u32 { (*p).toward(tick.max(0.0) as u64, most as u64) as u32 }
 /// 0 now, 1 newest tick, 2 oldest tick that can be gone back to.
 #[no_mangle]
 pub unsafe extern "C" fn play_tick(p: *mut Play, which: u32) -> f64 { let p = &*p; (match which { 0 => p.world.tick, 1 => p.head, _ => p.oldest() }) as f64 }

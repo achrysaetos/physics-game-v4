@@ -47,6 +47,7 @@ One `World` owns everything that changes, and `World: Clone`. Rewind and replay 
 
 - No simulation state may live outside `World`. No wall clock, no unseeded randomness, no hash-map iteration order.
 - The renderer and the audio engine are pure readers of world state and events. Anything they cache must be rebuildable when time jumps backward.
+- What the player does goes into the world only as `input` of `sim/src/play.rs`, one row each: the hand tool too. Anything new he can do needs a number there, or looking back will not bring it back.
 - Base step is 1/6000 s (`DT`). At 1/100 speed each 60 fps frame is one base step. Gun mechanisms may take smaller inner steps.
 
 ## Skeleton (22 segments)

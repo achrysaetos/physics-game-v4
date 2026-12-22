@@ -39,7 +39,7 @@ export const FACE: readonly RegExp[] = [/lid|blink/i, /jaw|mouth_?open/i, /grima
 
 const specFiles = import.meta.glob<PersonSpec>('../../../spec/people/*.json', { import: 'default' });
 const personSpec = async (id: string): Promise<PersonSpec | null> => (await specFiles[`../../../spec/people/${id}.json`]?.()) ?? null;
-const cutOf = (v: unknown): CutGroup | null => (typeof v === 'string' && v !== 'none' ? (v as CutGroup) : null);
+const cutOf = (m: THREE.Mesh): CutGroup | null => { const v = extra(m, 'cut'); return extra(m, 'look') === 'column' ? 'column' : typeof v === 'string' && v !== 'none' ? (v as CutGroup) : null; };
 
 /** What a slice through each material shows, and how many metres one picture of it covers. */
 const CORES: Record<string, readonly [string, number, number]> = {
@@ -83,12 +83,12 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
       if (extra(m, 'pane')) continue;
       const material = Array.isArray(m.material) ? m.material[0]! : m.material;
       const look = surfaceOf(material, id(extra(m, 'mat')), Cls.Std);
-      const b = factory.batch(coarsen(m.geometry), { ...look, ...detail(material), ...cut(cutOf(extra(m, 'cut')), String(extra(m, 'core') ?? `core_${extra(m, 'mat')}`)), lightMap: light?.map ?? null, lightMapScale: 1000 }, { kind: 'static' }, { cube: !!look.alpha });
+      const b = factory.batch(coarsen(m.geometry), { ...look, ...detail(material), ...cut(cutOf(m), String(extra(m, 'core') ?? `core_${extra(m, 'mat')}`)), lightMap: light?.map ?? null, lightMapScale: 1000 }, { kind: 'static' }, { cube: !!look.alpha });
       b.mesh.matrix.copy(m.matrixWorld); b.mesh.matrixWorld.copy(m.matrixWorld);
       batches.push(b);
       if (look.alpha) continue;
       m.geometry.computeBoundingSphere(); at.copy(m.geometry.boundingSphere!.center).applyMatrix4(m.matrixWorld);
-      const key = `${cutOf(extra(m, 'cut'))}|${Math.floor(at.x / 4)}|${look.twoSided ? 2 : 1}`, list = pieces.get(key) ?? [];
+      const key = `${cutOf(m)}|${Math.floor(at.x / 4)}|${look.twoSided ? 2 : 1}`, list = pieces.get(key) ?? [];
       pieces.set(key, list); list.push({ geometry: m.geometry, matrix: m.matrixWorld });
     }
     for (const [key, parts] of pieces) batches.push(factory.batch(silhouette(parts, 0.003), { mat: 0, twoSided: key.endsWith('2') }, { kind: 'static' }, { seen: false, sun: false }));

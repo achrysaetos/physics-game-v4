@@ -1,56 +1,189 @@
 import type { CameraState, Vec3 } from '../render/frame';
+import { add, clamp, dot, smooth, sub, type V3 } from './space';
 
-const FOV = (13 * Math.PI) / 180;
-/** Height of what the picture shows at the focus, metres: the ejection port to the whole shop. */
-export const NEAREST = 0.09, WIDEST = 7.6;
+const FOV = (13 * Math.PI) / 180, HALF = Math.tan(FOV / 2);
+/** Height of what the picture shows at the pivot, metres, with the ejection port filling it. How far out it goes depends on the side: there the whole room is in view. */
+export const NEAREST = 0.09;
+/** Share of half the picture that he may walk away from its middle before the picture comes along, across and up; the second pair is for a thing looked at closely. */
+const LOOSE = [0.52, 0.42] as const, TIGHT = [0.3, 0.3] as const;
+/** The picture slides this far, in halves of its size, while the pointer is at its edge. It keeps still while the pointer is nearer the middle than `EDGE`. */
+const SLIDE = 0.34, EDGE = 0.6;
+/** Nearer than this, the picture belongs to what was zoomed in on and not to the shooter. */
+export const CLOSE = 2.4;
+/** Everybody in the room, seen like a stage from a corner. */
+const HOME = { at: [-0.2, 1, 0.2], yaw: -0.3, tilt: 0.6, tall: 7 } as const;
 
-/** A long lens on a crane: it looks at a point, from any side, at any height above the floor. */
+/** What the crane needs to know about the scene for one picture. */
+export interface Stage {
+  /** Width by height of the picture. */
+  aspect: number;
+  room: Vec3;
+  /** The pointer, as a share of the picture from the top left. */
+  pointer: readonly [number, number];
+  /** What is under the pointer. */
+  under: Vec3 | null;
+  /** The player's own shooter, and whether he is being walked. */
+  self: Vec3; walking: boolean;
+  /** The moving thing that was zoomed in on. */
+  ride: Vec3 | null;
+  /** The view is being turned by hand. */
+  turning: boolean;
+}
+interface Axes { right: V3; up: V3; ahead: V3 }
+/** The height that shows the whole room, and how far the room reaches from its middle, across and up. */
+interface Widest { tall: number; middle: V3; reach: [number, number] }
+
+/** A long lens on a crane. It looks at a point, from any side, at any height above the floor. */
 export class Crane {
-  yaw = -0.72;
-  tilt = 0.62;
-  tall = 4.6;
-  at: [number, number, number] = [-1.5, 1.0, 0.2];
-  private want = { yaw: this.yaw, tilt: this.tilt, tall: this.tall };
+  yaw = 0;
+  tilt = 0;
+  tall = 1;
+  at: V3 = [0, 0, 0];
+  /** What was asked for since the last picture. */
+  private turned: [number, number] = [0, 0];
+  private panned: [number, number] = [0, 0];
+  private want = 1;
+  /** Where the picture's middle would be without the slide at its edge, and that slide. */
+  private base: V3 = [0, 0, 0];
+  private slid: [number, number] = [0, 0];
+  /** How far the followed thing is let away from the middle: as far as the player has put it. */
+  private slack: [number, number] = [9, 9];
+  private whole = false;
+  /** What was zoomed in on last. The view turns about it. */
+  private hub: V3 | null = null;
   private focus = 1;
 
-  orbit(dx: number, dy: number): void {
-    this.want.yaw -= dx;
-    this.want.tilt = Math.min(1.45, Math.max(0.03, this.want.tilt + dy));
-  }
+  constructor() { this.home(); }
 
-  zoom(by: number): void { this.want.tall = Math.min(WIDEST, Math.max(NEAREST, this.want.tall * Math.exp(by))); }
+  orbit(dx: number, dy: number): void { this.turned[0] -= dx; this.turned[1] += dy; }
+  /** In heights of the picture. What was under the pointer stays under it. */
+  pan(dx: number, dy: number): void { this.panned[0] += dx; this.panned[1] += dy; }
+  zoom(by: number): void {
+    this.want = Math.max(NEAREST, Math.min(this.want, this.tall * 1.6) * Math.exp(by));
+    this.whole &&= by > 0;
+  }
 
   /** Heading of "up the screen" on the floor. */
   get ahead(): number { return this.yaw + Math.PI; }
+  /** How close it is going to be. */
+  get goal(): number { return this.want; }
+
+  home(): void { this.set(HOME); }
 
   set(pose: { at: Vec3; yaw: number; tilt: number; tall: number }): void {
-    Object.assign(this, { yaw: pose.yaw, tilt: pose.tilt, tall: pose.tall, at: [...pose.at] });
-    this.want = { yaw: pose.yaw, tilt: pose.tilt, tall: pose.tall };
+    Object.assign(this, { yaw: pose.yaw, tilt: pose.tilt, tall: pose.tall, want: pose.tall, at: [...pose.at], base: [...pose.at], slid: [0, 0], slack: [9, 9], hub: null, whole: false });
   }
 
-  /** `at` is what to keep in the middle, `sharp` a point that should be in focus. `dt` is real time: the crane does not slow down with the world. */
-  update(dt: number, at: Vec3, sharp: Vec3 | null): CameraState {
+  /** `dt` is real time: the crane does not slow down with the world. */
+  update(dt: number, s: Stage): CameraState {
     const ease = (rate: number) => 1 - Math.exp(-dt * rate);
-    this.yaw += (this.want.yaw - this.yaw) * ease(18);
-    this.tilt += (this.want.tilt - this.tilt) * ease(18);
-    this.tall += (this.want.tall - this.tall) * ease(12);
-    for (let k = 0; k < 3; k++) this.at[k]! += (at[k]! - this.at[k]!) * ease(5);
-    const s = this.state();
-    if (sharp) {
-      const d = [0, 1, 2].map((k) => s.target[k]! - s.position[k]!), n = Math.hypot(...d);
-      const along = [0, 1, 2].reduce((a, k) => a + (sharp[k]! - s.position[k]!) * (d[k]! / n), 0) / n;
-      this.focus += (Math.min(1.3, Math.max(0.7, along)) - this.focus) * ease(6);
+    const handled = this.turned.some(Boolean) || this.panned.some(Boolean) || this.want !== this.tall;
+
+    this.turn(s);
+    if (this.panned.some(Boolean)) {
+      const { right, up } = this.axes;
+      this.base = add(add(this.base, right, -this.panned[0] * this.tall), up, this.panned[1] * this.tall);
+      this.hub = null;
+      this.panned = [0, 0];
     }
-    return { ...s, focus: this.focus * this.reach };
+    const widest = this.widest(s);
+    if (this.whole || this.want >= widest.tall) { this.want = widest.tall; this.whole = true; }
+    // Whoever walks wants to see where he goes.
+    if (s.walking && !s.ride) this.want = Math.max(this.want, CLOSE);
+    this.near(ease(16), s, widest);
+    this.follow(ease, s, handled);
+    this.base = this.inside(this.base, widest, s.aspect);
+
+    const slide: [number, number] = [edge(2 * s.pointer[0] - 1), edge(1 - 2 * s.pointer[1])], was = this.slid, k = ease(11);
+    this.slid = s.turning ? slide : [settle(was[0], slide[0], k), settle(was[1], slide[1], k)];
+    // The pointer moves while it turns the view, and that must not slide the picture.
+    if (s.turning) this.base = add(this.base, this.off([was[0] - slide[0], was[1] - slide[1]], s.aspect));
+    this.at = this.inside(add(this.base, this.off(this.slid, s.aspect)), widest, s.aspect);
+    return this.sharpen(s, ease(7));
   }
 
-  private get reach(): number { return this.tall / (2 * Math.tan(FOV / 2)); }
+  /** Turns the view about what is looked at, which stays where it is in the picture. */
+  private turn(s: Stage): void {
+    if (!this.turned.some(Boolean)) return;
+    const about = s.ride ?? this.hub ?? this.base, was = this.axes, d = sub(this.base, about);
+    this.yaw += this.turned[0];
+    this.tilt = clamp(this.tilt + this.turned[1], 0.03, 1.45);
+    this.turned = [0, 0];
+    const { right, up, ahead } = this.axes;
+    this.base = add(add(add(about, right, dot(d, was.right)), up, dot(d, was.up)), ahead, dot(d, was.ahead));
+  }
+
+  /** Goes nearer or further along the line to what is under the pointer, so that it stays there. */
+  private near(k: number, s: Stage, widest: Widest): void {
+    const tall = Math.exp(settle(Math.log(this.tall), Math.log(this.want), k)), by = tall / this.tall;
+    if (by === 1) return;
+    const about = s.under ?? this.at, at = this.inside(add(this.base, this.off(this.slid, s.aspect)), widest, s.aspect);
+    this.tall = tall;
+    this.base = add(add(about, sub(at, about), by), this.off(this.slid, s.aspect), -1);
+    if (by < 1) this.hub = [...about];
+    if (tall > CLOSE) this.hub = null;
+  }
+
+  /** Keeps up with a thing that moves, once it is well away from the middle. Where the player puts it in the picture, it stays. */
+  private follow(ease: (rate: number) => number, s: Stage, handled: boolean): void {
+    if (!s.ride && this.want < CLOSE) return;
+    const { right, up, ahead } = this.axes, d = sub(s.ride ?? s.self, this.base), half = [this.tall * s.aspect / 2, this.tall / 2] as const, box = s.ride ? TIGHT : LOOSE, k = ease(s.ride ? 9 : 5);
+    [dot(d, right), dot(d, up)].forEach((x, i) => {
+      const a = Math.abs(x) / half[i]!, back = s.walking && !s.ride ? this.slack[i]! - ease(1.5) * (this.slack[i]! - box[i]!) : this.slack[i]!;
+      this.slack[i] = Math.max(box[i]!, handled ? a : Math.min(back, a));
+      if (a > this.slack[i]!) this.base = add(this.base, i ? up : right, Math.sign(x) * (a - this.slack[i]!) * half[i]! * k);
+    });
+    const deep = dot(d, ahead), room = s.ride ? 0 : 1.5;
+    if (Math.abs(deep) > room) this.base = add(this.base, ahead, (deep - Math.sign(deep) * room) * k);
+  }
+
+  private widest({ aspect, room }: Stage): Widest {
+    const { right, up, ahead } = this.axes, seen: V3[] = [];
+    for (const x of [-0.5, 0.5]) for (const z of [-0.5, 0.5]) {
+      // A wall between the room and the lens is cut away.
+      const stands = smooth(Math.max(Math.sign(x) * ahead[0], Math.sign(z) * ahead[2]), -0.05, 0.15);
+      for (const y of [0, room[1] * stands]) { const p: V3 = [x * room[0], y, z * room[2]]; seen.push([dot(p, right), dot(p, up), dot(p, ahead)]); }
+    }
+    const span = (i: 0 | 1 | 2) => [Math.min(...seen.map((p) => p[i])), Math.max(...seen.map((p) => p[i]))] as const, [x0, x1] = span(0), [y0, y1] = span(1), x = (x0 + x1) / 2, y = (y0 + y1) / 2;
+    const tall = Math.max(...seen.map((p) => 2 * (Math.max(Math.abs(p[0] - x) / aspect, Math.abs(p[1] - y)) / 0.97 - p[2] * HALF)));
+    return { tall, middle: add(add([0, 0, 0], right, x), up, y), reach: [(x1 - x0) / 2, (y1 - y0) / 2] };
+  }
+
+  /** Never looks past the ends of the room. */
+  private inside(p: V3, w: Widest, aspect: number): V3 {
+    const { right, up } = this.axes, d = sub(p, w.middle), most = [w.reach[0] - this.tall * aspect / 2, w.reach[1] - this.tall / 2].map((v) => Math.max(0, v));
+    return [right, up].reduce((q, a, i) => { const v = dot(d, a); return add(q, a, clamp(v, -most[i]!, most[i]!) - v); }, p);
+  }
+
+  private off([x, y]: readonly [number, number], aspect: number): V3 {
+    const { right, up } = this.axes;
+    return add(add([0, 0, 0], right, x * this.tall * aspect / 2), up, y * this.tall / 2);
+  }
+
+  private get axes(): Axes {
+    const [s, c, sy, cy] = [Math.sin(this.tilt), Math.cos(this.tilt), Math.sin(this.yaw), Math.cos(this.yaw)];
+    return { right: [cy, 0, -sy], up: [-s * sy, c, -s * cy], ahead: [-c * sy, -s, -c * cy] };
+  }
+
+  private get reach(): number { return this.tall / (2 * HALF); }
 
   state(): CameraState {
-    const r = this.reach, c = Math.cos(this.tilt), [x, y, z] = this.at;
-    return { position: [x + r * c * Math.sin(this.yaw), y + r * Math.sin(this.tilt), z + r * c * Math.cos(this.yaw)], target: [x, y, z], fovY: FOV, fStop: this.lens() };
+    const [x, y, z] = this.at, { ahead } = this.axes;
+    return { position: add(this.at, ahead, -this.reach), target: [x, y, z], fovY: FOV, fStop: this.lens() };
+  }
+
+  /** Close up, the lens is focused on what is looked at. */
+  private sharpen(s: Stage, k: number): CameraState {
+    const v = this.state(), on = this.tall < 3 ? s.under ?? s.ride ?? this.at : this.at;
+    const deep = (p: Vec3) => dot(sub(p, v.position), this.axes.ahead) / this.reach, mid = s.ride ? deep(s.ride) : 1;
+    this.focus = settle(this.focus, clamp(deep(on), 0.75 * mid, 1.25 * mid), k);
+    return { ...v, focus: this.focus * this.reach };
   }
 
   /** Close in, a real lens would leave almost nothing sharp, so the iris closes as it nears. */
   private lens(): number { return Math.min(32, 5.6 + 2.2 / this.tall); }
 }
+
+/** Part of the way to a goal, and all of it at the end, so that a picture at rest is at rest. */
+const settle = (x: number, goal: number, k: number): number => (Math.abs(goal - x) < 2e-4 ? goal : x + (goal - x) * k);
+const edge = (x: number): number => Math.sign(x) * SLIDE * smooth(Math.abs(x), EDGE, 1);
