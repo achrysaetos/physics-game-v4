@@ -331,7 +331,9 @@ impl Person {
         let ms = w.rates.muscles;
         if w.tick % w.rates.collide == 0 { self.feel(w); }
         let brain = ((0.02 / h).round() as u64).max(1);
-        if let Some(mut l) = self.life.take() {
+        let mut life = self.life.take();
+        if life.as_mut().is_some_and(|l| !l.rests(self)) {
+            let l = life.as_mut().unwrap();
             if (w.tick + self.id as u64 * 7 % 10 * (brain / 10)) % brain == 0 {
                 let n = self.load_n.max(1) as f64;
                 for s in 0..SEGS { self.load[s] = self.load_acc[s] / n / self.weight; self.load_acc[s] = 0.0; }
@@ -340,7 +342,6 @@ impl Person {
                 self.drives.wall = self.wall(w);
                 l.beat(self, w);
             }
-            self.life = Some(l);
         } else if self.policy.as_ref().is_some_and(|p| p.inputs() == mind::OBS) { self.live(w); } else if !self.external && (w.tick + (self.id as u64 * 7 % 10) * (brain / 10)) % brain == 0 {
             self.sense(w);
             self.think(w);
@@ -352,6 +353,7 @@ impl Person {
                 self.action = a;
             } else if self.balance.on { self.act_on(&vec![0.0; self.act.len() + 3]); }
         }
+        self.life = life;
         if let Some(mut d) = self.instinct.take() {
             d.update(self, w);
             self.instinct = Some(d);

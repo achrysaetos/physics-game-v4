@@ -111,12 +111,12 @@ impl Hand {
     pub fn sent(&self) -> Pose { Pose::from_parts(self.at.translation + self.nudge, (qexp(self.lean) * self.at.rotation).normalize()) }
 
     /// Work off the gap seen between where a thing is and where it should be. A hand in full flight is not corrected.
-    pub(super) fn steer(&mut self, want: &Pose, is: &Pose, rate: f64, dt: f64) {
+    pub(super) fn steer(&mut self, want: &Pose, is: &Pose, reach: f64, rate: f64, dt: f64) {
         let fast = ((self.vel - self.along).length() / 0.25).min(1.0);
         let k = rate * dt * (1.0 - fast);
         let e = want.translation - is.translation;
-        if e.length() > 0.09 { return; }
-        self.nudge = (self.nudge + e * k).clamp_length_max(0.06);
+        if e.length() > reach { return; }
+        self.nudge = (self.nudge + e * k).clamp_length_max(0.65 * reach);
         self.lean = (self.lean + qlog(want.rotation * is.rotation.conjugate()) * k).clamp_length_max(0.35);
     }
 
@@ -125,7 +125,9 @@ impl Hand {
 
 /// Hand poses on the things hands take, each in the axes of the thing, with the fingers closed on it.
 #[derive(Clone, Debug)]
-pub struct Grasps { pub gun: [(Pose, [Bend; 5]); 2], pub over: (Pose, [Bend; 5]), pub mag: (Pose, [Bend; 5]), pub slide: (Pose, [Bend; 5]), pub palm: (Pose, [Bend; 5]) }
+pub struct Grasps { pub gun: [(Pose, [Bend; 5]); 2], pub over: (Pose, [Bend; 5]), pub mag: (Pose, [Bend; 5]), pub slide: (Pose, [Bend; 5]), pub palm: (Pose, [Bend; 5]),
+    /// Frame and slide as the fingers find them.
+    solid: Vec<Solid> }
 
 const FLAT: [Bend; 5] = [[0.0, 0.05, 0.05], [0.08, 0.08, 0.05], [0.10, 0.08, 0.05], [0.12, 0.08, 0.05], [0.14, 0.10, 0.05]];
 pub(super) const OPEN: [Bend; 5] = [[0.0, 0.1, 0.1], [0.25, 0.25, 0.15], [0.3, 0.3, 0.15], [0.32, 0.3, 0.15], [0.35, 0.3, 0.15]];
@@ -166,7 +168,7 @@ impl Grasps {
         let base = UP * -0.1245 + FORE * 0.0125;
         let q = l.facing((V3::X * cos(0.139) + FORE * sin(0.139) + UP * 0.6).normalize(), UP);
         let palm = Pose::from_parts(base - UP * 0.018 - q * l.grip, q);
-        Grasps { gun: grip_pair(hands, shape), over: (over, ob), mag: (mag, mb), slide: (slide, sb), palm: (palm, FLAT) }
+        Grasps { gun: grip_pair(hands, shape), over: (over, ob), mag: (mag, mb), slide: (slide, sb), palm: (palm, FLAT), solid: all }
     }
 }
 
@@ -206,8 +208,8 @@ impl Shooter {
     /// Whether the step under way sends this hand somewhere.
     pub(super) fn sent(&self, i: usize) -> bool {
         match self.jobs.front() {
-            None | Some(Step::Go | Step::Rise) => false,
-            Some(Step::Down | Step::Take) => self.seek.is_some_and(|s| s.hand == i),
+            None | Some(Step::Go) => false,
+            Some(Step::Down | Step::Take | Step::Rise) => self.stoop.is_some() || self.seek.is_some_and(|s| s.hand == i),
             Some(Step::Pass) => i == 1,
             _ => i == 0,
         }
@@ -276,6 +278,13 @@ impl Shooter {
         w.keep_apart(hand, b);
         w.keep_apart(p.seg[HAND_L], p.seg[HAND_R]);
         if let On::Mag(_) = on { w.keep_apart(p.seg[HAND_R], b); w.keep_apart(p.seg[HAND_L - 1], b); w.keep_apart(p.seg[HAND_R - 1], b); }
+    }
+
+    /// Fingers of hand `i` closed on the gun from `seat`, the thumb across from them.
+    pub(super) fn close_on(&self, i: usize, seat: &Pose) -> [Bend; 5] {
+        let mut b = [[0.3, 0.35, 0.3]; 5];
+        for f in 1..5 { b[f] = self.shape[i].wrap(f, seat, &self.grasps.solid); }
+        b
     }
 
     pub(super) fn let_go(&mut self, w: &mut World, i: usize) {
@@ -364,7 +373,7 @@ impl Shooter {
         let well = w.guns[g].mech.well().expect("a gun with a magazine").clone();
         let m = &well;
         let mouth = m.well_length + 0.013;
-        if self.hands[1].on == On::Gun { self.hands[1].to = self.grasps.gun[1].1; }
+        if self.hands[1].on == On::Gun && self.jobs.front() != Some(&Step::Rise) { self.hands[1].to = self.grasps.gun[1].1; }
         self.job_t += dt;
         let t = self.job_t;
         let hand = body_pose(w, p.seg[HAND_L]);
@@ -390,7 +399,7 @@ impl Shooter {
                     self.hands[0].goal = Pose::from_parts(at.translation + V3::Y * (1.2 * (flat_ - 0.02)).clamp(0.0, 0.10), at.rotation);
                     self.hands[0].to = OPEN;
                     let (d, a) = off(&at, &hand);
-                    if d < 0.05 { let h = self.hands[0].goal; self.hands[0].steer(&h, &hand, 6.0, dt); }
+                    if d < 0.05 { let h = self.hands[0].goal; self.hands[0].steer(&h, &hand, 0.09, 6.0, dt); }
                     if d < 0.026 && a < 0.45 {
                         self.grasp(p, w, 0, On::Mag(spare.mag));
                         w.holds[spare.hold as usize].alive = false;
@@ -410,7 +419,7 @@ impl Shooter {
                 self.deep = if t < 0.02 { near } else { self.deep + (near - self.deep).clamp(-0.8 * dt, 2.0 * dt) };
                 let wait = self.deep;
                 self.hands[0].goal = calm * in_well(wait) * self.grasps.mag.0;
-                self.hands[0].steer(&(gun * in_well(wait)), &body_pose(w, b), 5.0, dt);
+                self.hands[0].steer(&(gun * in_well(wait)), &body_pose(w, b), 0.09, 5.0, dt);
                 let slip = w.point_vel(b, w.origin(b)) - w.point_vel(w.guns[g].body, w.origin(b));
                 if aside < 0.008 && tilt < 0.15 && (deep - mouth - 0.025).abs() < 0.022 && slip.length() < 0.3 { self.jobs.pop_front(); self.job_t = 0.0; self.deep = deep; }
             }
@@ -425,7 +434,7 @@ impl Shooter {
                         self.deep = (self.deep - 0.8 * dt).max(stop);
                         let deep = self.deep;
                         self.hands[0].goal = calm * in_well(deep) * self.grasps.mag.0;
-                        self.hands[0].steer(&(gun * in_well(w.guns[g].line_up(w, b).0)), &body_pose(w, b), 6.0, dt);
+                        self.hands[0].steer(&(gun * in_well(w.guns[g].line_up(w, b).0)), &body_pose(w, b), 0.09, 6.0, dt);
                         if t > 1.0 || aside > 0.03 { self.instead(&[Step::Bring, Step::Seat, Step::Latch, Step::Regrip]); }
                     }
                     On::Base => { self.jobs.pop_front(); self.job_t = 0.0; }
@@ -474,7 +483,7 @@ impl Shooter {
                     let low = (((at.translation - hand.translation).dot(gun.rotation * V3::Y) - 0.07) / 0.05).clamp(0.0, 1.0);
                     self.hands[0].goal = Pose::from_parts(at.translation + gun.rotation * (v3(0.02, 1.0, 0.0) * (0.8 * (far - 0.03)).clamp(0.0, 0.05) + V3::X * (0.12 * low)), at.rotation);
                     self.hands[0].to = OPEN;
-                    if far < 0.05 { self.hands[0].steer(&at, &hand, 7.0, dt); }
+                    if far < 0.05 { self.hands[0].steer(&at, &hand, 0.09, 7.0, dt); }
                     if far < 0.014 && off(&at, &hand).1 < 0.4 {
                         self.hands[0].on = On::Slide;
                         self.hands[0].grip = 1.0;
@@ -517,7 +526,7 @@ impl Shooter {
                         self.hands[0].goal = at;
                         self.hands[0].to = OPEN;
                         let (d, a) = off(&at, &hand);
-                        if d < 0.05 { self.hands[0].steer(&at, &hand, 5.0, dt); }
+                        if d < 0.05 { self.hands[0].steer(&at, &hand, 0.09, 5.0, dt); }
                         if d < 0.018 && a < 0.35 { self.grasp(p, w, 0, On::Gun); self.hands[0].settle(); }
                     }
                     _ => self.let_go(w, 0),
@@ -525,7 +534,11 @@ impl Shooter {
             }
             Some(Step::Rise) => {
                 self.low = 0.0;
+                if let Some(s) = self.stoop.as_mut() { s.over = None; }
                 self.gaze = Some(gun.translation);
+                for i in 0..2 { self.hang(p, w, i); }
+                // Clear of the floor it is worked into the palm.
+                if gun.translation.y > p.balance.floor + 0.22 { for i in 0..2 { if self.hands[i].on == On::Gun { let (seat, to) = if i == 1 { self.grasps.gun[1] } else { self.grasps.over }; self.hands[i].seat = seat; self.hands[i].to = to; } } }
                 if self.hands.iter().any(|h| h.on == On::Gun && h.squeeze > 0.5) && self.stoop.as_ref().map_or(true, |s| s.deep.x < 0.4) { self.seek = None; self.next(); }
             }
             Some(Step::Pass) => {
@@ -539,7 +552,7 @@ impl Shooter {
                     self.hands[1].goal = at;
                     self.hands[1].to = OPEN;
                     let (d, a) = off(&at, &hand);
-                    if d < 0.05 { self.hands[1].steer(&at, &hand, 5.0, dt); }
+                    if d < 0.05 { self.hands[1].steer(&at, &hand, 0.09, 5.0, dt); }
                     if d < 0.018 && a < 0.35 { self.grasp(p, w, 1, On::Gun); self.hands[1].settle(); }
                 }
             }

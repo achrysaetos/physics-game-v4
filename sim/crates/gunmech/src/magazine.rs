@@ -253,6 +253,20 @@ impl Magazine {
         let home = col.lip + col.down * tube.at;
         let vm = col.down * tube.v;
         let n = self.n;
+        // Steel walls hold whatever the blow: a round knocked past their give is put back against them.
+        const GIVE: f64 = 0.002;
+        for c in &mut self.rounds[..n] {
+            let depth = (c.head() - home).dot(col.down);
+            let behind = col.rear - c.at(0.0, s.cartridge.rim_r).dot(col.across);
+            let ahead = if depth > sm.front_wall_drop && !c.round.spent { c.at(s.cartridge.nose_z, 0.0).dot(col.across) + s.cartridge.nose_r - col.front } else { 0.0 };
+            let below = depth - (tube.follower - tube.at).max(0.0);
+            for (out, n) in [(behind, -col.across), (ahead, col.across), (below, col.down)] {
+                if out > GIVE {
+                    c.c -= n * (out - GIVE);
+                    c.v -= n * (c.v - vm).dot(n).max(0.0);
+                }
+            }
+        }
         let mut slopes = [0.0; MAX];
         for (c, wall) in self.rounds[..n].iter_mut().zip(&mut slopes) {
             let depth = (c.head() - home).dot(col.down);
