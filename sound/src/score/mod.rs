@@ -65,7 +65,7 @@ impl Engine {
                 self.wound(t, at, p, &mut rng);
                 self.hurt(t, ids.0, p, &mut rng);
             }
-            11 => self.breath(ids.0, at, p, b),
+            11 => self.breath(ids.0, at, p, b, &rng),
             12 => self.cloth(t, ids.0, at, p, &mut rng),
             13 => self.crack(t, mats.0, at, p, &mut rng),
             _ => self.stats.dropped += 1,

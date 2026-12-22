@@ -8,7 +8,7 @@ use super::law;
 use crate::dsp::*;
 use std::f32::consts::PI;
 
-const PARTS: usize = 10;
+const PARTS: usize = 12;
 
 /// Resonances of the airway heard through turbulence: frequency, bandwidth, share. Fitted to
 /// the fine spectra of two recorded men, one at rest and one after a run; it is these narrow
@@ -17,20 +17,64 @@ const PARTS: usize = 10;
 type Tube = [(f32, f32, f32); PARTS];
 const CALM_IN: Tube = [
     (160.0, 90.0, 0.10), (459.0, 217.0, -0.44), (1073.0, 151.0, 0.28), (1405.0, 153.0, -0.29), (1790.0, 174.0, 0.41),
-    (2777.0, 700.0, -0.61), (3765.0, 362.0, 0.49), (4480.0, 519.0, -0.30), (5869.0, 556.0, 0.26), (8685.0, 2512.0, -0.12),
+    (2777.0, 700.0, -0.61), (3765.0, 362.0, 0.49), (4480.0, 519.0, -0.30), (5869.0, 700.0, 0.25),
+    (7250.0, 1300.0, -0.34), (9000.0, 2000.0, 0.20), (12_200.0, 3800.0, -0.10),
 ];
 const CALM_OUT: Tube = [
     (241.0, 427.0, 0.25), (513.0, 264.0, -0.58), (1101.0, 178.0, 0.15), (1456.0, 202.0, -0.26), (1664.0, 282.0, 0.34),
-    (2690.0, 644.0, -0.58), (3948.0, 330.0, 0.44), (4636.0, 660.0, -0.38), (6287.0, 857.0, 0.46), (9342.0, 4261.0, -0.37),
+    (2690.0, 644.0, -0.58), (3948.0, 330.0, 0.44), (4636.0, 660.0, -0.38), (6287.0, 857.0, 0.44),
+    (7600.0, 1400.0, -0.52), (9700.0, 2400.0, 0.30), (12_800.0, 4000.0, -0.18),
 ];
 const HARD_IN: Tube = [
     (290.0, 174.0, 0.38), (542.0, 429.0, -0.45), (1016.0, 241.0, 0.40), (1295.0, 232.0, -0.44), (1699.0, 178.0, 0.56),
-    (2499.0, 296.0, -0.55), (3773.0, 974.0, 0.52), (4552.0, 582.0, -0.37), (5456.0, 886.0, 0.12), (9198.0, 4564.0, -0.02),
+    (2499.0, 296.0, -0.55), (3773.0, 974.0, 0.52), (4552.0, 582.0, -0.37), (5456.0, 886.0, 0.16),
+    (7200.0, 1500.0, -0.22), (9200.0, 2600.0, 0.13), (12_000.0, 4000.0, -0.06),
 ];
 const HARD_OUT: Tube = [
     (240.0, 307.0, 0.25), (589.0, 163.0, -0.36), (1073.0, 347.0, 0.17), (1509.0, 171.0, -0.37), (1541.0, 378.0, 0.75),
-    (1935.0, 348.0, -0.97), (3368.0, 277.0, 0.48), (5020.0, 461.0, -0.11), (6423.0, 441.0, 0.04), (11_088.0, 3174.0, -0.02),
+    (1935.0, 348.0, -0.97), (3368.0, 277.0, 0.48), (5020.0, 461.0, -0.11), (6423.0, 700.0, 0.09),
+    (7900.0, 1700.0, -0.13), (10_200.0, 3000.0, 0.08), (12_800.0, 4000.0, -0.035),
 ];
+
+/// The resonances side by side, so that they turn together: `Svf::band` many abreast.
+#[derive(Clone, Copy, Default)]
+struct Airway {
+    a1: [f32; PARTS],
+    a2: [f32; PARTS],
+    a3: [f32; PARTS],
+    k: [f32; PARTS],
+    s1: [f32; PARTS],
+    s2: [f32; PARTS],
+}
+
+impl Airway {
+    fn set(&mut self, i: usize, f: f32, q: f32, dt: f32) {
+        let g = (PI * (f * dt).min(0.46)).tan();
+        self.k[i] = 1.0 / q;
+        self.a1[i] = 1.0 / (1.0 + g * (g + self.k[i]));
+        self.a2[i] = g * self.a1[i];
+        self.a3[i] = g * self.a2[i];
+    }
+    #[inline(always)]
+    fn pass(&mut self, x: f32, amp: &[f32; PARTS]) -> f32 {
+        let mut y = [0.0f32; PARTS];
+        for i in 0..PARTS {
+            let v3 = x * amp[i] - self.s2[i];
+            let v1 = self.a1[i] * self.s1[i] + self.a2[i] * v3;
+            let v2 = self.s2[i] + self.a2[i] * self.s1[i] + self.a3[i] * v3;
+            self.s1[i] = 2.0 * v1 - self.s1[i];
+            self.s2[i] = 2.0 * v2 - self.s2[i];
+            y[i] = v1 * self.k[i];
+        }
+        let mut four = [0.0f32; 4];
+        for y in y.chunks_exact(4) {
+            for (f, y) in four.iter_mut().zip(y) {
+                *f += y;
+            }
+        }
+        four.iter().sum()
+    }
+}
 
 /// Something forced out through the folds.
 #[derive(Clone, Copy)]
@@ -72,12 +116,21 @@ pub struct Breath {
     /// Deepest flow of late, L/s.
     depth: f32,
     out: bool,
-    air: [Svf; PARTS],
+    air: Airway,
     amp: [f32; PARTS],
     /// What sets this throat apart from others, and this breath from the last.
     own: [f32; PARTS],
     lean: [f32; PARTS],
     lean_goal: [f32; PARTS],
+    /// Eddies: how far the whole and each resonance stand off their mean just now, in nepers.
+    gustiness: f32,
+    stir: [f32; PARTS],
+    /// The throat between two breaths: when it opens again, and how far open it is.
+    opens: f64,
+    turned: f64,
+    ajar: f32,
+    /// How far the folds have closed on the air of a cry.
+    shut: f32,
     gust: Gust,
     cry: Option<Cry>,
     then: Option<Cry>,
@@ -104,7 +157,7 @@ pub struct Breath {
     pop: f32,
     gurgle: f32,
     gurgle_goal: f32,
-    rng: Rng,
+    pub rng: Rng,
 }
 
 impl Breath {
@@ -125,11 +178,17 @@ impl Breath {
             gone: false,
             depth: 0.3,
             out: false,
-            air: [Svf::default(); PARTS],
+            air: Airway::default(),
             amp: [0.0; PARTS],
             own,
             lean: [0.0; PARTS],
             lean_goal: [0.0; PARTS],
+            gustiness: 0.0,
+            stir: [0.0; PARTS],
+            opens: -10.0,
+            turned: -10.0,
+            ajar: 1.0,
+            shut: 0.0,
             gust: Gust { t0: -10.0, flow: 0.0, tau: 0.05 },
             cry: None,
             then: None,
@@ -168,6 +227,10 @@ impl Breath {
             self.cry = cry;
         }
     }
+    /// Whether the air is about to go the other way.
+    pub fn turns(&self) -> bool {
+        (self.goal[0] > 0.03 && !self.out) || (self.goal[0] < -0.03 && self.out)
+    }
     fn quiet(&self, t: f64) -> bool {
         self.cry.is_none() && self.then.is_none() && t - self.gust.t0 > 0.6
     }
@@ -178,6 +241,11 @@ impl Breath {
             *g = 0.6 * *g + 0.8 * self.rng.gauss().clamp(-2.0, 2.0);
         }
         let [flow, effort, pain, _] = self.goal;
+        // Nobody turns from one breath to the next without a rest, and no two rests are the same.
+        // Who pants hardly rests.
+        let rest = self.rng.log_range(0.06, 0.24) * (1.4 - 0.5 * effort);
+        self.opens = t + (rest as f64).min(0.25 * (t - self.turned));
+        self.turned = t;
         self.out = flow > 0.0;
         if self.out && !self.gone && pain > 0.25 && self.quiet(t) && self.rng.uni() < 0.75 * pain {
             // A breath let go over sore ribs: short, low, more air than tone.
@@ -201,7 +269,7 @@ impl Breath {
             self.now[i] += k * (self.goal[i] - self.now[i]);
         }
         let [mut flow, effort, pain, wet] = self.now;
-        if (self.goal[0] > 0.03 && !self.out) || (self.goal[0] < -0.03 && self.out) {
+        if self.turns() {
             self.turn(b.t);
         }
         let since = ((b.t - self.gust.t0).max(0.0) as f32 / self.gust.tau).min(20.0);
@@ -209,6 +277,7 @@ impl Breath {
             flow += self.gust.flow * since * (1.0 - since).exp();
         }
         self.unsteady(span, effort, pain);
+        self.eddy(b, span);
         flow *= (1.0 + self.shiver[1] * (0.25 * effort * pain + 0.9 * pain * pain)).max(0.1) * (1.0 - 0.9 * self.catch);
 
         let u = flow.abs();
@@ -217,20 +286,23 @@ impl Breath {
         let open = (effort * 1.5 - 0.15 + pain * 0.8 + (self.depth - 0.7).max(0.0)).clamp(0.0, 1.0);
         self.shape(b, span, going_out, open, (u / self.depth).clamp(0.02, 1.3));
         // 25 dB SPL at rest and about 52 dB panting, at one metre.
-        let hiss = 0.8e-3 * self.depth.powf(1.75) * (u / self.depth) * (1.0 + 0.4 * pain) * if going_out { 0.8 + 0.6 * open } else { 1.0 - 0.15 * open };
-        let deep = 0.8e-3 * self.depth.powf(1.75);
+        let hiss = 0.6e-3 * self.depth.powf(1.75) * (u / self.depth) * self.ajar * self.gustiness.exp() * (1.0 + 0.4 * pain) * if going_out { 0.8 + 0.6 * open } else { 1.0 - 0.15 * open };
+        let deep = 0.6e-3 * self.depth.powf(1.75);
         let speaks = self.voice_now(b.t);
         let loud = if self.raw { 1.0 } else { law((3.0 * deep).max(0.03).max(2.0 * speaks.map_or(0.0, |c| c.0.pa))) };
         self.wet(b, span, u, wet, loud, out);
 
         let (mut f0, mut pa, mut hard) = (self.base, 0.0, 0.0);
         let mut noise = 0.0;
+        let mut held = 0.0;
         if let Some((c, x)) = speaks {
             // Air first, then the folds catch it.
             let y = ((x - c.lead) / (1.0 - c.lead)).max(0.0);
             let rise = 0.32 - 0.22 * c.hard;
             let swell = if y < rise { 0.5 - 0.5 * (PI * y / rise).cos() } else { (0.5 + 0.5 * (PI * (y - rise) / (1.0 - rise)).cos()).powf(1.3) };
-            let blown = if x < c.lead { 0.5 - 0.5 * (PI * x / c.lead).cos() } else { 0.4 + 0.6 * swell };
+            let blown = if x < c.lead { 0.3 - 0.3 * (PI * x / c.lead).cos() } else { 0.1 + 0.9 * swell + (0.5 - 0.9 * swell).max(0.0) * (1.0 - y / rise).max(0.0) };
+            // What air gets past is what the folds let through, so it swells and dies with the voice.
+            held = if x < c.lead { 0.0 } else { 0.85 - 0.6 * swell };
             let x = y;
             let bend = if x < 0.28 { 0.72 + 0.28 * (0.5 * PI * x / 0.28).sin() } else { 1.0 - (1.0 - c.end / c.top) * ((x - 0.28) / 0.72).powf(0.8) };
             f0 = self.base * c.top * bend;
@@ -245,6 +317,7 @@ impl Breath {
                 self.tract[i].set(f.min(b.top()), f / bw, dt);
             }
         }
+        self.shut += (1.0 - (-span / 0.015).exp()) * (held - self.shut);
         let kv = 1.0 - (-dt / 0.006).exp();
         // Folds pressed together shut with a snap, which rings the upper resonances.
         let (dull, snap) = (pole(900.0, dt), 8.0 * hard * hard);
@@ -252,11 +325,13 @@ impl Breath {
         let ks = 1.0 - (-dt / 0.007).exp();
         let kp = 1.0 - (-dt / 0.0016).exp();
         let voiced = pa + noise > 0.0 || self.level + self.asp > 1e-7;
-        let turb = hiss * loud;
+        let turb = hiss * loud * (1.0 - self.shut);
         let hiss_f = 6500f32.min(0.5 * b.top());
         self.teeth.set(hiss_f, 0.7, dt);
         let sharp = 0.16 * band_noise_amp(hiss_f, 0.7, b.rate());
         let whisper = band_noise_amp(2500.0, 0.35, b.rate());
+        let amp: [f32; PARTS] = std::array::from_fn(|i| self.amp[i] * self.stir[i].exp());
+        let mut air = self.air;
         for o in out.iter_mut() {
             self.gurgle += ks * (self.gurgle_goal - self.gurgle);
             let white = self.rng.white();
@@ -264,7 +339,7 @@ impl Breath {
             let mut y = 0.0;
             if voiced {
                 self.level += kv * (pa * loud - self.level);
-                self.asp += if noise * loud > self.asp { kv } else { kv * 0.12 } * (noise * loud - self.asp);
+                self.asp += if noise * loud > self.asp { kv } else { kv * 0.35 } * (noise * loud - self.asp);
                 self.phase += f0 * self.crack * (1.0 + self.wobble) * dt;
                 if self.phase >= 1.0 {
                     self.cycle(hard, pain);
@@ -285,11 +360,10 @@ impl Breath {
             }
             self.pop -= kp * self.pop;
             let w = white * (turb * (1.0 - 0.8 * self.gurgle) + self.pop + 0.3 * self.asp) * part;
-            for i in 0..PARTS {
-                y += self.air[i].band(w * self.amp[i]);
-            }
+            y += air.pass(w, &amp);
             *o += y;
         }
+        self.air = air;
         b.t - self.heard < 6.0 || !self.quiet(b.t)
     }
 
@@ -305,7 +379,7 @@ impl Breath {
     fn cycle(&mut self, hard: f32, pain: f32) {
         self.phase -= self.phase.floor();
         let rough = 0.5 + 0.7 * hard + 0.4 * pain;
-        self.drift = 0.93 * self.drift + self.rng.gauss().clamp(-2.0, 2.0) * 0.010 * rough;
+        self.drift = 0.93 * self.drift + self.rng.gauss().clamp(-2.0, 2.0) * 0.016 * rough;
         self.wobble = self.drift + self.rng.gauss().clamp(-2.5, 2.5) * 0.022 * rough;
         if self.rng.uni() < 0.10 {
             self.pair = if self.rng.uni() < rough * 0.7 { self.rng.range(0.35, 0.85) } else { 1.0 };
@@ -315,6 +389,27 @@ impl Breath {
         }
         self.twin = !self.twin;
         self.size_of = self.rng.spread(0.16 * rough) * if self.twin { self.pair } else { 1.0 };
+    }
+
+    /// Air that breaks up: the noise flutters as a whole and in each resonance, and the mouth
+    /// moves while it passes.
+    fn eddy(&mut self, b: &Block, span: f32) {
+        let mut wander = |x: &mut f32, tau: f32, sd: f32| {
+            let k = (span / tau).min(1.0);
+            *x += -k * *x + sd * (2.0 * k).sqrt() * self.rng.gauss();
+        };
+        wander(&mut self.gustiness, 0.035, 0.22);
+        for s in &mut self.stir {
+            wander(s, 0.06, 0.2);
+        }
+        if self.rng.uni() < 2.5 * span {
+            for g in &mut self.lean_goal {
+                *g = 0.85 * *g + 0.5 * self.rng.gauss().clamp(-2.0, 2.0);
+            }
+        }
+        // A blow does not wait for the throat.
+        let open = b.t >= self.opens || b.t - self.gust.t0 < 0.4 && b.t >= self.gust.t0;
+        self.ajar += (1.0 - (-span / if open { 0.03 } else { 0.012 }).exp()) * (if open { 1.0 } else { 0.0 } - self.ajar);
     }
 
     /// Slow tremor of a frightened or hurt chest, and the throat shutting on it.
@@ -343,12 +438,12 @@ impl Breath {
         for i in 0..PARTS {
             self.lean[i] += ease * (self.lean_goal[i] - self.lean[i]);
             let (n, m) = (calm[i], labored[i]);
-            let own = self.own[i] + 0.35 * self.lean[i];
+            let own = self.own[i] + 0.8 * self.lean[i];
             let mix = |a: f32, b: f32| a + (b - a) * open;
-            let f = (mix(n.0, m.0) * k * (1.0 + 0.05 * own)).min(b.top());
+            let f = (mix(n.0, m.0) * k * (1.0 + 0.045 * own)).min(b.top());
             let q = (f / mix(n.1, m.1)).max(0.5);
-            self.air[i].set(f, q, dt);
-            let share = mix(n.2, m.2) * (0.3 * (self.own[PARTS - 1 - i] + 0.35 * self.lean[PARTS - 1 - i])).exp();
+            self.air.set(i, f, q, dt);
+            let share = mix(n.2, m.2) * (0.3 * (self.own[PARTS - 1 - i] + 1.1 * self.lean[PARTS - 1 - i])).exp();
             // Faster air hisses higher.
             let g = share * push.powf(0.07 * i as f32) * band_noise_amp(f, q, b.rate());
             // Openings move gradually, so their shares glide.
