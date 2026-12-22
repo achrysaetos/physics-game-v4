@@ -1,33 +1,36 @@
-// McGuire et al. 2012, "A Reconstruction Filter for Plausible Motion Blur".
+// Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare", 2014.
 in vec2 vUv;
 layout(location = 0) out vec4 o;
 uniform sampler2D uSource, uTiles, gMotion, gDepth;
 uniform float uShutter;
 uniform vec2 uOutSize;
-float soft(float a, float b) { return saturate(1.0 - (a - b) * 40.0); }
+const int N = 8;
+float zc, own, stride;
+struct Tap { vec3 c; float z, reach, w; };
+/** A sample `off` pixels away: something in front counts as far as its own streak reaches, something behind as far as the pixel's does. */
+Tap tap(vec2 at, float off) {
+  float z = linearDepth(textureLod(gDepth, at, 0.0).r), reach = 0.5 * length(textureLod(gMotion, at, 0.0).xy * uShutter * uOutSize);
+  vec2 side = saturate(0.5 + vec2(40.0, -40.0) * (z - zc)), covers = saturate((vec2(own, reach) - off) / stride + 1.0);
+  return Tap(textureLod(uSource, at, 0.0).rgb, z, reach, dot(side, covers));
+}
 void main() {
   vec4 c = textureLod(uSource, vUv, 0.0);
   o = c;
   vec2 vn = textureLod(uTiles, vUv, 0.0).xy;
   float len = length(vn * uOutSize);
   if (len < 0.6) return;
-  vn *= min(1.0, 48.0 / len);
-  float zc = linearDepth(textureLod(gDepth, vUv, 0.0).r);
-  vec2 vc = textureLod(gMotion, vUv, 0.0).xy * uShutter;
-  float lc = max(length(vc * uOutSize), 0.5);
-  float w = 1.0 / lc; vec3 sum = c.rgb * w;
-  float jitter = ign(gl_FragCoord.xy, 0) - 0.5;
-  const int N = 15;
+  vn *= min(1.0, 48.0 / len); len = min(len, 48.0);
+  zc = linearDepth(textureLod(gDepth, vUv, 0.0).r); own = 0.5 * length(textureLod(gMotion, vUv, 0.0).xy * uShutter * uOutSize); stride = max(0.5 * len / float(N), 1.0);
+  float jitter = ign(gl_FragCoord.xy, 0) - 0.5, w = 0.0; vec3 sum = vec3(0.0);
   for (int i = 0; i < N; i++) {
-    float t = mix(-0.5, 0.5, (float(i) + jitter + 0.5) / float(N));
-    vec2 at = vUv + vn * t; float dist = length(vn * t * uOutSize);
-    float zs = linearDepth(textureLod(gDepth, at, 0.0).r);
-    float ls = max(length(textureLod(gMotion, at, 0.0).xy * uShutter * uOutSize), 0.5);
-    float f = soft(zs, zc), b = soft(zc, zs);
-    float a = f * saturate(1.0 - dist / ls) + b * saturate(1.0 - dist / lc)
-      + (1.0 - smoothstep(0.95 * ls, 1.05 * ls, dist)) * (1.0 - smoothstep(0.95 * lc, 1.05 * lc, dist)) * 2.0;
-    a /= ls;
-    sum += textureLod(uSource, at, 0.0).rgb * a; w += a;
+    float t = (float(i) + 0.5 + 0.8 * jitter) / float(N); vec2 step1 = 0.5 * vn * t;
+    Tap a = tap(vUv + step1, 0.5 * len * t), b = tap(vUv - step1, 0.5 * len * t);
+    // Behind a moving edge the far side stands in for what the near side hides.
+    bvec2 mirror = bvec2(a.z > b.z, b.reach > a.reach);
+    if (all(mirror)) a.w = b.w;
+    if (!any(mirror)) b.w = a.w;
+    sum += a.c * a.w + b.c * b.w; w += a.w + b.w;
   }
-  o = vec4(sum / w, c.a);
+  w /= float(2 * N);
+  o = vec4(sum / float(2 * N) + (1.0 - w) * c.rgb, c.a);
 }
