@@ -46,7 +46,7 @@ def blued(s):
     s.blast(0.0045, (box & (n[:, 1] > 0.9) & (np.abs(x) < 2.3)) * 1.0)
     s.rough += 0.20 * (box & (n[:, 1] > 0.85) & (np.abs(x) < 2.3) & (y > 17))
     s.cut((0, 0, 1), 0.8, 0.0050, inner & (np.abs(n[:, 2]) < 0.5))
-    s.rough += 0.12 * inner
+    s.rough += 0.12 * inner + 0.05 * (round_ & (r > 10.1))
     # Where it is carried, gripped and laid down the blue has gone thin.
     carry = box * ~inner * (np.exp(-((z + 28) / 46) ** 2) * step(-26, -46, y) + 0.7 * np.exp(-(((z + 185) / 20) ** 2)) * step(-20, -46, y))
     s.lay(carry * step(0.30, 0.70, s.broad) * 0.55, PLUM * 1.3, 0.28)
@@ -69,7 +69,7 @@ def blued(s):
     # Chamber and bore.
     s.lay(bar * (r < 11.6) * (z > 0) * (z < 74) * 0.85, STEEL * 0.92, 0.15)
     s.lay(bar * (r < 9.6) * (z > 74) * 0.75, [0.20, 0.19, 0.18], 0.24)
-    s.film(bar * (z > 460) * (r < 10.6) * 0.55, CARBON * 1.6, 0.6, 0.3)
+    s.film(bar * (z > 460) * (r < 10.1) * 0.55, CARBON * 1.6, 0.6, 0.3)
     s.film(inner * 0.35, CARBON * 1.8, 0.45, 0.6)
     s.film(0.30 * box * (x < -14) * np.exp(-np.maximum(np.hypot(z + 46, 1.8 * y) - 44, 0) / 6), CARBON * 1.8, 0.5, 0.6)
     # A little rust has started where sweat was not wiped off.

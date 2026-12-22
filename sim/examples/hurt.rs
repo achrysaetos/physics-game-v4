@@ -46,7 +46,7 @@ fn main() {
         s.spawn(|| loop {
             let i = next.fetch_add(1, Ordering::Relaxed);
             let Some(c) = cases.get(i) else { break };
-            let line = run(c, &brain, &art, &times, secs, wall, view, &out);
+            let line = run(&get, c, &brain, &art, &times, secs, wall, view, &out);
             table.lock().unwrap().push((i, line));
         });
     });
@@ -56,7 +56,7 @@ fn main() {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run(c: &Case, brain: &Option<Brain>, art: &Art, times: &[f64], secs: f64, wall: Option<f64>, view: f64, out: &str) -> String {
+fn run(get: &(dyn Fn(&str) -> Option<String> + Sync), c: &Case, brain: &Option<Brain>, art: &Art, times: &[f64], secs: f64, wall: Option<f64>, view: f64, out: &str) -> String {
     let root = env!("CARGO_MANIFEST_DIR");
     let mut w = World::new(serde_json::from_str(include_str!("../../spec/materials.json")).unwrap());
     let m = w.mat("concrete");
@@ -111,6 +111,14 @@ fn run(c: &Case, brain: &Option<Brain>, art: &Art, times: &[f64], secs: f64, wal
             let g = &p.harm;
             let fc = p.face(w.tick, w.rates.h);
             log.push(format!("{t:.2} at ({:+.2} {:+.2}) goes ({:+.1} {:+.1}) crouch {:.2} stand {:.2} {:.2} awake {:.2} pain {:.2} vigor {:.2} lost {:.0} press {:.2} effort {:.2} air {:+.2} face {} | {}", o.x, o.z, p.cmd.vel[0], p.cmd.vel[1], p.cmd.crouch, p.stand[0], p.stand[1], g.awake, g.pain, p.vigor, g.lost, g.pressure, g.effort, g.air, fc.iter().map(|x| format!("{x:.2}")).collect::<Vec<_>>().join(" "), p.instinct.as_ref().unwrap().tell(p, &w)));
+            if get("legs").is_some() {
+                let at = |i: u32| match w.bodies[i as usize].tag { sim::body::Tag::Segment { seg, .. } => NAMES[seg as usize].to_string(), t => format!("{t:?}") };
+                let legs = (14..22).map(|s| p.seg[s]).collect::<Vec<_>>();
+                let mut l = format!("     feet {:.2} {:.2}", w.origin(p.seg[16]).y, w.origin(p.seg[20]).y);
+                for j in [13, 14, 17, 18] { let (m, c) = (&p.muscles[j], w.joints[p.joint[j] as usize].c * 57.3); l += &format!(" | {j}: is ({:.0} {:.0} {:.0}) told ({:.0} {:.0} {:.0}) wanted {:.0} share {:.2} stiff {:.2}", c.x, c.y, c.z, m.over.x * 57.3, m.over.y * 57.3, m.over.z * 57.3, m.want.x * 57.3, m.over_w.x, m.stiff.x); }
+                for &c in &w.active { let c = &w.pairs[c as usize]; if legs.contains(&c.a) != legs.contains(&c.b) || legs.contains(&c.a) && c.load() > 0.0 { l += &format!(" {} on {} {:.0} N,", at(c.a), at(c.b), c.load() / w.rates.h); } }
+                log.push(l);
+            }
             shot += 1;
         }
         for _ in 0..(hz / 1000.0) as u64 { w.step(); }
