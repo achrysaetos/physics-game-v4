@@ -4,7 +4,7 @@ use crate::json::Json;
 use crate::spec::{section, Ballistics, Cartridge, Extractor, FrameSpec, MagCatch, MagazineSpec, Trigger};
 use glam::DVec3;
 
-section!(Carrier { mass, z_hammer, belly, friction, friction_mu } vec { com });
+section!(Carrier { mass, z_front, z_hammer, belly, friction, friction_mu } vec { com });
 section!(Bolt { mass, inertia, lug_r, lip, recess_r, belly, lug_gap, turn, bite, home, free, mu } vec { com });
 section!(Cam { r, start, end, stop, slack });
 section!(Buffer { mass, weights, rub, slack, travel, length, z_front });
@@ -19,7 +19,7 @@ section!(Disconnector { mass, inertia, hook_r, gap, bevel, bevel_turn, spring0, 
 section!(Safety { mass, inertia, thumb_r, fire, free, detent, play } vec { pivot });
 section!(FiringPin { mass, length, travel, rest, drag });
 section!(Ejector { mass, x, y, proud, travel, spring0, rate });
-section!(BoltCatch { mass, z, low, lift, spring, x, mu, reach } vec { thumb });
+section!(BoltCatch { mass, z, low, lift, spring, x, mu, reach } vec { pivot, thumb });
 section!(Handle { mass, travel, gap, friction, y, z_grab, z_latch, latch_x, latch_inertia, latch_arm, latch_free, latch_max, latch_spring0, latch_rate });
 section!(Cover { mass, inertia, height, open, torque0, rate, detent, detent_turn, nudge, nudge_z0, nudge_z1 } vec { pivot });
 section!(Port { z_rear, z_front, y_low, y_high, x_in, x_out, deflector_x, deflector_z });

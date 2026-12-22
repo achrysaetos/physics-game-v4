@@ -1,21 +1,9 @@
 """Numbers of spec/pistol.json in millimetres, and the few poses the shapes depend on."""
-import json
 import math
-from pathlib import Path
 
-SPEC = json.loads((Path(__file__).resolve().parents[3] / "spec/pistol.json").read_text())
+from mm import Mm, read
 
-
-class Mm:
-    """Lengths in mm. Keys that are angles or counts are read from SPEC directly."""
-
-    def __init__(self, d):
-        for k, v in d.items():
-            if isinstance(v, list) and all(isinstance(x, (int, float)) for x in v):
-                setattr(self, k, [x * 1000 for x in v])
-            elif isinstance(v, (int, float)):
-                setattr(self, k, v * 1000)
-
+SPEC = read("pistol")
 
 slide, port, breech, barrel, chamber = (Mm(SPEC[k]) for k in ("slide", "port", "breech", "barrel", "chamber"))
 spring, rod, hammer, sear, disc = (Mm(SPEC[k]) for k in ("recoil_spring", "guide_rod", "hammer", "sear", "disconnector"))

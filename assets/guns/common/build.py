@@ -355,7 +355,7 @@ def bake(obs, size, samples):
 def follow(maps, names):
     """Where a node came from a distance field, take the field's own normal texel by texel, so the
     triangles that stand for it leave no trace."""
-    for name, (field, moved) in kit.FIELDS.items():
+    for name, field, moved in [(k, *f) for k, fs in kit.FIELDS.items() for f in fs]:
         sel = maps["id"][..., 0] == names.index(name) + 1
         n = maps["nrm"][sel]
         n /= np.maximum(np.linalg.norm(n, axis=1), 1e-6)[:, None]

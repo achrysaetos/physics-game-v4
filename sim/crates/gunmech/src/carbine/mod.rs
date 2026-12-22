@@ -376,7 +376,7 @@ impl Carbine {
             Part::Extractor => {
                 let e = &s.extractor;
                 let turn = about_z(-q(D::Turn));
-                let open = DQuat::from_rotation_y(q(D::Extractor) / (e.hook_z - e.pivot.z));
+                let open = DQuat::from_rotation_y(-q(D::Extractor) / (e.hook_z - e.pivot.z));
                 (DVec3::Z * bolt + turn * e.pivot, turn * open)
             }
             Part::Ejector => {
@@ -391,11 +391,11 @@ impl Carbine {
             Part::Trigger => (s.trigger.pivot, up(-q(D::Trigger))),
             Part::Disconnector => (s.trigger.pivot, up(-q(D::Disc))),
             Part::Safety => (s.safety.pivot, up(q(D::Safety))),
-            Part::BoltCatch => (DVec3::new(s.bolt_catch.x, s.bolt_catch.low + q(D::Catch), s.bolt_catch.z), about_z(q(D::Catch) / 0.014)),
-            Part::MagCatch => (DVec3::new(-q(D::MagCatch), s.mag_catch.y, s.mag_catch.z), DQuat::IDENTITY),
+            Part::BoltCatch => (s.bolt_catch.pivot, about_z(-q(D::Catch) / (s.bolt_catch.pivot.x - s.bolt_catch.x))),
+            Part::MagCatch => (DVec3::new(q(D::MagCatch), s.mag_catch.y, s.mag_catch.z), DQuat::IDENTITY),
             Part::Handle => (DVec3::new(0.0, s.handle.y, q(D::Handle)), DQuat::IDENTITY),
-            Part::HandleLatch => (DVec3::new(s.handle.latch_x, s.handle.y, s.handle.z_latch + q(D::Handle)), DQuat::from_rotation_y(-q(D::Latch))),
-            Part::Cover => (s.cover.pivot, about_z(-q(D::Cover))),
+            Part::HandleLatch => (DVec3::new(s.handle.latch_x, s.handle.y, s.handle.z_latch + q(D::Handle)), DQuat::from_rotation_y(q(D::Latch))),
+            Part::Cover => (s.cover.pivot, about_z(q(D::Cover))),
             Part::Magazine => (s.magazine.origin + sunk, DQuat::IDENTITY),
             Part::Follower => {
                 let (p, q) = tube::follower_pose(s, q(D::Follower) - q(D::Mag));
@@ -519,7 +519,7 @@ impl Works<N> for Carbine {
         }
         if inp.slide_stop != 0.0 {
             k.add(D::Catch, -inp.slide_stop);
-            k.external(s.bolt_catch.thumb, DVec3::NEG_Y * inp.slide_stop);
+            k.external(s.bolt_catch.thumb, DVec3::NEG_X * inp.slide_stop);
         }
         if inp.mag_catch != 0.0 {
             k.add(D::MagCatch, inp.mag_catch);
