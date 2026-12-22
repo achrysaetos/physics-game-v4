@@ -39,7 +39,7 @@ for (let k = 0; k / HZ <= to; k++) {
   if (tick > done) { x.play_run(p, tick - done); done = tick; }
   x.play_view(p);
   const e = view('events'); for (let j = 0; j + 16 <= e.length; j += 16) events.push([e[j], +(k / HZ + e[j + 1]).toFixed(5), ...rnd(e.slice(j + 2, j + 16))]);
-  if (k / HZ >= from) frames.push({ t: k / HZ, bones: rnd(view('bones')), face: rnd(view('face')), ...(process.env.PROPS ? { bodies: rnd(view('bodies')), rounds: rnd(view('rounds')) } : {}) });
+  if (k / HZ >= from) frames.push({ t: k / HZ, bones: rnd(view('bones')), face: rnd(view('face')), ...(process.env.GUNS ? { guns: rnd(view("guns")), rounds: rnd(view("rounds")) } : {}), ...(process.env.PROPS ? { bodies: rnd(view('bodies')), rounds: rnd(view('rounds')) } : {}) });
 }
 writeFileSync(out, JSON.stringify({ people: people.map((c) => c.id), frames, events, hash: [1, 0].map((h) => x.play_hash(p, h).toString(16).padStart(8, '0')).join('') }));
 console.log(out, frames.length, 'moments', events.length, 'events', 'hash', [1, 0].map((h) => x.play_hash(p, h).toString(16).padStart(8, '0')).join(''));
