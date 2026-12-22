@@ -16,7 +16,7 @@ except ImportError: from street_plain import LOOKS
 OUT = os.path.join(SP.SHOP.REPO, 'web', 'areas', 'street')
 WALLS = {'stock_brick', 'red_brick', 'dark_red_brick', 'painted_brick', 'ext_brick', 'stucco'}
 PALE = {'painted_brick', 'stucco', 'trim_white'}
-GROUND = {'asphalt', 'flags', 'kerb', 'setts', 'yard_concrete', 'earth'}
+GROUND = {'felt', 'asphalt', 'flags', 'kerb', 'setts', 'yard_concrete', 'earth'}
 
 
 # ------------------------------------------------------------------ dirt
@@ -139,13 +139,15 @@ def mouldings(m):
         elif end.startswith('arch'): m.queue(s)
         elif '_cill' in end: m.run(s, look, [(d[0], y0), (d[1] - .018, y0), (d[1], y0 + .012), (d[1], y1 - .020), (d[1] - .008, y1 - .009), (d[0], y1)])
         elif look in ('dim', 'blind'): m.queue(s, keep=lambda n: n @ F.n > .9, sure=True)
-    s = m.by['own_downpipe'].s; F, u, y, d = m.at('own_downpipe'); m.claimed.add(s['id']); c = ((u[0] + u[1]) / 2, (d[0] + d[1]) / 2); pipe(m, F, s['cut'], c, y)
+        elif end in ('downpipe', 'uppipe'): m.claimed.add(id); pipe(m, F, s['cut'], ((u[0] + u[1]) / 2, (d[0] + d[1]) / 2), y, foot=y0 < 1)
+        elif end.endswith('_hopper'): c, e = (u[0] + u[1]) / 2, y1 - y0; m.run(s, look, [(d[0], y0), (.13, y0), (.135, y0 + .02), (.20, y0 + e * .55), (.23, y0 + e * .62), (.23, y1), (d[0], y1)], 9)
 
 
-def pipe(m, F, cut, c, y, r=.043, look='cast_iron'):
+def pipe(m, F, cut, c, y, foot=True, r=.043, look='cast_iron'):
     """A cast rainwater pipe: lengths with a collar at each joint, held off the wall by ears, a shoe at the foot."""
     def sweep(P, r, n=10, caps=True): p, N, UV, T, LUV, ch = tube(P, r, n, caps); m.add(cut, look, p, N, UV[:, ::-1] / np.array(m.L[look]['rep']), T, LUV, ch)
-    sweep([F.at(c[0], y[0] + .10, c[1]), F.at(c[0], y[1], c[1])], r - .006, caps=False); sweep([F.at(c[0], y[0] + .14, c[1]), F.at(c[0], y[0] + .06, c[1] + .012), F.at(c[0], y[0], c[1] + .05)], r - .004)
+    sweep([F.at(c[0], y[0] + .10 * foot, c[1]), F.at(c[0], y[1], c[1])], r - .006, caps=False)
+    if foot: sweep([F.at(c[0], y[0] + .14, c[1]), F.at(c[0], y[0] + .06, c[1] + .012), F.at(c[0], y[0], c[1] + .05)], r - .004)
     for k in np.arange(y[0] + .3, y[1], 1.45): sweep([F.at(c[0], k, c[1]), F.at(c[0], k + .075, c[1])], r); sweep([F.at(c[0] - .075, k + .04, c[1] - .03), F.at(c[0] + .075, k + .04, c[1] - .03)], .009, 6)
 
 

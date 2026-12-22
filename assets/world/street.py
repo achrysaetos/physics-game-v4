@@ -101,6 +101,12 @@ def shopfront(F, id, u, y1, door, paint, stall='stall_tiles', riser=.55, bars=2,
         F.box(f'{id}_floor', 'pine', (a, b), (-.10, .02), (-3.2, -.24), look='floorboards'); F.box(f'{id}_back', 'plaster', (a, b), (.02, 3.1), (-3.25, -3.2), look='inner_wall', thick=.05); F.box(f'{id}_ceil', 'plaster', (a, b), (3.05, 3.1), (-3.2, 0), look='inner_wall', thick=.05)
 
 
+def downpipe(F, u, y, id='downpipe'):
+    """A cast pipe that stands clear of the pilasters, with its hopper under the cornice."""
+    F.box(id, 'steel', (u - .045, u + .045), y, (.13, .22), look='cast_iron', thick=.004)
+    if y[1] > 6: F.box(id + '_hopper', 'steel', (u - .12, u + .12), (y[1], y[1] + .22), (.02, .23), look='cast_iron', thick=.004)
+
+
 HIGH = [(3.45, 6.55, 0, 0, .70, 1.85), (6.55, 9.15, 0, 0, .62, 1.45)]
 def floors(n, w=(1.05, 1.0)): return [(y0, y1, n, w[k], s, h) for k, (y0, y1, _, _, s, h) in enumerate(HIGH)]
 
@@ -111,15 +117,15 @@ def terrace(R):
     # a fascia any deeper would cut the sun off the top of the shop's windows
     frontage(F, w, 0, 'paint_own', ends=(.36, .36), drop=.47); U = Face(R, 'own', (FX, SN), (-1, 0), 'own_upper')
     upper(U, w, 0, floors(3), 'stock_brick', seed=3)
-    F.box('downpipe', 'steel', (w - .16, w - .07), (.05, 3.3), (.13, .22), look='cast_iron', thick=.004)
+    downpipe(F, w - .115, (.05, 3.3)); downpipe(U, w - .115, (3.56, 8.72), 'uppipe')
     N = Face(R, 'north', (FX, SN - 6.6), (-1, 0), 'north')
     frontage(N, 6.6, 0, 'paint_green'); N.wall('gf', 'brick', (0, 6.6), (FOOT, 3.45), ([(.42, 6.18)], (0, 2.92)), .33, 'red_brick')
-    shutter(N, 'sh0', (.50, 4.72), (0, 2.62)); shutter(N, 'sh1', (4.98, 6.10), (0, 2.62)); N.box('post', 'steel', (4.78, 4.92), (0, 2.92), (-.12, -.02), look='galvanised', thick=.004)
-    N.box('dark', 'plaster', (.42, 6.18), (0, 2.92), (-.34, -.30), look='dim'); upper(N, 6.6, 0, floors(2, (1.25, 1.15)), 'painted_brick', head='hood', trim='trim_white', seed=8)
+    shutter(N, 'sh0', (.455, 4.745), (0, 2.62)); shutter(N, 'sh1', (4.955, 6.145), (0, 2.62)); N.box('post', 'steel', (4.78, 4.92), (0, 2.92), (-.12, -.02), look='galvanised', thick=.004)
+    N.box('dark', 'plaster', (.42, 6.18), (0, 2.92), (-.34, -.30), look='dim'); upper(N, 6.6, 0, floors(2, (1.25, 1.15)), 'painted_brick', head='hood', trim='trim_white', seed=8); downpipe(N, .115, (.05, 8.72))
     N2 = Face(R, 'north2', (FX, SN - 13.4), (-1, 0), 'north2')
     frontage(N2, 6.8, 0, 'paint_blue'); N2.wall('gf', 'brick', (0, 6.8), (FOOT, 3.45), ([(.42, 6.38)], (0, 2.92)), .33, 'red_brick'); shopfront(N2, 'sf', (.42, 6.38), 2.92, 2.9, 'paint_blue'); upper(N2, 6.8, 0, floors(3), 'red_brick', seed=5)
     S = Face(R, 'south', (FX, PASS[1]), (-1, 0), 'south')
-    frontage(S, 7.0, 0, 'paint_cream'); S.wall('gf', 'brick', (0, 7.0), (FOOT, 3.45), ([(.42, 6.58)], (0, 2.92)), .33, 'stock_brick'); shopfront(S, 'sf', (.42, 6.58), 2.92, 1.7, 'paint_cream', stall='stall_green'); upper(S, 7.0, 0, floors(3), 'stock_brick', seed=11)
+    frontage(S, 7.0, 0, 'paint_cream'); S.wall('gf', 'brick', (0, 7.0), (FOOT, 3.45), ([(.42, 6.58)], (0, 2.92)), .33, 'stock_brick'); shopfront(S, 'sf', (.42, 6.58), 2.92, 1.7, 'paint_cream', stall='stall_green'); upper(S, 7.0, 0, floors(3), 'stock_brick', seed=11); downpipe(S, 6.885, (.05, 8.72))
     # party and flank walls, and roofs
     for nm, z0, z1, cut, look in (('own', SN, SS, 'own_upper', 'stock_brick'), ('north', SN - 6.6, SN, 'north', 'painted_brick'), ('north2', SN - 13.4, SN - 6.6, 'north2', 'red_brick'), ('south', PASS[1], PASS[1] + 7.0, 'south', 'stock_brick')):
         yb = 3.45 if nm == 'own' else FOOT; back = FX + 8.4
@@ -143,6 +149,11 @@ def opposite(R):
         G.wall('gf', 'brick', (0, m), (FOOT, 3.45), ([(m * f - .55, m * f + .55) for f in (.2, .42, .64, .86)], (.95, 2.55)), .33, wall)
         for i, f in enumerate((.2, .42, .64, .86)): sash(G, f'gw{i}', (m * f - .55, m * f + .55), (.95, 2.55), sill=trim, blind=.4)
         upper(G, m, 0, [(y0, y1, 5, 1.05, .75, 1.8 - .3 * k) for k, (y0, y1) in enumerate(hs)], wall, trim=trim, head='hood' if sgn < 0 else 'flat', seed=30 + w)
+        downpipe(F, L - .115 if sgn > 0 else .115, (.05, 9.0))
+        # closed at the back and on top, or the low sun shines right through the house
+        P = [b + (0, sgn * .33) - AXIS * -.33, np.array([FAR - .33, sgn * (END + 3)]), np.array([along(T, 0)[0], sgn * (END + 3)]), along(T, w * (HALF + .33))]
+        R.prism(f'{nm}_roof', 'concrete', [tuple(p) for p in P], 'y', 9.5, 9.66, cut=cut, look='felt')
+        for i, (p, q) in enumerate(((P[1], P[2]), (P[2], P[3]))): o = (q - p) / np.linalg.norm(q - p); o = np.array([-o[1], o[0]]) * (.22 if (P[0] - p) @ np.array([-o[1], o[0]]) > 0 else -.22); R.prism(f'{nm}_back{i}', 'brick', [tuple(p), tuple(q), tuple(q + o), tuple(p + o)], 'y', FOOT, 9.5, cut=cut, look='stock_brick')
 
 
 def passage(R):
