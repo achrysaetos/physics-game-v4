@@ -22,7 +22,8 @@ def lid_rings():
         v = B.base()[0][m]
         c = v.mean(0)
         a = np.arctan2(v[:, 1] - c[1], (v[:, 0] - c[0]) * (1 if s == "l" else -1))
-        out[s] = m[np.argsort(a)]
+        m = m[np.argsort(a)]
+        out[s] = np.roll(m, -np.argmax(abs(B.base()[0][m][:, 0])))
     B._cache["lids"] = out
     return out
 

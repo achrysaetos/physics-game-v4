@@ -33,8 +33,9 @@ vec3 emission(vec3 q, float age) {     // q: radial, radial, axial metres from t
   float skin = 1.0 - smoothstep(0.42, 0.95, d);
   float flame = skin * (0.35 + 1.3 * smoothstep(0.35, 0.75, fine)) * uPlumeShape.z * exp(-sq((e - 0.6) / (e < 0.6 ? 0.35 : 1.1))) * smoothstep(0.0, 0.012, z);
   float heat = saturate(core * 0.4 + plate * 0.7 + skin * 0.55 * exp(-e * 0.5));
-  vec3 color = mix(vec3(1.0, 0.27, 0.045), vec3(1.0, 0.66, 0.32), heat);
-  return color * (core + shell + plate + flame * 1.4);
+  vec3 color = mix(vec3(1.0, 0.33, 0.028), vec3(1.0, 0.70, 0.27), heat);
+  float open = smoothstep(0.0, 0.03, z);          // the gas is still dark and dense where it leaves the bore
+  return color * (core + (shell + plate) * (0.15 + 0.85 * open) + flame * 1.4);
 }
 void main() {
   vec3 v = normalize(vWorld - uCam);
@@ -46,12 +47,13 @@ void main() {
   float z = linearDepth(textureLod(gDepth, gl_FragCoord.xy / uOutSize, 0.0).r) / max(dot(v, uCamFwd), 1e-3);
   t1 = min(t1, z);
   if (t1 <= t0) discard;
-  const int N = 56;
-  float dt = (t1 - t0) / float(N), jitter = hashi(ivec3(gl_FragCoord.xy, uFrame)).x;
+  const int N = 88;
+  float dt = (t1 - t0) / float(N), jitter = ign(gl_FragCoord.xy, uFrame);
   vec3 L = vec3(0.0);
   for (int i = 0; i < N; i++) {
-    float when = mix(uPlume.x, uPlume.y, fract(float(i) * 0.61803 + jitter * 0.13));
+    float when = mix(uPlume.x, uPlume.y, fract(float(i) * 0.61803 + jitter * 0.05));
     if (when >= 0.0) L += emission(ro + rd * (t0 + (float(i) + jitter) * dt), when) * dt;
   }
-  o = vec4(L * uPlumeGlow, 0.0);
+  // Burning powder smoke hides some of what is behind it.
+  o = vec4(L * uPlumeGlow, 0.75 * (1.0 - exp(-luma(L) * 45.0)));
 }

@@ -72,15 +72,19 @@ export class SunShadow {
   }
 }
 
-/** Draws every batch with the material that `pick` returns. */
+const FRUSTUM = new THREE.Frustum(), CLIP = new THREE.Matrix4();
+
+/** Draws every batch in the camera's sight with the material that `pick` returns. */
 export function draw(
   r: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, rt: THREE.WebGLRenderTarget | null,
   batches: readonly Batch[], pick: (b: Batch) => THREE.Material | null, clear: boolean, face = 0,
 ): void {
   scene.children.length = 0;
+  FRUSTUM.setFromProjectionMatrix(CLIP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
   for (const b of batches) {
+    if (b.hidden || (b.bounds && !FRUSTUM.intersectsSphere(b.bounds))) continue;
     const m = pick(b);
-    if (!m || b.hidden) continue;
+    if (!m) continue;
     b.mesh.material = m;
     scene.children.push(b.mesh);
   }
