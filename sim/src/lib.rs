@@ -19,6 +19,8 @@ pub mod person;
 pub mod train;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod film;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod stage;
 pub mod play;
 pub mod scene;
 pub mod four;

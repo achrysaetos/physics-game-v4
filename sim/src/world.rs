@@ -702,13 +702,22 @@ impl World {
         self.refresh_lists();
         let ray = Ray::new(o, d);
         let mut best: Option<RayHit> = None;
-        for (i, c) in self.colliders.iter().enumerate() {
-            if !c.alive || skip(self, i as u32) { continue; }
+        let end = o + d * max;
+        let bb = Aabb::new(o.min(end) - V3::splat(1e-6), o.max(end) + V3::splat(1e-6));
+        let mut near: Vec<u32> = vec![];
+        for g in [&self.statics, &self.sleepers] { g.query(&bb, |c| near.push(c)); }
+        for &b in &self.awake { near.extend(&self.bodies[b as usize].colliders); }
+        // The first of two that are equally far wins, so they are asked in order.
+        near.sort_unstable();
+        near.dedup();
+        for i in near {
+            let c = &self.colliders[i as usize];
+            if !c.alive || skip(self, i) { continue; }
             let pose = self.collider_pose(c);
             let lim = best.as_ref().map_or(max, |b| b.t);
             if let Some(h) = c.shape.cast_ray_and_get_normal(&pose, &ray, lim, true) {
                 if best.as_ref().map_or(true, |b| h.time_of_impact < b.t) {
-                    best = Some(RayHit { t: h.time_of_impact, collider: i as u32, body: c.body, normal: h.normal });
+                    best = Some(RayHit { t: h.time_of_impact, collider: i, body: c.body, normal: h.normal });
                 }
             }
         }
