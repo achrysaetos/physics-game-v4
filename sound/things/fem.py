@@ -182,8 +182,9 @@ def modes(x, t, mat, stiff, rho, count, guess=300.0):
     o = np.argsort(w)
     hz = np.sqrt(np.maximum(w[o], 0)) / (2 * np.pi)
     # Pieces that only touch along a line swing on it; such hinges ring no more than the six rigid motions do.
+    # A piece that floats free has six more, and its blows would not reach the rest.
     loose = int((hz < 0.01 * guess).sum())
-    if loose < 6 or loose > 12:
+    if loose < 6 or loose > 11:
         raise RuntimeError(f"{loose} motions without stiffness: {hz[:14]}")
     return hz[loose:], v[:, o[loose:]].reshape(len(x), 3, -1), float(m.sum())
 
