@@ -1,5 +1,6 @@
 //! One simulated adult: 22 rigid segments held together and moved only by joint torques.
 pub mod anatomy;
+pub mod balance;
 pub mod def;
 pub mod policy;
 pub mod sense;
@@ -80,6 +81,7 @@ pub struct Person {
     load_n: u32,
     pub action: Vec<f32>,
     pub policy: Option<Arc<Policy>>,
+    pub balance: balance::Balance,
     pub reflex_gain: f64,
     past: Vec<[V3; JOINTS]>,
     past_i: usize,
@@ -136,7 +138,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
         id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
         cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
         tone: 1.0, vigor: 1.0, brace: [1.0; 3], brace_lag: [1.0; 3], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
-        action: vec![], policy: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false,
+        action: vec![], policy: None, balance: Default::default(), reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false,
     };
     p.action = vec![0.0; p.act.len() + 3];
     p.pose(w, pos, yaw);
@@ -212,6 +214,7 @@ impl Person {
         }
         for &j in &self.joint { w.joints[j as usize].clear_impulses(); }
         self.history.clear();
+        self.balance.reset();
         for p in self.past.iter_mut() { *p = [V3::ZERO; JOINTS]; }
     }
 
@@ -235,13 +238,14 @@ impl Person {
         let brain = ((0.02 / h).round() as u64).max(1);
         if !self.external && (w.tick + (self.id as u64 * 7 % 10) * (brain / 10)) % brain == 0 {
             self.sense(w);
+            self.think(w);
             if let Some(p) = self.policy.clone() {
                 let o = self.observation(w);
                 let mut a = std::mem::take(&mut self.action);
                 p.eval(&o, &mut a);
                 self.act_on(&a);
                 self.action = a;
-            }
+            } else if self.balance.on { self.act_on(&vec![0.0; self.act.len() + 3]); }
         }
         if w.tick % ms == 0 { self.activate(w, h * ms as f64); }
     }
@@ -259,6 +263,13 @@ impl Person {
             self.load_acc[s as usize] += p.load() / w.rates.h;
         }
         self.load_n += 1;
+    }
+
+    /// Newtons pressing on a segment from outside the body, this step.
+    pub fn load_now(&self, w: &World, s: usize) -> f64 {
+        let b = self.seg[s];
+        let mine = self.seg[0]..self.seg[0] + SEGS as u32;
+        w.active.iter().map(|&i| &w.pairs[i as usize]).filter(|p| (p.a == b && !mine.contains(&p.b)) || (p.b == b && !mine.contains(&p.a))).map(|p| p.load()).sum::<f64>() / w.rates.h
     }
 
     pub fn sense(&mut self, w: &World) {
@@ -279,13 +290,22 @@ impl Person {
         o
     }
 
+    /// Advance the balance planner by one control step.
+    pub fn think(&mut self, w: &World) {
+        if !self.balance.on { return; }
+        let mut b = std::mem::take(&mut self.balance);
+        b.update(self, w);
+        self.balance = b;
+    }
+
     pub fn act_on(&mut self, a: &[f32]) {
         for (i, &(j, k)) in self.act.iter().enumerate() {
             let x = (a[i] as f64).clamp(-3.0, 3.0);
-            self.muscles[j].want[k] = self.rest_c[i] + self.scale[i] * x;
+            let base = self.balance.want.get(i).copied().unwrap_or(self.rest_c[i]);
+            self.muscles[j].want[k] = base + self.scale[i] * x;
         }
         let n = self.act.len();
-        for i in 0..3 { self.brace[i] = (1.0 + 0.5 * a[n + i] as f64).clamp(0.35, 1.8); }
+        for i in 0..3 { self.brace[i] = ((1.0 + 0.5 * a[n + i] as f64) * if i == 0 { self.balance.firm } else { 1.0 }).clamp(0.35, 1.8); }
     }
 
     fn activate(&mut self, w: &mut World, dt: f64) {

@@ -1,13 +1,13 @@
 //! A small feed-forward network trained offline (see train/). Pure f32 arithmetic with a fixed
 //! evaluation order, so native and wasm agree bit for bit.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Policy {
     mean: Vec<f32>,
     inv_std: Vec<f32>,
     layers: Vec<Layer>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Layer { rows: usize, cols: usize, w: Vec<f32>, b: Vec<f32> }
 
 impl Policy {

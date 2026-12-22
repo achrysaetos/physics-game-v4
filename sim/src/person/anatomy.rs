@@ -54,7 +54,10 @@ pub fn segment_mass(d: &PersonDef, s: usize, hull: &SharedShape) -> SegMass {
         let (ia, il) = (m * (across * l).powi(2), m * (along * l).powi(2).max((0.035f64).powi(2) * 0.6));
         return SegMass { m, com: ax * c, i: M3::from_diagonal(V3::splat(ia)) + crate::body::outer(u, u) * (il - ia) };
     }
-    let (_, com, i) = compound_mass(&[(hull.clone(), Pose::IDENTITY)], m);
+    let (_, com, mut i) = compound_mass(&[(hull.clone(), Pose::IDENTITY)], m);
+    // Shoulder girdle and neck move with the muscle wrapped round them, more than their own hull holds.
+    let r = match NAMES[s].trim_end_matches("_l").trim_end_matches("_r") { "clav" => 0.07, "neck" => 0.055, _ => 0.0 };
+    i += M3::from_diagonal(V3::splat(m * r * r));
     SegMass { m, com, i }
 }
 

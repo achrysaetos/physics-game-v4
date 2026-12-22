@@ -1,5 +1,7 @@
 """PPO with a motion prior for the balance controller. Resumable: python ppo.py --run NAME [--from ckpt.pt] [--stage N]."""
 import argparse, ctypes, json, os, struct, sys, time
+# Idle worker threads must sleep, not spin: the machine is shared.
+os.environ.update(OMP_WAIT_POLICY='PASSIVE', GOMP_SPINCOUNT='0', KMP_BLOCKTIME='0')
 import numpy as np
 import torch
 import torch.nn as nn
@@ -75,7 +77,7 @@ class Agent(nn.Module):
         self.no, self.npv = Norm(g.no), Norm(g.np)
         self.pi = mlp([g.no, *hid, g.na], 0.01)
         self.v = mlp([g.np, 320, 192, 1], 1.0)
-        self.log_std = nn.Parameter(torch.full((g.na,), -1.1))
+        self.log_std = nn.Parameter(torch.full((g.na,), -1.9))
 
 
 def export(agent, path):
@@ -113,7 +115,11 @@ def main():
     out = f'/tmp/train/{a.run}'
     os.makedirs(out, exist_ok=True)
     g = Gym(a.envs, a.threads, a.hz, a.seed, a.lib)
-    data = mocap.dataset(g.lib, skip=('Neutral_FR', 'Rushed_FW', 'Rushed_TR1', 'BentKnees_FW'))
+    cache = '/tmp/train/mocap.npz'
+    if not os.path.exists(cache):
+        np.savez(cache, **mocap.dataset(g.lib, skip=('Neutral_FR', 'Rushed_FW', 'Rushed_TR1', 'BentKnees_FW')))
+    data = dict(np.load(cache))
+    print('ready', flush=True)
     w = np.concatenate([np.full(len(v), (3.0 if k.endswith('_ID') else 1.0) * (0.5 if 'Crouched' in k else 1.0)) for k, v in data.items()])
     ref = torch.tensor(np.concatenate(list(data.values())))
     refw = torch.tensor(w / w.sum())
@@ -172,7 +178,7 @@ def main():
             d = disc(dn(bm.view(-1, g.nm))).view(T, N)
             style = (1 - 0.25 * (d - 1) ** 2).clamp(min=0)
             up = (bm[..., 42 + 47] > -2.2).float()
-            rew = br + a.style * style * up
+            rew = 0.05 * (br + a.style * style * up)
             adv = torch.zeros(T, N)
             last = torch.zeros(N)
             for t in reversed(range(T)):
@@ -204,16 +210,16 @@ def main():
                 v = ag.v(ag.npv(P[k])).squeeze(-1)
                 lv = ((v - RET[k]) ** 2).mean()
                 sym = ((mum - (mu[:half][:, ai] * as_).detach()) ** 2).mean()
-                loss = lpi + 0.5 * lv + 0.4 * sym - 0.0015 * ag.log_std.sum() + 0.0005 * (mu ** 2).sum(-1).mean()
+                loss = lpi + 0.5 * lv + 0.4 * sym - 0.0008 * ag.log_std.sum() + 0.0005 * (mu ** 2).sum(-1).mean()
                 opt.zero_grad(); loss.backward()
                 nn.utils.clip_grad_norm_(ag.parameters(), 1.0)
                 opt.step()
-                ag.log_std.data.clamp_(-2.6, -0.3)
+                ag.log_std.data.clamp_(-3.0, -0.7)
                 with torch.no_grad():
                     kls.append((((mu - LP_now_mu[k]) / std) ** 2 * 0.5).sum(-1).mean().item()); vls.append(lv.item())
-            if kls[-1] > 0.045: break
+            if kls[-1] > 0.09: break
         kl = np.mean(kls[-4:])
-        lr = max(5e-5, lr / 1.4) if kl > 0.025 else min(1.2e-3, lr * 1.2) if kl < 0.010 else lr
+        lr = max(1e-4, lr / 1.3) if kl > 0.05 else min(1.2e-3, lr * 1.2) if kl < 0.025 else lr
         for q in opt.param_groups: q['lr'] = lr
         # Motion prior.
         ok = M[M[:, 42 + 47] > -2.2]
@@ -232,7 +238,7 @@ def main():
             dopt.zero_grad(); dl.backward(); dopt.step()
         it += 1
         total += T * N
-        if it % 10 == 0:
+        if it % 10 == 0 or it - it0 < 3:
             e = np.array(ends[-400:]) if ends else np.zeros((1, g.ni + 1))
             n = np.maximum(e[:, 13], 1)
             m = (e[:, :13] / n[:, None]).mean(0)

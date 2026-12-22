@@ -322,7 +322,7 @@ impl Env {
         let mut rew;
         if !self.fallen {
             rew = 0.25 + 1.0 * r_vel + 0.35 * r_head + 0.35 * r_h + 0.3 * r_up + 0.3 * r_pos + 1.0 * feet_r
-                - 0.9 * slip - 0.25 * (hit - 1.7).max(0.0).min(3.0) - k.effort * (0.035 * effort + 0.10 * power)
+                - 0.9 * slip - 0.25 * (hit - 1.7).max(0.0).min(3.0) - k.effort * (0.035 * effort + 0.02 * power)
                 - 0.006 * rate.min(40.0) - 0.004 * jerk.min(60.0) - 0.4 * over - 0.15 * quiet;
         } else {
             // On the way down or on the floor: land softly, spare the head, then lie quietly.

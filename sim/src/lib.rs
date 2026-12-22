@@ -7,4 +7,8 @@ pub mod math;
 pub mod person;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod train;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod film;
+pub mod scene;
+pub mod ffi;
 pub mod world;

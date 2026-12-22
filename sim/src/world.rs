@@ -22,11 +22,13 @@ pub struct Rates {
     pub joints: u64,
     /// Base steps between updates of muscle activation and reflexes.
     pub muscles: u64,
+    /// Solver sweeps per base step.
+    pub passes: u64,
 }
 
 impl Rates {
     pub fn at(hz: f64) -> Self {
-        Rates { h: 1.0 / hz, collide: (hz / 600.0).round().max(1.0) as u64, joints: (hz / 1500.0).round().max(2.0) as u64, muscles: (hz / 1000.0).round().max(1.0) as u64 }
+        Rates { h: 1.0 / hz, collide: (hz / 600.0).round().max(1.0) as u64, joints: (hz / 1500.0).round().max(1.0) as u64, muscles: (hz / 1000.0).round().max(1.0) as u64, passes: 1 }
     }
 }
 
@@ -368,17 +370,19 @@ impl World {
             t.solve(a, b, h);
         }
         let n = self.awake_joints.len();
-        for i in 0..n {
-            // Alternate sweep direction so error does not pile up at one end of a chain.
-            let i = if self.tick & 1 == 0 { n - 1 - i } else { i };
-            let j = &mut self.joints[self.awake_joints[i] as usize];
-            let (a, b) = two(kin, j.a, j.b);
-            j.solve(a, b, &jr);
-        }
-        for &i in &self.active {
-            let p = &mut self.pairs[i as usize];
-            let (a, b) = two(kin, p.a, p.b);
-            p.solve(a, b, h);
+        for pass in 0..self.rates.passes {
+            for i in 0..n {
+                // Alternate sweep direction so error does not pile up at one end of a chain.
+                let i = if (self.tick + pass) & 1 == 0 { n - 1 - i } else { i };
+                let j = &mut self.joints[self.awake_joints[i] as usize];
+                let (a, b) = two(kin, j.a, j.b);
+                j.solve(a, b, &jr);
+            }
+            for &i in &self.active {
+                let p = &mut self.pairs[i as usize];
+                let (a, b) = two(kin, p.a, p.b);
+                p.solve(a, b, h);
+            }
         }
         let mut waking: Vec<u32> = vec![];
         for &i in &self.active {
