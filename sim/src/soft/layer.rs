@@ -182,6 +182,8 @@ pub struct Moment<'a> {
     /// Things hung on the body over the cloth, which they keep down.
     pub worn: &'a [Solid],
     pub flesh: &'a [Flesh<'a>],
+    /// The trousers under a top.
+    pub hems: Option<(&'a Hems, &'a Trousers)>,
     /// How far belly and thighs are off their bones.
     pub quiver: [F3; 3],
     /// Which way the edges are swept, so that no end of a chain is favoured.
@@ -305,6 +307,7 @@ fn settle(node: &mut [Node], s: &Sheet, m: &Moment, solids: &[&Solid], desk: &De
     let (n, rate, all) = (s.free, 1.0 / m.dt, Four::all);
     let Desk { skin, lost, .. } = desk;
     let reach = (1u32 << m.flesh.len()) - 1;
+    let hems = m.hems.filter(|_| s.top);
     let mut pulse = Pulse::default();
     let (mut fastest, mut change) = (Four::ZERO, Four::ZERO);
     for (g, four) in s.fours.iter().enumerate() {
@@ -341,9 +344,10 @@ fn settle(node: &mut [Node], s: &Sheet, m: &Moment, solids: &[&Solid], desk: &De
         u = bounds(u, way, gap_now, rate, m.haste);
         // The rest is for few, one at a time.
         let stray = all(0.004).less(d.bent).or(all(1.5 * 1.5 * STRAY * STRAY).less(off.square())).bits();
+        let low = hems.map_or(0, |(h, _)| (0..4).filter(|&l| h.room[own[l]].is_some()).map(|l| 1 << l).sum::<u32>());
         let touch = if solids.is_empty() { [0; 4] } else { touching(solids, here) };
         let meet = if stray == 0 { [0; 4] } else { meeting(m, four.near & reach, s.top, here, stray) };
-        let odd = (0..4).filter(|&l| meet[l] != 0 || touch[l] != 0 || under[l].is_some()).map(|l| 1 << l).sum::<u32>();
+        let odd = (0..4).filter(|&l| meet[l] != 0 || touch[l] != 0 || under[l].is_some()).map(|l| 1 << l).sum::<u32>() | low;
         if odd != 0 {
             let (here, out, way, turned) = (here.each(), d.out.each(), way.each(), gap_now.array());
             let (mut each, with, off) = (u.each(), with.each(), off.each());
@@ -352,6 +356,7 @@ fn settle(node: &mut [Node], s: &Sheet, m: &Moment, solids: &[&Solid], desk: &De
                 let mut v = each[l] + with[l];
                 if let Some((far, b)) = under[l] { bound(&mut v, b.vel + b.spin.cross(here[l] - b.frame.o), -out[l], far - 0.002, rate, m.haste.max(HASTE)); }
                 if meet[l] != 0 { press(&mut v, s.top, meet[l] & s.back[own[l]].near, m, here[l], with[l], off[l], out[l], if turned[l] < 0.0 { way[l] } else { F3::ZERO }, rate); }
+                if let (true, Some((h, legs))) = (low >> l & 1 == 1, hems) { legs.keep_out(&mut v, here[l], h.room[own[l]].unwrap_or(0.0), rate, m.haste); }
                 for (k, b) in solids.iter().enumerate() {
                     if touch[l] >> k & 1 == 0 { continue; }
                     let p = b.frame.back(here[l] - b.frame.o).array();
@@ -383,6 +388,49 @@ fn settle(node: &mut [Node], s: &Sheet, m: &Moment, solids: &[&Solid], desk: &De
     pulse.fastest = fastest.array().into_iter().fold(pulse.fastest, f32::max);
     pulse.change = change.array().iter().sum::<f32>() / n as f32;
     pulse
+}
+
+/// The trousers where a top may hang over them, as they are now.
+#[derive(Default)]
+pub struct Trousers { at: Vec<Flock>, out: Vec<Flock>, vel: Vec<F3> }
+
+impl Trousers {
+    pub fn lay(h: &Hems, s: &Sheet, layer: &Layer, bones: &[Frame], folds: &[[f32; TARGETS]; 2], flesh: &[Flesh]) -> Trousers {
+        let mut o = Trousers::default();
+        for four in h.under.chunks(4) {
+            let (mut at, mut out) = ([F3::new(0.0, -1e3, 0.0); 4], [F3::ZERO; 4]);
+            for (l, &i) in four.iter().enumerate() {
+                let i = i as usize;
+                let f = Frame::blend(bones, &s.bone[i], &s.weight[i]);
+                at[l] = f.point(worn(s, i, folds)) + layer.node.get(i).filter(|_| i < s.free).map_or(F3::ZERO, |n| n.off);
+                out[l] = f.turn(s.normal[i]).unit();
+                // Twisting parts of a thigh go with it.
+                let of = |b: u32| flesh.get(match b { 56 => 14, 60 => 18, b => b as usize });
+                let (sum, whole) = s.bone[i].iter().zip(&s.weight[i]).filter_map(|(b, w)| Some((of(*b)?, *w))).fold((F3::ZERO, 1e-6), |(v, all), (k, w)| (v + (k.vel + k.spin.cross(at[l] - k.frame.o)) * w, all + w));
+                o.vel.push(sum * (1.0 / whole));
+            }
+            o.at.push(Flock::of(at));
+            o.out.push(Flock::of(out));
+        }
+        o
+    }
+
+    /// Keeps a node at `p` outside of the nearest part of them.
+    fn keep_out(&self, v: &mut F3, p: F3, room: f32, rate: f32, haste: f32) {
+        let here = Flock::all(p);
+        let mut best = (1.0f32, 0);
+        for (g, at) in self.at.iter().enumerate() {
+            let d = (*at - here).square();
+            if d.less(Four::all(best.0)).bits() == 0 { continue; }
+            for (l, d) in d.array().into_iter().enumerate() { if d < best.0 { best = (d, 4 * g + l); } }
+        }
+        let (d, i) = best;
+        if d > 0.05 * 0.05 { return; }
+        let (at, out) = (self.at[i / 4].each()[i % 4], self.out[i / 4].each()[i % 4]);
+        let high = (p - at).dot(out);
+        // Beside the outermost of them there are none.
+        if high < room && d - high * high < 0.03 * 0.03 { bound(v, self.vel[i], out, high - room, rate, haste); }
+    }
 }
 
 /// How lively a sheet was in one step: the greatest speed of a node against the body, and the mean change of speed, both squared.

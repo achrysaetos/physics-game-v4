@@ -18,7 +18,7 @@ LOOKS = {
         hair=dict(style="short", colour=(.060, .036, .020), grey=.06),
         under=dict(colour=(.27, .265, .255)),
         legs=dict(drape=dict(fabric="denim", length_extra=-.016, hem=.445, knee=.435, thigh_ease=.030, hip_ease=.035), material="cloth_jeans", extras=dict(sheen=.15), paint=lambda c, i: C.denim(c, i, wear=.55, dirt=.55), detail=("denim", .27, .9)),
-        top=dict(drape=dict(collar={}, split=.075, ease=.092, sleeve=dict(bicep=.405, elbow=.350, wrist=.285, cuff=.212, cuff_h=.062, extra=.014)), material="cloth_shirt", extras=dict(sheen=.28), paint=lambda c, i: C.shirting(c, i, warp=CHECK, napped=True, wear=.45, dirt=.4), detail=("flannel", .29, .8)),
+        top=dict(drape=dict(collar={}, split=.075, ease=.092, sleeve=dict(bicep=.405, elbow=.345, wrist=.245, cuff=.212, cuff_h=.062, extra=-.004)), material="cloth_shirt", extras=dict(sheen=.28), paint=lambda c, i: C.shirting(c, i, warp=CHECK, napped=True, wear=.45, dirt=.4), detail=("flannel", .29, .8)),
     ),
     # olive canvas overshirt worn loose, black T-shirt and jeans
     "shooter": dict(
