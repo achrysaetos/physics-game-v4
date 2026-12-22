@@ -47,6 +47,7 @@ uniform float uLightMapScale;
 #endif
 #ifdef BLOOD
 uniform sampler2D uBlood;
+uniform vec3 uBloodTile;
 #endif
 #ifdef CUT
 uniform vec4 uCut;           // keep where dot(xyz, p) < w
@@ -98,7 +99,10 @@ void main() {
   s.albedo = base.rgb; s.rough = uRough; s.metal = uMetal; s.ao = 1.0; s.coat = uCoat;
 #ifdef ORM
   vec3 orm = texture(uOrm, vUv).rgb;
-  s.ao = orm.r; s.rough *= orm.g; s.metal *= orm.b;
+#ifdef ORM_AO
+  s.ao = orm.r;
+#endif
+  s.rough *= orm.g; s.metal *= orm.b;
 #endif
   float angle = 0.0;
 #ifdef HAS_UV
@@ -139,7 +143,7 @@ void main() {
 
   vec3 params = vec3(s.coat, 0.0, 0.0);
 #ifdef BLOOD
-  vec4 blood = texture(uBlood, vUv);     // wet film, stain, dryness
+  vec4 blood = texture(uBlood, uBloodTile.xy + fract(vUv) * uBloodTile.z);     // wet film, stain, dryness
   float film = saturate(blood.r * 1.4), stain = saturate(blood.g * 1.2);
   vec3 stainColor = mix(vec3(0.16, 0.008, 0.006), vec3(0.055, 0.010, 0.006), blood.b);
   s.albedo = mix(s.albedo, s.albedo * stainColor * 2.2 + stainColor * 0.35, stain);

@@ -24,7 +24,9 @@ export interface Surface {
   map?: THREE.Texture | null;
   normalMap?: THREE.Texture | null;
   normalScale?: number;
+  /** Occlusion, roughness, metalness in red, green, blue. */
   orm?: THREE.Texture | null;
+  ormAo?: boolean;
   lightMap?: THREE.Texture | null;
   lightMapScale?: number;
   alpha?: boolean;
@@ -33,6 +35,9 @@ export interface Surface {
   grain?: readonly [number, number, number];
   cut?: CutGroup | null;
   cutColor?: readonly [number, number, number];
+  morph?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
+  /** Where this mesh's own 0..1 UV square sits in its person's blood sheet: x, y, size. */
+  bloodTile?: readonly [number, number, number];
 }
 
 export type Placement =
@@ -70,15 +75,15 @@ export class SurfaceFactory {
     if (s.twoSided) defines.TWO_SIDED = '';
     if (placement.kind === 'static') { defines.STATIC = ''; defines.MARKS_WORLD = ''; }
     if (placement.kind === 'instanced') { defines.INSTANCED = ''; if (placement.marks) defines.MARKS_BODY = ''; }
-    if (placement.kind === 'skinned') defines.SKINNED = '';
+    if (placement.kind === 'skinned') { defines.SKINNED = ''; if (s.morph) defines.MORPH = ''; }
     const vertexOnly = { ...defines };
     if (s.normalMap && has('uv')) defines.NORMALMAP = '';
-    if (s.orm) defines.ORM = '';
+    if (s.orm) { defines.ORM = ''; if (s.ormAo) defines.ORM_AO = ''; }
     if (s.lightMap && has('uv1')) defines.LIGHTMAP = '';
     if (s.procedural) defines.PROCEDURAL = '';
     if (s.cut) defines.CUT = '';
     const person = placement.kind === 'skinned' ? placement.person : 0;
-    if (placement.kind === 'skinned') defines.BLOOD = '';
+    if (placement.kind === 'skinned' && s.bloodTile && has('uv')) defines.BLOOD = '';
 
     const base = u(0);
     const c = s.color ?? [1, 1, 1], g = s.grain ?? [1, 0, 0], cc = s.cutColor ?? [0.5, 0.47, 0.43];
@@ -89,7 +94,8 @@ export class SurfaceFactory {
       uOrm: u(s.orm ?? null), uLightMap: u(s.lightMap ?? null), uLightMapScale: u(s.lightMapScale ?? 1),
       uGrain: u(new THREE.Vector4(g[0], g[1], g[2], 1)), uCutColor: u(new THREE.Vector3(...cc)),
       uBase: base, uPerson: u(person), uKind: u(placement.kind === 'instanced' ? placement.object : 0),
-      uIndex: u(placement.kind === 'static' ? placement.id ?? 0 : 0), uBlood: this.blood(person),
+      uIndex: u(placement.kind === 'static' ? placement.id ?? 0 : 0), uBlood: this.blood(person), uBloodTile: u(new THREE.Vector3(...(s.bloodTile ?? [0, 0, 1]))),
+      uMorph: u(s.morph?.texture ?? null), uMorphRows: u(s.morph?.rows ?? 0), uMorphWeight: s.morph?.weights ?? u([0, 0, 0, 0, 0, 0, 0, 0]),
       ...(s.cut ? { uCut: this.cutPlanes[s.cut] } : {}),
     };
     const uniforms = { ...this.shared, ...own };

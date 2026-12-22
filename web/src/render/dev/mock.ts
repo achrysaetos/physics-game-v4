@@ -1,19 +1,14 @@
 import materials from '../../../../spec/materials.json';
 import roomJson from '../../../../spec/room.json';
-import type { CameraState, FrameInput, PersonView, RoomSpec, WorldDefs } from '../frame';
+import { SEGMENTS, type CameraState, type FrameInput, type PersonView, type RoomSpec, type WorldDefs } from '../frame';
+import type { PersonSpec } from '../people';
 
 const room = roomJson as unknown as RoomSpec;
 const spawns = roomJson.spawns;
 const hash = (n: number) => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
 
-/** Rest-pose joint centres of a 1.78 m stand-in, until the people agent's specs arrive. */
-const REST: [number, number, number][] = [
-  [0, 0.95, 0], [0, 1.05, 0], [0, 1.18, 0], [0, 1.32, 0], [0, 1.5, 0], [0, 1.58, 0],
-  [0.03, 1.45, 0], [0.18, 1.45, 0], [0.38, 1.25, 0], [0.56, 1.07, 0],
-  [-0.03, 1.45, 0], [-0.18, 1.45, 0], [-0.38, 1.25, 0], [-0.56, 1.07, 0],
-  [0.09, 0.92, 0], [0.09, 0.5, 0], [0.09, 0.08, 0], [0.09, 0.03, 0.13],
-  [-0.09, 0.92, 0], [-0.09, 0.5, 0], [-0.09, 0.08, 0], [-0.09, 0.03, 0.13],
-];
+const specs = import.meta.glob<PersonSpec>('../../../../spec/people/*.json', { import: 'default', eager: true });
+const rest = (id: string): number[][] => { const j = specs[`../../../../spec/people/${id}.json`]!.joints; return SEGMENTS.map((s) => [...j[s]]); };
 const PARENT = [-1, 0, 1, 2, 3, 4, 3, 6, 7, 8, 3, 10, 11, 12, 0, 14, 15, 16, 0, 18, 19, 20];
 
 type Q = [number, number, number, number];
@@ -27,7 +22,7 @@ const rot = (q: Q, v: number[]): [number, number, number] => {
 };
 const ax = (x: number, y: number, z: number, a: number): Q => { const s = Math.sin(a / 2); return [x * s, y * s, z * s, Math.cos(a / 2)]; };
 
-function pose(pos: readonly number[], yaw: number, local: Record<number, Q>, drop = 0, root: Q = [0, 0, 0, 1], rest = REST): Float32Array {
+function pose(pos: readonly number[], yaw: number, local: Record<number, Q>, rest: number[][], drop = 0, root: Q = [0, 0, 0, 1]): Float32Array {
   const out = new Float32Array(22 * 7), R: Q[] = [], P: [number, number, number][] = [];
   for (let i = 0; i < 22; i++) {
     const p = PARENT[i]!, l = local[i] ?? [0, 0, 0, 1];
@@ -45,7 +40,7 @@ function pose(pos: readonly number[], yaw: number, local: Record<number, Q>, dro
 export const world: WorldDefs = {
   materials, room,
   bodyMeshes: room.props.map((p) => p.mesh),
-  people: ['p01', 'p02', 'p03'],
+  people: ['p01', 'p02', 'p03', 'p04'],
   guns: [{ id: 'pistol', parts: [] }],
   shardDefs: [],
 };
@@ -56,13 +51,15 @@ export const scene = new Set<string>();
 export function mockFrame(time: number, dt: number): FrameInput {
   const bodies = new Float32Array(room.props.length * 8);
   room.props.forEach((p, i) => bodies.set([i, ...p.pos, ...p.quat], i * 8));
-  const down = ax(0, 0, 1, -0.75), downR = ax(0, 0, 1, 0.75);
   const people: PersonView[] = [];
-  const add = (bones: Float32Array) => people.push({ bones, fingers: new Float32Array(10).fill(0.35), face: new Float32Array(6) });
-  const sway = Math.sin(time * 1.3) * 0.012;
-  add(pose(spawns.shooter.pos, spawns.shooter.yaw, { 1: ax(1, 0, 0, 0.05), 7: mul(ax(1, 0, 0, -1.35), ax(0, 1, 0, -0.5)), 8: ax(0, 1, 0, -0.5), 11: mul(ax(1, 0, 0, -1.35), ax(0, 1, 0, 0.5)), 12: ax(0, 1, 0, 0.5) }));
-  add(pose(spawns.people[0]!.pos, spawns.people[0]!.yaw, { 1: ax(1, 0, 0, 0.03 + sway), 7: down, 11: downR }));
-  add(pose([2.9, 0, -0.4], 1.9, { 0: ax(1, 0, 0, 0.1), 7: down, 11: downR, 14: ax(1, 0, 0, -0.25), 18: ax(1, 0, 0, 0.2) }));
+  const add = (bones: Float32Array, curl = 0.35, face: number[] = [0.12, 0, 0, 0, 0, 0]) => people.push({ bones, fingers: new Float32Array(10).fill(curl), face: new Float32Array(face) });
+  const sway = Math.sin(time * 1.3) * 0.012, down = ax(0, 0, 1, -0.62), downR = ax(0, 0, 1, 0.62);
+  // Aiming: both arms swung forward and in from the rest pose.
+  add(pose(spawns.shooter.pos, spawns.shooter.yaw, { 1: ax(1, 0, 0, 0.05), 7: mul(ax(0, 1, 0, -1.25), ax(0, 0, 1, 0.72)), 8: ax(0, 1, 0, -0.35), 11: mul(ax(0, 1, 0, 1.25), ax(0, 0, 1, -0.72)), 12: ax(0, 1, 0, 0.35) }, rest('p01')), 0.8);
+  add(pose(spawns.people[0]!.pos, spawns.people[0]!.yaw, { 1: ax(1, 0, 0, 0.03 + sway), 7: down, 11: downR }, rest('p02')));
+  add(pose([2.9, 0, -0.4], 1.9, { 0: ax(1, 0, 0, 0.1), 7: down, 11: downR, 14: ax(1, 0, 0, -0.25), 18: ax(1, 0, 0, 0.2) }, rest('p03')));
+  // Lying on his back.
+  add(pose([0.4, 0, 0.2], 0.7, { 7: down, 14: ax(0, 0, 1, 0.15), 15: ax(1, 0, 0, 0.5) }, rest('p04'), 0.86, ax(1, 0, 0, -Math.PI / 2)));
 
   const rounds: number[] = [];
   for (let i = 0; i < 40; i++) {
@@ -111,6 +108,8 @@ export const views: Record<string, CameraState> = {
   bench: orbit([4.9, 0.85, 1.4], -30, 34, 8, 11),
   flash: orbit([-3.4, 1.4, 0.1], 20, 14, 9, 14),
   plume: orbit([-3.92, 1.43, 0.1], 15, 10, 4, 6),
+  body: orbit([0.4, 0.1, 0.5], 40, 35, 9, 14),
+  face: orbit([4.72, 1.6, 0.1], -70, 6, 5, 5.5),
   hole: orbit([1.55, 1.3, 2.1], -70, 12, 4, 9),
   floor: orbit([0, 0, 0.9], 10, 38, 6, 12),
   glass: orbit([-3, 1.4, 2.4], 60, 16, 9, 16),

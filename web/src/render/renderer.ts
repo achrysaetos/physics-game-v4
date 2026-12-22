@@ -24,6 +24,8 @@ import { Flash } from './flash';
 import { Glass } from './glass';
 import { ProbeGi } from './gi';
 import { MarkTable } from './marks';
+import { Occluders } from './occluders';
+import { Skeletons } from './people';
 import { PoseTable } from './poses';
 import { SunShadow, draw } from './sun';
 import { SurfaceFactory, type Batch } from './surfaces';
@@ -82,6 +84,9 @@ class ShopRenderer implements Renderer {
   private readonly flash: Flash;
   private readonly haze: Air;
   private readonly glass: Glass;
+  private readonly occluders: Occluders;
+  private readonly skeletons = new Skeletons();
+  private faces: THREE.IUniform<number[]>[] = [];
   private readonly probesU: Uniforms;
   private readonly debug = u(0);
   private readonly out = u(new THREE.Vector2());
@@ -89,7 +94,7 @@ class ShopRenderer implements Renderer {
   private reset = true;
   private lastTime = NaN;
   private lastEv = 0;
-  private prev: { bodies: Float32Array; rounds: Float32Array; shards: Float32Array; guns: Float32Array[]; bones: Float32Array[] } | null = null;
+  private prev: { bodies: Float32Array; rounds: Float32Array; shards: Float32Array; guns: Float32Array[] } | null = null;
   private giDirty = true;
 
   constructor(canvas: HTMLCanvasElement, private readonly assetsBase: string) {
@@ -101,7 +106,7 @@ class ShopRenderer implements Renderer {
     this.three = r;
     this.scene.matrixWorldAutoUpdate = this.overlay.matrixWorldAutoUpdate = false;
 
-    this.shared = { ...this.view.uniforms, ...this.marks.uniforms, uPoses: this.poses.uniform, uBones: u<THREE.Texture | null>(null) };
+    this.shared = { ...this.view.uniforms, ...this.marks.uniforms, uPoses: this.poses.uniform, uBones: this.skeletons.uniform };
     this.lightU = {
       ...this.shared,
       uSunDepth: u(this.sun.map), uSunGlass: u<THREE.Texture | null>(null), uSunMatrix: u(this.sun.matrix), uSunScale: u(this.sun.scale), uSunDir: u(this.sun.dir), uSunRight: u(this.sun.right), uSunUp: u(this.sun.up), uSunE: u(new THREE.Vector3()),
@@ -123,6 +128,7 @@ class ShopRenderer implements Renderer {
     this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, () => u<THREE.Texture | null>(this.blank()));
     this.haze = new Air(this.lightU, this.tex, this.flash.uniforms, this.out);
     this.glass = new Glass(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.sun);
+    this.occluders = new Occluders(this.lightU, this.tex);
     this.lightU.uSunGlass!.value = this.glass.map.texture;
     const all = { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU, uDebug: this.debug, uOutSize: this.out };
     this.pass = {
@@ -183,7 +189,7 @@ class ShopRenderer implements Renderer {
     this.reset = true;
   }
 
-  resetHistory(): void { this.reset = true; this.view.reset(); this.prev = null; }
+  resetHistory(): void { this.reset = true; this.view.reset(); this.prev = null; this.skeletons.forget(); }
 
   private setWorld(world: WorldDefs): void {
     this.world = world;
@@ -210,9 +216,11 @@ class ShopRenderer implements Renderer {
     this.giDirty = true;
     this.haze.setRoom(room);
     this.glass.setRoom(room);
-    this.pending = loadWorld(world, this.assetsBase, this.factory, this.poses).then((batches) => {
+    this.pending = loadWorld(world, this.assetsBase, this.factory, this.poses).then((loaded) => {
       if (this.world !== world) return;
-      this.batches = batches;
+      this.batches = loaded.batches; this.faces = loaded.faces;
+      this.skeletons.setPeople(loaded.specs);
+      this.occluders.setWorld(loaded.specs, loaded.capsules);
       this.reset = true; this.giDirty = true;
       this.settled();
     });
@@ -263,6 +271,9 @@ class ShopRenderer implements Renderer {
 
     this.marks.update(frame.marks);
     this.uploadPoses(frame);
+    this.skeletons.update(frame.people, paused);
+    this.occluders.update(frame);
+    frame.people.forEach((p, i) => { const f = this.faces[i]; if (f) for (let k = 0; k < 3; k++) f.value[k] = p.face[k] ?? 0; });
 
     const shutter = options.shutter ?? 0.5;
     this.flash.update(frame, this.view.uniforms.uExposure!.value, shutter);
@@ -279,8 +290,7 @@ class ShopRenderer implements Renderer {
     draw(r, this.scene, this.view.camera, this.g, this.batches, (b) => b.gbuffer, true);
     this.pass.ao.run(r, this.aoRaw);
     this.pass.aoFilter.run(r, this.ao);
-    r.setClearColor(0xffffff, 1); r.setRenderTarget(this.occlusion); r.clear(true, false, false);
-    r.setClearColor(0x000000, 0);
+    this.occluders.render(r, this.occlusion);
     this.pass.light.run(r, this.lit);
     this.pass.ssr.run(r, this.ssr);
     this.haze.pass.run(r, this.air);
@@ -355,11 +365,10 @@ class ShopRenderer implements Renderer {
     p.add(f.rounds.length / STRIDE.rounds, (i) => `round:${f.rounds[i * STRIDE.rounds]}`, f.rounds, prev?.rounds ?? null, STRIDE.rounds, 1, (i) => f.rounds[i * STRIDE.rounds + 8]!);
     p.add(f.shards.length / STRIDE.shards, (i) => `shard:${f.shards[i * STRIDE.shards]}`, f.shards, prev?.shards ?? null, STRIDE.shards, 1, () => 0);
     f.guns.forEach((g, i) => p.add(g.length / 7, (k) => `gun:${w.guns[i]!.id}:${k}`, g, prev?.guns[i] ?? null, 7, 0, () => 0, (k) => i * 64 + k));
-    f.people.forEach((q, i) => p.add(22, (k) => `limb:${w.people[i]}:${k}`, q.bones, prev?.bones[i] ?? null, 7, 0, () => 0, (k) => i * 32 + k));
     p.end();
   }
   private remember(f: FrameInput): void {
-    this.prev = { bodies: f.bodies.slice(), rounds: f.rounds.slice(), shards: f.shards.slice(), guns: f.guns.map((g) => g.slice()), bones: f.people.map((q) => q.bones.slice()) };
+    this.prev = { bodies: f.bodies.slice(), rounds: f.rounds.slice(), shards: f.shards.slice(), guns: f.guns.map((g) => g.slice()) };
   }
 
   capture(frame: FrameInput, camera: CameraState, options: RenderOptions & { samples?: number } = {}): void {

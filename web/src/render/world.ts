@@ -1,39 +1,138 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { WorldDefs } from './frame';
+import type { CutGroup, WorldDefs } from './frame';
+import { bake, classify, extra, loadGlb, meshes, surfaceOf } from './art';
 import { blockoutLook, propGeometry, roomChunks } from './blockout';
-import { instanced, Kind, type Batch, type SurfaceFactory } from './surfaces';
+import { u } from './gl';
+import { BONE_NAMES, EYE_BONES, hullPerson, type PersonSpec } from './people';
+import { Cls, instanced, Kind, type Batch, type Surface, type SurfaceFactory } from './surfaces';
+import type { PropCapsule } from './occluders';
 import type { PoseTable } from './poses';
 
+export interface Loaded {
+  batches: Batch[];
+  specs: (PersonSpec | null)[];
+  capsules: (PropCapsule | null)[];
+  /** Blend shape weights of each person, in the order `FACE`. */
+  faces: THREE.IUniform<number[]>[];
+}
+/** Blend shapes this renderer drives, by the names it accepts in the GLB. */
+export const FACE: readonly RegExp[] = [/lid|blink/i, /jaw|mouth_?open/i, /grimace|pain/i];
+
+const specFiles = import.meta.glob<PersonSpec>('../../../spec/people/*.json', { import: 'default' });
+const personSpec = async (id: string): Promise<PersonSpec | null> => (await specFiles[`../../../spec/people/${id}.json`]?.()) ?? null;
+const cutOf = (v: unknown): CutGroup | null => (typeof v === 'string' && v !== 'none' ? (v as CutGroup) : null);
+
 /** Builds every batch for a world: real art where the files exist, blockout where they do not. */
-export async function loadWorld(world: WorldDefs, _base: string, factory: SurfaceFactory, poses: PoseTable): Promise<Batch[]> {
+export async function loadWorld(world: WorldDefs, base: string, factory: SurfaceFactory, poses: PoseTable): Promise<Loaded> {
   const matId = new Map(world.materials.map((m, i) => [m.id, i]));
-  const id = (m: string) => matId.get(m) ?? 0;
+  const id = (m: unknown) => matId.get(String(m)) ?? 0;
   const batches: Batch[] = [];
-  for (const c of roomChunks(world.room))
+  const [roomArt, propArt] = await Promise.all([loadGlb(`${base}room/room.glb`), loadGlb(`${base}room/props.glb`)]);
+  const textured = (root: THREE.Object3D | null) => !!root && meshes(root).some((m) => m.geometry.hasAttribute('uv'));
+
+  if (roomArt && textured(roomArt)) {
+    for (const m of meshes(roomArt)) {
+      if (extra(m, 'pane')) continue;
+      const material = Array.isArray(m.material) ? m.material[0]! : m.material;
+      const b = factory.batch(m.geometry, { ...surfaceOf(material, id(extra(m, 'mat')), Cls.Std), cut: cutOf(extra(m, 'cut')) }, { kind: 'static' });
+      b.mesh.matrix.copy(m.matrixWorld); b.mesh.matrixWorld.copy(m.matrixWorld);
+      batches.push(b);
+    }
+  } else for (const c of roomChunks(world.room))
     batches.push(factory.batch(c.geometry, { mat: id(c.material), ...blockoutLook(c.material), dust: 0.25, cut: c.cut, ...(c.grain ? { grain: c.grain } : {}) }, { kind: 'static' }));
 
   const props = new Map(world.room.props.map((p) => [p.mesh, p]));
+  const capsuleOf = new Map<string, PropCapsule | null>();
+  const register = (key: string, node: THREE.Object3D, mat: number, object: Kind, cls: (n: string) => Cls) => {
+    poses.register(key, meshes(node).map((m) => {
+      const material = Array.isArray(m.material) ? m.material[0]! : m.material;
+      return factory.batch(instanced(bake(m, node)), surfaceOf(material, mat, cls(material.name)), { kind: 'instanced', object, marks: object === Kind.Prop });
+    }));
+  };
   for (const name of new Set(world.bodyMeshes)) {
-    const p = props.get(name);
-    const g = instanced(propGeometry(p?.shapes ?? []));
-    const mat = p?.mat ?? 'steel';
-    poses.register(`body:${name}`, [factory.batch(g, { mat: id(mat), ...blockoutLook(mat), dust: 0.12 }, { kind: 'instanced', object: Kind.Prop, marks: true })]);
+    const p = props.get(name), mat = p?.mat ?? 'steel', node = propArt?.getObjectByName(name);
+    const stand = propGeometry(p?.shapes ?? []);
+    capsuleOf.set(name, capsule(stand));
+    if (node && textured(node)) register(`body:${name}`, node, id(mat), Kind.Prop, () => Cls.Std);
+    else poses.register(`body:${name}`, [factory.batch(instanced(stand), { mat: id(mat), ...blockoutLook(mat), dust: 0.12 }, { kind: 'instanced', object: Kind.Prop, marks: true })]);
   }
-  const caseG = instanced(mergeVertices(new THREE.LatheGeometry([[0, -0.0095], [0.0048, -0.0095], [0.0049, -0.0085], [0.0042, -0.0082], [0.0049, -0.0072], [0.0048, 0.0095], [0.0044, 0.0095], [0.0044, -0.006], [0, -0.006]].map(([x, y]) => new THREE.Vector2(x, y)), 20).rotateX(Math.PI / 2)));
-  poses.register('round:1', [factory.batch(caseG, { mat: id('brass'), ...blockoutLook('brass'), twoSided: true }, { kind: 'instanced', object: Kind.Round })]);
-  for (const person of new Set(world.people)) for (let k = 0; k < 22; k++) {
-    const g = instanced(new THREE.CapsuleGeometry(LIMB[k]![0], LIMB[k]![1], 6, 14).translate(0, LIMB[k]![2], 0));
-    poses.register(`limb:${person}:${k}`, [factory.batch(g, { mat: id('cloth'), ...blockoutLook('cloth') }, { kind: 'instanced', object: Kind.Person })]);
+
+  for (const g of new Map(world.guns.map((x) => [x.id, x])).values()) {
+    const art = await loadGlb(`${base}guns/${g.id}.glb`);
+    if (!art) continue;
+    ['frame', ...g.parts].forEach((part, k) => { const node = art.getObjectByName(part); if (node) register(`gun:${g.id}:${k}`, node, id('steel'), Kind.Gun, () => Cls.Std); });
+    ['round_9mm_live', 'round_9mm_empty'].forEach((n, k) => { const node = art.getObjectByName(n); if (node) register(`round:${k}`, node, id('brass'), Kind.Round, () => Cls.Std); });
   }
+  if (!poses.has('round:1')) {
+    const profile = [[0, -0.0095], [0.0048, -0.0095], [0.0049, -0.0085], [0.0042, -0.0082], [0.0049, -0.0072], [0.0048, 0.0095], [0.0044, 0.0095], [0.0044, -0.006], [0, -0.006]];
+    const g = instanced(mergeVertices(new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)), 20).rotateX(Math.PI / 2)));
+    poses.register('round:1', [factory.batch(g, { mat: id('brass'), ...blockoutLook('brass'), twoSided: true }, { kind: 'instanced', object: Kind.Round })]);
+  }
+
+  const specs = await Promise.all(world.people.map(personSpec));
+  const art = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadGlb(`${base}people/${p}.glb`)] as const)));
+  const faces = world.people.map(() => u([0, 0, 0, 0, 0, 0, 0, 0]));
+  world.people.forEach((name, person) => {
+    const root = art.get(name), spec = specs[person];
+    if (root) batches.push(...skinned(root, person, factory, id, faces[person]!));
+    else if (spec) batches.push(factory.batch(hullPerson(spec), { mat: id('cloth'), ...blockoutLook('cloth'), cls: Cls.Cloth, sheen: 0.4 }, { kind: 'skinned', person }));
+  });
+
   batches.push(...poses.batches());
-  return batches;
+  return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces };
 }
-/** radius, length, offset of a stand-in limb. */
-const LIMB: readonly (readonly [number, number, number])[] = [
-  [0.13, 0.08, 0.02], [0.125, 0.05, 0.07], [0.14, 0.05, 0.08], [0.15, 0.05, 0.08], [0.055, 0.05, 0.04], [0.09, 0.08, 0.09],
-  [0.05, 0.03, 0], [0.047, 0.2, -0.13], [0.04, 0.18, -0.12], [0.036, 0.08, -0.07],
-  [0.05, 0.03, 0], [0.047, 0.2, -0.13], [0.04, 0.18, -0.12], [0.036, 0.08, -0.07],
-  [0.075, 0.3, -0.21], [0.055, 0.3, -0.2], [0.045, 0.06, -0.04], [0.035, 0.03, -0.01],
-  [0.075, 0.3, -0.21], [0.055, 0.3, -0.2], [0.045, 0.06, -0.04], [0.035, 0.03, -0.01],
-];
+
+function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>): Batch[] {
+  const list = meshes(root), side = Math.ceil(Math.sqrt(list.length));
+  return list.map((o, i) => {
+    const m = o as THREE.SkinnedMesh, material = Array.isArray(m.material) ? m.material[0]! : m.material;
+    const cls = classify(`${material.name} ${m.name}`), g = m.geometry;
+    if (!g.userData.remapped) {
+      g.userData.remapped = true;
+      const from = g.getAttribute('skinIndex'), weight = g.getAttribute('skinWeight'), pos = g.getAttribute('position');
+      const names = m.skeleton.bones.map((b) => Math.max(BONE_NAMES.indexOf(b.name), 0));
+      const idx = new Float32Array(from.count * 4), w = new Float32Array(from.count * 4);
+      for (let v = 0; v < from.count; v++) for (let k = 0; k < 4; k++) {
+        idx[v * 4 + k] = cls === Cls.Eye ? EYE_BONES[pos.getX(v) > 0 ? 0 : 1] : names[from.getComponent(v, k)] ?? 0;
+        w[v * 4 + k] = weight.getComponent(v, k);
+      }
+      g.setAttribute('skinIndex', new THREE.BufferAttribute(idx, 4));
+      g.setAttribute('skinWeight', new THREE.BufferAttribute(w, 4));
+    }
+    const surface: Surface = { ...surfaceOf(material, id(cls === Cls.Skin ? 'skin' : 'cloth'), cls), bloodTile: [(i % side) / side, Math.floor(i / side) / side, 1 / side] };
+    const morph = morphs(m, face);
+    if (morph) surface.morph = morph;
+    return factory.batch(g, surface, { kind: 'skinned', person });
+  });
+}
+
+function morphs(m: THREE.SkinnedMesh, weights: THREE.IUniform<number[]>): Surface['morph'] | undefined {
+  const targets = m.geometry.morphAttributes.position, names = m.morphTargetDictionary;
+  if (!targets || !names) return undefined;
+  const n = m.geometry.getAttribute('position').count, rows = Math.ceil(n / 2048);
+  let tex = m.geometry.userData.morph as THREE.DataTexture | undefined;
+  if (!tex) {
+    const d = new Float32Array(2048 * rows * 8 * 4);
+    FACE.forEach((re, k) => {
+      const at = Object.entries(names).find(([name]) => re.test(name))?.[1], t = at === undefined ? undefined : targets[at];
+      if (t) for (let v = 0; v < n; v++) { const o = (k * rows * 2048 + v) * 4; d[o] = t.getX(v); d[o + 1] = t.getY(v); d[o + 2] = t.getZ(v); }
+    });
+    tex = new THREE.DataTexture(d, 2048, rows * 8, THREE.RGBAFormat, THREE.FloatType);
+    tex.needsUpdate = true;
+    m.geometry.userData.morph = tex;
+  }
+  return { texture: tex, rows, weights };
+}
+
+/** A capsule about as big as the thing, or null for things too small to shade the floor. */
+function capsule(g: THREE.BufferGeometry): PropCapsule | null {
+  g.computeBoundingBox();
+  const b = g.boundingBox!, c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
+  const e = [s.x, s.y, s.z] as const, order = [0, 1, 2].sort((i, j) => e[j]! - e[i]!);
+  const long = e[order[0]!]!, mid = e[order[1]!]!, thin = e[order[2]!]!;
+  if (long < 0.12 || thin < 0.03) return null;
+  const r = Math.min(Math.sqrt(mid * thin) / 2, 0.3), half = Math.max(long / 2 - r, 0.001);
+  const axis = new THREE.Vector3().setComponent(order[0]!, half);
+  return { a: c.clone().sub(axis), b: c.clone().add(axis), r };
+}
