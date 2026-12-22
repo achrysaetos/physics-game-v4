@@ -1,5 +1,5 @@
 import { createRenderer, type CameraState, type FrameInput, type Vec3 } from '../render';
-import { TIERS } from '../render/quality';
+import { STEADY, TIERS } from '../render/quality';
 import { brain, Game, type Moment, type Spot } from '../sim/game';
 import { DO, type Deed } from '../sim/protocol';
 import { Crane } from './camera';
@@ -45,7 +45,7 @@ export async function measure(canvas: HTMLCanvasElement, base: string, query: UR
   await new Promise((go) => (button.onclick = go));
   card.classList.add('away');
 
-  const opened = performance.now(), renderer = createRenderer(canvas, base, { budget: 1000 / 60 }), gl = renderer.three.getContext() as WebGL2RenderingContext;
+  const opened = performance.now(), renderer = createRenderer(canvas, base, { budget: STEADY }), gl = renderer.three.getContext() as WebGL2RenderingContext;
   renderer.resize(innerWidth, innerHeight, 1, devicePixelRatio);
   const lines: string[] = [], say = (s = '') => lines.push(s), learned = await brain(base);
   const about = gl.getExtension('WEBGL_debug_renderer_info'), refresh = await idle();

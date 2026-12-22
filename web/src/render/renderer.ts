@@ -122,8 +122,6 @@ function join(list: readonly Float32Array[]): Float32Array {
   return all;
 }
 
-interface CornerRule { FIRST_VERTEX_CONVENTION_WEBGL: number; LAST_VERTEX_CONVENTION_WEBGL: number; provokingVertexWEBGL(rule: number): void }
-
 class ShopRenderer implements Renderer {
   readonly three: THREE.WebGLRenderer;
   private readonly view = new View();
@@ -193,7 +191,6 @@ class ShopRenderer implements Renderer {
 
   readonly clock: GpuClock;
   readonly pace: Pace;
-  private readonly corner: CornerRule | null;
   private readonly governor: Governor | null;
   private most = 1; private screen = 1; private pixels: number = PICTURE.full;
   private lastFrame = 0;
@@ -212,9 +209,6 @@ class ShopRenderer implements Renderer {
     this.clock = new GpuClock(r);
     this.pace = new Pace(r);
     this.governor = budget ? new Governor(budget) : null;
-    // Metal has no such thing as a triangle's last corner, so without this the browser writes a new index list for every draw that has a flat value.
-    this.corner = r.getContext().getExtension('WEBGL_provoking_vertex') as CornerRule | null;
-    this.corner?.provokingVertexWEBGL(this.corner.FIRST_VERTEX_CONVENTION_WEBGL);
     this.press = new TexturePress(r, compress);
     this.scene.matrixWorldAutoUpdate = this.overlay.matrixWorldAutoUpdate = false;
 
@@ -350,25 +344,23 @@ class ShopRenderer implements Renderer {
   }
 
   dissect(count: number): { name: string; asked: number; done: number }[] {
-    const r = this.three, corner = this.corner, whole = this.batches.map((b) => ({ b, g: b.mesh.geometry, level: b.level, range: { ...b.mesh.geometry.drawRange } }));
+    const r = this.three, whole = this.batches.map((b) => ({ b, g: b.mesh.geometry, level: b.level, range: { ...b.mesh.geometry.drawRange } }));
     const seen = (batches = this.batches) => draw(r, this.scene, this.view.camera, this.g, batches, (b) => b.gbuffer, true);
     const sparse = (work: () => void) => {
       for (const { b, g, level } of whole) if (level) b.level = { ...level, count: 3 }; else g.setDrawRange(0, 3);
       work();
       for (const { b, g, level, range } of whole) if (level) b.level = level; else g.setDrawRange(range.start, range.count);
     };
-    const old = (work: () => void) => { corner?.provokingVertexWEBGL(corner.LAST_VERTEX_CONVENTION_WEBGL); work(); corner?.provokingVertexWEBGL(corner.FIRST_VERTEX_CONVENTION_WEBGL); };
     const ways: [string, () => void][] = [
       ['nothing', () => undefined],
       ['seen', () => seen()],
-      ['seen, last corner', () => old(seen)],
       ['seen, one pixel', () => { this.g.viewport.set(0, 0, 1, 1); seen(); this.g.viewport.set(0, 0, this.w, this.h); }],
       ['seen, a triangle a draw', () => sparse(seen)],
       ['seen, people', () => seen(this.batches.filter((b) => b.placement.kind === 'skinned'))],
       ['seen, room', () => seen(this.batches.filter((b) => b.placement.kind === 'static'))],
       ['seen, things', () => seen(this.batches.filter((b) => b.placement.kind === 'instanced' || b.placement.kind === 'slotted'))],
       ['sun map', () => this.sun.render(r, this.batches, this.marks.holes)],
-      ['sun map, last corner', () => old(() => this.sun.render(r, this.batches, this.marks.holes))],
+      ['sun map, nothing moving', () => this.sun.render(r, this.batches.filter((b) => this.sun.holds(b)), this.marks.holes)],
       ['sun map, a triangle a draw', () => sparse(() => this.sun.render(r, this.batches, this.marks.holes))],
     ];
     return ways.map(([name, work]) => {
@@ -621,7 +613,7 @@ class ShopRenderer implements Renderer {
         return one > this.budget! * 3 ? one : run(8);
       };
       this.governor.try(time);
-      if (this.governor.strained && this.screen > 1) { this.pixels = PICTURE.small; this.resize(this.pageW, this.pageH, this.most, this.screen); this.governor.try(time); }
+      if (this.governor.strained && this.screen > 1) { this.pixels = PICTURE.small; this.sun.shrink(); this.resize(this.pageW, this.pageH, this.most, this.screen); this.governor.try(time); }
       this.retier();
     }
     this.world = world; this.open = false; this.mode = 'play';

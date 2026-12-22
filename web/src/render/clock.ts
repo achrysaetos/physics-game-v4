@@ -8,7 +8,7 @@ export class Pace {
   constructor(three: THREE.WebGLRenderer) { this.gl = three.getContext() as WebGL2RenderingContext; }
 
   /** Milliseconds; for one still under way, what it has taken so far if that is more. */
-  get took(): number { return this.from === null ? this.last : Math.max(this.last, performance.now() - this.from); }
+  get took(): number { return this.from === null ? this.last : Math.min(Math.max(this.last, performance.now() - this.from), 250); }
 
   /** To be called when a picture that was begun at `from` has been handed to the GPU. */
   watch(from: number): void {
@@ -18,7 +18,7 @@ export class Pace {
     const look = () => {
       if (gl.isContextLost()) return;
       if (gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.SIGNALED) { setTimeout(look, 1); return; }
-      this.last = performance.now() - from; this.from = null; gl.deleteSync(sync);
+      this.last = Math.min(performance.now() - from, 250); this.from = null; gl.deleteSync(sync);
     };
     setTimeout(look, 1);
   }
