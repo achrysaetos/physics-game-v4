@@ -57,6 +57,8 @@ export interface Surface {
   folds?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
   /** Clothes and skin of a person, which wounds and blood show on. */
   bleeds?: boolean;
+  /** Many looks in one draw; the corners say which. It stands in for `map`, `normalMap` and `orm`. */
+  looks?: { uniforms: Uniforms; defines: Record<string, string> };
 }
 
 export type Placement =
@@ -137,6 +139,7 @@ export class SurfaceFactory {
     if (s.cut || s.cutPlane) defines.CUT = '';
     if (s.cutMap) defines.CUT_MAP = '';
     if (s.detail && has('uv')) defines.DETAIL = '';
+    if (s.looks) Object.assign(defines, s.looks.defines);
     const person = placement.kind === 'skinned' ? placement.person : 0;
     if (placement.kind === 'skinned' && s.bleeds) defines.BLOOD = '';
 
@@ -151,6 +154,7 @@ export class SurfaceFactory {
       uDetail: u(s.detail?.map ?? null), uDetailInfo: u(new THREE.Vector3(...(s.detail?.repeat ?? [1, 1]), s.detail?.strength ?? 0)),
       uBase: base, uPerson: u(person), uKind: u(placement.kind === 'instanced' || placement.kind === 'slotted' ? placement.object : 0),
       uIndex: u(placement.kind === 'static' ? placement.id ?? 0 : 0), ...this.blood,
+      ...s.looks?.uniforms,
       ...(s.folds ? { uFolds: u(s.folds.texture), uFoldRows: u(s.folds.rows), uFoldWeight: s.folds.weights } : {}),
       ...(s.soft ? { uSoftRow: u(s.soft.row), uSoftOn: s.soft.on, uCrease: u(s.soft.crease), uCreaseScale: u(new THREE.Vector2(...s.soft.tiles)) } : {}),
       uMorph: u(s.morph?.texture ?? null), uMorphRows: u(s.morph?.rows ?? 0), uMorphWeight: s.morph?.weights ?? u([0, 0, 0, 0, 0, 0, 0, 0]),

@@ -387,7 +387,7 @@ class ShopRenderer implements Renderer {
     this.giDirty = true;
     this.haze.setRoom(room);
     this.glass.setRoom(room);
-    this.pending = Promise.all([loadWorld(world, this.assetsBase, this.factory, this.poses, this.drapery), this.glass.loadFilm(this.assetsBase, this.press), this.outside?.load(world, areas, this.outsideFactory)]).then(async ([loaded]) => {
+    this.pending = Promise.all([loadWorld(world, this.assetsBase, this.factory, this.poses, this.drapery), this.glass.loadFilm(this.assetsBase, this.press), this.outside?.load(world, areas, this.outsideFactory, this.three)]).then(async ([loaded]) => {
       if (this.world !== world) return;
       this.gi.setBaked(loaded.grid);
       this.fixed = [...loaded.batches, ...(this.outside?.batches ?? [])]; this.scars.clear(); this.batches = [...this.fixed, ...this.shards.batches()]; this.faces = loaded.faces; this.folds = loaded.folds;

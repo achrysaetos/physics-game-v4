@@ -28,8 +28,8 @@ export class Outside {
   private fronts: THREE.Box3 | null = null;
   private fresh = true;
 
-  async load(world: WorldDefs, areas: readonly Area[], factory: SurfaceFactory): Promise<void> {
-    this.areas = await Promise.all(areas.map((a) => loadArea(a, world, factory)));
+  async load(world: WorldDefs, areas: readonly Area[], factory: SurfaceFactory, r: THREE.WebGLRenderer): Promise<void> {
+    this.areas = await Promise.all(areas.map((a) => loadArea(a, world, factory, r)));
     const [W, H, D] = world.room.size, all = this.houses;
     this.box.makeEmpty(); for (const a of this.areas) this.box.union(a.box);
     const over = all.filter((h) => h.with), box = new THREE.Box3(new THREE.Vector3(-W / 2 - 0.33, -0.02, -D / 2 - 0.25), new THREE.Vector3(W / 2 + 0.33, H + 0.25, D / 2 + 0.25));
@@ -86,7 +86,7 @@ export class Outside {
       if (mine.has(b)) continue;
       if (b.placement.kind === 'static') { b.unseen = out && (whole ? !this.throughFront(b, eye) && b.cut !== 'west' && b.cut !== 'south' : height < own.down + 0.02 || !b.cut); continue; }
       const side = this.sideOf(b);
-      b.unseen = out ? side < 0 && !(whole && this.throughFront(b, eye)) : side > 0 && !this.throughFront(b, eye);
+      b.unseen = out ? (whole ? side < 0 && !this.throughFront(b, eye) : !!b.bounds && own.box.containsPoint(b.bounds.center)) : side > 0 && !this.throughFront(b, eye);
     }
   }
   private get about(): boolean { return this.out > 0.5; }

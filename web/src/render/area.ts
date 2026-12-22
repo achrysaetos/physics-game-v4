@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Area, AreaCut } from '../world/area';
+import { bake, loadGlb, meshes } from './art';
 import { blockoutLook, propGeometry } from './blockout';
 import type { WorldDefs } from './frame';
 import { u } from './gl';
+import { LookBook } from './looks';
 import type { Batch, SurfaceFactory } from './surfaces';
 
 /** Metres along an edge of the squares an area is drawn in. */
@@ -36,30 +38,54 @@ const PLAIN: Record<string, readonly [number, number, number]> = {
 const plain = (look: string, mat: string) => PLAIN[look] ?? PLAIN[look.replace(/_sign$/, '')] ?? blockoutLook(mat).color!;
 
 /** What an area's package holds, as draws: one a house and square, whatever it is made of. */
-export async function loadArea(area: Area, world: WorldDefs, factory: SurfaceFactory): Promise<LoadedArea> {
+export async function loadArea(area: Area, world: WorldDefs, factory: SurfaceFactory, r: THREE.WebGLRenderer): Promise<LoadedArea> {
   const mat = world.materials.findIndex((m) => m.id === 'concrete'), box = new THREE.Box3();
   const houses = area.cuts.map((c): House => ({
     id: c.id, box: new THREE.Box3(new THREE.Vector3(...c.lo), new THREE.Vector3(...c.hi)), down: c.down, with: c.with ?? null, plane: u(new THREE.Vector4(0, 1, 0, 1e3)), batches: [], plan: null,
   }));
-  const open: Batch[] = [], squares = new Map<string, { house: House | null; parts: THREE.BufferGeometry[] }>(), feet = new Map<House, THREE.Vector3[]>();
+  const open: Batch[] = [], feet = new Map<House, THREE.Vector3[]>(), book = new LookBook();
+  const [still, fixed] = await Promise.all(['static', 'fixed'].map((n) => loadGlb(`${area.base}${n}.glb`)));
+  /** Everything of one house in one square, by what the shader has to read for it. */
+  const squares = new Map<string, { house: House | null; art: boolean; parts: THREE.BufferGeometry[] }>();
+  const put = (g: THREE.BufferGeometry, house: House | null, cell: string, art: boolean) => {
+    const key = `${house?.id ?? ''}|${cell}|${art}|${g.hasAttribute('uv1')}`, q = squares.get(key) ?? { house, art, parts: [] };
+    squares.set(key, q); q.parts.push(g);
+  };
+  const houseOf = (id: unknown) => houses.find((h) => h.id === id) ?? null;
   for (const s of area.solids) {
     const g = propGeometry([{ ...(s.shape === 'box' && s.size ? { box: [s.size[0] / 2, s.size[1] / 2, s.size[2] / 2] } : { hull: s.points ?? [] }), ...(s.pos ? { pos: s.pos } : {}), ...(s.quat ? { quat: s.quat } : {}) }]);
     g.computeBoundingBox();
-    const b = g.boundingBox!, c = b.getCenter(new THREE.Vector3()), p = g.getAttribute('position'), rgb = plain(s.look ?? '', s.mat), house = houses.find((h) => h.id === s.cut) ?? null;
+    const b = g.boundingBox!, c = b.getCenter(new THREE.Vector3()), p = g.getAttribute('position'), rgb = plain(s.look ?? '', s.mat), house = houseOf(s.cut);
     box.union(b);
+    if (house && b.min.y < 0.5) { const l = feet.get(house) ?? []; feet.set(house, l); for (let i = 0; i < p.count; i++) l.push(new THREE.Vector3().fromBufferAttribute(p, i)); }
+    // A solid is only drawn while its art is missing.
+    if (s.look?.startsWith('t_') ? fixed : still) continue;
     const color = new Float32Array(p.count * 4);
     for (let i = 0; i < p.count; i++) color.set([...rgb, 1], i * 4);
     g.setAttribute('color', new THREE.BufferAttribute(color, 4));
-    if (house && b.min.y < 0.5) { const l = feet.get(house) ?? []; feet.set(house, l); for (let i = 0; i < p.count; i++) l.push(new THREE.Vector3().fromBufferAttribute(p, i)); }
-    const key = `${s.cut ?? ''}|${Math.floor(c.x / CELL)}|${Math.floor(c.z / CELL)}`, q = squares.get(key) ?? { house, parts: [] };
-    squares.set(key, q); q.parts.push(g);
+    put(g, house, `${Math.floor(c.x / CELL)}|${Math.floor(c.z / CELL)}`, false);
   }
-  for (const { house, parts } of squares.values()) {
-    const batch = factory.batch(mergeGeometries(parts)!, { mat, rough: 0.85, ...(house ? { cutPlane: house.plane } : {}) }, { kind: 'static' });
+  for (const root of [still, fixed]) for (const m of root ? meshes(root) : []) {
+    const [cut, , cell] = (m.name || m.parent?.name || '').split('__'), material = Array.isArray(m.material) ? m.material[0]! : m.material;
+    put(worn(bake(m, root!), book.add(material)), houseOf(cut), cell ?? '', true);
+  }
+  await book.upload(r);
+  for (const { house, art, parts } of squares.values()) {
+    const batch = factory.batch(mergeGeometries(parts)!, { mat, rough: 0.85, ...(art ? { looks: { uniforms: book.uniforms, defines: LookBook.defines } } : {}), ...(house ? { cutPlane: house.plane } : {}) }, { kind: 'static' });
     (house?.batches ?? open).push(batch);
   }
   for (const h of houses) { const p = feet.get(h); if (p && !h.with) h.plan = planOf(p, h, factory, mat); }
   return { houses, open, box };
+}
+
+/** A mesh that says in the last channel of its colour which look it wears. */
+function worn(g: THREE.BufferGeometry, look: number): THREE.BufferGeometry {
+  const n = g.getAttribute('position').count, had = g.getAttribute('color'), color = new Uint8Array(n * 4), out = new THREE.BufferGeometry();
+  for (let i = 0; i < n; i++) color.set(had ? [had.getX(i) * 255, had.getY(i) * 255, had.getZ(i) * 255, look] : [255, 255, 255, look], i * 4);
+  for (const k of ['position', 'normal', 'uv', 'uv1']) { const a = g.getAttribute(k); if (a) out.setAttribute(k, a); }
+  if (!out.hasAttribute('uv')) out.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+  out.setAttribute('color', new THREE.BufferAttribute(color, 4, true)); out.setIndex(g.index ?? [...Array(n).keys()]);
+  return out;
 }
 
 /** The outline of a house on the ground, filled in at the height it is lowered to, with a skirt round it. */
