@@ -20,8 +20,11 @@ type Tilt = [f32; WIDTHS];
 const SOLE_LOAD: Tilt = [-26.0, -8.0, -3.0, -13.0, -27.0, -35.0, -36.0, -40.0, -45.0, -51.0, -58.0, -66.0, -76.0];
 const SOLE_GROWS: Tilt = [1.0, 0.95, 0.85, 0.7, 0.4, 0.2, 0.15, 0.15, 0.15, 0.15, 0.15, 0.15, 0.15];
 const SOLE_SLIP: Tilt = [-40.0, -30.0, -19.0, -11.0, -4.0, 0.0, 0.0, -3.0, -6.0, -11.0, -18.0, -26.0, -36.0];
-const FLESH_LOAD: Tilt = [-2.0, 0.0, -5.0, -12.0, -18.0, -22.0, -27.0, -34.0, -42.0, -50.0, -58.0, -68.0, -78.0];
-const CLOTH_SLIP: Tilt = [-46.0, -36.0, -25.0, -14.0, -5.0, 0.0, -1.0, -6.0, -13.0, -20.0, -28.0, -36.0, -46.0];
+/// Weight arriving through flesh, and the slap of its surface and the cloth on it. Between
+/// the two lies the dip that falls on hard floors have at 250 to 500 Hz.
+const FLESH_LOAD: Tilt = [-2.0, 0.0, -9.0, -20.0, -32.0, -42.0, -50.0, -58.0, -66.0, -74.0, -82.0, -90.0, -99.0];
+const FLESH_SLAP: Tilt = [-40.0, -26.0, -14.0, -5.0, 0.0, -6.0, -13.0, -22.0, -30.0, -39.0, -48.0, -58.0, -70.0];
+const CLOTH_SLIP: Tilt = [-46.0, -36.0, -25.0, -14.0, -4.0, 0.0, -2.0, -9.0, -17.0, -25.0, -33.0, -42.0, -52.0];
 
 const MAX_PRESSES: usize = 16;
 
@@ -104,6 +107,7 @@ fn add_work(w: &mut Work, tilt: &Tilt, level: f32, rate: impl Fn(f32) -> f32) {
 
 /// Which side of a contact is the person, and what the person touches.
 struct Contact {
+    mine: usize,
     foot: bool,
     bare: bool,
     body: i32,
@@ -119,15 +123,15 @@ impl Engine {
         // A sole on cloth is still a step.
         let first = if soft(&ma) && soft(&mb) { sole(mats.0) || !sole(mats.1) } else { soft(&ma) };
         let (mine, other, other_mat, body, other_id) = if first { (mats.0, mb, mats.1, ids.0, ids.1) } else { (mats.1, ma, mats.0, ids.1, ids.0) };
-        Contact { foot: sole(mine), bare: !soft(&other), body, other, other_mat, other_id }
+        Contact { mine, foot: sole(mine), bare: !soft(&other), body, other, other_mat, other_id }
     }
 
     /// One report of a soft contact: `p` is load N, slip m/s, change of load N, duration s.
     pub(super) fn press(&mut self, t: f64, ids: (i32, i32), mats: (usize, usize), at: V3, p: [f32; 4], rng: &mut Rng) {
-        let Contact { foot, bare, body, other, other_mat, other_id } = self.contact(ids, mats);
-        let load = p[0].abs().min(20_000.0);
-        let more = p[2].clamp(-load.max(4000.0), load);
-        let speed = more.abs() * 240.0 * if more > 0.0 { 1.0 } else { 0.35 };
+        let Contact { mine, foot, bare, body, other, other_mat, other_id } = self.contact(ids, mats);
+        let load = p[0].abs().min(12_000.0);
+        let more = p[2].clamp(-12_000.0, load);
+        let speed = more.abs() * 240.0 * if more > 0.0 { 1.0 } else { 0.2 };
         // The solver lets a planted foot creep, and a real one does not: slow slip counts for little.
         let slip = p[1].abs().min(8.0);
         let slip = slip * slip / (slip + 0.6);
@@ -170,12 +174,24 @@ impl Engine {
                 knocks.push((rng.log_range(2200.0, 15_000.0), 0.0008 * (load / 300.0).clamp(0.02, 2.0).powf(0.4) * pareto(rng)));
             }
         } else {
-            let r = speed / 300_000.0;
-            let mut tilt = FLESH_LOAD;
-            for (j, d) in tilt.iter_mut().enumerate() {
-                *d += 20.0 * (1.1 - 0.05 * j as f32) * r.max(1e-6).log10();
+            let r = speed / 1.0e6;
+            let press = |tilt: &Tilt, grows: f32| {
+                let mut t = *tilt;
+                t.iter_mut().for_each(|d| *d += 20.0 * grows * r.max(1e-6).log10());
+                t
+            };
+            let bare_skin = if self.mats.name(mine) == "skin" { 5.0 } else { 0.0 };
+            // A back lands dull, an open hand or a flat forearm smacks.
+            let smack = from_db(bare_skin - 9.0 + 5.0 * self.people.landing(k));
+            let given = if bare { 1.0 } else { 0.1 };
+            add_work(&mut w, &press(&FLESH_LOAD, 0.9), 0.5 * given, |f| speed / (250_000.0 / f).clamp(10.0, 2500.0));
+            add_work(&mut w, &press(&FLESH_SLAP, 0.8), 0.5 * smack * given, |f| speed / (400_000.0 / f).clamp(20.0, 2500.0));
+            w.creep = (0.03, 0.05);
+            if more > 0.0 && bare {
+                for _ in 0..poisson(more / 2500.0, rng) {
+                    knocks.push((rng.spread(0.45) * 130.0, 0.5 * r.powf(0.9) * pareto(rng)));
+                }
             }
-            add_work(&mut w, &tilt, 0.40 * if bare { 1.0 } else { 0.25 }, |f| speed / (250_000.0 / f).clamp(10.0, 2500.0));
             if slip > 0.0 {
                 let rub = 0.006 * (load / 100.0).powf(0.5) * slip.powf(0.9) * if bare { rough(name) } else { 0.4 };
                 add_work(&mut w, &CLOTH_SLIP, rub, |f| 0.25 * f);
@@ -249,7 +265,7 @@ impl Engine {
         let (foot, bare) = (c.foot, c.bare);
         let who = self.people.owner(c.body, at);
         let shoe = Shoe::of(self.seed ^ who as u64);
-        let (pa, f) = if foot { (0.007 * v.powf(0.9) * (j / 0.4).powf(0.35), 700.0 + 1500.0 * shoe.hard) } else { (0.05 * v * (j / 2.0).powf(0.4), 700.0) };
+        let (pa, f) = if foot { (0.007 * v.powf(0.9) * (j / 0.4).powf(0.35), 700.0 + 1500.0 * shoe.hard) } else { (0.10 * v.powf(1.2) * (j / 2.0).powf(0.4), 900.0) };
         let pa = pa * if bare { 1.0 } else { 0.3 };
         if self.lost(at, pa) {
             return;
