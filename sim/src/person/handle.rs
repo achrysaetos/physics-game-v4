@@ -369,7 +369,7 @@ impl Shooter {
         // Without a left hand that can hold there is only shooting to be done, and it comes back when it can.
         let able = p.tone * p.harm.grip(w.tick, w.rates.h)[0];
         if able < 0.2 { self.jobs.retain(|j| matches!(j, Step::Drop | Step::Rise)); }
-        if self.jobs.is_empty() && self.hands[1].on == On::Gun && self.hands[0].on == On::Nothing && able > 0.4 && !p.instinct.as_ref().is_some_and(|d| d.at_work(0)) { self.jobs.push_back(Step::Regrip); self.job_t = 0.0; }
+        if self.jobs.is_empty() && !self.sprawls && self.hands[1].on == On::Gun && self.hands[0].on == On::Nothing && able > 0.4 && !p.instinct.as_ref().is_some_and(|d| d.at_work(0)) { self.jobs.push_back(Step::Regrip); self.job_t = 0.0; }
         let well = w.guns[g].mech.well().expect("a gun with a magazine").clone();
         let m = &well;
         let mouth = m.well_length + 0.013;
