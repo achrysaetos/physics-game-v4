@@ -65,7 +65,9 @@ impl Sym {
 pub struct Cloud {
     pub at: V3,
     pub v: V3,
+    /// Its shape, and how that changes until it is looked at again, per second.
     pub spread: Sym,
+    bends: Sym,
     /// Extinction, m2.
     pub area: f64,
     /// `SMOKE`, or the material the dust came from.
@@ -75,15 +77,16 @@ pub struct Cloud {
     /// How fast its own warmth lifts it, m/s.
     lift: f64,
     age: f64,
-    /// Visible light it still has to give, J, when it catches fire, s of age, and how long it burns.
+    /// Visible light it still has to give, J, when it catches fire, s of age, and how long it burns, s.
     fuel: f64,
     lights: f64,
     burns: f64,
     kelvin: f64,
-    /// The shot it came from, and what it has given since it was last drawn, J, and where that was.
+    /// The shot it came from, the light it gives until it is looked at again, W, and when and where it last handed that on.
     shot: u32,
-    lit: f64,
-    lit_at: V3,
+    burn: f64,
+    told: u64,
+    told_at: V3,
     /// The puff it is part of keeps turning over: after t seconds it has a radius of 4 `riot` t^(1/4), and its air moves
     /// about at the speed at which that grows.
     riot: f64,
@@ -102,9 +105,23 @@ pub struct Cloud {
 
 impl Cloud {
     fn new(at: V3, v: V3, spread: Sym, area: f64, of: u16) -> Cloud {
-        Cloud { at, v, spread, area, of, sink: 0.0, lift: 0.0, age: 0.0, fuel: 0.0, lights: 0.0, burns: 1.0, kelvin: 0.0, shot: 0, lit: 0.0, lit_at: at, riot: 0.0, sway: V3::ZERO, wide: spread.trace(), clear: 0.0, wall: (V3::ZERO, -1.0), born: 0, next: 0, first: 0 }
+        Cloud { at, v, spread, bends: Sym([0.0; 6]), area, of, sink: 0.0, lift: 0.0, age: 0.0, fuel: 0.0, lights: 0.0, burns: 1.0, kelvin: 0.0, shot: 0, burn: 0.0, told: 0, told_at: at, riot: 0.0, sway: V3::ZERO, wide: spread.trace(), clear: 0.0, wall: (V3::ZERO, -1.0), born: 0, next: 0, first: 0 }
     }
-    pub fn now(&self, w: &World) -> V3 { self.at + self.v * ((w.tick - self.born) as f64 * w.rates.h) }
+    /// Where it is at a later tick, and its shape there.
+    pub fn now(&self, tick: u64, h: f64) -> (V3, Sym) {
+        let dt = (tick - self.born) as f64 * h;
+        (self.at + self.v * dt, Sym(std::array::from_fn(|i| self.spread.0[i] + self.bends.0[i] * dt)))
+    }
+    /// The light it has given since it last handed some on.
+    fn shine(&mut self, tick: u64, h: f64) -> Option<Glow> {
+        let joules = self.burn * (tick - self.told) as f64 * h;
+        if joules <= 0.0 { return None; }
+        let (at, mut spread) = self.now(tick, h);
+        spread.along(at - self.told_at, 1.0 / 12.0);
+        let glow = Glow { id: self.shot, at: (at + self.told_at) * 0.5, spread, joules, kelvin: self.kelvin, throat: false };
+        (self.told, self.told_at) = (tick, at);
+        Some(glow)
+    }
 }
 
 /// See `Cloud::riot`: what a push of `p` N s in still air grows into, when it swallows a quarter of its own way.
@@ -147,6 +164,9 @@ struct Eddy {
     h2: f64,
     /// The air behind it follows: how much less far a point behind counts, 0 for not at all, near 1 for a long wake.
     trail: f64,
+    /// Tick at which `at` was true, and the next one at which it is looked at.
+    born: u64,
+    next: u64,
 }
 
 impl Eddy {
@@ -156,11 +176,16 @@ impl Eddy {
         self.w = self.spin * (s / self.size);
         self.h2 = 5.0 * self.size * self.size;
     }
-    /// The box it stirs.
-    fn span(&self) -> (V3, V3) {
+    /// The box it stirs, when it is at `at`.
+    fn span(&self, at: V3) -> (V3, V3) {
         let r = self.h2.sqrt();
-        let far = self.at - self.way.dir * (r / libm::sqrt(1.0 - self.trail) - r);
-        (self.at.min(far) - V3::splat(r), self.at.max(far) + V3::splat(r))
+        let far = at - self.way.dir * (r / libm::sqrt(1.0 - self.trail) - r);
+        (at.min(far) - V3::splat(r), at.max(far) + V3::splat(r))
+    }
+    fn now(&self, tick: u64, h: f64) -> V3 { self.at + self.v * ((tick - self.born) as f64 * h) }
+    fn row(&self, at: V3) -> Row {
+        let (d, v, w) = (self.way.dir, self.v, self.w);
+        [at.x, at.y, at.z, d.x, d.y, d.z, v.x, v.y, v.z, w.x, w.y, w.z, self.trail, 1.0 / self.h2, w.length() * self.size * self.size].map(|a| a as f32)
     }
 }
 
@@ -205,6 +230,8 @@ pub struct Gas {
     near: Near,
     /// Some cloud is so fast that it needs looking at every step.
     brisk: bool,
+    /// Tick at which the first of them is due.
+    due: u64,
     jets: Vec<Jet>,
     embers: Vec<Ember>,
     wisps: Vec<Wisp>,
@@ -214,7 +241,7 @@ pub struct Gas {
     pub flashes: Vec<Flash>,
     rng: Rng,
 }
-impl Default for Gas { fn default() -> Self { Gas { clouds: vec![], eddies: vec![], near: Near::default(), brisk: false, jets: vec![], embers: vec![], wisps: vec![], glow: vec![], flashes: vec![], rng: Rng::new(0xa1) } } }
+impl Default for Gas { fn default() -> Self { Gas { clouds: vec![], eddies: vec![], near: Near::default(), brisk: false, due: 0, jets: vec![], embers: vec![], wisps: vec![], glow: vec![], flashes: vec![], rng: Rng::new(0xa1) } } }
 
 /// Close to exp(-x), never negative, for things that only have to die away.
 #[inline] fn ease(x: f64) -> f64 { 1.0 / (1.0 + x * (1.0 + x * (0.5 + x * (1.0 / 6.0)))) }
@@ -288,51 +315,104 @@ struct Stir { share: f64, u: V3, g: M3, mix: f64 }
 /// Four eddies, to be asked together.
 #[derive(Clone, Copy)]
 struct Lumps { at: [F4; 3], dir: [F4; 3], v: [F4; 3], w: [F4; 3], trail: F4, thin: F4, mix: F4 }
+/// The numbers of one eddy in the order of `Lumps`.
+type Row = [f32; 15];
+/// No eddy at all is one far away.
+const NONE: Row = [1e6, 1e6, 1e6, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
 impl Lumps {
-    fn of(some: [Option<&Eddy>; 4]) -> Lumps {
-        // No eddy at all is one far away.
-        let four = |none: f64, f: &dyn Fn(&Eddy) -> f64| F4::of(some.map(|e| e.map_or(none, f) as f32));
-        let three = |none: f64, f: &dyn Fn(&Eddy) -> V3| std::array::from_fn(|a| four(none, &|e| f(e)[a]));
-        Lumps { at: three(1e6, &|e| e.at), dir: three(0.0, &|e| e.way.dir), v: three(0.0, &|e| e.v), w: three(0.0, &|e| e.w), trail: four(0.0, &|e| e.trail), thin: four(1.0, &|e| 1.0 / e.h2), mix: four(0.0, &|e| e.w.length() * e.size * e.size) }
+    fn of(r: [&Row; 4]) -> Lumps {
+        let f = |i: usize| F4::of([r[0][i], r[1][i], r[2][i], r[3][i]]);
+        let three = |i: usize| [f(i), f(i + 1), f(i + 2)];
+        Lumps { at: three(0), dir: three(3), v: three(6), w: three(9), trail: f(12), thin: f(13), mix: f(14) }
     }
 }
 
+/// What of a fast eddy decides whether it wakes smoke, four of them side by side.
+#[derive(Clone, Copy)]
+struct Gusts { at: [F4; 3], v: [F4; 3], thin: F4 }
+
 /// The eddies sorted into a few boxes, so that a cloud asks only those near it.
 #[derive(Clone, Default)]
-struct Near { lo: V3, hi: V3, scale: V3, start: Vec<u16>, list: Vec<Lumps>, who: Vec<u16> }
+struct Near { lo: V3, hi: V3, scale: V3, start: Vec<u16>, list: Vec<Lumps>, who: Vec<u16>, rows: Vec<Row>, first: Vec<u16>, gusts: Vec<Gusts>, quick: Vec<[f32; 2]> }
 const SIDE: usize = 5;
+/// How far fast air goes past resting smoke before it wakes it, as a share of its reach, squared.
+const PAST: f32 = 0.06;
 impl Near {
-    fn sort(&mut self, all: &[Eddy]) {
+    fn sort(&mut self, all: &[Eddy], tick: u64, h: f64) {
         self.list.clear();
+        self.rows.clear();
+        let mut boxes = Vec::with_capacity(all.len());
         (self.lo, self.hi) = (V3::splat(1e9), V3::splat(-1e9));
-        for e in all { let (a, b) = e.span(); self.lo = self.lo.min(a); self.hi = self.hi.max(b); }
+        for e in all {
+            let at = e.now(tick, h);
+            self.rows.push(e.row(at));
+            let (a, b) = e.span(at);
+            boxes.push((a, b));
+            self.lo = self.lo.min(a);
+            self.hi = self.hi.max(b);
+        }
         if all.is_empty() { return; }
         self.scale = V3::splat(SIDE as f64 * 0.9999) / (self.hi - self.lo);
-        let span = |e: &Eddy| {
-            let (a, b) = e.span();
-            let (a, b) = ((a - self.lo) * self.scale, (b - self.lo) * self.scale);
-            [(a.x as usize, b.x as usize), (a.y as usize, b.y as usize), (a.z as usize, b.z as usize)]
-        };
+        let (lo, scale) = (self.lo, self.scale);
+        let spans: Vec<[usize; 6]> = boxes.iter().map(|&(a, b)| {
+            let (a, b) = ((a - lo) * scale, (b - lo) * scale);
+            [a.x, b.x, a.y, b.y, a.z, b.z].map(|a| a as i32 as usize)
+        }).collect();
         let mut count = [0u16; SIDE * SIDE * SIDE + 1];
-        let each = |s: [(usize, usize); 3], f: &mut dyn FnMut(usize)| for z in s[2].0..=s[2].1 { for y in s[1].0..=s[1].1 { for x in s[0].0..=s[0].1 { f((z * SIDE + y) * SIDE + x); } } };
-        for e in all { each(span(e), &mut |i| count[i + 1] += 1); }
+        let each = |s: &[usize; 6], f: &mut dyn FnMut(usize)| for z in s[4]..=s[5] { for y in s[2]..=s[3] { for x in s[0]..=s[1] { f((z * SIDE + y) * SIDE + x); } } };
+        for s in &spans { each(s, &mut |i| count[i + 1] += 1); }
         for i in 0..count.len() - 1 { count[i + 1] += count[i]; }
         let mut held = count;
         self.who.clear();
         self.who.resize(count[count.len() - 1] as usize, 0);
-        for (k, e) in all.iter().enumerate() { let who = &mut self.who; each(span(e), &mut |i| { who[held[i] as usize] = k as u16; held[i] += 1; }); }
+        for (k, s) in spans.iter().enumerate() { let who = &mut self.who; each(s, &mut |i| { who[held[i] as usize] = k as u16; held[i] += 1; }); }
         self.start.clear();
         self.start.push(0);
+        self.first.clear();
+        self.first.push(0);
+        self.gusts.clear();
+        self.quick.clear();
+        let rows = &self.rows;
         for c in count.windows(2) {
-            for four in self.who[c[0] as usize..c[1] as usize].chunks(4) { self.list.push(Lumps::of(std::array::from_fn(|l| four.get(l).map(|k| &all[*k as usize])))); }
+            let who = &self.who[c[0] as usize..c[1] as usize];
+            let row = |k: Option<&u16>| k.map_or(&NONE, |&k| &rows[k as usize]);
+            self.list.extend(who.chunks(4).map(|k| Lumps::of(std::array::from_fn(|l| row(k.get(l))))));
             self.start.push(self.list.len() as u16);
+            let mut quick = [0.0f32; 2];
+            let mut fast = who.iter().filter(|&&k| {
+                let r = &rows[k as usize];
+                let v = r[6] * r[6] + r[7] * r[7] + r[8] * r[8];
+                if v > 4.0 { quick = [quick[0].max(v * r[13]), quick[1].max(r[13])]; }
+                v > 4.0
+            });
+            while let Some(k) = fast.next() {
+                let four = Lumps::of([row(Some(k)), row(fast.next()), row(fast.next()), row(fast.next())]);
+                self.gusts.push(Gusts { at: four.at, v: four.v, thin: four.thin });
+            }
+            self.first.push(self.gusts.len() as u16);
+            self.quick.push(quick);
         }
     }
-    fn at(&self, p: V3) -> &[Lumps] {
-        if self.list.is_empty() || p.cmplt(self.lo).any() || p.cmpge(self.hi).any() { return &[]; }
+    fn cell(&self, p: V3) -> Option<usize> {
+        if self.list.is_empty() || p.cmplt(self.lo).any() || p.cmpge(self.hi).any() { return None; }
         let c = (p - self.lo) * self.scale;
-        let i = (c.z as usize * SIDE + c.y as usize) * SIDE + c.x as usize;
-        &self.list[self.start[i] as usize..self.start[i + 1] as usize]
+        Some((c.z as usize * SIDE + c.y as usize) * SIDE + c.x as usize)
+    }
+    fn at(&self, p: V3) -> &[Lumps] { self.cell(p).map_or(&[], |i| &self.list[self.start[i] as usize..self.start[i + 1] as usize]) }
+    /// Whether fast air has moved past what has hung at `p` for `since` seconds, going `v`.
+    fn rouses(&self, p: V3, v: V3, since: f64) -> bool {
+        let Some(i) = self.cell(p) else { return false };
+        let some = &self.gusts[self.first[i] as usize..self.first[i + 1] as usize];
+        let (p, v, since) = (p.as_vec3(), v.as_vec3(), (since * since) as f32);
+        // Not even the fastest could have.
+        if 2.0 * (self.quick[i][0] + self.quick[i][1] * v.length_squared()) * since < PAST { return false; }
+        some.iter().any(|e| {
+            let r = [e.at[0] - p.x, e.at[1] - p.y, e.at[2] - p.z];
+            let d = [e.v[0] - v.x, e.v[1] - v.y, e.v[2] - v.z];
+            let inside = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]) * e.thin * -1.0 + 1.0;
+            let past = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) * e.thin * since - PAST;
+            inside.both(past).any()
+        })
     }
     /// How the turning of the eddies carries what is at `p`, m/s.
     fn turning(&self, p: V3) -> V3 {
@@ -351,6 +431,12 @@ impl Near {
     }
 }
 
+/// The tick about `n` after this one. They fall together on a few, so that there is nothing to do on most.
+fn later(tick: u64, n: f64, most: f64, beat: u64) -> u64 {
+    let n = (n.min(most) as u64).max(beat);
+    tick + n - (tick + n) % if n < 4 { beat } else if n < 8 { 4 } else { 8 }
+}
+
 fn stir(near: &Near, p: V3) -> Stir {
     let list = near.at(p);
     let p = p.as_vec3();
@@ -361,6 +447,7 @@ fn stir(near: &Near, p: V3) -> Stir {
         let back = (r[0] * e.dir[0] + r[1] * e.dir[1] + r[2] * e.dir[2]).min(0.0);
         let q = r[0] * r[0] + r[1] * r[1] + r[2] * r[2] - e.trail * back * back;
         let a = (q * e.thin * -1.0 + 1.0).max(0.0);
+        if !a.any() { continue; }
         let k = a * a;
         let v = [e.v[0] + e.w[1] * r[2] - e.w[2] * r[1], e.v[1] + e.w[2] * r[0] - e.w[0] * r[2], e.v[2] + e.w[0] * r[1] - e.w[1] * r[0]];
         let (s, t) = (a * e.thin * -4.0, e.trail * back);
@@ -384,6 +471,8 @@ fn stir(near: &Near, p: V3) -> Stir {
 }
 
 impl Gas {
+    /// Hands on all light given up to now.
+    pub fn shine(&mut self, tick: u64, h: f64) { self.glow.extend(self.clouds.iter_mut().filter_map(|c| c.shine(tick, h))); }
     /// How many lumps of air are still turning.
     pub fn stirring(&self) -> usize { self.eddies.len() }
     pub fn reseed(&mut self, seed: u64) { self.rng = Rng::new(seed); }
@@ -394,7 +483,7 @@ impl Gas {
         c.born = tick;
         c.next = tick;
         c.first = tick;
-        self.brisk = true;
+        (self.brisk, self.due) = (true, tick);
         self.clouds.push(c);
     }
 
@@ -440,7 +529,7 @@ impl Gas {
             let from = m.pos + m.dir * (0.004 + z * (0.95 - 0.55 * rim) * rng.range(0.8, 1.0)) + side * ((0.0025 + 0.30 * z) * out);
             let size = (0.007 + 0.17 * z) * rng.range(0.7, 1.3);
             let axis = m.dir.cross(side) * 0.62 + toss(&mut rng) * 0.55;
-            let mut e = Eddy { at: from, way: Way { dir, start, reach, gone: 0.0 }, spin: axis * (0.36 * rng.range(0.4, 1.4)), size, widens: 0.085, push: m.gas_mass * 1350.0 / (34.0 * pow(gas, 0.3)), shed: 0.05, left: 1.6, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.4 };
+            let mut e = Eddy { at: from, way: Way { dir, start, reach, gone: 0.0 }, spin: axis * (0.36 * rng.range(0.4, 1.4)), size, widens: 0.085, push: m.gas_mass * 1350.0 / (34.0 * pow(gas, 0.3)), shed: 0.05, left: 1.6, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.4, born: tick, next: tick };
             let rest = b - t;
             e.at += dir * e.way.go(rest);
             e.size += e.widens * e.way.gone;
@@ -513,7 +602,7 @@ impl Gas {
         for _ in 0..6 {
             let dir = (out + toss(&mut rng) * 0.3).normalize();
             let size = rng.range(0.004, 0.008);
-            let mut e = Eddy { at: at + dir * size, way: Way { dir, start: start * rng.range(0.2, 1.0).powi(3), reach: rng.range(reach.0, reach.1), gone: 0.0 }, spin: toss(&mut rng) * rng.range(0.3, 0.7), size, widens: 0.16, push: 0.0, shed: 0.02, left: 1.2, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.5 };
+            let mut e = Eddy { at: at + dir * size, way: Way { dir, start: start * rng.range(0.2, 1.0).powi(3), reach: rng.range(reach.0, reach.1), gone: 0.0 }, spin: toss(&mut rng) * rng.range(0.3, 0.7), size, widens: 0.16, push: 0.0, shed: 0.02, left: 1.2, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.5, born: tick, next: tick };
             e.ready();
             for _ in 0..14 {
                 let off = v3(rng.normal(), rng.normal(), rng.normal()) * (0.6 * size);
@@ -550,7 +639,7 @@ impl Gas {
             let speed = g.vel.length();
             let dir = g.vel / speed.max(1e-6);
             let size = 0.5 * g.size;
-            let e = Eddy { at: g.pos + dir * size, way: Way { dir, start: speed, reach: reach * rng.range(0.6, 1.3), gone: 0.0 }, spin: (n.cross(dir).normalize_or(V3::Y) * 0.5 + toss(&mut rng) * 0.6) * (0.5 * rng.range(0.4, 1.4)), size, widens: 0.14, push: mass * speed / parts.len() as f64 * every as f64, shed: 0.03, left: 1.6, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.6 };
+            let e = Eddy { at: g.pos + dir * size, way: Way { dir, start: speed, reach: reach * rng.range(0.6, 1.3), gone: 0.0 }, spin: (n.cross(dir).normalize_or(V3::Y) * 0.5 + toss(&mut rng) * 0.6) * (0.5 * rng.range(0.4, 1.4)), size, widens: 0.14, push: mass * speed / parts.len() as f64 * every as f64, shed: 0.03, left: 1.6, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.6, born: tick, next: tick };
             if i % every == 0 && self.eddies.len() < EDDIES { let mut e = e; e.ready(); self.eddies.push(e); }
             for (k, &(sink, hides, share)) in CLASS.iter().enumerate() {
                 let some = [3, 2, 2][k] * times;
@@ -574,7 +663,7 @@ impl Gas {
             let g = parts[(rng.f() * parts.len() as f64) as usize % parts.len()];
             let dir = (n * 0.7 + toss(&mut rng) * 0.6).normalize_or(n);
             let size = 0.25 * reach * rng.range(0.7, 1.3);
-            let mut e = Eddy { at: g.pos + n * (size * rng.range(0.5, 1.6)) + toss(&mut rng) * (0.5 * size), way: Way { dir, start: rng.range(0.7, 1.8), reach: 0.8 * reach, gone: 0.0 }, spin: toss(&mut rng) * rng.range(0.5, 0.9), size, widens: 0.15, push: 0.0, shed: 0.01, left: 2.5, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.0 };
+            let mut e = Eddy { at: g.pos + n * (size * rng.range(0.5, 1.6)) + toss(&mut rng) * (0.5 * size), way: Way { dir, start: rng.range(0.7, 1.8), reach: 0.8 * reach, gone: 0.0 }, spin: toss(&mut rng) * rng.range(0.5, 0.9), size, widens: 0.15, push: 0.0, shed: 0.01, left: 2.5, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.0, born: tick, next: tick };
             e.ready();
             self.eddies.push(e);
         }
@@ -589,7 +678,7 @@ impl Gas {
         let dir = along.normalize_or_zero();
         if v > 0.3 && self.eddies.len() < EDDIES {
             let wide = size.min(0.08);
-            let mut e = Eddy { at: at + face * (0.4 * wide), way: Way { dir, start: v, reach: 3.0 * wide, gone: 0.0 }, spin: dir.cross(face) * -0.6 + toss(&mut rng) * 0.25, size: 0.6 * wide, widens: 0.12, push: 0.0, shed: 0.05, left: 1.0, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.0 };
+            let mut e = Eddy { at: at + face * (0.4 * wide), way: Way { dir, start: v, reach: 3.0 * wide, gone: 0.0 }, spin: dir.cross(face) * -0.6 + toss(&mut rng) * 0.25, size: 0.6 * wide, widens: 0.12, push: 0.0, shed: 0.05, left: 1.0, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.0, born: tick, next: tick };
             e.ready();
             self.eddies.push(e);
         }
@@ -657,16 +746,16 @@ impl Gas {
     }
 
     fn turn(&mut self, w: &mut World) {
-        if self.eddies.is_empty() { return; }
-        let h = w.rates.h;
-        // While some are fast all are stepped; slow ones need it far less often.
-        let hurry = self.eddies.iter().map(|e| e.v.length_squared() / (e.size * e.size)).fold(0.0, f64::max).sqrt() * h;
-        let every = [32, 16, 8, 4, 2].into_iter().find(|n| hurry * *n as f64 <= 0.3).unwrap_or(1);
-        if w.tick % every != 0 { return; }
-        let dt = every as f64 * h;
+        let beat = self.beat();
+        if self.eddies.is_empty() || w.tick % beat != 0 { return; }
+        let (h, tick) = (w.rates.h, w.tick);
         let near = &self.near;
+        let mut moved = false;
         let mut young = vec![];
         for e in self.eddies.iter_mut() {
+            if e.next > tick { continue; }
+            moved = true;
+            let dt = (tick - e.born) as f64 * h;
             e.left -= dt;
             let step = e.way.go(dt);
             let mut by = e.way.dir * step;
@@ -693,6 +782,9 @@ impl Gas {
             e.at += by;
             e.size += e.widens * step;
             e.ready();
+            e.born = tick;
+            // Until it has gone a part of its own size.
+            e.next = later(tick, 0.3 * e.size / (e.v.length() * h), 32.0, beat);
             if e.way.gone - e.shed > 0.8 * e.size + 0.02 && e.v.length_squared() > 0.09 { e.shed = e.way.gone; young.push(*e); }
         }
         for p in young {
@@ -706,6 +798,7 @@ impl Gas {
             e.push = 0.0;
             e.trail = 0.0;
             e.shed = 1e9;
+            e.next = tick;
             e.left = (7.0 * e.size / p.v.length().max(0.05)).min(0.6);
             e.ready();
             self.eddies.push(e);
@@ -717,33 +810,35 @@ impl Gas {
             on
         });
         for (at, j, r) in done { w.air.push(at, j, r.max(0.2)); }
-        self.near.sort(&self.eddies);
+        if moved { self.near.sort(&self.eddies, tick, h); }
     }
+
+    /// The fewest ticks from one look to the next, while something is new and once it is not.
+    fn beat(&self) -> u64 { if self.brisk { 2 } else { 4 } }
 
     fn drift(&mut self, w: &mut World) {
         // The slow ones are looked at every few steps, and between looks they go straight on.
-        if self.clouds.is_empty() || !(self.brisk || w.tick % 4 == 0) { return; }
+        if self.clouds.is_empty() || w.tick % self.beat() != 0 { return; }
+        let rouse = w.tick % if self.brisk { 8 } else { 16 } == 0;
+        if self.due > w.tick && !rouse { return; }
         let h = w.rates.h;
         let t = w.time();
         let waves = waves(t);
         let mut brisk = false;
         let full = self.clouds.len() as f64 / MOST as f64;
-        // A fast lump wakes smoke that was hanging still.
-        let rouse = w.tick % 4 == 0;
-        let quick: Vec<(V3, f64, u64)> = self.eddies.iter().filter(|_| rouse).filter(|e| e.v.length_squared() > 4.0).map(|e| (e.at, e.h2, (0.4 * e.size / (e.v.length() * h)) as u64)).collect();
-        let (lo, hi) = quick.iter().fold((V3::splat(1e9), V3::splat(-1e9)), |(a, b), (p, r, _)| (a.min(*p - V3::splat(r.sqrt())), b.max(*p + V3::splat(r.sqrt()))));
         let (room_left, tick) = (MOST.saturating_sub(self.clouds.len()), w.tick);
         // While there are few, even faint ones may divide: else dust off a dark wall shows as so many petals.
         let least = 0.1e-4 * (1.0 + 9.0 * full * full);
         let mut split = vec![];
         let mut rng = self.rng;
         let (near, glow) = (&self.near, &mut self.glow);
-        self.clouds.retain_mut(|c| {
-            if c.next > tick && !(rouse && c.at.cmpge(lo).all() && c.at.cmple(hi).all() && quick.iter().any(|(p, r, n)| tick - c.born > *n && (c.at - *p).length_squared() < *r)) { brisk |= c.next < tick + 4; return true; }
+        let mut due = u64::MAX;
+        let mut look = |c: &mut Cloud| {
             let dt = (tick - c.born) as f64 * h;
-            if dt <= 0.0 { return true; }
-            let from = c.at;
-            c.at += c.v * dt;
+            // A fast lump wakes smoke that was hanging still.
+            if c.next > tick && !(rouse && near.rouses(c.at + c.v * dt, c.v, dt)) { due = due.min(c.next); return true; }
+            glow.extend(c.shine(tick, h));
+            (c.at, c.spread) = c.now(tick, h);
             c.born = tick;
             c.age += dt;
             let s = stir(near, c.at);
@@ -754,11 +849,12 @@ impl Gas {
             let old = c.age + 0.004;
             let root = libm::sqrt(libm::sqrt(old));
             let (wild, wide) = (c.riot * root / old, 4.0 * c.riot * root);
+            let fine = if small < wide { libm::cbrt(small / wide) } else { 1.0 };
             let (ru, rg) = if still > 0.02 || wild > 0.01 { room(&waves, c.at, still * if c.lift > 0.0 { 1.0 + 1.4 * loose } else { 1.0 }, wild / 0.025, wide) } else { (V3::ZERO, M3::ZERO) };
             let rise = c.lift * (1.0 - ease(c.age / 0.05));
             c.lift *= ease(dt / 1.6);
             if wild > 0.01 {
-                let (own, hold) = (0.5 * wild * libm::cbrt(small / wide).min(1.0), ease(dt * wild / (3.0 * wide)));
+                let (own, hold) = (0.5 * wild * fine, ease(dt * wild / (3.0 * wide)));
                 c.sway = c.sway * hold + v3(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5) * (3.46 * own * libm::sqrt(1.0 - hold * hold));
             } else { c.sway = V3::ZERO; }
             let u = s.u * s.share + c.sway + w.air.at(c.at) * still + ru + v3(0.0, rise - c.sink, 0.0);
@@ -767,27 +863,7 @@ impl Gas {
             let slip = rel.length();
             let grip = (slip / (4.0 * small + 0.01)).min(9.81 / c.sink.max(1e-3)).max(1.0 / 0.05f64.max(c.sink / 9.81));
             c.v = u + rel * ease(grip * dt);
-            let mut f = (s.g * s.share + rg) * dt;
-            let tr = (f.x_axis.x + f.y_axis.y + f.z_axis.z) / 3.0;
-            f.x_axis.x -= tr; f.y_axis.y -= tr; f.z_axis.z -= tr;
-            let bend = (f.x_axis.length_squared() + f.y_axis.length_squared() + f.z_axis.length_squared()).sqrt();
-            if bend > 0.6 { f *= 0.6 / bend; }
-            c.spread = c.spread.carried(&(M3::IDENTITY + f));
-            // Fine mixing, by the eddies too small to follow and by its own way through the air.
-            c.spread.grow(2.0 * dt * (3e-5 + 0.5 * s.mix * s.share + 0.014 * slip * small + if wide > 0.0 { 0.08 * wild * small * libm::cbrt(small / wide).min(1.0) } else { 0.0 }));
-            if c.fuel > 0.0 && c.age > c.lights {
-                let burnt = c.fuel * (1.0 - exp(-dt / c.burns));
-                c.fuel -= burnt;
-                if c.lit == 0.0 { c.lit_at = from; }
-                c.lit += burnt;
-                if c.fuel < 0.01 * c.lit { c.fuel = 0.0; }
-                if tick % 3 == 0 || c.fuel == 0.0 {
-                    let mut spread = c.spread;
-                    spread.along(c.at - c.lit_at, 1.0 / 12.0);
-                    glow.push(Glow { id: c.shot, at: (c.at + c.lit_at) * 0.5, spread, joules: c.lit, kelvin: c.kelvin, throat: false });
-                    c.lit = 0.0;
-                }
-            }
+            c.fuel -= c.burn * dt;
             let tr = c.spread.trace();
             let r = (tr / 3.0).sqrt();
             // Once wider than a hand it goes over, little by little, to the haze that the air itself carries.
@@ -812,22 +888,44 @@ impl Gas {
                     c.wide = c.spread.trace();
                     let part = rng.range(0.3, 0.7);
                     let mut d = *c;
-                    (d.area, d.fuel, d.lit) = (c.area * part, c.fuel * part, c.lit * part);
+                    (d.area, d.fuel) = (c.area * part, c.fuel * part);
                     c.area -= d.area;
                     c.fuel -= d.fuel;
-                    c.lit -= d.lit;
-                    d.sway = V3::ZERO;
+                    (d.sway, d.bends, d.burn) = (V3::ZERO, Sym([0.0; 6]), 0.0);
                     d.at -= off;
                     c.at += off;
                     split.push(d);
                 }
             }
             let speed = c.v.length();
-            let step = ((0.024 / (speed + 0.03)).min(0.3 * dt / bend.max(1e-9)).clamp(h, 1.0 / 40.0) / h).round().max(1.0);
-            let step = if step >= 4.0 { step - (step + tick as f64) % 4.0 } else { brisk = true; step };
+            // Straight on, until it has gone a hand's width, or the air has stopped it, or bent it by much.
+            let unlit = (c.lights - c.age).max(0.0);
+            let burning = c.fuel > 0.0 && unlit < 2.0 * h;
+            let young = c.age < 0.0015 || burning;
+            brisk |= young;
+            let slip = (c.v - u).length();
+            // A cloud is wide: what bends all of it is less than what bends the point at its middle.
+            let mut f = (s.g * s.share + rg) * 0.72;
+            let tr = (f.x_axis.x + f.y_axis.y + f.z_axis.z) / 3.0;
+            f.x_axis.x -= tr; f.y_axis.y -= tr; f.z_axis.z -= tr;
+            let bend = (f.x_axis.length_squared() + f.y_axis.length_squared() + f.z_axis.length_squared()).sqrt();
+            let step = (0.1 / (speed + 0.03)).min((4.0 * small + 0.01) / slip.max(1e-9)).min(0.7 / bend.max(1e-9)) / h;
+            let most = if burning { 4.0 } else if c.fuel > 0.0 { unlit / h } else { 1.0 / (40.0 * h) };
+            c.next = later(tick, step, most, if young { 2 } else { 4 });
+            let step = (c.next - tick) as f64;
+            let dt = step * h;
+            f *= dt.min(1.0 / bend.max(1e-9));
+            let mut to = c.spread.carried(&(M3::IDENTITY + f + f * f * 0.5));
+            // Fine mixing, by the eddies too small to follow and by its own way through the air.
+            let mid = old + 0.5 * dt;
+            let wild = c.riot * libm::sqrt(libm::sqrt(mid)) / mid;
+            to.grow(2.0 * dt * (3e-5 + 0.5 * s.mix * s.share + 0.014 * slip * small + 0.08 * wild * small * fine));
+            c.bends = Sym(std::array::from_fn(|i| (to.0[i] - c.spread.0[i]) / dt));
+            c.burn = if burning { c.fuel / dt * if c.age > c.lights + 4.0 * c.burns { 1.0 } else { 1.0 - exp((unlit - dt).min(0.0) / c.burns) } } else { 0.0 };
+            (c.told, c.told_at) = (tick, c.at);
             let go = speed * step * h;
             if go > c.clear && speed > 1e-6 {
-                let look = (0.5 * speed).clamp(go, 0.4) + r;
+                let look = (0.5 * speed).min(0.4).max(go) + r;
                 c.clear = look;
                 c.wall.1 = -1e9;
                 if let Some(hit) = w.cast(c.at, c.v / speed, look, |_, _| true) {
@@ -842,12 +940,15 @@ impl Gas {
                 // The floor keeps what has fallen as far as it.
                 if c.wall.0.y > 0.6 && c.sink > 0.0 { c.area *= exp(-step * h * c.sink / r.max(0.004)); }
             }
-            c.next = tick + step as u64;
+            due = due.min(c.next);
             true
-        });
+        };
+        let mut i = 0;
+        while i < self.clouds.len() { if look(&mut self.clouds[i]) { i += 1; } else { self.clouds.swap_remove(i); } }
+        self.due = if split.is_empty() { due } else { tick };
         self.rng = rng;
         self.brisk = brisk || !split.is_empty();
-        for mut d in split { d.next = d.born; self.clouds.push(d); }
+        for d in split { self.clouds.push(d); }
     }
 
     /// Thin threads from what is still hot inside: cases, the barrel, and the open breech.
