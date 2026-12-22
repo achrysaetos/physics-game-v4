@@ -11,8 +11,8 @@ from atlas import unit
 from tailor import smooth
 
 W, H = 512, 2048
-KINDS = dict(dense=(0, 1, 2), lock=(3, 4, 5), wisp=(6, 7), brow=(8, 9), upper=(10,), lower=(11,))
-EDGE = np.r_[0, np.cumsum([128] * 8 + [96] * 2 + [512, 320])]       # top of each band in pixels
+KINDS = dict(dense=(0, 1, 2), lock=(3, 4, 5), wisp=(6, 7), brow=(8, 9), upper=(10,), lower=(11,), solid=(12,))
+EDGE = np.r_[0, np.cumsum([128] * 8 + [96] * 2 + [512, 256, 64])]       # top of each band in pixels
 
 
 def row(band, f):
@@ -53,6 +53,10 @@ def strands(path, colour, grey=0.0, seed=1, curl=0.0, density=1.0):
     x = np.arange(w)
     u = x / w
     for kind, bands in KINDS.items():
+        if kind == "solid":
+            r = slice(EDGE[bands[0]] * ss, EDGE[bands[0] + 1] * ss)
+            a[r], shade[r] = 1, np.clip(nd.gaussian_filter(rng.normal(.62, 1.1, shade[r].shape), (.8, 60)), .3, 1.2)
+            continue
         head = bands[0] < 8
         for b in bands:
             y0, cl, pull, end, wide = drawn(kind, rng, int(COUNT[kind] * (density if head else 1)))
@@ -296,7 +300,16 @@ def bun(c, r, rng, count=480):
     uv = np.stack([u, row(b[:, None, None], np.arange(2)[None, None] + np.zeros((count, rows + 1, 2)))], -1)
     i = np.arange(count * (rows + 1) * 2).reshape(count, rows + 1, 2)
     q = np.stack([i[:, :-1, 0], i[:, :-1, 1], i[:, 1:, 1], i[:, 1:, 0]], -1).reshape(-1, 4)
-    return V, np.repeat(N[:, :, None], 2, 2).reshape(-1, 3), uv.reshape(-1, 2), np.vstack([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])
+    strips = V, np.repeat(N[:, :, None], 2, 2).reshape(-1, 3), uv.reshape(-1, 2), np.vstack([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])
+    # a closed ball inside, so that light never shows between the strands
+    m, n = 11, 20
+    th, ph = np.meshgrid(np.linspace(0, np.pi, m), np.linspace(0, 2 * np.pi, n), indexing="ij")
+    d = np.stack([np.sin(th) * np.cos(ph), np.sin(th) * np.sin(ph), np.cos(th)], -1).reshape(-1, 3)
+    uv = np.stack([.1 + .6 * ph / (2 * np.pi), row(np.full(ph.shape, KINDS["solid"][0]), th / np.pi)], -1).reshape(-1, 2)
+    i = np.arange(m * n).reshape(m, n)
+    q = np.stack([i[:-1, :-1], i[1:, :-1], i[1:, 1:], i[:-1, 1:]], -1).reshape(-1, 4)
+    ball = c + d * squash * r * .95, unit(d / squash), uv, np.vstack([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])
+    return *(np.concatenate(x) for x in zip(strips[:3], ball[:3])), np.vstack([strips[3], ball[3] + len(V)])
 
 
 def beard(P, sk, rng, length=.006, count=1600, width=.0050):

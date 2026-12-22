@@ -2,7 +2,7 @@
 
 Each stage leaves its meshes and images in /tmp/people/out/<id>/, so one can be repainted without the others.
 """
-import json, os, pickle, sys, time
+import json, os, pickle, subprocess, sys, time
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -52,7 +52,7 @@ class Person:
         p = f"{self.dir}/{stage}.pkl"
         return pickle.load(open(p, "rb")) if os.path.exists(p) else []
 
-    def images(self, name, d, quality=(91, 90, 86)):
+    def images(self, name, d, quality=(91, 85, 86)):
         out = {}
         for k, q in zip(("color", "normal", "orm"), quality):
             out[k] = f"{self.dir}/{name}_{k}.jpg"
@@ -110,7 +110,7 @@ def skin_stage(P):
     ao = S.occlusion(sk["hi"], sk["hi_n"], [(sk["hi"], sk["hi_t"])], .035, 24)
     R, m = A.raster(sk["hi_uv"], ao[sk["hi_t"]][..., None], Fl.RES)
     ao = A.grow(R, m, 12)[..., 0] * pt["ao"]
-    im = P.images("skin", dict(color=pt["color"], normal=nm, orm=np.stack([ao, pt["rough"], 0 * ao], -1)), (92, 90, 85))
+    im = P.images("skin", dict(color=pt["color"], normal=nm, orm=np.stack([ao, pt["rough"], 0 * ao], -1)), (92, 87, 85))
     W = Fl.from_body(sk, P.Wb)[low["src"]]
     P.put("skin", [dict(name="skin", material="skin", v=low["P"], n=low["N"], uv=low["UV"], t=low["T"], W=W, morph={k: d[low["src"]] for k, d in sk["morph"].items()}, images=im, extras=dict(detail=["skin", 30, 30, .20]))])
     pickle.dump(sk, open(f"{P.dir}/flesh.pkl", "wb"))
@@ -301,6 +301,7 @@ def glb_stage(P, path=None):
     path = path or f"{ROOT}/web/public/assets/people/{P.id}.glb"
     os.makedirs(os.path.dirname(path), exist_ok=True)
     g.save(path, Wt.JOINTS, Wt.rest_points(P.form), Wt.parents())
+    subprocess.run(["node", f"{HERE}/pack.mjs", path], check=True)
     print(f"{path}: {tri} triangles, {os.path.getsize(path) / 1e6:.1f} MB", flush=True)
 
 
