@@ -87,6 +87,7 @@ pub struct Breath {
     stir: [f32; PARTS],
     /// The throat between two breaths: when it opens again, and how far open it is.
     opens: f64,
+    turned: f64,
     ajar: f32,
     /// How far the folds have closed on the air of a cry.
     shut: f32,
@@ -145,6 +146,7 @@ impl Breath {
             gustiness: 0.0,
             stir: [0.0; PARTS],
             opens: -10.0,
+            turned: -10.0,
             ajar: 1.0,
             shut: 0.0,
             gust: Gust { t0: -10.0, flow: 0.0, tau: 0.05 },
@@ -200,7 +202,10 @@ impl Breath {
         }
         let [flow, effort, pain, _] = self.goal;
         // Nobody turns from one breath to the next without a rest, and no two rests are the same.
-        self.opens = t + self.rng.log_range(0.03, 0.16) as f64 * (1.4 - 0.5 * effort) as f64;
+        // Who pants hardly rests.
+        let rest = self.rng.log_range(0.06, 0.24) * (1.4 - 0.5 * effort);
+        self.opens = t + (rest as f64).min(0.25 * (t - self.turned));
+        self.turned = t;
         self.out = flow > 0.0;
         if self.out && !self.gone && pain > 0.25 && self.quiet(t) && self.rng.uni() < 0.75 * pain {
             // A breath let go over sore ribs: short, low, more air than tone.
@@ -334,7 +339,7 @@ impl Breath {
     fn cycle(&mut self, hard: f32, pain: f32) {
         self.phase -= self.phase.floor();
         let rough = 0.5 + 0.7 * hard + 0.4 * pain;
-        self.drift = 0.93 * self.drift + self.rng.gauss().clamp(-2.0, 2.0) * 0.010 * rough;
+        self.drift = 0.93 * self.drift + self.rng.gauss().clamp(-2.0, 2.0) * 0.016 * rough;
         self.wobble = self.drift + self.rng.gauss().clamp(-2.5, 2.5) * 0.022 * rough;
         if self.rng.uni() < 0.10 {
             self.pair = if self.rng.uni() < rough * 0.7 { self.rng.range(0.35, 0.85) } else { 1.0 };

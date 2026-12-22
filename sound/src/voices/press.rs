@@ -87,6 +87,8 @@ pub struct Press {
     span: f32,
     steady: bool,
     bumps: Vec<Bump>,
+    /// What blows under way still have to give each mode, and when.
+    kicks: Vec<(f64, [f32; TONES])>,
     squeak: Option<Squeak>,
     /// Phase of the squeak, and its unsteady strength.
     turn: (f32, f32),
@@ -123,6 +125,7 @@ impl Press {
             span: WINDOW as f32,
             steady: false,
             bumps: Vec::with_capacity(16),
+            kicks: Vec::new(),
             squeak: None,
             turn: (0.0, 1.0),
             first: 0,
@@ -200,17 +203,25 @@ impl Press {
             self.bumps.push(k);
         }
     }
-    /// A blow sets off each mode by its own share, and never twice the same.
+    /// A blow sets off each mode by its own share, and never twice the same. It takes as long as
+    /// rubber or skin takes to flatten, or as a crumb takes to spring back.
     fn kick(&mut self, k: &Bump) {
+        const STEPS: usize = 24;
+        let long = if k.whole { 150e-6 } else { 60e-6 };
         let share: [f32; TONES] = std::array::from_fn(|i| {
             if i >= self.shell.used || !self.shell.audible(i) {
                 return 0.0;
             }
             let near = (self.shell.f[i] / k.f).ln() / 0.55;
             let g = if k.whole { self.blow[i] } else { 0.6 * (self.shell.f[i] / 1000.0).clamp(0.2, 1.0) * (-near * near).exp() };
-            g * self.rng.spread(0.4) * if self.rng.next() & 1 == 0 { 1.0 } else { -1.0 }
+            k.pa * g * self.rng.spread(0.4) * if self.rng.next() & 1 == 0 { 1.0 } else { -1.0 }
         });
-        self.shell.kick(k.pa, &share);
+        let steps = ((long / self.dt) as usize).clamp(1, STEPS);
+        for i in 0..steps {
+            let u = (i as f32 + 0.5) / steps as f32;
+            let part = if steps == 1 { 1.0 } else { (1.0 - (2.0 * PI * u).cos()) / steps as f32 };
+            self.kicks.push((k.t + long * u as f64, share.map(|g| g * part)));
+        }
     }
     pub fn squeak(&mut self, s: Squeak) {
         if self.squeak.is_none() {
@@ -272,7 +283,7 @@ impl Press {
         let dt = b.dt as f32;
         let mut x = [[0.0f32; LANES]; MAX_BLOCK];
         let (u0, u1) = (self.along(b.t), self.along(b.end()));
-        let mut busy = !self.bumps.is_empty();
+        let mut busy = !self.bumps.is_empty() || !self.kicks.is_empty();
         let mut hiss = [(0.0f32, 0.0f32); LANES];
         if u0 * self.span < 5.0 * self.work.creep.1 + 2.5 * self.span {
             busy = true;
@@ -319,12 +330,12 @@ impl Press {
                 }
             }
         }
-        let mut kicks = Vec::new();
+        let end = b.end();
         if !self.bumps.is_empty() {
-            let end = b.end();
-            for k in self.bumps.iter().filter(|k| k.t < end) {
+            let (due, later) = std::mem::take(&mut self.bumps).into_iter().partition(|k| k.t < end);
+            self.bumps = later;
+            for k in &due {
                 let n = (((k.t - b.t) / b.dt).max(0.0) as usize).min(b.n - 1);
-                kicks.push((n, *k));
                 let bare = k.pa * if k.whole { 0.35 } else { 0.8 };
                 let place = (k.f / 64.0).max(1e-3).ln() / 2.2f32.ln() - self.first as f32;
                 let i = place.floor();
@@ -336,7 +347,7 @@ impl Press {
                     }
                 }
             }
-            self.bumps.retain(|k| k.t >= end);
+            due.iter().for_each(|k| self.kick(k));
         }
         if !busy && self.peak < 1e-7 {
             return b.t < self.t0 + 0.5;
@@ -367,14 +378,18 @@ impl Press {
             }
         }
         (self.s1, self.s2, self.lp) = (s1, s2, lp);
-        kicks.sort_by_key(|k| k.0);
         // Whatever lets go or lands does so on something, and that answers.
         let mut all = dry;
         let mut from = 0;
-        for (n, k) in kicks {
-            self.shell.drive(&dry[from..n], &mut all[from..n]);
-            self.kick(&k);
-            from = n;
+        if !self.kicks.is_empty() {
+            self.kicks.sort_by(|p, q| p.0.total_cmp(&q.0));
+            let due = self.kicks.partition_point(|k| k.0 < end);
+            for (t, share) in self.kicks.drain(..due) {
+                let n = (((t - b.t) / b.dt).max(0.0) as usize).min(b.n - 1).max(from);
+                self.shell.drive(&dry[from..n], &mut all[from..n]);
+                self.shell.kick(1.0, &share);
+                from = n;
+            }
         }
         self.shell.drive(&dry[from..b.n], &mut all[from..b.n]);
         let kh = pole(self.floor, dt);

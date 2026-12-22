@@ -32,7 +32,7 @@ const MAX_PRESSES: usize = 16;
 const HEEL: f32 = 0.020;
 const FALL: f32 = 0.042;
 /// Share of a blow's impulse that a board takes at once.
-const BOARD: f32 = 0.028;
+const BOARD: f32 = 0.035;
 
 #[derive(Clone, Copy)]
 struct Shoe {
@@ -158,7 +158,7 @@ fn ground(name: &str, foot: bool, rng: &mut Rng) -> Vec<Tone> {
     const AT: [f32; 7] = [690.0, 1350.0, 1900.0, 2700.0, 3900.0, 5600.0, 8000.0];
     const STONE: [f32; 7] = [0.73, 0.55, 0.48, 0.41, 0.36, 0.30, 0.22];
     const TILE: [f32; 7] = [0.70, 0.62, 0.62, 0.56, 0.48, 0.35, 0.20];
-    const WOOD: [f32; 7] = [0.60, 0.35, 0.26, 0.17, 0.10, 0.06, 0.03];
+    const WOOD: [f32; 7] = [0.45, 0.24, 0.17, 0.11, 0.06, 0.04, 0.02];
     const CLOTH: [f32; 7] = [0.30, 0.12, 0.06, 0.03, 0.0, 0.0, 0.0];
     // Skin and cloth on the floor slap: little at 700 Hz, most at 1.3 to 1.6 kHz.
     const SLAP: [f32; 7] = [0.55, 1.3, 0.95, 0.6, 0.5, 0.45, 0.4];
@@ -175,8 +175,8 @@ fn ground(name: &str, foot: bool, rng: &mut Rng) -> Vec<Tone> {
         })
         .collect();
     if wood {
-        all.push(tone(rng.range(190.0, 235.0), 38.0, 0.25, 0.5));
-        all.push(tone(rng.range(290.0, 350.0), 50.0, 0.2, 0.35));
+        all.push(tone(rng.range(190.0, 235.0), 38.0, 0.25, 0.8));
+        all.push(tone(rng.range(290.0, 350.0), 50.0, 0.2, 0.5));
     }
     all
 }
@@ -466,7 +466,7 @@ impl Engine {
         if bare && other.family != Family::Stone && other_id <= 0 {
             if let Some(i) = self.planks(other_mat, at) {
                 let part = if foot { self.people.part(who, body) } else { 1.0 };
-                self.bodies[i].strike(t, 0.0012, BOARD * j * part * g, 0.0, 0.0, hash_place(at), through_air);
+                self.bodies[i].strike(t, 0.0022, BOARD * j * part * g, 0.0, 0.0, hash_place(at), through_air);
             }
         }
         let floor = ground(self.mats.name(other_mat), foot, rng);
