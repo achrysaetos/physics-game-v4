@@ -3,6 +3,9 @@
 use super::reflex::{Part, Place};
 use super::*;
 
+/// Nobody wants to be away faster than this from a standing start, m/s. More only makes them leap.
+const CLEAR: f64 = 1.5;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Stagger {
     /// When the knee goes, and when the feet start to follow.
@@ -45,7 +48,7 @@ impl Stagger {
         let pace = 1.4 * (0.5 + 0.5 * hurt);
         let give = |k: f64| 1.0 - (k * hurt).min(0.92);
         let knees = [give(knee * rng.range(0.8, 1.3)), give(knee * rng.range(0.1, 0.5))];
-        Stagger { weak: rng.range(0.18, 0.34), near: None, side: at.limb(), from: after(from), feet: after(feet), until: after(feet + long * rng.range(0.7, 1.3)), first: first * pace, then: then * pace, knee: knees, turn: turn * at.side * at.front.signum() * rng.range(0.5, 1.2) }
+        Stagger { weak: rng.range(0.18, 0.34), near: None, side: at.limb(), from: after(from), feet: after(feet), until: after(feet + long * rng.range(0.7, 1.3)), first: (first * pace).clamp_length_max(CLEAR), then: (then * pace).clamp_length_max(CLEAR), knee: knees, turn: turn * at.side * at.front.signum() * rng.range(0.5, 1.2) }
     }
 
     /// How far the blow still has them, 1 to 0.

@@ -366,7 +366,7 @@ impl Person {
         for &j in &self.joint { let j = &w.joints[j as usize]; power += (j.tau * j.cdot).abs().element_sum(); }
         let g = &mut self.harm;
         let goal = (0.07 + power / 550.0 + 0.25 * g.pain + 0.4 * (1.0 - g.lungs)).min(1.0);
-        g.effort += (goal - g.effort) * dt / if goal > g.effort { 7.0 } else { 25.0 };
+        g.effort += (goal - g.effort) * dt / if goal < g.effort { 25.0 } else if g.pain > 0.1 { 2.5 } else { 7.0 };
         let alive = g.oxygen > 0.02 && !(g.brain && g.awake <= 0.0);
         g.hold = (g.hold - dt).max(0.0);
         if g.hold > 0.0 || !alive { g.air *= exp(-dt / 0.08); } else {
