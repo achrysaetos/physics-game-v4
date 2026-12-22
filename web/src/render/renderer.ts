@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Pass, daylightRGB, depthTexture, glsl, target, u, whiteBalance, type Uniforms } from './gl';
 import lightChunk from './glsl/light.glsl?raw';
 import probesChunk from './glsl/probes.glsl?raw';
+import airborneChunk from './glsl/airborne.glsl?raw';
 import postChunk from './glsl/post.glsl?raw';
 import lightingFs from './glsl/lighting.frag.glsl?raw';
 import faceChunk from './glsl/face.glsl?raw';
@@ -228,8 +229,8 @@ class ShopRenderer implements Renderer {
       motion: new Pass('motion-blur', glsl(motionFs), { ...all, uSource: t(), uTiles: t(), uShutter: u(0.5) }),
       down: new Pass('bloom-down', glsl(bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
       up: new Pass('bloom-up', glsl(bloomUpFs), { ...all, uSource: t(), uWeight: u(0.5) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
-      around: new Pass('around', glsl(aroundFs), { ...all, ...this.tex, uSource: t() }),
-      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, ...this.tex, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
+      around: new Pass('around', glsl(airborneChunk, aroundFs), { ...all, ...this.tex, ...this.veil.drawn, uSource: t() }),
+      tone: new Pass('tone', glsl(postChunk, airborneChunk, toneFs), { ...all, ...this.tex, ...this.veil.drawn, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
     this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);

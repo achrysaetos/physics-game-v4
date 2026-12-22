@@ -8,9 +8,14 @@ void main() {
   float sun = 0.0;
   for (int i = 0; i < 4; i++) sun += sunHard(p + wide * (vec3(i & 1, i >> 1, (i & 1) ^ (i >> 1)) * 2.0 - 1.0));
   // Smoke of a cartridge: grains a third of a micrometre wide, a quarter of what they stop is soaked up, and blue is stopped more than red.
-  vec3 tint = aLook.x < 0.0 ? vec3(0.66, 0.72, 0.79) : powder(int(aLook.x + 0.5));
   // In thick dust the light goes on from grain to grain and comes out on all sides.
   float many = aLook.z / (aLook.z + 1.5);
+  vec3 tint = vec3(0.66, 0.72, 0.79);
+  if (aLook.x >= 0.0) {
+    // A heap has the colour of light that met many grains, one grain alone is much paler (Kubelka and Munk).
+    vec3 heap = powder(int(aLook.x + 0.5));
+    tint = mix(1.0 - sq2((1.0 - heap) / (1.0 + heap)), heap, many);
+  }
   vec3 l = uSunE * sun * 0.25 * (dustPhase(dot(v, uSunDir)) * exp(-aLook.y) + 0.17 * many * exp(-0.35 * aLook.y));
   l += airGlow(p) * (0.35 + 0.65 * exp(-0.7 * aLook.w));
   if (uFlashOn > 0.0) {
