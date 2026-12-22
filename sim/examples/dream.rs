@@ -87,8 +87,9 @@ mod run {
         let dir = format!("/tmp/train/{run}");
         std::fs::create_dir_all(&dir).unwrap();
         let floor = if mind.kind.obeys() { 0.5 } else { 0.0 };
-        let task = |g: &mut Gym, lvl: f64| { let l = lvl.min(1.0); g.task = Task { push: 100.0 * lvl, vary: 0.3 + 0.7 * l, hurt: 0.15 * l, load: 0.25 * l, effort: 0.3 + 0.7 * l, hop: 0.12, arms: if floor > 0.0 { 0.55 } else { 0.35 * l }, aim: 0.75, jolt: 0.25 * l.max(floor), fell: if floor > 0.0 { 0.3 } else { 0.0 }, fade: 0.6 * floor, wall: 0.6 * floor } };
+        let task = |g: &mut Gym, lvl: f64| { let l = lvl.min(1.0); g.task = Task { push: 100.0 * lvl, vary: 0.3 + 0.7 * l, hurt: 0.15 * l, load: 0.25 * l, effort: 0.3 + 0.7 * l, hop: 0.12, arms: if floor > 0.0 { 0.55 } else { 0.35 * l }, aim: 0.75, jolt: 0.25 * l.max(floor), fell: if floor > 0.0 { 0.3 } else { 0.0 }, fade: 0.6 * floor, wall: 0.6 * floor, fallen: if low { 0.35 } else { 0.0 } } };
         task(&mut g, lvl);
+        if low { g.drop(128); }
         let blocks = batch / 16 / threads;
         let mut judge = Judge::new(&g, |n| pick(&PLAIN, n), &mut rng);
         for _ in 0..6 { let x = judge.people(&cl, 64, &mut rng); judge.net.norm.learn(&x); }
