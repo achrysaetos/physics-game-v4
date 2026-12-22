@@ -61,3 +61,27 @@ fn nothing_a_falling_man_shoves_comes_near_a_shot() {
         println!("{:4} of '{kind}': {level:.1}, shot {shot:.1}", events.len());
     }
 }
+
+/// More things ring at once than the engine keeps, and one more blow must not lose the body it is about to strike.
+#[test]
+fn a_spilled_box_of_screws_does_not_stop_the_sound() {
+    let mut e = shop();
+    let mats = ["steel", "wood", "glass", "brass", "cardboard"].map(|m| e.mats.id(m) as f32);
+    for i in 0..600 {
+        let (a, b) = (100.0 + (i % 300) as f32, 100.0 + (i * 7 % 299) as f32);
+        let mat = |id: f32| mats[id as usize % mats.len()];
+        let (t, at) = (i as f32 * 2e-4, [2.6 + 1e-3 * i as f32, 0.9, 0.2]);
+        let impact = [1.0, t, a, b, mat(a), mat(b), at[0], at[1], at[2], 0.0, 1.0, 0.0, 0.02, 1.5, 0.004, 0.5];
+        let slide = [2.0, t, b, a, mat(b), mat(a), at[0], at[1], at[2], 0.0, 1.0, 0.0, 0.4, 0.8, 0.1, 0.008];
+        e.schedule(t as f64, impact);
+        e.schedule(t as f64, slide);
+    }
+    let (mut l, mut r) = ([0.0f32; 128], [0.0f32; 128]);
+    let mut most = 0;
+    for _ in 0..(0.3 * SR / 128.0) as usize {
+        e.render(&mut l, &mut r);
+        most = most.max(e.bodies.len());
+        assert!(l.iter().chain(&r).all(|x| x.is_finite()));
+    }
+    assert!(most > 150, "only {most} bodies rang, so this proves nothing");
+}

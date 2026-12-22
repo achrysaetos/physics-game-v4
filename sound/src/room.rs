@@ -360,7 +360,7 @@ impl Room {
 
     pub fn clamp_inside(&self, p: V3, pad: f32) -> V3 {
         if self.open {
-            return [p[0], p[1].max(0.05), p[2]];
+            return [p[0], p[1].max(pad), p[2]];
         }
         [0, 1, 2].map(|k| p[k].clamp(self.lo[k] + pad, self.hi[k] - pad))
     }

@@ -123,6 +123,33 @@ fn a_bullet_hit_long_over_leaves_nothing_in_a_later_sound() {
     assert!((0.9..1.1).contains(&(got / want)), "a case lands with {got} after an old hit, {want} without");
 }
 
+/// A bullet of `joule` that stops at `speed` in a wall of this material, close by in the open.
+fn hit(mat: &str, joule: f32, speed: f32) -> Vec<[f32; 2]> {
+    let mut e = Engine::new(1, SR);
+    e.set_room(r#"{"size": [12, 3.2, 7.5], "open": true}"#).unwrap();
+    e.set_listener([0.0, 1.5, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    (e.raw, e.tone_on) = (true, false);
+    let mut h = ev(&e, 6.0, 0.02, "lead", [1.5, 1.5, 0.0], [-1.0, 0.0, 0.0], [joule, speed, 0.0, 0.0]);
+    h[5] = e.mats.id(mat) as f32;
+    e.push(&h, 0.0, 1.0);
+    run(&mut e, 0.3)
+}
+
+#[test]
+fn walls_tell_themselves_apart_under_a_bullet() {
+    let [drywall, brick, concrete] = ["drywall", "brick", "concrete"].map(|m| bright(&hit(m, 520.0, 360.0)));
+    assert!(1.5 * drywall < brick && 1.5 * brick < concrete, "{drywall} {brick} {concrete}");
+}
+
+#[test]
+fn more_energy_is_louder_and_duller() {
+    let (small, large) = (hit("concrete", 5.0, 360.0), hit("concrete", 520.0, 360.0));
+    // Pressure grows with the cube root of the energy, and a small blow is partly too short to hear.
+    let louder = peak(&large) / peak(&small);
+    assert!((4.0..25.0).contains(&louder), "{louder}");
+    assert!(bright(&large) < bright(&small));
+}
+
 #[test]
 fn frozen_time_falls_silent_and_picks_up_where_it_stopped() {
     let mut e = shop();
