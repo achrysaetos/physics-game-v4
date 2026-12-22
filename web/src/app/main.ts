@@ -139,7 +139,7 @@ async function play(): Promise<void> {
       view = crane.update(dt, mid, crane.tall < 3 && to ? to : null);
       const options: RenderOptions = { keep: [chest, bone(now, ME, HEAD)], overlay: overlay && now.overlay ? { lines: now.overlay } : null };
       renderer.render(now.frame, view, options);
-      s?.frame(now.frame, view, wind < 0 || held ? 0 : rate);
+      s?.frame(now.frame, view, wind < 0 || held ? 0 : rate, chest);
       if (!picking) {
         picking = true;
         void renderer.pickLater(hands.x * canvas.clientWidth, hands.y * canvas.clientHeight).then((p) => { picking = false; if (p) eye.on = p; }, () => (picking = false));
@@ -151,7 +151,8 @@ async function play(): Promise<void> {
 
 function introduce(sound: Sound, game: Game): void {
   sound.setRoom(game.room);
-  sound.setProps(game.props.slice(0, game.room.props.length));
+  sound.setAreas(game.areas);
+  sound.setProps(game.props);
   sound.setPeople(game.builds);
   sound.nameGunSounds(-1, game.gunSounds);
 }

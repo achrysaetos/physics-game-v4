@@ -1,5 +1,6 @@
 import { openAreas } from '../world/area';
 import { createRenderer, type CameraState, type RenderOptions, type Vec3 } from '../render';
+import { airOf, soundOf } from '../audio/areas';
 import { earPosition } from '../audio/ears';
 import { brain, Game, type Moment, type Spot } from '../sim/game';
 import { DO, type Cue, type Deed } from '../sim/protocol';
@@ -109,7 +110,7 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
       }
       await run(tick);
       const eye = camera((now.tick - begun) * game.step);
-      ears.push([...earPosition(eye, game.room.size), ...[0, 1, 2].map((j) => eye.target[j]! - eye.position[j]!)]);
+      ears.push([...earPosition(eye, game.room.size, airOf(game.areas)), ...[0, 1, 2].map((j) => eye.target[j]! - eye.position[j]!)]);
       const t0 = performance.now();
       let picture: string | null = null;
       if (type) { draw(); picture = canvas.toDataURL(`image/${type}`, 0.93); }
@@ -121,7 +122,7 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
     },
     moment: () => now.frame,
     score: () => ({
-      room: game.room, ears, people: game.builds.map((b) => ({ id: b.id, height: b.height, mass: b.mass, female: b.sex === 'f' })),
+      room: game.room, ...(game.areas.length && { areas: game.areas.map(soundOf) }), ears, people: game.builds.map((b) => ({ id: b.id, height: b.height, mass: b.mass, female: b.sex === 'f' })),
       gun_sounds: game.gunSounds.map((s) => s.name), props: game.props, events: heard,
     }),
   };
