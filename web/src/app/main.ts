@@ -4,6 +4,7 @@ import { brain, Game, type Moment } from '../sim/game';
 import { DO, type Deed, type Move } from '../sim/protocol';
 import { Crane } from './camera';
 import { Controls, SPEEDS } from './controls';
+import { measure } from './measure';
 import { studio } from './studio';
 
 const base = `${import.meta.env.BASE_URL}assets/`;
@@ -17,7 +18,7 @@ const LONGEST = Number(query.get('longest') ?? 1 / 30);
 /** Pull of the hand tool, N, and the hardest shove, N s. */
 const PULL = 900, SHOVE = 90;
 
-if (query.has('studio')) void studio(canvas, base); else void play();
+if (query.has('studio')) void studio(canvas, base); else if (query.has('measure')) void measure(canvas, base, query); else void play();
 
 async function play(): Promise<void> {
   // 60 pictures a second leave 16.6 ms; the browser and the screen need the rest.

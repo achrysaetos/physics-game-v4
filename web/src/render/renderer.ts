@@ -48,7 +48,7 @@ import { PoseTable } from './poses';
 import { TexturePress } from './press';
 import { SunShadow, draw } from './sun';
 import { clearFilm, Kind, SurfaceFactory, type Batch } from './surfaces';
-import { FINEST, Governor, PICTURE, sharpness, type Tier } from './quality';
+import { FINEST, Governor, PICTURE, sharpness, TIERS, type Tier } from './quality';
 import { Veil } from './veil';
 import { View } from './view';
 import { levelsOf, pickLevel } from './lod';
@@ -66,10 +66,18 @@ export interface Renderer {
   /** Averages `samples` jittered frames of a frozen moment. */
   capture(frame: FrameInput, camera: CameraState, options?: RenderOptions & { samples?: number }): void;
   readonly readyPromise: Promise<void>;
+  /** Done when the world of the last frame has been loaded. */
+  readonly loading: Promise<void>;
   /** GPU time by section, where the browser has a timer. */
   readonly clock: GpuClock;
   readonly three: THREE.WebGLRenderer;
+  readonly state: PictureState;
+  /** Draws the moments in turn, `count` pictures at one level of quality, waiting for the GPU after each. With `split`, after every part of it. Milliseconds. */
+  time(moments: readonly FrameInput[], camera: CameraState, level: number, count: number, split?: boolean): Timing;
 }
+export interface Timing extends PictureState { whole: number[]; parts: Map<string, number> }
+/** What the last picture was made of. */
+export interface PictureState { /** Index into `TIERS`. */ level: number; width: number; height: number; draws: number; triangles: number; packed: boolean }
 
 const TILE = 24;
 /** Where in `PersonView.face` the weight of each blend shape of `FACE` stands. */
@@ -298,8 +306,31 @@ class ShopRenderer implements Renderer {
     this.retier();
   }
 
+  private fixedTier: Tier | null = null;
+  private get tier(): Tier { return this.fixedTier ?? (this.governor && this.mode !== 'capture' ? this.governor.tier : FINEST); }
+  get state(): PictureState { const { calls, triangles } = this.three.info.render; return { level: TIERS.indexOf(this.tier), width: this.w, height: this.h, draws: calls, triangles, packed: this.press.able }; }
+
+  time(moments: readonly FrameInput[], camera: CameraState, level: number, count: number, split = false): Timing {
+    const clock = this.clock, whole: number[] = [], parts = new Map<string, number[]>(), WARM = 4;
+    this.mode = 'trial'; this.fixedTier = TIERS[level]!; this.retier();
+    for (let k = 0; k < count + WARM; k++) {
+      const f = moments[k % moments.length]!;
+      clock.drain(); clock.blocking = split; clock.spent.clear();
+      const from = performance.now();
+      this.render({ ...f, time: this.lastTime + f.dt }, camera);
+      clock.drain();
+      if (k < WARM) continue;
+      whole.push(performance.now() - from);
+      for (const [name, ms] of clock.spent) if (name !== 'frame') parts.set(name, [...(parts.get(name) ?? []), ms]);
+    }
+    const state = this.state;
+    clock.blocking = false; clock.spent.clear();
+    this.mode = 'play'; this.fixedTier = null; this.retier(); this.lastFrame = 0;
+    return { ...state, whole, parts: new Map([...parts].map(([name, ms]) => [name, ms.sort((a, b) => a - b)[ms.length >> 1]!])) };
+  }
+
   private retier(): void {
-    const tier: Tier = this.governor && this.mode !== 'capture' ? this.governor.tier : FINEST;
+    const tier = this.tier;
     this.rescale(this.most * tier.scale);
     (this.view.uniforms.uEffort!.value as THREE.Vector4).set(...tier.effort);
   }
@@ -307,10 +338,19 @@ class ShopRenderer implements Renderer {
   resetHistory(): void { this.reset = true; this.frame = 0; this.view.reset(); this.prev = null; this.skeletons.forget(); this.drapery.forget(); }
 
   private inner: THREE.Box3 | null = null;
+  /** What the loaded art was made for. */
+  private made = '';
   private setWorld(world: WorldDefs): void {
+    const { room, bodyMeshes, people, guns } = world, made = JSON.stringify([room, bodyMeshes, people, guns.map((g) => g.id)]);
+    if (this.open && made === this.made) {
+      // The same room from the start again: everything that was built for it still fits.
+      this.world = world; this.shards.forget(); this.blood.forget(); this.resetHistory(); this.lastTime = NaN;
+      return;
+    }
+    this.made = made;
+    for (const b of this.fixed) b.mesh.geometry.dispose();
     this.inner = null;
     this.world = world; this.open = false;
-    const room = world.room;
     this.sun.fit(room);
     (this.probesU.uRoomMin!.value as THREE.Vector3).set(-room.size[0] / 2, 0, -room.size[2] / 2);
     (this.probesU.uRoomMax!.value as THREE.Vector3).set(room.size[0] / 2, room.size[1], room.size[2] / 2);
