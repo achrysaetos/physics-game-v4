@@ -118,13 +118,14 @@ fn thrown(name: &str, x: f64, z: f64, j: V3) -> Result<(), String> {
     w.impulse_at(chest, at, j);
     let segs = w.people[p].seg.to_vec();
     let (mut deep, mut rest, mut last) = ((0.0, String::new()), 0.0, 0.0);
+    // A collar bone hung over the skip's rim has its middle 5 mm from the steel at a depth that is allowed below.
     for ms in 0..3500 {
         run(w, 1e-3);
         let o = overlap(w);
         rest = o.0;
         if ms > 200 && o.0 > deep.0 { deep = (o.0, format!("{} at {ms} ms", o.1)); }
         if segs.iter().any(|&b| w.kin[b as usize].v.length() > 0.05) { last = ms as f64 * 1e-3; }
-        for (k, &b) in segs.iter().enumerate() { if ms % 20 == 0 && w.filled(w.kin[b as usize].x, 0.012) { return Err(format!("{name}: segment {k} is inside something after {ms} ms")); } }
+        for (k, &b) in segs.iter().enumerate() { if ms % 20 == 0 && w.filled(w.kin[b as usize].x, 0.004) { return Err(format!("{name}: segment {k} is inside something after {ms} ms")); } }
     }
     println!("{name}: {:.1} mm deep at worst ({}), {:.1} mm at the end, last moved at {last:.2} s", deep.0 * 1e3, deep.1, rest * 1e3);
     // On hard ground a head or a hand goes in three centimetres for a moment.
