@@ -1,9 +1,11 @@
 //! render_wav events.json out.wav
 //!
 //! { "duration": 3, "rate": 48000, "seed": 1, "scale": 1 | [[t_heard, scale], ...],
-//!   "room": null | "path.json" | {...}, "listener": {"pos":[],"fwd":[],"up":[]},
-//!   "raw": false, "tone": true, "people": 2, "panes_broken": [],
-//!   "gun_sounds": ["trigger", ...], "bodies": [{"id":1,"mat":"steel","mass":1,"half":[],"hollow":false}],
+//!   "room": null | "path.json" | {...},
+//!   "listener": {"pos":[],"fwd":[],"up":[]} | [[t_heard, px,py,pz, fx,fy,fz], ...],
+//!   "raw": false, "tone": true, "people": 2 | [{"id":0,"height":1.8,"mass":80,"female":false}], "panes_broken": [],
+//!   "gun_sounds": ["trigger", ...], "props": [body id of each prop of the room],
+//!   "bodies": [{"id":1,"mat":"steel","mass":1,"half":[],"hollow":false}],
 //!   "events": [[kind, t, idA, idB, matA, matB, px,py,pz, nx,ny,nz, p0,p1,p2,p3], ...] }
 //!
 //! Materials may be given by name. `raw` writes pascal at the ears with no ear model.
@@ -36,8 +38,13 @@ fn run(from: &str, to: &str) -> Result<(), String> {
     }
     e.raw = doc.get("raw").is_true();
     e.tone_on = *doc.get("tone") != Json::Bool(false);
-    e.set_people(doc.get("people").f32_or(2.0));
+    let people = doc.get("people");
+    e.set_people(if people.arr().is_empty() { people.f32_or(2.0) } else { people.arr().len() as f32 });
+    for p in people.arr() {
+        e.persons.insert(p.get("id").f32_or(0.0) as i32, (p.get("height").f32_or(1.75), p.get("mass").f32_or(75.0), p.get("female").is_true()));
+    }
     let l = doc.get("listener");
+    let track: Vec<[f32; 7]> = l.arr().iter().filter_map(|p| p.floats().try_into().ok()).collect();
     if let Some(p) = l.get("pos").vec3() {
         e.set_listener(p, l.get("fwd").vec3().unwrap_or([1.0, 0.0, 0.0]), l.get("up").vec3().unwrap_or([0.0, 1.0, 0.0]));
     }
@@ -46,6 +53,11 @@ fn run(from: &str, to: &str) -> Result<(), String> {
     }
     for i in doc.get("panes_broken").floats() {
         e.set_pane(i as usize, true);
+    }
+    for (i, id) in doc.get("props").floats().into_iter().enumerate() {
+        if let Some(k) = e.room.props.get(i) {
+            e.known.insert(id as i32, *k);
+        }
     }
     for b in doc.get("bodies").arr() {
         let known = Known {
@@ -87,6 +99,10 @@ fn run(from: &str, to: &str) -> Result<(), String> {
     let (mut at, mut film) = (0, e.now);
     while at < n {
         let end = (at + 128).min(n);
+        let heard = at as f32 / sr;
+        if let Some(p) = track.iter().rev().find(|p| p[0] <= heard).or(track.first()) {
+            e.set_listener([p[1], p[2], p[3]], [p[4], p[5], p[6]], [0.0, 1.0, 0.0]);
+        }
         let span = (end - at) as f32 / sr;
         let speed = pace(at as f32 / sr);
         film += speed as f64 * span as f64;
