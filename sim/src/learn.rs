@@ -182,6 +182,9 @@ struct Env {
     guard: Urge,
     dread: Urge,
     grab: Urge,
+    /// Segments that touched something at the last sample, and how fast each was going.
+    met: [bool; SEGS],
+    pace: [f64; SEGS],
     sum: [f32; INFO],
 }
 
@@ -246,7 +249,7 @@ impl Env {
     fn new(seed: u64) -> Self {
         Env {
             rng: Rng::new(seed), body: 0, mind: Mind::new(DELAY), d: Drives::default(), snap: SNAP0, past: [STILL0; KEEP], ago: 0, t: 0.0, end: 0.0, lvl: 0.0, next_cmd: 0.0, next_push: 0.0, shoves: vec![],
-            since_push: 9.0, since_cmd: 0.0, drift: V3::ZERO, a1: [0.0; ORDERS], a2: [0.0; ORDERS], mu: 0.7, noise: 0.0, fallen: false, down: 0.0, air: [0.0; 2], harm: UNHURT, script: SCRIPT0, wall: None, guard: Urge::default(), dread: Urge::default(), grab: Urge::default(), sum: [0.0; INFO],
+            since_push: 9.0, since_cmd: 0.0, drift: V3::ZERO, a1: [0.0; ORDERS], a2: [0.0; ORDERS], mu: 0.7, noise: 0.0, fallen: false, down: 0.0, air: [0.0; 2], harm: UNHURT, script: SCRIPT0, wall: None, guard: Urge::default(), dread: Urge::default(), grab: Urge::default(), met: [false; SEGS], pace: [0.0; SEGS], sum: [0.0; INFO],
         }
     }
 
@@ -326,6 +329,7 @@ impl Env {
         self.fallen = floor_start;
         self.down = 0.0;
         self.air = [0.0; 2];
+        self.met = [true; SEGS];
         self.sum = [0.0; INFO];
         self.harm = UNHURT;
         if r.f() < k.hurt {
@@ -594,6 +598,7 @@ impl Pod {
         }
         let mut slip = [0f64; L];
         let mut hit = [[0f64; SEGS]; L];
+        let mut blow = [[0f64; SEGS]; L];
         let (mut effort, mut power) = ([0f64; L], [0f64; L]);
         let mut load = [[0f64; SEGS]; L];
         let mut floor = [[0f64; SEGS]; L];
@@ -613,6 +618,12 @@ impl Pod {
                 for (i, h) in [HAND_L, HAND_R].into_iter().enumerate() { if e.d.arm_taken[i] > 0.0 { e.snap.load[h] = 0.0; } }
                 e.mind.feel(frame(&body.build, &e.snap));
                 for s in [FOOT_L, TOES_L, FOOT_R, TOES_R] { slip[l] += b.sums.slip[s].get(l) as f64 / n * 0.5; }
+                for s in 0..SEGS {
+                    let met = b.sums.peak[s].get(l) > 0.03;
+                    if met && !e.met[s] { blow[l][s] = blow[l][s].max(e.pace[s]); }
+                    e.met[s] = met;
+                    e.pace[s] = e.snap.v[s].length();
+                }
                 for s in 0..SEGS { hit[l][s] = hit[l][s].max(b.sums.peak[s].get(l) as f64); load[l][s] += e.snap.load[s] * 0.5; }
                 effort[l] += b.sums.effort.get(l) as f64 / n * 0.5;
                 power[l] += b.sums.power.get(l) as f64 / n * 0.5;
@@ -670,8 +681,10 @@ impl Pod {
             for j in [14usize, 18, 7, 11] { over -= (body.shape.lo[j][0] as f64 + 0.08 - s.c[j].x).max(0.0); }
             let bang = hit[l][FOOT_L].max(hit[l][FOOT_R]) + hit[l][TOES_L].max(hit[l][TOES_R]);
             let trunk = [0usize, 1, 2, 3, 4, 5, 14, 18].iter().any(|&i| floor[l][i] > 0.02);
-            let fell = trunk || h < 0.45;
+            let fell = trunk || h < DOWN;
             if fell { e.fallen = true; }
+            // Once down, stay down: a crouch deeper than any standing one.
+            if e.fallen && h < DOWN { e.d.crouch = 2.0; }
             // What the drives are worth: a hand on the wound, distance from what frightens, a hold on something solid.
             let near = |d: f64| 0.55 * exp(-pow(d / 0.12, 2.0)) + 0.25 * exp(-d / 0.5);
             let mut urge = 0.0;
@@ -689,17 +702,18 @@ impl Pod {
                     - k.calm * (0.35 * lifted + 0.10 * lean + 0.8 * foot_v) - 0.25 * steps;
             } else {
                 e.down += dt;
-                let mut care = 6.0 * (hit[l][HEAD] - 0.15).max(0.0) + 2.0 * (hit[l][4] - 0.2).max(0.0);
-                for i in 0..4 { care += 0.5 * (hit[l][i] - 1.0).max(0.0); }
+                // Speed at which each part met the floor or a wall. The head should not meet it at all.
+                let mut care = if blow[l][HEAD] > 0.0 { 1.0 + 1.6 * blow[l][HEAD] } else { 0.0 };
+                for i in [0, 1, 2, 3, 4, 14, 18] { care += 0.35 * (blow[l][i] - 0.8).max(0.0); }
                 let moving = (0..SEGS).map(|i| s.v[i].length().min(2.0)).sum::<f64>() / SEGS as f64;
-                r = -k.care * 0.4 * care.min(6.0) - k.smooth * (0.010 * rate.min(60.0) + 0.006 * jerk.min(120.0)) - 0.03 * effort[l] - 0.5 * over.min(1.5) + 0.5 * urge
+                r = -k.care * 0.4 * care - k.smooth * (0.010 * rate.min(60.0) + 0.006 * jerk.min(120.0)) - 0.03 * effort[l] - 0.5 * over.min(1.5) + 0.5 * urge
                     + if e.d.fear > 0.0 { 0.5 * (away / 0.35).clamp(0.0, 1.0) } else if e.down > 1.2 { -0.4 * moving } else { 0.0 };
             }
             let broken = b.broken(l) || !r.is_finite();
             if broken { r = -2.0; }
             let end = broken || (e.fallen && (k.play_falls < 0.5 || e.down > if e.d.fear > 0.0 { 7.0 } else { 3.5 }));
             let cut = !end && e.t > e.end;
-            for (i, x) in [r, r_vel, r_head, r_h, r_up, slip[l], effort[l], power[l], rate, jerk, bang, steps, lifted, foot_v, over, calm as u8 as f64, e.fallen as u8 as f64, hit[l][HEAD], h, 1.0].into_iter().enumerate() { e.sum[i] += x as f32; }
+            for (i, x) in [r, r_vel, r_head, r_h, r_up, slip[l], effort[l], power[l], rate, jerk, bang, steps, lifted, foot_v, over, calm as u8 as f64, e.fallen as u8 as f64, blow[l][HEAD], h, 1.0].into_iter().enumerate() { if !broken { e.sum[i] += x as f32; } }
             rew[l] = r as f32;
             done[l] = if end { 1 } else if cut { 2 } else { 0 };
             ok[l] = (e.ago >= KEEP && !e.fallen && !broken && whole) as u8 + if e.since_push < 1.5 { 2 } else { 0 };
@@ -768,6 +782,12 @@ mod abi {
     }
     #[no_mangle]
     pub unsafe extern "C" fn school_task(g: *mut School, k: *const f32) { (*g).task = Task::from(rd(k, KNOBS)); }
+    /// The task as the school understood it, to catch a caller that lost it on the way.
+    #[no_mangle]
+    pub unsafe extern "C" fn school_task_now(g: *const School, k: *mut f32) {
+        let t = &(*g).task;
+        wr(k, KNOBS).copy_from_slice(&[t.push, t.speed, t.turn, t.crouch, t.hurt, t.vary, t.play_falls, t.load, t.still, t.effort, t.clip_start, t.smooth, t.slip, t.calm, t.care, t.arms, t.wall, t.limp, t.drives, t.down].map(|x| x as f32));
+    }
     #[no_mangle]
     pub unsafe extern "C" fn school_levels(g: *mut School, lo: f64, hi: f64) { for p in (*g).pods.iter_mut() { for e in p.env.iter_mut() { e.lvl = e.rng.range(lo, hi); } } }
     #[no_mangle]

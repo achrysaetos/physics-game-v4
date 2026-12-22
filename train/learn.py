@@ -62,7 +62,12 @@ class School:
     @staticmethod
     def p(t): return vp(t.data_ptr())
 
-    def task(self, k): self.lib.school_task(self.g, self.p(torch.tensor([float(k[o]) for o in KNOBS])))
+    def task(self, k):
+        x = torch.tensor([float(k[o]) for o in KNOBS])
+        self.lib.school_task(self.g, self.p(x))
+        back = torch.zeros(len(KNOBS))
+        self.lib.school_task_now(self.g, self.p(back))
+        assert torch.equal(x, back), (x, back)
     def levels(self, lo, hi): self.lib.school_levels(self.g, ctypes.c_double(lo), ctypes.c_double(hi))
     def start(self): self.lib.school_start(self.g, self.p(self.obs), self.p(self.pri))
     def step(self, a): self.lib.school_step(self.g, self.p(a), *[self.p(x) for x in (self.obs, self.pri, self.rew, self.done, self.sty, self.ok, self.last, self.info)])
