@@ -111,7 +111,8 @@ def main():
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--warm', type=int, default=15, help='iterations that only teach the critic, for a fresh start')
     ap.add_argument('--gamma', type=float, default=0.99)
-    ap.add_argument('--kl', type=float, default=0.02)
+    ap.add_argument('--kl', type=float, default=0.04)
+    ap.add_argument('--still', type=float, default=0.7, help='share of time asked to stand rather than walk')
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     torch.manual_seed(a.seed)
@@ -142,13 +143,13 @@ def main():
         if 'disc' in c: disc.load_state_dict(c['disc'])
         lvl, it0, total = c['lvl'], c['it'], c['total']
     if a.level >= 0: lvl = a.level
-    if a.src: a.warm = 0
+    if a.src: a.warm = 8 if a.falls else 0
     if a.std: ag.log_std.data.clamp_(min=a.std)
 
     def task():
         l = lvl
         g.task(push=20 + 130 * l, speed=0.3 + 1.1 * l, turn=0.3 + 0.7 * l, crouch=min(1, 1.3 * l), hurt=a.hurt * l, vary=0.3 + 0.7 * l,
-               end_on_fall=0 if a.falls else 1, load=0.35 * l, still=0.5 - 0.1 * l, effort=a.effort * (0.4 + 0.6 * l), fall_care=1.0)
+               end_on_fall=0 if a.falls else 1, load=0.35 * l, still=a.still, effort=a.effort * (0.4 + 0.6 * l), fall_care=1.0)
     task()
     T, N = a.steps, a.envs
     B = lambda k: torch.zeros(T, N, k)
@@ -177,7 +178,7 @@ def main():
                 bm[t], br[t], bd[t] = g.amp, g.rew, (g.done > 0).float()
                 nv = ag.v(ag.npv(g.pri)).squeeze(-1)
                 cut = g.done == 2
-                drops += (g.done == 1).sum().item() if not a.falls else 0; seen += N
+                drops += (g.done == 1).sum().item(); seen += N
                 if cut.any(): nv = torch.where(cut, ag.v(ag.npv(g.last)).squeeze(-1), nv)
                 bnv[t] = torch.where(g.done == 1, torch.zeros_like(nv), nv)
                 for i in torch.nonzero(g.done).flatten().tolist():
@@ -261,7 +262,7 @@ def main():
                  f'style {style.mean():.2f} D {dr.mean().item():.2f}/{df.mean().item():.2f} kl {kl:.3f}/{len(kls)} lr {lr:.1e} std {ag.log_std.exp().mean():.2f} vl {np.mean(vls):.3f}')
             print(s, flush=True); log.write(s + '\n'); log.flush()
             if len(ends) > 400:
-                if pm < 1.2 and lvl < a.top: lvl = min(a.top, lvl + 0.03)
+                if pm < 1.2 and lvl < a.top: lvl = min(a.top, lvl + 0.04)
                 if pm > 3.0 and lvl > 0: lvl = max(0.0, lvl - 0.01)
                 task()
                 ends = ends[-400:]

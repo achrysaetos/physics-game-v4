@@ -6,24 +6,26 @@ import bpy
 import look
 import numpy as np
 import parts
+from PIL import Image
 from mathutils import Matrix, Vector
 
 
 def material(name, work):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
+    m.use_backface_culling = True
     n, l = m.node_tree.nodes, m.node_tree.links
     b = n["Principled BSDF"]
 
     def image(f, data):
         t = n.new("ShaderNodeTexImage")
-        t.image = bpy.data.images.load(f"{work}/{f}.webp")
-        t.image.name = f"{name}_{f}"
+        t.image = bpy.data.images.load(f"{work}/{f}")
+        t.image.name = f"{name}_{Path(f).stem}"
         if data:
             t.image.colorspace_settings.name = "Non-Color"
         return t
 
-    base, orm, nor = image("base", False), image("orm", True), image("normal", True)
+    base, orm, nor = image("base.webp", False), image("orm.jpg", True), image("normal.jpg", True)
     l.new(base.outputs[0], b.inputs["Base Color"])
     s = n.new("ShaderNodeSeparateColor")
     l.new(orm.outputs[0], s.inputs[0])
@@ -42,9 +44,10 @@ def material(name, work):
 
 def main():
     what, work, out = sys.argv[1:4]
-    from PIL import Image
-    for f, q in (("base", 90), ("normal", 92), ("orm", 88)):
-        Image.open(f"{work}/{f}.png").save(f"{work}/{f}.webp", quality=q, method=4)
+    # JPEG with full colour resolution: the channels of these two maps are not colours.
+    Image.open(f"{work}/base.png").save(f"{work}/base.webp", quality=93, method=4)
+    Image.open(f"{work}/normal.png").save(f"{work}/normal.jpg", quality=92, subsampling=0, optimize=True)
+    Image.open(f"{work}/orm.png").save(f"{work}/orm.jpg", quality=90, subsampling=0, optimize=True)
     bpy.ops.wm.open_mainfile(filepath=f"{work}/model.blend")
     m = material(what, work)
     to = np.array(look.TO_WORLD.to_3x3()) / 1000
@@ -66,7 +69,8 @@ def main():
             data.foreach_get("co", v)
             data.foreach_set("co", (v.reshape(-1, 3) @ to.T).ravel())
         me.update()
-        o.matrix_world = Matrix.Translation(look.TO_WORLD.to_3x3() @ Vector(parts.ORIGIN.get(o.name, (0, 0, 0))) / 1000)
+        at, pitch = parts.rest(o.name)
+        o.matrix_world = Matrix.Translation(look.TO_WORLD.to_3x3() @ Vector(at) / 1000) @ Matrix.Rotation(pitch, 4, "X")
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", use_selection=True, export_yup=True, export_apply=False, export_morph=True, export_morph_normal=True,
                               export_morph_tangent=False, export_tangents=False, export_animations=False, export_image_format="AUTO", export_materials="EXPORT", export_extras=False)

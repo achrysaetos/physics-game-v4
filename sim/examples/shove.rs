@@ -7,7 +7,7 @@ use sim::world::*;
 use std::io::Write;
 use std::sync::Arc;
 
-struct Out { sway: f64, hip: f64, steps: u32, fell: f64, react: f64, slip: f64, moved: f64 }
+struct Out { sway: f64, hip: f64, steps: u32, fell: f64, ankle: f64, hip_t: f64, slip: f64, moved: f64 }
 
 fn run(pol: &Option<Arc<Policy>>, j: f64, dir: f64, hz: f64, d: &PersonDef, film: Option<&mut dyn FnMut(&World, f64)>) -> Out {
     let mut w = World::new(serde_json::from_str(include_str!("../../spec/materials.json")).unwrap());
@@ -22,12 +22,12 @@ fn run(pol: &Option<Arc<Policy>>, j: f64, dir: f64, hz: f64, d: &PersonDef, film
     let end = 7.0;
     let n = (end * hz) as u64;
     let every = (hz / 30.0) as u64;
-    let mut o = Out { sway: 0.0, hip: 0.0, steps: 0, fell: 0.0, react: 0.0, slip: 0.0, moved: 0.0 };
+    let mut o = Out { sway: 0.0, hip: 0.0, steps: 0, fell: 0.0, ankle: 0.0, hip_t: 0.0, slip: 0.0, moved: 0.0 };
     let mut film = film;
     let push = v3(sin(dir), 0.0, cos(dir)) * (j / dur);
     let feet = [FOOT_L, FOOT_R];
     let mut air = [0.0f64; 2];
-    let (mut x0, mut base_tau) = (V3::ZERO, vec![]);
+    let (mut x0, mut calm, mut quiet): (V3, Vec<[f64; 4]>, Option<[f64; 4]>) = (V3::ZERO, vec![], None);
     for i in 0..n {
         let t = i as f64 / hz;
         let b = w.people[id].seg[CHEST] as usize;
@@ -37,16 +37,21 @@ fn run(pol: &Option<Arc<Policy>>, j: f64, dir: f64, hz: f64, d: &PersonDef, film
         w.step();
         let p = &w.people[id];
         let (c, _) = p.com(&w);
-        let tau = |s: usize| w.joints[p.joint[s - 1] as usize].tau;
+        // What the muscles are told, as torque, so passive stiffness does not count as a reaction.
+        let told = |s: usize, k: usize| { let j = &w.joints[p.joint[s - 1] as usize]; j.target[k] * j.kp[k] };
+        let now = [told(16, 0) + told(20, 0), told(16, 1) + told(20, 1), told(14, 0) + told(18, 0), told(14, 1) - told(18, 1)];
         if t < t_push {
             if t > 1.0 { o.sway = o.sway.max(v3(c.x - x0.x, 0.0, c.z - x0.z).length()); }
             if t <= 1.0 { x0 = c; }
-            if t > t_push - 0.5 { base_tau.push([tau(14).x, tau(18).x, tau(16).x, tau(20).x, tau(14).y, tau(18).y]); }
+            if t > t_push - 1.0 { calm.push(now); }
         } else {
-            let m = |k: usize| base_tau.iter().map(|x| x[k]).sum::<f64>() / base_tau.len() as f64;
-            let now = [tau(14).x, tau(18).x, tau(16).x, tau(20).x, tau(14).y, tau(18).y];
-            // First muscle response that is more than the passive stiffness could give.
-            if o.react == 0.0 { for k in 0..6 { let want = w.people[id].muscles[[13, 17, 15, 19, 13, 17][k]].lag; let _ = want; if (now[k] - m(k)).abs() > 25.0 { o.react = t - t_push; } } }
+            let past = |k: usize, back: usize| calm[calm.len().saturating_sub(back)][k];
+            // Beyond anything the last quiet second did in a quarter of a second.
+            if quiet.is_none() {
+                let q = (hz * 0.25) as usize;
+                quiet = Some([0, 1, 2, 3].map(|k| (q..calm.len()).step_by(20).map(|i| (calm[i][k] - calm[i - q][k]).abs()).fold(6.0, f64::max)));
+            }
+            for k in 0..4 { if (now[k] - past(k, 1)).abs() > 1.3 * quiet.unwrap()[k] { let r = if k < 2 { &mut o.ankle } else { &mut o.hip_t }; if *r == 0.0 { *r = t - t_push; } } }
             let lean = 1.0 - (w.kin[p.seg[CHEST] as usize].q.conjugate() * w.kin[p.seg[0] as usize].q).w.abs();
             o.hip = o.hip.max(2.0 * acos(1.0 - lean)).max((w.joints[p.joint[13] as usize].c.x - 0.09).abs());
             for (n, &s) in feet.iter().enumerate() {
@@ -75,7 +80,7 @@ fn main() {
     let hz: f64 = a.get(3).map_or(6000.0, |s| s.parse().unwrap());
     let shoves = [20.0, 40.0, 60.0, 90.0, 130.0, 180.0];
     let dirs = [("front", PI), ("back", 0.0), ("left", -PI / 2.0)];
-    println!("{:>6} {:>5} | sway cm | hip deg | steps | fell s | first torque ms | slip cm | moved m", "from", "N.s");
+    println!("{:>6} {:>5} | sway cm | hip deg | steps | fell s | ankle ms | hip ms | slip cm | moved m", "from", "N.s");
     let who = std::env::var("WHO").unwrap_or("p01".into());
     let def: PersonDef = serde_json::from_slice(&std::fs::read(format!("{}/../spec/people/{who}.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
     let tris: Vec<Vec<[usize; 3]>> = (0..SEGS).map(|s| faces(&def.hulls[NAMES[s]].iter().map(|p| arr(*p)).collect::<Vec<_>>())).collect();
@@ -98,7 +103,7 @@ fn main() {
                 frames.push(f.frame().to_vec());
             };
             let o = run(&pol, j, dir, hz, &def, Some(&mut shot));
-            println!("{name:>6} {j:>5} | {:>7.1} | {:>7.0} | {:>5} | {:>6.2} | {:>8.0} | {:>7.1} | {:.2}", o.sway * 100.0, o.hip * 180.0 / PI, o.steps, o.fell, o.react * 1000.0, o.slip * 100.0, o.moved);
+            println!("{name:>6} {j:>5} | {:>7.1} | {:>7.0} | {:>5} | {:>6.2} | {:>8.0} | {:>6.0} | {:>7.1} | {:.2}", o.sway * 100.0, o.hip * 180.0 / PI, o.steps, o.fell, o.ankle * 1000.0, o.hip_t * 1000.0, o.slip * 100.0, o.moved);
             reel.push(frames);
         }
         let mut ff = std::process::Command::new("ffmpeg").args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{}x{}", cw * 3, ch * 2), "-r", "30", "-i", "-", "-pix_fmt", "yuv420p", "-crf", "20", &format!("{}_{name}.mp4", a[2])])

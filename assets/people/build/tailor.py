@@ -94,22 +94,22 @@ class Form:
         return perimeter(hull2(self.cut(y, part)))
 
 
-def trousers(form, boot=None, waist_y=0.108, hip_ease=0.055, thigh_ease=0.070, knee=0.45, hem=0.43, length_extra=0.045,
-             hem_y=0.045, cols=76, rise_rows=30, leg_rows=104):
+def trousers(form, boot=None, waist_y=0.108, hip_ease=0.045, thigh_ease=0.040, knee=0.44, hem=0.42, length_extra=0.030,
+             hem_y=0.045, crotch=-0.010, cols=81, rise_rows=36, leg_rows=109):
     """Two leg pieces. Column 0 is the front inseam and fly edge, the last column the back inseam and seat seam."""
     J, k = form.J, form.k
     hip_y = J["thigh_l"][1]
     yw = hip_y + waist_y * k
     # crotch: lowest trunk point near the midline
     near = form.v[(abs(form.v[:, 0]) < 0.006) & (form.v[:, 1] < hip_y) & (form.v[:, 1] > hip_y - 0.2)]
-    yc = near[:, 1].min() - 0.012 * k
+    yc = near[:, 1].min() - crotch * k
     waist = form.girth(yw, "trunk")
     hip = max(form.girth(y, "trunk") for y in np.linspace(yc + 0.03, hip_y + 0.02, 8)) + hip_ease * k
     thigh = form.girth(yc - 0.02, "leg_l") + thigh_ease * k
     knee_y, ankle_y = J["shank_l"][1], J["foot_l"][1]
     # pattern widths of the closed leg by height
-    hs = np.array([hem_y, ankle_y + 0.10 * k, knee_y, yc - 0.12 * k, yc])
-    ws = np.array([hem * k, (hem * 0.45 + knee * 0.55) * k, knee * k, thigh - 0.035 * k, thigh])
+    hs = np.array([hem_y, ankle_y + 0.10 * k, knee_y, yc - 0.13 * k, yc])
+    ws = np.array([hem * k, (hem * 0.45 + knee * 0.55) * k, knee * k, thigh - 0.085 * k, thigh])
     leg_y = np.linspace(yc, hem_y, leg_rows)
     leg_w = np.interp(leg_y, hs, ws)
     leg_w = np.convolve(np.pad(leg_w, 6, mode="edge"), np.ones(13) / 13, "valid")
@@ -167,7 +167,7 @@ def trousers(form, boot=None, waist_y=0.108, hip_ease=0.055, thigh_ease=0.070, k
             P = form.cut(ys[r], "trunk")
             h = hull2(P)
             c = np.array([0.0, 0.5 * (h[:, 1].max() + h[:, 1].min())])
-            h = c + (h - c) * (1 + 0.012 / 0.15)
+            h = c + (h - c) * (1 + (0.007 + 0.006 * smooth(yw - ys[r], .02, .10)) / 0.15)
             h = resample(h, 400, closed=True)
             h = h[h[:, 0] >= 0]
             h = h[np.argsort(-np.arctan2(h[:, 1] - c[1], h[:, 0]))]
@@ -250,21 +250,26 @@ class Trunk:
 
 def shirt(form, ease=0.13, length=0.76, neck=(0.078, 0.085, 0.020), shoulder=0.225, slope=0.048, armhole=0.255,
           waist=None, tuck=None, sleeve=dict(bicep=0.43, elbow=0.37, wrist=0.30, cuff=0.245, cuff_h=0.065, extra=0.030),
-          short=None, step=0.0078, gap=0.014):
+          short=None, step=0.0068, gap=0.014, split=0.0, rib=None):
     """Front and back halves with set-in sleeves. `tuck` is the height the hem is held at under a belt;
-    `short` is a sleeve length (T-shirt) instead of a cuff; `waist` takes in the side seams (metres of girth)."""
+    `short` is a sleeve length (T-shirt) instead of a cuff; `waist` takes in the side seams (metres of girth);
+    `split` leaves the front open that far below the neckline; `rib` (height, girth) gathers the hem into a band."""
     J, k = form.J, form.k
     chest = max(form.girth(y, "trunk") for y in np.linspace(J["chest"][1] - 0.02 * k, J["chest"][1] + 0.05 * k, 6))
     q = (chest + ease * k) / 4
     nw, nf, nb = (a * k for a in neck)
     sw, sd, ad, L = shoulder * k, slope * k, armhole * k, length * k
-    C = int(round(q / step))
-    Ra = int(round(ad * 1.02 / step))
-    R = Ra + int(round((L - ad) / step))
+    even = lambda x: 2 * int(round(x / 2))    # every second row and column survives in the low mesh
+    C = even(q / step) + 1
+    Ra = even(ad * 1.02 / step)
+    R = Ra + even((L - ad) / step)
     Tr = Trunk(form, J["pelvis"][1] - 0.18 * k, J["neck"][1] + 0.06 * k)
     y0 = np.interp(nw, Tr.rx, Tr.ry) + gap
     pieces, seams, neck_rows = [], [], {}
     taper = np.zeros(R - Ra + 1) if waist is None else (waist / 4) * np.sin(np.linspace(0, 1, R - Ra + 1) * np.pi) ** 2
+    if rib is not None:
+        below = np.linspace(-ad, -L, R - Ra + 1)
+        taper = taper + (q - rib[1] * k / 4) * smooth(-below, L - rib[0] * k - step, L - rib[0] * k + step)
     for name, depth, front in (("front", nf, True), ("back", nb, False)):
         w = q + (0.004 if front else -0.004)
         # neckline then centre line
@@ -276,6 +281,9 @@ def shirt(form, ease=0.13, length=0.76, neck=(0.078, 0.085, 0.020), shoulder=0.2
         inset = 0.030 * k if front else 0.018 * k
         arm = bezier([(sw, -sd), (sw - inset, -sd - 0.42 * ad), (sw - inset, -ad + 0.02), (w, -ad)], 120)
         b = resample(arm, Ra + 1)
+        if front and split:
+            # the open edges start a little apart and spread under their own weight
+            a[:, 0] += 0.010 * k * smooth(a[:, 1], -depth - split * k, -depth)
         ys = np.linspace(-ad, -L, R - Ra + 1)[1:]
         a = np.vstack([a, np.stack([0 * ys, ys], 1)])
         b = np.vstack([b, np.stack([w - taper[1:], ys], 1)])
@@ -337,6 +345,10 @@ def shirt(form, ease=0.13, length=0.76, neck=(0.078, 0.085, 0.020), shoulder=0.2
         seams.append((f"front_{s}", col(C - 1, rows[Ra:]), f"back_{s}", col(C - 1, rows[Ra:])))
     for n in ("front", "back"):
         rr = rows[neck_rows[n]:]
+        if n == "front" and split:
+            rr = rr[P["front_l"].flat[rr, 0, 1] < -nf - split * k]
+            for p in "lr":
+                P[f"front_{p}"].info["rs"] = int(rr[0])
         seams.append((f"{n}_l", col(0, rr), f"{n}_r", col(0, rr)))
     # sleeve: columns underarm, front, shoulder tip, back, underarm
     Cs = 2 * Ra + 1
@@ -356,8 +368,8 @@ def shirt(form, ease=0.13, length=0.76, neck=(0.078, 0.085, 0.020), shoulder=0.2
         lo, hi = (mid, hi) if l < hole_len else (lo, mid)
     cap = resample(capf(mid), Cs)
     hem = -(Ltop - mid) if short is None else -(short * k - mid)
-    Rs = int(round((mid * 0.6 - hem) / step))
-    cuff_rows = 0 if short is not None else int(round(sleeve["cuff_h"] * k / step))
+    Rs = even((mid * 0.6 - hem) / step)
+    cuff_rows = 0 if short is not None else even(sleeve["cuff_h"] * k / step)
     v = np.linspace(0, 1, Rs + 1)
     flat = np.zeros((Rs + 1, Cs, 2))
     # girth by distance down the arm
@@ -416,3 +428,42 @@ def shirt(form, ease=0.13, length=0.76, neck=(0.078, 0.085, 0.020), shoulder=0.2
         seams.append((f"back_{s}", col(C - 1, j), f"sleeve_{s}", np.stack([0 * j, Ra + j], 1)))
         seams.append((f"sleeve_{s}", col(0, rs), f"sleeve_{s}", col(Cs - 1, rs)))
     return Garment(pieces, seams)
+
+
+def neckline(g):
+    """The draped neck edge as one polyline from the right front, round the back, to the left front."""
+    P = {p.name: p for p in g.pieces}
+    f = lambda n: P[n].pos[:P[n].info["rn"] + 1, 0]
+    return np.vstack([f("front_r")[::-1], f("back_r")[1:], f("back_l")[::-1][1:], f("front_l")[1:]])
+
+
+def collar(form, g, stand=0.030, leaf=0.044, point=0.068, cols=97, step=0.0052, lean=0.35):
+    """Stand and fall sewn to a draped neckline. Row 0 is the seam, the fold is at info['fold']."""
+    k = form.k
+    line = resample(neckline(g), cols)
+    n = np.linalg.norm(np.diff(line, axis=0), axis=1).sum()
+    u = np.linspace(-1, 1, cols)
+    fall = leaf * k + (point - leaf) * k * smooth(abs(u), .62, 1.0)
+    rs, rl = int(round(stand * k / step)), int(round(point * k / step))
+    R = rs + rl + 1
+    c = np.array([0, 0, line[:, 2].mean()])
+    o = (line - c) * [1, 0, 1]
+    o /= np.linalg.norm(o, axis=1, keepdims=True)
+    flat, wrap = np.zeros((R, cols, 2)), np.zeros((R, cols, 3))
+    up = np.array([0, 1.0, 0]) - o * lean * (1 - .6 * smooth(abs(u), .5, 1))[:, None]
+    up /= np.linalg.norm(up, axis=1, keepdims=True)
+    side = np.sign(u)[:, None] * np.array([1.0, 0, 0]) * smooth(abs(u), .6, 1)[:, None]
+    top = line + up * stand * k
+    for r in range(R):
+        if r <= rs:
+            f = r / rs
+            flat[r] = np.stack([u * n / 2 * (1 - .02 * f), np.full(cols, -f * stand * k)], 1)
+            wrap[r] = line + up * f * stand * k + o * 0.001
+        else:
+            f = (r - rs) / rl
+            flat[r] = np.stack([u * n / 2 * (.98 + .09 * f) + np.sign(u) * .010 * k * f * smooth(abs(u), .8, 1), -stand * k - f * fall], 1)
+            d = o * .60 - np.array([0, .80, 0]) + side * .35
+            wrap[r] = top + o * min(.0035, f * fall.min()) + d / np.linalg.norm(d, axis=1, keepdims=True) * (f * fall)[:, None]
+    pin = np.zeros((R, cols))
+    pin[:2] = 1
+    return Garment([Piece("collar", flat, wrap, pin=pin, info=dict(fold=rs))], [])

@@ -20,7 +20,7 @@ def block_outline(grow=0.0, drop=0.0):
 
 
 def slide():
-    outer = outline([(W, BOT, 0.5), (W, 4.2, 5.0), (6.0, TOP, 2.2), (-6.0, TOP, 2.2), (-W, 4.2, 5.0), (-W, BOT, 0.5)], 7)
+    outer = outline([(W, BOT, 0.5), (W, 4.2, 5.0), (6.0, TOP, 2.2), (-6.0, TOP, 2.2), (-W, 4.2, 5.0), (-W, BOT, 0.5)], 20)
     body = prism("z", outer, S.z_rear, S.z_front, 0.7, 1.6)
     # Nose tab that carries the front of the recoil spring.
     tab = rod("z", (0, d.spring.y), 6.4, 103.0, S.z_front, 0.8)
@@ -123,7 +123,7 @@ def extractor():
     # The claw's edge follows the bottom of the case groove.
     s = s - rod("z", (0, 0), d.ammo.groove_r - 0.05, -10, 10, n=72)
     s = s - rod("y", (-10.9, e.pivot[2]), 1.03, y0 - 6, y1 + 6, n=24)
-    pin = rod("y", (-10.9, e.pivot[2]), 1.0, y0 - 6, y1 + 9.3, 0.2, 24)
+    pin = rod("y", (-10.9, e.pivot[2]), 1.0, y0 - 6, 5.9, 0.2, 24)
     return s.paint("small"), pin.paint("pin")
 
 

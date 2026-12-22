@@ -213,6 +213,13 @@ void main() {
     params.z = uAniso;
   }
   if (cls == CLASS_CLOTH) params.x = uSheen;
+#ifdef HAS_UV
+  if (cls == CLASS_EYE) {
+    // Iris and pupil lie dry behind the cornea, which is drawn on its own. Only the white is wet here.
+    float white = smoothstep(0.235, 0.265, length(vUv - 0.5));
+    params.x *= white; s.rough = mix(1.0, s.rough, white);
+  }
+#endif
   if (cls == CLASS_SKIN) {
     params.x = saturate(length(fwidth(ng)) / max(length(fwidth(vPos)), 1e-6) * 0.01);
     params.y = uSheen;

@@ -85,7 +85,7 @@ def inside(P):
     hit = np.zeros(len(P), bool)
     for s in LY.spec(LY.build())['solids']:
         if s['shape'] == 'box': q = (P - s['pos']) @ LY.qmat(s.get('quat') or (0, 0, 0, 1)); hit |= (np.abs(q) < np.array(s['size']) / 2 + .015).all(1)
-        elif s['id'] == 'column': c = np.array(s['points']); hit |= ((P > c.min(0) - .015) & (P < c.max(0) + .015)).all(1)
+        elif s['id'] == 'column': c = np.array(s['points']) + s['pos']; hit |= ((P > c.min(0) - .015) & (P < c.max(0) + .015)).all(1)
     return hit
 
 
@@ -98,7 +98,7 @@ def probe_grid(st):
     img = image('pg', W, Hh); m = bpy.data.materials.new('probe'); Nn = SC.Nodes(m); Nn('ShaderNodeOutputMaterial', Nn('ShaderNodeBsdfDiffuse', (.5, .5, .5, 1)), out=None); q = Nn('ShaderNodeTexImage', Nn('ShaderNodeUVMap', uv_map='UV1'), image=img, out=None); m.node_tree.nodes.active = q
     o = SC.mesh('probes', dict(P=V_, N=N_, UV=uv, C=np.ones((len(V_), 4)), T=np.arange(3 * n).reshape(-1, 3)), m, uv)
     for v in ('diffuse', 'glossy', 'transmission', 'volume_scatter', 'shadow', 'camera'): setattr(o, 'visible_' + v, False)
-    e = (bake(o, img, True, 256) + bake(o, img, False, 640)).reshape(-1, 3)[:n].reshape(len(P), K, 3); B9 = basis(D); C = np.einsum('ck,pkr->pcr', np.linalg.pinv(B9), e); print('fit error', np.abs(np.einsum('kc,pcr->pkr', B9, C) - e).mean() / e.mean())
+    e = (bake(o, img, True, 512) + bake(o, img, False, 2000)).reshape(-1, 3)[:n].reshape(len(P), K, 3); B9 = basis(D); C = np.einsum('ck,pkr->pcr', np.linalg.pinv(B9), e); print('fit error', np.abs(np.einsum('kc,pcr->pkr', B9, C) - e).mean() / e.mean())
     ok = ~bad & (e.mean((1, 2)) > .002); print('probes in solids', int(bad.sum()), 'dark', int((~ok).sum())); G = C.reshape(nx, ny, nz, 27); okg = ok.reshape(nx, ny, nz)
     while not okg.all():
         s, w = np.zeros_like(G), np.zeros(okg.shape)

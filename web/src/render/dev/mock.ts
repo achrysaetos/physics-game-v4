@@ -37,10 +37,12 @@ function pose(pos: readonly number[], yaw: number, local: Record<number, Q>, res
   return out;
 }
 
+/** `cast=p01` in the page address fills every part with one person. */
+const CAST = Array.from({ length: 4 }, (_, i) => { const c = (new URLSearchParams(location.search).get('cast') ?? 'p01,p02,p03,p04').split(','); return c[i % c.length]!; });
 export const world: WorldDefs = {
   materials, room,
   bodyMeshes: room.props.map((p) => p.mesh),
-  people: ['p01', 'p02', 'p03', 'p04'],
+  people: CAST,
   guns: [{ id: 'pistol', parts: [] }],
   shardDefs: Array.from({ length: 260 }, (_, i) => {
     // A broken plate: an irregular outline, extruded.
@@ -64,12 +66,12 @@ export function mockFrame(time: number, dt: number): FrameInput {
   const add = (bones: Float32Array, curl = 0.35, face: number[] = [0.12, 0, 0, 0, 0, 0]) => people.push({ bones, fingers: new Float32Array(10).fill(curl), face: new Float32Array(face) });
   const sway = Math.sin(time * 1.3) * 0.012, down = ax(0, 0, 1, -0.62), downR = ax(0, 0, 1, 0.62);
   // Aiming: both arms swung forward and in from the rest pose.
-  add(pose(spawns.shooter.pos, spawns.shooter.yaw, { 1: ax(1, 0, 0, 0.05), 7: mul(ax(0, 1, 0, -1.25), ax(0, 0, 1, 0.72)), 8: ax(0, 1, 0, -0.35), 11: mul(ax(0, 1, 0, 1.25), ax(0, 0, 1, -0.72)), 12: ax(0, 1, 0, 0.35) }, rest('p01')), 0.8);
-  add(pose(spawns.people[0]!.pos, spawns.people[0]!.yaw, { 1: ax(1, 0, 0, 0.03 + sway), 7: down, 11: downR }, rest('p02')));
-  add(pose([2.9, 0, -0.4], 1.9, { 0: ax(1, 0, 0, 0.1), 7: down, 11: downR, 14: ax(1, 0, 0, -0.25), 18: ax(1, 0, 0, 0.2) }, rest('p03')));
-  if (scene.has('run')) people[1] = { ...people[1]!, bones: pose([4.8 - (time % 3) * 1.6, 0, 0.1], -Math.PI / 2, { 7: ax(1, 0, 0, Math.sin(time * 9)), 11: ax(1, 0, 0, -Math.sin(time * 9)), 14: ax(1, 0, 0, -Math.sin(time * 9) * 0.6), 18: ax(1, 0, 0, Math.sin(time * 9) * 0.6) }, rest('p02')) };
+  add(pose(spawns.shooter.pos, spawns.shooter.yaw, { 1: ax(1, 0, 0, 0.05), 7: mul(ax(0, 1, 0, -1.25), ax(0, 0, 1, 0.72)), 8: ax(0, 1, 0, -0.35), 11: mul(ax(0, 1, 0, 1.25), ax(0, 0, 1, -0.72)), 12: ax(0, 1, 0, 0.35) }, rest(CAST[0]!)), 0.8);
+  add(pose(spawns.people[0]!.pos, spawns.people[0]!.yaw, { 1: ax(1, 0, 0, 0.03 + sway), 7: down, 11: downR }, rest(CAST[1]!)));
+  add(pose([2.9, 0, -0.4], 1.9, { 0: ax(1, 0, 0, 0.1), 7: down, 11: downR, 14: ax(1, 0, 0, -0.25), 18: ax(1, 0, 0, 0.2) }, rest(CAST[2]!)));
+  if (scene.has('run')) people[1] = { ...people[1]!, bones: pose([4.8 - (time % 3) * 1.6, 0, 0.1], -Math.PI / 2, { 7: ax(1, 0, 0, Math.sin(time * 9)), 11: ax(1, 0, 0, -Math.sin(time * 9)), 14: ax(1, 0, 0, -Math.sin(time * 9) * 0.6), 18: ax(1, 0, 0, Math.sin(time * 9) * 0.6) }, rest(CAST[1]!)) };
   // Lying on his back.
-  add(pose([0.4, 0, 0.2], 0.7, { 7: down, 14: ax(0, 0, 1, 0.15), 15: ax(1, 0, 0, 0.5) }, rest('p04'), 0.86, ax(1, 0, 0, -Math.PI / 2)));
+  add(pose([0.4, 0, 0.2], 0.7, { 7: down, 14: ax(0, 0, 1, 0.15), 15: ax(1, 0, 0, 0.5) }, rest(CAST[3]!), 0.86, ax(1, 0, 0, -Math.PI / 2)));
 
   const rounds: number[] = [];
   for (let i = 0; i < 40; i++) {
@@ -148,6 +150,7 @@ export const views: Record<string, CameraState> = {
   plume: orbit([-3.92, 1.43, 0.1], 15, 10, 4, 6),
   body: orbit([0.4, 0.1, 0.5], 40, 35, 9, 14),
   face: orbit([4.72, 1.6, 0.1], -70, 6, 5, 5.5),
+  portrait: orbit([4.70, 1.60, 0.1], -75, 2, 1.6, 14), eyes: orbit([4.68, 1.70, 0.1], -80, 2, 1.0, 6), hands: orbit([4.7, 0.85, 0.1], -70, 10, 2.2, 18), boots: orbit([4.75, 0.12, 0.1], -60, 14, 2.4, 16),
   hole: orbit([1.55, 1.3, 2.1], -70, 12, 4, 9),
   exit: orbit([1.56, 1.43, 1.65], 110, 10, 2.4, 9),
   entry: orbit([1.54, 1.43, 1.65], -70, 10, 2.4, 9),

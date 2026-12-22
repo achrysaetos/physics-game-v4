@@ -1,6 +1,6 @@
 """Cycles pictures of the exported GLBs, posed by the mechanism.
 stage.py <gun.glb> <rounds.glb> <out dir> <width> <samples> <shot> ...
-Shots are the keys of SHOTS, or strip:<poses.json>:<first>:<last> for a run of frames."""
+Shots are the keys of SHOTS, or strip:<poses>:<first>:<last>:<every> for a run of frames."""
 import json
 import math
 import sys
@@ -215,9 +215,9 @@ def main():
             shot_magazine(s)
             s.shoot(out / "magazine.png")
         elif w.startswith("strip:"):
-            _, name, a, b = w.split(":")
-            s.camera((-300, 190, 150), (-6, 4, 0), 150, 22)
-            for i, f in list(enumerate(frames(name)))[int(a):int(b)]:
+            _, name, a, b, every = w.split(":")
+            s.camera((-300, 190, 150), (-8, 8, -4), 165, 22)
+            for i, f in list(enumerate(frames(name)))[int(a):int(b):int(every)]:
                 s.put(f)
                 s.shoot(out / f"{name}_{i:02d}.png")
         else:

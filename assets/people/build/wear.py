@@ -10,7 +10,7 @@ class Wearer:
     def __init__(self, form, lo, hi, boots=True, h=0.005):
         self.form, self.lo, self.hi, self.h = form, lo, hi, h
         self.boot = Bt.solid(form) if boots else None
-        self.extra = []
+        self.extra, self.solids = [], []
 
     def field(self, rotations=None):
         """`rotations` {MakeHuman bone: world rotation}; None is the rest pose."""
@@ -24,6 +24,8 @@ class Wearer:
                 if rotations:
                     b = self.carry(b, f"foot.{S}", rotations)
                 f.add(b, t)
+        for v2, t2 in self.solids:
+            f.add(v2, t2)
         for v2, t2 in self.extra:
             f.add(v2, t2, closed=False, offset=0.0015)
         y = (f.o[1] + f.h * np.arange(f.n[1])).astype(np.float32)

@@ -223,6 +223,31 @@ def emit(nodes, links, colour):
     links.new(e.outputs[0], nodes["Material Output"].inputs[0])
 
 
+APART = 256.0
+
+
+def together(obs):
+    """One mesh of every node, side by side so none shades another. Baking object by object
+    costs a pass over the whole picture for each."""
+    copies = []
+    for i, o in enumerate(obs.values()):
+        if wire_mask(o.data).all():
+            continue
+        c = bpy.data.objects.new("bake", o.data.copy())
+        bpy.context.scene.collection.objects.link(c)
+        c.data.shape_keys and c.shape_key_clear()
+        n = len(c.data.vertices)
+        v = np.empty(n * 3)
+        c.data.vertices.foreach_get("co", v)
+        v[::3] += APART * (i + 1)
+        c.data.vertices.foreach_set("co", v)
+        c.data.attributes.new("part", "FLOAT", "POINT").data.foreach_set("value", np.full(n, i + 1.0))
+        copies.append(c)
+    with bpy.context.temp_override(active_object=copies[0], object=copies[0], selected_objects=copies, selected_editable_objects=copies):
+        bpy.ops.object.join()
+    return copies[0]
+
+
 def bake(obs, size, samples):
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
@@ -234,19 +259,11 @@ def bake(obs, size, samples):
     sc.render.bake.margin = 0
     sc.render.bake.target = "IMAGE_TEXTURES"
     names = list(obs)
-    for i, o in enumerate(obs.values()):
-        o.matrix_world.identity()
-        o.hide_render = False
-        o.location = (1000.0 * (i + 1), 0, 0)
-        o["part"] = i + 1
+    whole = together(obs)
     for o in bpy.data.objects:
-        if o not in obs.values():
-            o.hide_render = True
-    bpy.ops.object.select_all(action="DESELECT")
-    baked = [o for o in obs.values() if not wire_mask(o.data).all()]
-    for o in baked:
-        o.select_set(True)
-    bpy.context.view_layer.objects.active = baked[0]
+        o.hide_render = o is not whole
+        o.select_set(o is whole)
+    bpy.context.view_layer.objects.active = whole
     slots = list(kit.SLOTS)
 
     def run(tag, spp, build):
@@ -278,7 +295,6 @@ def bake(obs, size, samples):
     def ident(n, l, m):
         c = n.new("ShaderNodeCombineXYZ")
         a = n.new("ShaderNodeAttribute")
-        a.attribute_type = "OBJECT"
         a.attribute_name = "part"
         l.new(a.outputs["Fac"], c.inputs[0])
         c.inputs[1].default_value = slots.index(m.name) + 1
@@ -287,7 +303,7 @@ def bake(obs, size, samples):
 
     def seen(n, l, m):
         c = n.new("ShaderNodeCombineXYZ")
-        for i, (dist, inside) in enumerate(((9.0, False), (0.7, True), (1.1, False))):
+        for i, (dist, inside) in enumerate(((9.0, False), (0.45, True), (1.1, False))):
             a = n.new("ShaderNodeAmbientOcclusion")
             a.samples = 4
             a.inside = inside
@@ -297,6 +313,8 @@ def bake(obs, size, samples):
         emit(n, l, c.outputs[0])
 
     out = {"pos": run("pos", 1, pos), "nrm": run("nrm", 1, nrm), "id": np.rint(run("id", 1, ident)).astype(np.uint8), "vis": run("vis", samples, seen).astype(np.float32)}
+    out["pos"][..., 0] -= APART * out["id"][..., 0]
+    bpy.data.objects.remove(whole)
     return out, names, slots
 
 
@@ -317,9 +335,9 @@ def main():
         obs, seen = rounds(), None
     print("faces", {k: len(o.data.polygons) for k, o in obs.items()}, flush=True)
     unwrap(obs, seen, size)
-    maps, names, slots = bake(obs, size, 6)
+    maps, names, slots = bake(obs, size, 12)
     for o in obs.values():
-        o.location = (0, 0, 0)
+        o.matrix_world.identity()
         o.hide_render = False
     np.savez(f"{work}/maps.npz", names=names, slots=slots, **maps)
     bpy.ops.wm.save_as_mainfile(filepath=f"{work}/model.blend")

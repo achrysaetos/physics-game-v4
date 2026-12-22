@@ -48,8 +48,8 @@ def strut():
     """Mainspring guide, its eye on the hammer's pin and its rod pointing down along -y here."""
     s = rod("x", (0, 0), 2.6, -1.6, 1.6, 0.2, 32) + rod("y", (0, 0), 1.45, -44, 0, 0.3, 24) + lathe("y", [(-11.5, 2.2), (-11.1, 3.3), (-10.0, 3.3), (-9.4, 2.0)], n=32)
     s = s - rod("x", (0, 0), 1.0, -4, 4, n=20)
-    path = [(x, -11.6 - z, y) for x, y, z in coil(32, 12, 2.7, 0.58)]
-    return s.paint("pin"), tube_along(path, 0.58, 8).paint("spring")
+    path = [(x, -11.6 - z, y) for x, y, z in coil(32, 12, 2.7, 0.58, n=14)]
+    return s.paint("pin"), tube_along(path, 0.58, 6).paint("spring")
 
 
 def sear():

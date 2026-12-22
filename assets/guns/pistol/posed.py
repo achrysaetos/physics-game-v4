@@ -23,6 +23,7 @@ def merged(solids, name, **kw):
         with bpy.context.temp_override(active_object=obs[0], object=obs[0], selected_objects=obs, selected_editable_objects=obs):
             bpy.ops.object.join()
     obs[0].name = obs[0].data.name = name
+    obs[0].data.validate()
     return obs[0]
 
 

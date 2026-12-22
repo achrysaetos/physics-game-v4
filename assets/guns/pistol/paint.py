@@ -32,6 +32,7 @@ class Skin:
         self.shade = np.ones(m, np.float32)
         self.blotch = fbm(p * 0.11, 3, seed)
         self.fine = fbm(p * 1.3, 3, seed + 20)
+        self.cloud = fbm(p * 0.42, 5, seed + 30)
         self.g = grain(m, seed)
 
     def base(self, col, rough, metal=1.0, vary=0.12):
@@ -48,9 +49,14 @@ class Skin:
         if metal is not None:
             self.metal = mix(self.metal, metal, t)
 
+    def soot(self, amount, col=CARBON, rough=0.66):
+        """Burnt powder: a film that thins out softly, never in hard spots."""
+        t = np.clip(amount * (0.75 + 1.5 * (self.cloud - 0.5) + 0.5 * (self.fine - 0.5)), 0, 0.92)
+        self.lay(t, col, rough, 0.35)
+
     def blast(self, depth=0.004, where=1.0):
         """Skin left by blasting with fine glass bead."""
-        self.h += where * depth * (value(self.p * 4.2, self.seed + 1) - 0.5 + 0.7 * (value(self.p * 8.7, self.seed + 2) - 0.5) + 0.18 * self.g)
+        self.h += 2.4 * where * depth * (value(self.p * 4.2, self.seed + 1) - 0.5 + 0.7 * (value(self.p * 8.7, self.seed + 2) - 0.5) + 0.12 * self.g)
 
     def cut(self, axis, pitch, depth, where=1.0):
         """Tool marks as ridges across an axis, uneven as a real cut is."""
@@ -63,12 +69,12 @@ class Skin:
         a = a / np.linalg.norm(a)
         s = (self.p @ a)[:, None] * a
         q = (self.p - s) * across + s / length
-        self.h += where * depth * ((value(q, self.seed + 4) - 0.5) * 1.4 + (value(q * 1.9 + 7, self.seed + 5) - 0.5))
+        self.h += 2.0 * where * depth * ((value(q, self.seed + 4) - 0.5) * 1.4 + (value(q * 1.9 + 7, self.seed + 5) - 0.5))
 
     def wear(self, amount, col=WORN, rough=0.24):
         """Finish rubbed off the edges, broken up by noise."""
-        t = np.clip(self.edge * 1.25 - 0.55 + 0.75 * (self.fine - 0.5) + 0.9 * (self.blotch - 0.5), 0, 1)
-        self.lay(step(0.05, 0.5, t) * amount, col, rough)
+        t = self.edge - 0.38 + 0.9 * (self.blotch - 0.5) + 0.35 * (self.cloud - 0.5) + 0.12 * (self.fine - 0.5)
+        self.lay(step(0.0, 0.45, t) * amount, col, rough)
 
     def scratch(self, along, amount, col=WORN, rough=0.2, depth=0.004, **kw):
         t = hairlines(self.p, along, self.seed + 40, **kw)
@@ -99,10 +105,10 @@ class Skin:
             v = (-q[:, 2] * math.sin(turn) + q[:, 1] * math.cos(turn)) / (size * 1.35)
             r = np.sqrt(u * u + v * v)
             pad = (1 - step(0.75, 1.05, r + 0.5 * (self.fine - 0.5))) * near
-            whorl = np.hypot(u * size, (v + 0.35) * size * 1.35) + 1.1 * (value(self.p * 0.35, 77) - 0.5) * 3
-            ridge = step(-0.2, 0.6, np.sin(2 * math.pi * whorl / 0.52)) * step(0.25, 0.5, value(self.p * 0.8, 78))
-            self.rough += pad * (0.10 * ridge - 0.03)
-            self.col *= (1 + 0.10 * pad * ridge)[:, None]
+            arch = v * size * 1.35 + 0.16 * (u * size) ** 2 * np.exp(-((v + 0.2) / 0.7) ** 2) + 2.6 * (value(self.p * 0.16, 77) - 0.5)
+            ridge = step(-0.2, 0.6, np.sin(2 * math.pi * arch / 0.52)) * step(0.35, 0.62, self.cloud)
+            self.rough += pad * (0.055 * ridge + 0.015)
+            self.col *= (1 + 0.05 * pad * ridge)[:, None]
 
 
 # ---------- one function per finish ----------
@@ -111,7 +117,8 @@ def slide(s):
     p, n = s.p, s.n
     x, y, z = p.T
     s.base(BLACK, 0.36)
-    out = (np.abs(x) > 11.6) | (y > 9.5) | (z > 110) | (z < -59)
+    facing = n[:, 0] * x + n[:, 1] * np.maximum(y, 0) > 0.4 * np.hypot(x, np.maximum(y, 0))
+    out = (np.abs(x) > 11.6) | (y > 9.8) | (z > 110) | (z < -59) | (facing & (np.hypot(x, y) > 10.4))
     side = step(0.86, 0.97, np.abs(n[:, 0])) * out
     s.blast(0.0045, 1 - 0.75 * side)
     s.brush((0, 0, 1), 0.0022, side, across=7.0, length=14.0)
@@ -121,7 +128,7 @@ def slide(s):
     zone = 0.35 + 0.65 * step(88, 111, z) + 0.45 * ((z > -5) & (z < 40) & (x < -5)) + 0.4 * step(-48, -60, z)
     s.wear(np.clip(zone, 0, 1) * out + 0.35 * ~out)
     s.scratch((0.0, 0.05, 1), 0.55 * side, spacing=1.7, keep=0.66)
-    s.scratch((0, 0.6, 1), 0.35 * out, spacing=2.4, length=11, keep=0.80)
+    s.scratch((0, 0.6, 1), 0.35 * out, spacing=2.4, length=11, wander=0.15, keep=0.80)
     # Bright line rubbed along the inside of the rail grooves.
     s.lay(step(8.8, 9.2, np.abs(x)) * (y < -9.7) * ~out * step(0.35, 0.6, s.fine) * 0.8, WORN, 0.2)
     # Breech face: rubbed clean by case heads, ringed with residue.
@@ -133,11 +140,11 @@ def slide(s):
     s.lay(face * np.exp(-((r - 2.5) / 0.5) ** 2) * 0.75, CARBON, 0.7, 0.4)
     # Powder residue ahead of the breech and round the muzzle.
     soot = np.exp(-np.maximum(np.abs(z - 6) - 10, 0) / 6) * ~out * (y > -9)
-    s.lay(soot * step(0.35, 0.75, s.fine) * 0.6, CARBON, 0.72, 0.3)
-    s.lay(step(110.6, 111.4, z) * step(11.5, 7.5, r) * (0.35 + 0.5 * s.fine), CARBON, 0.7, 0.4)
+    s.soot(soot * 0.75)
+    s.soot(step(110.6, 111.4, z) * step(11.5, 7.5, r) * 0.9)
     s.grime(0.6)
     s.oil(0.55, np.where(out, step(-6, -13, y), 1.0))
-    s.dust(0.7)
+    s.dust(0.45)
     s.prints([((13.1, -1.5, 62), 0.5, 7.0), ((13.1, 0.5, 6), -0.4, 7.5), ((-13.1, -3.0, 78), 0.9, 6.5), ((-13.1, 1.5, -10), -0.3, 6)])
 
 
@@ -161,7 +168,7 @@ def barrel(s):
     s.lay(ramp * 0.9, STEEL * 1.02, 0.10)
     s.h = np.where(ramp, 0.15 * s.h, s.h)
     # Residue: rear of the hood, chamber mouth, bore, crown.
-    s.lay(step(7, -0.5, z) * (y > -5) * (0.15 + 0.75 * step(0.35, 0.8, s.fine)), CARBON * 2, 0.55, 0.5)
+    s.soot(step(7, -0.5, z) * (y > -5) * 0.8, CARBON * 1.6, 0.52)
     s.lay(bore * (z > 20) * (0.35 + 0.4 * s.fine), [0.10, 0.085, 0.07], 0.42)
     s.lay(bore * (z > 20) * step(0.55, 0.7, value(np.column_stack([np.arctan2(y, x) * 3, z * 0.05, z * 0]), 31)) * 0.4, [0.5, 0.28, 0.17], 0.3)
     a = np.arctan2(y, x)
@@ -190,11 +197,9 @@ def frame(s):
     # Hand polish on the straps and the tang.
     s.lay(step(-40, -62, z) * (y < -26) * 0.4, None, 0.26)
     s.grime(0.8)
-    soot = step(0.45, 0.75, s.fine) * (inner | (y > -14))
-    s.lay(soot * 0.4, CARBON * 3, 0.6, 0.6)
+    s.soot(0.32 * (inner | (y > -14)), CARBON * 3, 0.55)
     s.oil(0.5, np.where(y > -20, 1.0, 0.45))
     s.dust(0.8)
-    s.prints([((12.6, -21, 66), 0.3, 6.5), ((-12.7, -20, 40), -0.5, 6.5), ((12.2, -34, -30), 1.2, 6)])
 
 
 def small(s):
@@ -214,7 +219,7 @@ def small(s):
     s.lay(name("trigger_bar") * (np.abs(s.n[:, 0]) > 0.8) * step(0.58, 0.85, rub + 0.3 * (s.fine - 0.5)) * 0.5, WORN, 0.2)
     claw = name("extractor") * (z > 18)
     s.lay(claw * (x > 1.4) * 0.6, WORN, 0.22)
-    s.lay(claw * step(0.4, 0.7, s.fine) * 0.4, CARBON, 0.7, 0.4)
+    s.soot(claw * 0.4)
     s.brush((0, 0, 1), 0.0025, name("extractor") * (np.abs(s.n[:, 0]) > 0.8))
     s.grime(0.6)
     s.oil(0.45)
@@ -225,7 +230,7 @@ def pin(s):
     s.base(STEEL * 0.92, 0.22, vary=0.08)
     s.brush((0.3, 1, 0.2), 0.0016, across=4)
     s.wear(0.4, STEEL * 1.1, 0.15)
-    s.lay(step(0.5, 0.75, s.fine) * 0.35, CARBON * 5, 0.45, 0.8)
+    s.soot(0.3, CARBON * 5, 0.45)
     s.grime(0.8)
     s.oil(0.3)
     s.dust(0.6)
@@ -309,7 +314,7 @@ def magazine(s):
     t = s.p @ a
     streak = value(np.column_stack([t * 0.05, (s.p @ np.float32([0, d.ACROSS[1], d.ACROSS[0]])) * 1.6, x * 0.2]), 86)
     s.lay(band * step(0.55, 0.85, streak + 0.35 * (s.fine - 0.5)) * 0.45, WORN * 0.9, 0.17)
-    s.lay(step(-9, -3, y) * step(0.25, 0.55, s.fine) * 0.6, WORN, 0.16)
+    s.lay(step(-9, -3, y) * step(0.25, 0.7, s.cloud) * 0.55, WORN, 0.16)
     e = (y) * d.ACROSS[1] + (z) * d.ACROSS[0]
     seam = np.exp(-(x / 0.55) ** 2) * (e < d.E_REAR - 0.5)
     s.h += seam * 0.03 * (0.6 + 0.4 * np.sin(2 * math.pi * y / 1.1))
@@ -361,7 +366,6 @@ def brass(s):
     s.lay(fired * (z < 1.4) * (x < -3.6) * np.exp(-(y / 1.3) ** 2) * 0.8, [0.93, 0.72, 0.40], 0.13)
     s.lay(fired * head * np.exp(-(((x - 3.6) ** 2 + (y + 2.6) ** 2) / 0.5)) * 0.9, [0.93, 0.72, 0.40], 0.14)
     s.h -= fired * head * 0.05 * np.exp(-(((x - 3.6) ** 2 + (y + 2.6) ** 2) / 0.25))
-    s.prints([])
 
 
 def primer(s):

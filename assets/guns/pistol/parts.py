@@ -1,4 +1,6 @@
 """Which solids make up each node of the model, and the point each node turns about."""
+import math
+
 import action
 import barrel
 import dims as d
@@ -16,6 +18,17 @@ def node(name):
     for s in solids:
         flat += s if isinstance(s, list) else [s]
     return [s.moved(-at[0], -at[1], -at[2]) for s in flat]
+
+
+def rest(name):
+    """Where a node stands in the file, (mm, turn about x), so it opens as a whole gun."""
+    if name == "strut":
+        (z, y), way = d.strut_pin(0), d.strut_way(0)
+        return (0, d.hammer.pivot[1] + y, d.hammer.pivot[2] + z), -math.pi / 2 - way
+    if name == "follower":
+        y, z = magazine.follower_at()
+        return (0, y, z), -d.TILT
+    return ORIGIN.get(name, ZERO), 0.0
 
 
 ZERO = (0, 0, 0)

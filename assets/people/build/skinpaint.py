@@ -148,7 +148,9 @@ def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=
     height += 6e-5 * dots
     sc = G["scalp"] * scalp_dark
     roots = follicles(1 / .0011, .40, seed + 70, sc) * sc
-    col = col * np.exp(-sc[..., None] * .75) * (1 - .8 * roots[..., None]) + hr * roots[..., None] * .8
+    root = np.clip(hr * 1.6 + .25 * col, 0, .5)
+    col = col * (1 - .80 * sc[..., None]) + root * .80 * sc[..., None]
+    col = col * (1 - .7 * roots[..., None]) + hr * roots[..., None] * .7
     # nails: smooth, pinker, pale free edge, dirt under it
     nl = np.clip(nails * 1.2, 0, 1)
     col = col * (1 - .55 * nl[..., None]) + np.array([.60, .36, .29]) * (np.median(col[hand & mask].mean(-1)) / .30) * nl[..., None] * .55

@@ -70,6 +70,13 @@ def base():
     return s.paint("polymer")
 
 
+def follower_at():
+    """(y, z) of the follower's point under the round's head when the magazine is empty."""
+    n = (-math.sin(d.TILT), math.cos(d.TILT))
+    up = -d.mag.follower_empty_rise
+    return d.mag.top_y - n[1] * d.ammo.rim_r + d.DOWN[1] * up, d.mag.head_z - n[0] * d.ammo.rim_r + d.DOWN[0] * up
+
+
 def follower():
     """In its own axes: x, up from the line the round lies on, along the round."""
     rings = []
@@ -85,10 +92,7 @@ def follower():
         ring = section(h, d.E_REAR + 1.6, d.E_FRONT - 2.2, 1.6, 2.2, 5)
         hollow.append(levelled(ring, k))
     s = s - leaned(stack(hollow))
-    # Into follower axes at the pose it has in an empty magazine.
-    n = (-math.sin(d.TILT), math.cos(d.TILT))
-    z = d.mag.head_z - n[0] * d.ammo.rim_r + d.DOWN[0] * -d.mag.follower_empty_rise
-    y = d.mag.top_y - n[1] * d.ammo.rim_r + d.DOWN[1] * -d.mag.follower_empty_rise
+    y, z = follower_at()
     s = s.moved(0, -y, -z).turned("x", d.TILT)
     # Level seat for the round, a trough along it, and the shelf that lifts the slide stop.
     s = s - box(-20, 20, 0, 20, -20, 60)

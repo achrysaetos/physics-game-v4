@@ -108,7 +108,9 @@ def sole(form, cols=128):
         x = np.where(lateral, lat, med)
         x = c0 + (x - c0) * (1 + 2 * g / 0.1)
         spring = 0.013 * np.clip((zz - m["ball"][2]) / (m["tip"] - m["ball"][2]), 0, 1.1) ** 2
-        rows.append(np.stack([x, y + spring * (1 if y < WELT - .006 else .55), zz], 1))
+        # the arch clears the ground between the heel block and the ball
+        arch = 0.0095 * T.smooth(t, .285, .305) * (1 - T.smooth(t, .42, .47)) * float(y < .012) * (1 - y / .012)
+        rows.append(np.stack([x, y + arch + spring * (1 if y < WELT - .006 else .55), zz], 1))
     P = np.array(rows)
     P[:, -1] = P[:, 0]
     return P
@@ -125,3 +127,90 @@ def solid(form):
     a, b = R * C, R * C + 1
     t = np.vstack([t, np.stack([np.full(C, a), j[0], i[0]], 1), np.stack([np.full(C, b), i[-1], j[-1]], 1)])
     return v, t
+
+
+EYELETS = np.linspace(.44, .90, 6)       # rows of eyelets, as the loft parameter
+
+
+def bottom(wall, rings=6):
+    """Closes the sole: rows from the ground edge in to the centre line."""
+    e = wall[-1]
+    C = len(e)
+    mid = e.copy()
+    lat = np.arange(C)
+    m = (C - 1) - lat
+    mid = .5 * (e + e[m])
+    f = np.linspace(0, 1, rings)[:, None, None]
+    return e[None] * (1 - f) + mid[None] * f
+
+
+def tube(path, r, seg=6, flat=.7, up=None):
+    """Swept oval cord as a (points, seg + 1) grid with normals."""
+    path = np.asarray(path, float)
+    d = np.gradient(path, axis=0)
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    up = np.asarray(up, float) if up is not None else np.tile([0, 1.0, 0], (len(path), 1))
+    s = np.cross(d, up)
+    s /= np.maximum(np.linalg.norm(s, axis=1, keepdims=True), 1e-9)
+    n = np.cross(s, d)
+    a = np.linspace(0, 2 * np.pi, seg + 1)
+    c, z = np.cos(a)[None, :, None], np.sin(a)[None, :, None]
+    P = path[:, None] + r * (c * s[:, None] + flat * z * n[:, None])
+    N = c * s[:, None] + z / flat * n[:, None]
+    return P, N / np.linalg.norm(N, axis=-1, keepdims=True)
+
+
+def hermite(p0, p1, t0, t1, n):
+    u = np.linspace(0, 1, n)[:, None]
+    return (2 * u**3 - 3 * u**2 + 1) * p0 + (u**3 - 2 * u**2 + u) * t0 + (-2 * u**3 + 3 * u**2) * p1 + (u**3 - u**2) * t1
+
+
+def laces(U, N, seed=1):
+    """Crossed laces and a bow over the lofted upper (positions U, normals N), as [(path, radius, up)]."""
+    R, C = U.shape[:2]
+    mid = (C - 1) // 2
+    rng = np.random.default_rng(seed)
+    # columns 17 mm either side of the front line at each eyelet row
+    eye = []
+    for s in EYELETS:
+        r = int(round(s * (R - 1)))
+        out = []
+        for sg in (1, -1):
+            c = mid
+            while np.linalg.norm(U[r, c] - U[r, mid]) < .0165:
+                c -= sg
+            out.append((U[r, c], N[r, c]))
+        eye.append((r, out))
+    cords = []
+    for i in range(len(eye) - 1):
+        for k, (a, b) in enumerate((((0, 0), (1, 1)), ((0, 1), (1, 0)))):
+            p0, n0 = eye[i + a[0]][1][a[1]]
+            p1, n1 = eye[i + b[0]][1][b[1]]
+            top = .5 * (N[eye[i][0], mid] + N[eye[i + 1][0], mid])
+            lift = .0032 if k else .0014
+            q = hermite(p0 - n0 * .0012, p1 - n1 * .0012, (p1 - p0) * .8 + n0 * .010, (p1 - p0) * .8 - n1 * .010, 7)
+            q[1:-1] += top * lift + rng.normal(0, .0004, (5, 3))
+            cords.append((q, .0021, np.tile(top, (7, 1))))
+    # the bow sits on the last pair
+    (pl, nl), (pr, nr) = eye[-1][1]
+    r = eye[-1][0]
+    t = N[r, mid]
+    o = U[r, mid] + t * .0055
+    x = pl - pr
+    x /= np.linalg.norm(x)
+    dn = -np.cross(x, t) if np.cross(x, t)[1] > 0 else np.cross(x, t)
+    for p, n in ((pl, nl), (pr, nr)):
+        cords.append((hermite(p - n * .001, o, (o - p) + n * .008, (o - p), 6), .0021, np.tile(t, (6, 1))))
+    a = np.linspace(0, 2 * np.pi, 9)[:, None]
+    cords.append((o + .0033 * np.cos(a) * dn + .0028 * np.sin(a) * t, .0022, np.tile(x, (9, 1))))
+    for sg in (1, -1):
+        L = .038 + .006 * rng.random()
+        out = x * sg * .85 + dn * .55
+        tip = o + out * L - t * .004
+        side = dn * .010
+        p = np.vstack([hermite(o, tip, (out + dn * -.5) * L * 1.2 + t * .02, side * 1.6, 9), hermite(tip, o + dn * .002, side * 1.6, -(out - dn * .35) * L * 1.2 + t * .012, 9)[1:]])
+        cords.append((p, .0020, np.tile(t, (len(p), 1))))
+        end = o + dn * (.050 + .01 * rng.random()) + x * sg * .022 + t * .001
+        q = hermite(o, end, x * sg * .03 + t * .02, dn * .05 - t * .01, 10)
+        cords.append((q, .0020, np.tile(t, (len(q), 1))))
+    return cords

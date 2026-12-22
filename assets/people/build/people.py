@@ -1,0 +1,261 @@
+"""Builds one person: python people.py <id> [stage ...]. Stages: skin, clothes, boots, hair, glb (default all).
+
+Each stage leaves its meshes and images in /tmp/people/out/<id>/, so one can be repainted without the others.
+"""
+import json, os, pickle, sys, time
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, "/tmp/people/site")
+import atlas as A
+import body as B
+import clothes as Cl
+import clothpaint as C
+import fit
+import flesh as Fl
+import garb as G
+import glb
+import leather as Le
+import sheets as S
+import skinpaint as K
+import tailor as T
+import weights as Wt
+from looks import LOOKS
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+OUT = "/tmp/people/out"
+
+
+class Person:
+    def __init__(self, pid):
+        self.id, self.look = pid, LOOKS[pid]
+        self.dir = f"{OUT}/{pid}"
+        os.makedirs(self.dir, exist_ok=True)
+        self.form = T.Form(self.look.get("body", pid))
+        self.form.axes = json.load(open(f"{ROOT}/spec/people/{self.look.get('body', pid)}.json"))["finger_axes"]
+        self._w = None
+
+    @property
+    def Wb(self):
+        if self._w is None:
+            self._w = Wt.body(self.form)
+        return self._w
+
+    def put(self, stage, parts):
+        pickle.dump(parts, open(f"{self.dir}/{stage}.pkl", "wb"))
+
+    def get(self, stage):
+        p = f"{self.dir}/{stage}.pkl"
+        return pickle.load(open(p, "rb")) if os.path.exists(p) else []
+
+    def images(self, name, d, quality=(91, 90, 86)):
+        out = {}
+        for k, q in zip(("color", "normal", "orm"), quality):
+            out[k] = f"{self.dir}/{name}_{k}.jpg"
+            A.save(out[k], d[k], q)
+        return out
+
+    def drape(self):
+        lk = self.look
+        legs = G.legs(self.form, **lk["legs"]["drape"])
+        top = G.top(self.form, under=legs, **lk["top"]["drape"])
+        return legs, top
+
+
+def ambient(sheets, meshes, reach=.05, rays=32):
+    from scipy.ndimage import map_coordinates
+    out = []
+    for s in sheets:
+        R, Q = s.pos.shape[:2]
+        sr, sc = (2 if R > 24 else 1), (2 if Q > 24 else 1)
+        a = S.occlusion(s.pos[::sr, ::sc].reshape(-1, 3), s.nrm[::sr, ::sc].reshape(-1, 3), meshes, reach, rays)
+        a = a.reshape(len(range(0, R, sr)), -1)
+        g = np.meshgrid(np.arange(R) / sr, np.arange(Q) / sc, indexing="ij")
+        out.append(map_coordinates(a, g, order=1, mode="nearest"))
+    return out
+
+
+def scene_meshes(P, sheets):
+    """Everything that shades the clothes: the clothes themselves, coarse, and the body."""
+    lo = S.low(sheets, 1.0)
+    return [(lo["v"], lo["t"]), (P.form.v, fit.TRIS)]
+
+
+def skin_stage(P):
+    f, lk = P.form, P.look["skin"]
+    sk = Fl.build(f)
+    pt = K.paint(f, sk, f"/tmp/dl/people/mh/sys/skins/{lk['photo']}", **lk.get("paint", {}))
+    nm, low = K.tangent_normals(sk, pt["n"], pt["height"], Fl.RES, pt["mask"])
+    ao = S.occlusion(sk["hi"], sk["hi_n"], [(sk["hi"], sk["hi_t"])], .035, 24)
+    R, m = A.raster(sk["hi_uv"], ao[sk["hi_t"]][..., None], Fl.RES)
+    ao = A.grow(R, m, 12)[..., 0] * pt["ao"]
+    im = P.images("skin", dict(color=pt["color"], normal=nm, orm=np.stack([ao, pt["rough"], 0 * ao], -1)), (92, 90, 85))
+    W = Fl.from_body(sk, P.Wb)[low["src"]]
+    P.put("skin", [dict(name="skin", material="skin", v=low["P"], n=low["N"], uv=low["UV"], t=low["T"], W=W, morph={k: d[low["src"]] for k, d in sk["morph"].items()}, images=im)])
+    pickle.dump(sk, open(f"{P.dir}/flesh.pkl", "wb"))
+
+
+PART = {"legs": "leg", "body": "trunk"}
+
+
+def sheet_weights(P, sheets, low, groups):
+    """Weights of a garment's low mesh, group by group: [(selector, part)]."""
+    f = P.form
+    W = np.zeros((len(low["v"]), len(Wt.JOINTS)))
+    names = np.array([s.piece for s in sheets])[low["sheet"]]
+    for test, part, sided in groups:
+        m = np.array([test(n) for n in names])
+        if m.any():
+            sd = np.array([n[-1] if sided and n[-2:] in ("_l", "_r") else "" for n in names[m]])
+            W[m] = Wt.garment(f, P.Wb, low["v"][m], part, sd, rounds=0)
+    return Wt.relax(low["v"], low["t"], W, 8)
+
+
+def clothes_stage(P):
+    f, lk = P.form, P.look
+    legs, top = P.drape()
+    js, jg, ji = Cl.jeans(f, legs, **lk["legs"].get("sew", {}))
+    ss, sg, si = getattr(Cl, lk["top"].get("make", "shirt"))(f, top, **lk["top"].get("sew", {}))
+    around = scene_meshes(P, js + ss)
+    for name, sheets, groups, info, look, rules in (
+            ("legs", js, jg, ji, lk["legs"], [(lambda n: True, "leg", True)]),
+            ("top", ss, sg, si, lk["top"], [(lambda n: n.startswith(("front", "back")), "trunk", True), (lambda n: n.startswith("sleeve"), "sleeve", True), (lambda n: n.startswith("collar"), "collar", False)])):
+        t0 = time.time()
+        width = Cl.pack(groups)
+        low = S.low(sheets, width)
+        ao = ambient(sheets, around)
+        c = C.Canvas(sheets, width, ao)
+        c.cuffs = Cl.cuff_mask(c, info)
+        look["paint"](c, info)
+        Cl.paint_buttons(c, look.get("button", (.40, .36, .30)))
+        d = C.finish(c, low)
+        im = P.images(name, d)
+        W = sheet_weights(P, sheets, low, rules)
+        m = d["mesh"]
+        P.put(name, [dict(name=name, material=look["material"], v=m["P"], n=m["N"], uv=m["UV"], t=m["T"], W=W[m["src"]], images=im, extras=look.get("extras", {}) | detail(look, width))])
+        print(f"{name}: {len(low['t'])} triangles, atlas {width:.2f} m, {width / c.size * 1e3:.2f} mm a pixel, {time.time() - t0:.0f} s", flush=True)
+
+
+def detail(look, width):
+    d = look.get("detail")
+    return {"detail": [d[0], round(width / d[1], 3), round(width / d[1], 3), d[2]]} if d else {}
+
+
+def boots_stage(P):
+    f, lk = P.form, P.look
+    legs, _ = P.drape()
+    js, _, ji = Cl.jeans(f, legs, **lk["legs"].get("sew", {}))
+    bl, frame = Cl.belt_sheets(f, {s.name: s for s in js}) if lk.get("belt", True) else ([], None)
+    sheets, groups = [], []
+    for s in "lr":
+        a, g = Le.boot_sheets(f, s)
+        sheets += a
+        groups += g
+    groups += [[b] for b in bl]
+    sheets = [s for g in groups for s in g]
+    width = Cl.pack(groups, .006)
+    ao = ambient(sheets, scene_meshes(P, sheets), .03, 24)
+    c = C.Canvas(sheets, width, ao)
+    Le.paint(c, **lk.get("leather", {}))
+    out, imgs = [], None
+    J, k = f.J, f.k
+    for name, material, kinds in (("boots", "boot", ("upper", "lace", "belt")), ("soles", "sole", ("wall", "tread"))):
+        low = S.low([s for s in sheets if s.kind in kinds], width)
+        if imgs is None:
+            full = S.low(sheets, width)
+            d = C.finish(c, full)
+            d["orm"][..., 2] = c.metal
+            imgs = P.images("leather", d)
+        W = np.zeros((len(low["v"]), len(Wt.JOINTS)))
+        v = low["v"]
+        belt_v = v[:, 1] > .6 * k
+        for s, sg in (("l", 1), ("r", -1)):
+            m = (v[:, 0] * sg > 0) & ~belt_v
+            toe = T.smooth(v[:, 2] - J[f"toes_{s}"][2], -.022, .028)
+            shaft = T.smooth(v[:, 1], J[f"foot_{s}"][1] - .005, J[f"foot_{s}"][1] + .055) * .85
+            for n, w in (("toes", toe), ("shank", shaft * (1 - toe)), ("foot", (1 - shaft) * (1 - toe))):
+                W[m, Wt.IX[f"{n}_{s}"]] = w[m]
+        W[belt_v, Wt.IX["pelvis"]] = 1
+        uv = low["uv"]
+        out.append(dict(name=name, material=material, v=v, n=low["n"], uv=uv, t=low["t"], W=W, images=imgs))
+        print(f"{name}: {len(low['t'])} triangles", flush=True)
+    if frame:
+        b = Cl.buckle(frame)
+        W = np.zeros((len(b["v"]), len(Wt.JOINTS)))
+        W[:, Wt.IX["pelvis"]] = 1
+        out.append(dict(name="buckle", material="metal", W=W, factor=(.62, .56, .46, 1), rough=.34, metal=1.0, **b))
+    P.put("boots", out)
+
+
+def hair_stage(P):
+    import hair
+    P.put("hair", hair.build(P))
+
+
+def eyes_stage(P):
+    import eyes as E, eyepaint
+    f, lk = P.form, P.look["eyes"]
+    A.save(f"{P.dir}/eye_color.jpg", eyepaint.paint(**lk), 93)
+    out = []
+    parts = {"eyes": [], "corneas": [], "wet": []}
+    for s in "lr":
+        c, r = f.F["balls"][s]
+        w = np.zeros(len(Wt.JOINTS))
+        w[Wt.IX[f"eye_{s}"]] = 1
+        parts["eyes"].append((*E.ball(c, r), w))
+        parts["corneas"].append((*E.cornea(c, r), w))
+        ring = E.lid_rings()[s]
+        lower = ring[len(ring) // 2 - 1:]
+        h = np.zeros(len(Wt.JOINTS))
+        h[Wt.IX["head"]] = 1
+        parts["wet"].append((*E.wet_line(f.v[np.r_[lower, ring[:1]]], c, r), h))
+    for name, q in parts.items():
+        V, T_, U, W, off = [], [], [], [], 0
+        for v, t, uv, w in q:
+            V.append(v), T_.append(t + off), U.append(uv), W.append(np.tile(w, (len(v), 1)))
+            off += len(v)
+        v, t = np.vstack(V), np.vstack(T_)
+        n = Fl.normals(v, t)
+        c = np.array([f.F["balls"]["l" if x > 0 else "r"][0] for x in v[:, 0]])
+        flip = ((v - c) * n).sum(1) < 0
+        bad = flip[t[:, 0]]
+        t[bad] = t[bad][:, ::-1]
+        n = Fl.normals(v, t)
+        d = dict(name=name, v=v, n=n, uv=np.vstack(U), t=t, W=np.vstack(W))
+        if name == "eyes":
+            d |= dict(material="eye", images=dict(color=f"{P.dir}/eye_color.jpg"), rough=.25, extras=dict(coat=1))
+        else:
+            d |= dict(material="cornea" if name == "corneas" else "eye_wet", factor=(1, 1, 1, .06), rough=.03, alpha="BLEND", extras=dict(clear=True))
+        out.append(d)
+    P.put("eyes", out)
+
+
+def glb_stage(P, path=None):
+    g = glb.Glb()
+    tri = 0
+    mats = {}
+    for stage in ("skin", "eyes", "hair", "top", "legs", "boots"):
+        for d in P.get(stage):
+            key = (d["material"], tuple(sorted(d.get("images", {}).items())))
+            if key not in mats:
+                im = d.get("images", {})
+                mats[key] = g.material(d["material"], im.get("color"), im.get("normal"), im.get("orm"), d.get("factor", (1, 1, 1, 1)), d.get("rough", 1.0),
+                                       d.get("metal", 1.0 if d["material"] == "boot" else 0.0), d.get("double", d["material"].startswith("cloth")), d.get("alpha"), d.get("extras") or None, d.get("cutoff", .5))
+            i, w = Wt.top4(d["W"])
+            g.mesh(d["name"], mats[key], d["v"], d["n"], d["uv"], d["t"], i, w, morph=d.get("morph"))
+            tri += len(d["t"])
+    path = path or f"{ROOT}/web/public/assets/people/{P.id}.glb"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    g.save(path, Wt.JOINTS, Wt.rest_points(P.form), Wt.parents())
+    print(f"{path}: {tri} triangles, {os.path.getsize(path) / 1e6:.1f} MB", flush=True)
+
+
+STAGES = dict(skin=skin_stage, clothes=clothes_stage, boots=boots_stage, eyes=eyes_stage, hair=hair_stage, glb=glb_stage)
+
+if __name__ == "__main__":
+    P = Person(sys.argv[1])
+    for s in sys.argv[2:] or STAGES:
+        t = time.time()
+        STAGES[s](P)
+        print(f"{P.id} {s} {time.time() - t:.0f} s", flush=True)

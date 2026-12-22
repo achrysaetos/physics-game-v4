@@ -6,7 +6,7 @@ import numpy as np
 from kit import engrave, lathe, prism, rod
 
 A = d.ammo
-N = 96
+N = 72
 STAMP = ("OSK", "9x19", "26")
 
 
@@ -52,7 +52,7 @@ def primer(struck):
         dent = [(0.42, 0), (0.4, 0.28), (0.3, 0.55), (0.14, 0.78), (0.03, 0.95), (0.0, 1.1), (0.0, r - 0.3), (0.05, r - 0.14), (0.2, r - 0.03)]
     else:
         dent = [(0.1, 0), (0.1, r - 0.42), (0.13, r - 0.24), (0.28, r - 0.03)]
-    return lathe("z", dent + [(1.6, r - 0.03), (1.6, 0)], n=56).paint("primer")
+    return lathe("z", dent + [(1.6, r - 0.03), (1.6, 0)], n=40).paint("primer")
 
 
 def head(s):

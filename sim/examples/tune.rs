@@ -76,7 +76,7 @@ fn main() {
     let defs = [real("p01"), real("p02"), real("p03"), real("p04"), real("p05")];
     let mut cases = vec![];
     let z = Case { push: 0.0, dir: 0.0, seg: 3, vel: [0.0; 2], turn: 0.0, kind: 0, dur: 0.15 };
-    for i in 0..8 { for (n, j) in [25.0, 50.0, 80.0].into_iter().enumerate() { cases.push(Case { push: j, dir: i as f64 * PI / 4.0 + 0.1, kind: (i + n) % 5, seg: if (i + n) % 5 == 4 { 0 } else { 3 }, dur: if (i + n) % 3 == 0 { 0.35 } else { 0.12 }, ..z }); } }
+    for i in 0..8 { for (n, j) in [25.0, 42.0, 60.0].into_iter().enumerate() { cases.push(Case { push: j, dir: i as f64 * PI / 4.0 + 0.1, kind: (i + n) % 5, seg: if (i + n) % 5 == 4 { 0 } else { 3 }, dur: if (i + n) % 3 == 0 { 0.35 } else { 0.12 }, ..z }); } }
     for (n, (v, t)) in [([1.2, 0.0], 0.0), ([0.6, 0.0], 0.0), ([1.0, 0.0], 0.6), ([0.9, 0.0], -0.5), ([-0.5, 0.0], 0.0), ([0.0, 0.4], 0.0), ([0.0, -0.4], 0.0), ([0.0, 0.0], 0.8), ([0.5, 0.3], 0.0), ([1.3, 0.0], 0.0), ([0.8, 0.0], 0.0), ([0.3, 0.0], -0.8)].into_iter().enumerate() {
         cases.push(Case { vel: v, turn: t, kind: n % 5, ..z });
     }

@@ -40,7 +40,7 @@ impl Policy {
 
     pub fn eval(&self, obs: &[f32], out: &mut Vec<f32>) {
         assert_eq!(obs.len(), self.mean.len(), "policy was trained on a different observation");
-        let mut x: Vec<f32> = obs.iter().zip(&self.mean).zip(&self.inv_std).map(|((o, m), s)| ((o - m) * s).clamp(-8.0, 8.0)).collect();
+        let mut x: Vec<f32> = obs.iter().zip(&self.mean).zip(&self.inv_std).map(|((o, m), s)| ((o - m) * s).clamp(-5.0, 5.0)).collect();
         let n = self.layers.len();
         for (i, l) in self.layers.iter().enumerate() {
             let mut y = l.b.clone();
