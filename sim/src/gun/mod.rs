@@ -321,7 +321,7 @@ impl Gun {
         }
         if !self.vented && self.mech.worked().0 < -0.005 {
             self.vented = true;
-            let side = [v3(-0.35, 0.93, 0.0), v3(-0.95, 0.3, -0.1)][self.mech.kind()];
+            let side = [v3(-0.35, 0.93, 0.0), v3(-0.95, 0.3, -0.1), v3(-0.97, 0.24, 0.0)][self.mech.kind()];
             let from = at.transform_point(self.breech + side * 0.009 + V3::Z * 0.004);
             crate::gas::vent(w, from, q * side, w.point_vel(self.body, from), self.mech.kind() as u32);
         }
