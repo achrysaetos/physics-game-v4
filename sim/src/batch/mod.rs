@@ -1,6 +1,8 @@
 //! Sixteen people at once, one per lane, for training. The same joints, muscles, delays and contacts as
 //! `World`, in f32, each person alone among up to `PLANES` flat surfaces. Needs AVX-512:
 //! build with RUSTFLAGS="-C target-cpu=native". Knows nothing of rewards or observations.
+pub mod clips;
+pub mod follow;
 pub mod simd;
 
 use crate::math::{self, V3};
@@ -299,6 +301,7 @@ impl Batch {
             self.v[i].set(l, f3((b - a) / dt as f64));
             let q = now.q[i];
             self.q[i].set(l, [q.x, q.y, q.z, q.w].map(|x| x as f32));
+            self.rot[i] = self.q[i].mat();
             self.w[i].set(l, f3(math::qlog(next.q[i] * q.conjugate()) / dt as f64));
             self.force[i].set(l, [0.0; 3]);
             self.torque[i].set(l, [0.0; 3]);
