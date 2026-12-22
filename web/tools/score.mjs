@@ -26,7 +26,7 @@ const room = JSON.parse(read('spec/room.json')), { shooter, people } = room.spaw
 const spots = take.people ?? [{ id: 'shooter', at: shooter.pos, yaw: shooter.yaw, armed: 15 }, ...people.slice(0, 4).map((s, i) => ({ id: `p0${i + 1}`, at: s.pos, yaw: s.yaw }))];
 const defs = spots.map((p) => read(`spec/people/${p.id}.json`)), builds = defs.map((d) => JSON.parse(d));
 const engine = await Engine.load({
-  wasm: asset('sim.wasm'), brain: asset('brain.bin'), soft: null, materials: read('spec/materials.json'), room: read('spec/room.json'), settle: take.settle ?? 1.2,
+  wasm: asset('sim.wasm'), brain: asset('brain.bin'), soft: null, materials: read('spec/materials.json'), room: read('spec/room.json'), settle: take.settle ?? 1.2, stands: take.stands ?? [],
   people: spots.map(({ id, at = [0, 0, 0], yaw = 0, limp, armed, untaught }, i) => ({ id, def: defs[i], x: at[0], y: at[1], z: at[2], yaw, limp, armed, untaught })),
 });
 const { step } = engine, begun = engine.tick, props = engine.props();
