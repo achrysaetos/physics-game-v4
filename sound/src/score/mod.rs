@@ -9,6 +9,7 @@ mod people;
 mod touch;
 
 pub use action::{part_class, part_name, PARTS};
+pub use people::People;
 
 use crate::dsp::*;
 use crate::engine::{Engine, Event};
@@ -46,6 +47,7 @@ impl Engine {
         let p = [ev[12], ev[13], ev[14], ev[15]];
         match ev[0] as i32 {
             1 => self.impact(t, ids, mats, at, p, &mut rng, b),
+            2 if soft(&self.mats.list[mats.0]) || soft(&self.mats.list[mats.1]) => self.press(t, ids, mats, at, p, &mut rng),
             2 => self.rub(t, ids, mats, at, [p[0], p[1], p[3], 0.0], &mut rng),
             3 => self.rub(t, ids, mats, at, [p[0], p[1], p[3], p[2].max(1e-3)], &mut rng),
             4 => self.muzzle(t, at, dir, p, &mut rng),
@@ -56,7 +58,7 @@ impl Engine {
             9 => self.collapse(t, ids.0, at, p[0], p[1], &mut rng),
             10 => self.wound(t, at, p, &mut rng),
             11 => self.breath(ids.0, at, p, b),
-            12 => self.cloth(ids.0, at, p, b),
+            12 => self.cloth(t, ids.0, at, p, &mut rng),
             13 => self.crack(t, mats.0, at, p, &mut rng),
             _ => self.stats.dropped += 1,
         }

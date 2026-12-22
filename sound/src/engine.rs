@@ -5,6 +5,7 @@ use crate::ear::Ear;
 use crate::materials::Materials;
 use crate::objects::Known;
 use crate::room::*;
+use crate::score::People;
 use crate::space::*;
 use crate::voices::*;
 use std::collections::BTreeMap;
@@ -40,8 +41,7 @@ pub struct Engine {
     pub bodies: Vec<Body>,
     pub showers: Vec<Shower>,
     pub whines: Vec<Whine>,
-    pub scuffs: Vec<Scuff>,
-    pub breaths: Vec<Breath>,
+    pub people: People,
     tone: Tone,
     queue: Vec<(f64, Event)>,
     pub known: BTreeMap<i32, Known>,
@@ -105,8 +105,7 @@ impl Engine {
             bodies: Vec::with_capacity(MAX_BODIES),
             showers: Vec::with_capacity(MAX_SHOWERS),
             whines: Vec::with_capacity(6),
-            scuffs: Vec::with_capacity(12),
-            breaths: Vec::with_capacity(8),
+            people: People::default(),
             tone: Tone { rng: Rng::new(seed ^ 77), lp: [0.0; 8], svf: [Svf::default(); 4], phase: 0.0, car: (0.0, 6.0, 0.0), sway: 0.0 },
             queue: Vec::with_capacity(1024),
             known: BTreeMap::new(),
@@ -213,8 +212,7 @@ impl Engine {
         self.bodies.clear();
         self.showers.clear();
         self.whines.clear();
-        self.scuffs.clear();
-        self.breaths.clear();
+        self.people.clear();
         self.crack_from_muzzle.clear();
         for (e, p) in self.emitters.iter_mut().zip(&mut self.pools) {
             e.live = false;
@@ -386,23 +384,23 @@ impl Engine {
 
     fn voices(&mut self, b: &Block) {
         let n = b.n;
-        self.stats.voices = self.shocks.len() + self.bursts.len() + self.bodies.len() + self.showers.len() + self.scuffs.len() + self.breaths.len();
+        self.stats.voices = self.shocks.len() + self.bursts.len() + self.bodies.len() + self.showers.len() + self.people.presses.len() + self.people.breaths.len();
         let em = &mut self.emitters;
         let one = |e: usize| [e; 3];
         let held = (self.shocks.iter().map(|v| one(v.e)))
             .chain(self.bursts.iter().map(|v| one(v.e)))
             .chain(self.bodies.iter().map(|v| one(v.e)))
             .chain(self.whines.iter().map(|v| one(v.e)))
-            .chain(self.scuffs.iter().map(|v| one(v.e)))
-            .chain(self.breaths.iter().map(|v| one(v.e)))
+            .chain(self.people.presses.iter().map(|v| one(v.e)))
+            .chain(self.people.breaths.iter().map(|v| one(v.e)))
             .chain(self.showers.iter().map(|v| v.e));
         held.flatten().for_each(|e| em[e].held = true);
         self.shocks.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
         self.bursts.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
         self.bodies.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
         self.whines.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
-        self.scuffs.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
-        self.breaths.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
+        self.people.presses.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
+        self.people.breaths.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
         for (p, e) in self.pools.iter_mut().zip(em.iter_mut()) {
             p.render(b, &mut e.inp[..n]);
         }
