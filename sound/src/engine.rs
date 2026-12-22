@@ -21,6 +21,8 @@ const MAX_BODIES: usize = 48;
 const MAX_SHOCKS: usize = 96;
 const MAX_BURSTS: usize = 64;
 const MAX_SHOWERS: usize = 14;
+const MAX_KNOCKS: usize = 40;
+const MAX_PANELS: usize = 12;
 const MAX_QUEUE: usize = 6000;
 
 /// Where a voice puts its signal: an emitter as a whole, or one lobe of a muzzle.
@@ -61,6 +63,8 @@ pub struct Engine {
     pub crackles: Vec<Crackle>,
     pub bodies: Vec<Body>,
     pub showers: Vec<Shower>,
+    pub knocks: Vec<Knocks>,
+    pub panels: Vec<Panel>,
     pub whines: Vec<Whine>,
     pub scuffs: Vec<Scuff>,
     pub breaths: Vec<Breath>,
@@ -140,6 +144,8 @@ impl Engine {
             crackles: Vec::with_capacity(12),
             bodies: Vec::with_capacity(MAX_BODIES),
             showers: Vec::with_capacity(MAX_SHOWERS),
+            knocks: Vec::with_capacity(MAX_KNOCKS),
+            panels: Vec::with_capacity(MAX_PANELS),
             whines: Vec::with_capacity(6),
             scuffs: Vec::with_capacity(12),
             breaths: Vec::with_capacity(8),
@@ -248,6 +254,8 @@ impl Engine {
         self.crackles.clear();
         self.bodies.clear();
         self.showers.clear();
+        self.knocks.clear();
+        self.panels.clear();
         self.whines.clear();
         self.scuffs.clear();
         self.breaths.clear();
@@ -355,6 +363,28 @@ impl Engine {
         }
         self.showers.push(s);
     }
+    pub fn add_knocks(&mut self, k: Knocks) {
+        if self.knocks.len() < MAX_KNOCKS {
+            self.knocks.push(k);
+        } else {
+            self.stats.dropped += 1;
+        }
+    }
+    /// Finds the built-in part for `key` or makes it from its modes, dropping the oldest when full.
+    pub fn panel(&mut self, key: u64, pos: V3, make: impl FnOnce(&mut Rng) -> Vec<Leaf>) -> usize {
+        let e = self.emitter(pos, None);
+        if let Some(i) = self.panels.iter().position(|p| p.key == key) {
+            self.panels[i].e = e;
+            return i;
+        }
+        if self.panels.len() >= MAX_PANELS {
+            self.panels.remove(0);
+            self.stats.dropped += 1;
+        }
+        let leaves = make(&mut Rng::new(mix(self.seed ^ mix(key))));
+        self.panels.push(Panel::new(key, e, leaves, self.dt()));
+        self.panels.len() - 1
+    }
     /// Finds the ringing body for `key` or makes one, evicting the quietest when full.
     pub fn body(&mut self, key: u64, pos: V3, make: impl FnOnce(&Engine, &mut Rng) -> (Vec<Mode>, f32)) -> usize {
         let e = self.emitter(pos, None);
@@ -438,7 +468,7 @@ impl Engine {
 
     fn voices(&mut self, b: &Block) {
         let n = b.n;
-        self.stats.voices = self.shocks.len() + self.bursts.len() + self.crackles.len() + self.bodies.len() + self.showers.len() + self.scuffs.len() + self.breaths.len();
+        self.stats.voices = self.shocks.len() + self.bursts.len() + self.crackles.len() + self.bodies.len() + self.showers.len() + self.knocks.len() + self.panels.len() + self.scuffs.len() + self.breaths.len();
         let em = &mut self.emitters;
         let one = |e: usize| [split(e).0; 3];
         let held = (self.shocks.iter().map(|v| one(v.e)))
@@ -448,6 +478,8 @@ impl Engine {
             .chain(self.whines.iter().map(|v| one(v.e)))
             .chain(self.scuffs.iter().map(|v| one(v.e)))
             .chain(self.breaths.iter().map(|v| one(v.e)))
+            .chain(self.panels.iter().map(|v| one(v.e)))
+            .chain(self.knocks.iter().map(|v| v.e))
             .chain(self.showers.iter().map(|v| v.e));
         held.flatten().for_each(|e| em[e].held = true);
         self.shocks.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
@@ -462,6 +494,8 @@ impl Engine {
         }
         let pools = &mut self.pools;
         self.showers.retain_mut(|v| v.render(b, pools, em));
+        self.panels.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
+        self.knocks.retain_mut(|v| b.end() < v.t0 || v.render(b, em));
     }
 
     fn hear(&mut self, b: &Block, l: &mut [f32], r: &mut [f32]) {
