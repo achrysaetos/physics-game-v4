@@ -199,7 +199,7 @@ pub unsafe extern "C" fn sim_view(h: *mut Host) {
     for &i in &w.active {
         let p = &w.pairs[i as usize];
         if !p.touching { continue; }
-        let f = (p.n * p.load() + p.lt) / w.rates.h;
+        let f = (p.n * p.load() + p.drag()) / w.rates.h;
         let at = w.kin[p.a as usize].x + p.ca_r;
         for v in [at.x, at.y, at.z, f.x, f.y, f.z, p.a as f64, p.b as f64] { h.touches.push(v as f32); }
     }
