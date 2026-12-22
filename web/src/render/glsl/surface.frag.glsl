@@ -134,9 +134,13 @@ void main() {
   // A strip of hair is lit like the scalp it grows from, whichever side of it shows.
   if (!gl_FrontFacing && uClass != CLASS_HAIR) ng = -ng;
 #endif
+#if defined(AREA) || (defined(OUTSIDE) && !defined(STATIC))
+  if (astray(vPos)) discard;
 #ifdef AREA
-  if (uOut < 0.5 && vPos.x < -0.5 * uRoom.x - 0.7 && behindWalls(vPos)) discard;
-#elif defined(OUTSIDE) && defined(STATIC)
+  // Of the places round the shop only what clads its front stands so near to it.
+  if (uOut < 0.5 && vPos.x > -0.5 * uRoom.x) discard;
+#endif
+#elif defined(OUTSIDE)
   // The street that is open stands in for the bit of one that belongs to the shop.
   if (vPos.x < -0.5 * uRoom.x - (ng.y > 0.7 ? 0.328 : 0.335)) discard;
 #elif defined(STATIC)

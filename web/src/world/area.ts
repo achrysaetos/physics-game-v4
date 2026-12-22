@@ -15,7 +15,8 @@ export interface AreaSpec {
   spawns?: { shooter: Spawn; people: readonly Spawn[] };
   cuts: readonly AreaCut[];
   solids: readonly (Omit<RoomSpec['solids'][number], 'cut'> & { cut?: string | null; look?: string })[];
-  panes: readonly { id: string; mat: string; pos: Vec3; quat: Quat; size: Vec3; cut?: string | null; look?: string }[];
+  /** `corners`, where a pane is no upright rectangle, are u and v from its middle: low left, low right, top right, top left. */
+  panes: readonly { id: string; mat: string; pos: Vec3; quat: Quat; size: Vec3; cut?: string | null; look?: string; corners?: readonly (readonly [number, number])[] }[];
   props: readonly { id: string; mesh: string; mat: string; mass: number; pos: Vec3; quat: Quat; shapes?: readonly PropShape[] }[];
 }
 export interface Area extends AreaSpec { /** Folder its pictures and shapes load from, with a slash at the end. */ base: string }

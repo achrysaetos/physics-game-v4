@@ -1,8 +1,15 @@
 import * as THREE from 'three';
 import type { Area } from '../world/area';
-import { loadArea, planOf, type House, type LoadedArea } from './area';
+import { loadArea, outline, planOf, type House, type LoadedArea } from './area';
+import { loadBake } from './art';
+import { StreetSun } from './beam';
 import type { CameraState, RoomSpec, Vec3, WorldDefs } from './frame';
 import { u, type Uniforms } from './gl';
+import { MarkTable, STREET_CELLS } from './marks';
+import { StreetPanes } from './panes';
+import type { StreetProbe } from './reflections';
+import { skyGrid, streetProbes, type LightGrid } from './skylight';
+import type { SunShadow } from './sun';
 import type { Batch, SurfaceFactory } from './surfaces';
 
 /** Exposure outdoors, for the open shade of the houses; the shop's own is 9.9. */
@@ -27,6 +34,22 @@ export class Outside {
   private shop: House | null = null;
   private fronts: THREE.Box3 | null = null;
   private fresh = true;
+  private readonly sun: StreetSun;
+  /** What everything that is lit reads beside the shop's own. */
+  readonly light: Uniforms;
+
+  /** Damage and blood on what stands and lies there. */
+  readonly marks = new MarkTable(STREET_CELLS);
+  /** The windows of the street. They need everything that is lit, so the renderer makes them. */
+  panes: StreetPanes | null = null;
+  /** Where the street's reflections are taken from. */
+  probes: StreetProbe[] = [];
+  /** What stands in for lowered houses. */
+  readonly plans = new Set<Batch>();
+  /** Light of the sky and of the houses, on points all over the street. */
+  grid: LightGrid | null = null;
+
+  constructor(sun: SunShadow) { this.sun = new StreetSun(sun); this.light = { ...this.sun.uniforms, uOutMin: u(new THREE.Vector3()), uOutCells: u(new THREE.Vector3(1, 1, 1)), uOutPerMetre: u(1) }; }
 
   async load(world: WorldDefs, areas: readonly Area[], factory: SurfaceFactory, r: THREE.WebGLRenderer): Promise<void> {
     this.areas = await Promise.all(areas.map((a) => loadArea(a, world, factory, r)));
@@ -35,11 +58,21 @@ export class Outside {
     const over = all.filter((h) => h.with), box = new THREE.Box3(new THREE.Vector3(-W / 2 - 0.33, -0.02, -D / 2 - 0.25), new THREE.Vector3(W / 2 + 0.33, H + 0.25, D / 2 + 0.25));
     for (const h of over) box.union(h.box);
     const plane = u(new THREE.Vector4(0, 1, 0, WHOLE)), foot = [box.min.x, box.max.x].flatMap((x) => [box.min.z, box.max.z].map((z) => new THREE.Vector3(x, 0, z)));
-    this.shop = { id: 'shop', box, down: Math.min(...over.map((h) => h.down), 0.14), with: null, plane, batches: [], plan: planOf(foot, { box, plane }, factory, 0) };
+    const shop: House = { id: 'shop', box, down: Math.min(...over.map((h) => h.down), 0.14), with: null, plane, batches: [], plan: null, ring: outline(foot) };
+    shop.plan = planOf(shop, factory, 0); this.shop = shop;
+    const blocks = [shop, ...all.filter((h) => !h.with)], every = this.box.clone().union(box);
+    this.sun.fit(world.room, blocks, every);
+    this.probes = streetProbes(blocks, this.box);
+    const baked = areas[0] ? await loadBake(`${areas[0].base}light/`) : null;
+    this.grid = baked?.grid && baked.at ? { ...baked.at, grid: baked.grid } : skyGrid(blocks, every, world.room);
+    (this.light.uOutMin!.value as THREE.Vector3).set(...this.grid.origin); (this.light.uOutCells!.value as THREE.Vector3).set(...this.grid.cells); this.light.uOutPerMetre!.value = 1 / this.grid.step;
     const panes = world.room.panes.filter((p) => p.pos[0] < -W / 2);
     this.fronts = new THREE.Box3();
     for (const p of panes) this.fronts.expandByPoint(new THREE.Vector3(p.pos[0], p.pos[1] - p.size[1] / 2, p.pos[2] - p.size[0] / 2)).expandByPoint(new THREE.Vector3(p.pos[0], p.pos[1] + p.size[1] / 2, p.pos[2] + p.size[0] / 2));
     this.batches = [this.shop.plan!, ...this.areas.flatMap((a) => [...a.open, ...a.houses.flatMap((h) => [...h.batches, ...(h.plan ? [h.plan] : [])])])];
+    this.marks.place(this.box.min.clone().subScalar(0.25));
+    this.panes?.load(areas, world.room.panes.length);
+    this.plans.clear(); for (const h of [this.shop, ...all]) if (h.plan) this.plans.add(h.plan);
     this.uniforms.uHouses!.value = Math.min(HOUSES, 1 + all.filter((h) => !h.with).length);
     this.fresh = true;
   }
@@ -48,6 +81,8 @@ export class Outside {
   /** The picture is about something outdoors: 0 to 1 across a doorway. */
   get out(): number { return this.uniforms.uOut!.value as number; }
   reset(): void { this.fresh = true; }
+  /** Share of the shop's own air to draw: it goes with the walls that hold it. */
+  get air(): number { return this.about ? THREE.MathUtils.clamp((this.shop!.plane.value.w - 1) / 2, 0, 1) : 1; }
 
   /** Before anything else of a frame: what the picture is about. Returns the exposure for it. */
   aim(camera: CameraState, room: RoomSpec, ev: number): number {
@@ -71,6 +106,16 @@ export class Outside {
     if (out) for (const p of Object.values(planes)) p.value.w = own.plane.value.w;
     for (const h of this.houses) if (h.with) h.plane.value.w = planes[h.with].value.w;
   }
+
+  /** Stands every house up, for reflections that are taken from the street or in the shop. */
+  whole(street: boolean): void {
+    this.uniforms.uOut!.value = street ? 1 : 0;
+    for (const h of [this.shop!, ...this.houses]) h.plane.value.w = WHOLE;
+    for (const v of this.uniforms.uHouseHi!.value as THREE.Vector4[]) v.w = WHOLE;
+  }
+
+  /** Draws the sun's map that this picture reads. */
+  shine(r: THREE.WebGLRenderer, light: Uniforms, batches: readonly Batch[], holes: number): void { this.sun.render(r, this.about, light, batches, holes); }
 
   /** Tells what this picture need not draw. Things out of sight still throw shadows. */
   hide(all: readonly Batch[], eye: THREE.Vector3): void {

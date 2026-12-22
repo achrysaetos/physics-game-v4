@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { efficacy, kelvinRGB, u, type Uniforms } from './gl';
+import { build, efficacy, kelvinRGB, u, type Uniforms } from './gl';
 import { STRIDE, type FrameInput } from './frame';
 import type { Batch } from './surfaces';
 import { draw } from './sun';
@@ -10,6 +10,9 @@ export const CUBE_FACES = [
 ] as const;
 /** Shortest and longest exposure for a flash: at full speed and in slow motion alike the photographer sets the camera so that it lights the room without burning it out. */
 const SYNC = [0.0009, 0.0035] as const;
+
+/** How far it is to what the flash does not meet: outdoors there is no wall behind everything. */
+const OPEN = new THREE.Color(1e5, 1e5, 1e5);
 
 /** The muzzle flash as a light with real shadows. `Veil` draws the burning gas itself. */
 export class Flash {
@@ -49,7 +52,7 @@ export class Flash {
 
   renderShadow(r: THREE.WebGLRenderer, batches: readonly Batch[]): void {
     const p = this.uniforms.uFlashPos!.value as THREE.Vector3, vp = this.casterUniforms.uShadowViewProj!.value as THREE.Matrix4, cam = this.camera;
-    r.setClearColor(0xffffff, 1);
+    r.setClearColor(build.outside ? OPEN : 0xffffff, 1);
     CUBE_FACES.forEach((f, i) => {
       cam.position.copy(p); cam.up.set(f[3], f[4], f[5]);
       cam.lookAt(p.x + f[0], p.y + f[1], p.z + f[2]);
