@@ -54,6 +54,28 @@ def tidy(pts):
     return keep if area > 0 else keep[::-1]
 
 
+def spline(pts, n):
+    p = np.array([pts[0]] + list(pts) + [pts[-1]], float)
+    out = []
+    for i in range(1, len(p) - 2):
+        for k in range(n):
+            t = k / n
+            a, b, c, e = p[i - 1], p[i], p[i + 1], p[i + 2]
+            out.append(0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - e) * t * t + (3 * b - 3 * c + e - a) * t ** 3))
+    out.append(p[-2])
+    return out
+
+
+def section(half, e0, e1, r0, r1, seg=8):
+    return outline([(half, e0, r0), (half, e1, r1), (-half, e1, r1), (-half, e0, r0)], seg)
+
+
+def superellipse(a, w, h, p=4.0):
+    c, s = math.cos(a), math.sin(a)
+    r = (abs(c / w) ** p + abs(s / h) ** p) ** (-1 / p)
+    return r * c, r * s
+
+
 def arc(cu, cv, r, a0, a1, n=12):
     return [(cu + r * math.cos(a0 + (a1 - a0) * i / n), cv + r * math.sin(a0 + (a1 - a0) * i / n)) for i in range(n + 1)]
 
@@ -309,6 +331,36 @@ def tube_along(path, r, n=12, close=False):
     return stack(rings, True)
 
 
+def pillow(pts, lo, hi, r, steps=4):
+    """Prism along x with both rims rounded."""
+    rings = []
+    turn = [k * math.pi / 2 / steps for k in range(steps + 1)]
+    for a in turn:
+        rings.append(lift("x", inset(pts, r * (1 - math.sin(a))) if a < math.pi / 2 else pts, lo + r * (1 - math.cos(a))))
+    for a in turn[::-1]:
+        rings.append(lift("x", inset(pts, r * (1 - math.sin(a))) if a < math.pi / 2 else pts, hi - r * (1 - math.cos(a))))
+    s = stack(rings)
+    return s if s.volume() > 0 else Solid(s.v, [f[::-1] for f in s.f])
+
+
+def coil(length, turns, mean, wire, ends=1.25, n=26):
+    """Wire path of a closed-end spring standing along +z from 0."""
+    pts = []
+    total = int(turns * n)
+    dead = ends * wire * 2 * 1.02
+    for i in range(total + 1):
+        u = i / n
+        if u < ends:
+            z = u * 2 * wire * 1.02
+        elif u > turns - ends:
+            z = length - 2 * wire - (turns - u) * 2 * wire * 1.02
+        else:
+            z = dead + (length - 2 * wire - 2 * dead) * (u - ends) / (turns - 2 * ends)
+        a = 2 * math.pi * u
+        pts.append((mean * math.cos(a), mean * math.sin(a), z + wire))
+    return pts
+
+
 def _font():
     return bpy.data.fonts.load(str(Path(__file__).with_name("barlow-semibold.ttf")), check_existing=True)
 
@@ -343,7 +395,7 @@ def text(s, size, depth):
 
 # ---------- finishing ----------
 
-FIELDS = {}  # distance fields of the bodies made so far, by node
+FIELDS = {}  # distance fields of the bodies made so far, a list for every node
 
 
 def finish(s, name, bevel=0.25, angle=40, segments=2, sharp=32):
@@ -382,7 +434,7 @@ def finish(s, name, bevel=0.25, angle=40, segments=2, sharp=32):
     settle(ob)
     if s.field:
         s.field[0].shade(ob, s.field[1])
-        FIELDS[name.split(".")[0]] = s.field
+        FIELDS.setdefault(name.split(".")[0], []).append(s.field)
     return ob
 
 

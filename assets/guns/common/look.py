@@ -79,7 +79,9 @@ VIEWS = {
 
 
 def camera(view, sc):
-    at, to, width = VIEWS[view] if isinstance(view, str) else view
+    """`view` is a name, or eye/target/width in gun axes and mm, such as -300_100_20/0_0_10/150."""
+    at, to, width = VIEWS.get(view) or [[float(v) for v in p.split("_")] for p in view.split("/")]
+    width = width[0] if isinstance(width, list) else width
     c = bpy.data.cameras.new("c")
     c.clip_start = 1
     c.clip_end = 5000
@@ -95,7 +97,7 @@ def camera(view, sc):
 
 CLAY = {"slide": (0.09, 0.1, 0.11, 0.42, 1), "small": (0.16, 0.16, 0.17, 0.35, 1), "pin": (0.45, 0.45, 0.46, 0.3, 1), "steel": (0.5, 0.49, 0.47, 0.3, 1), "sight": (0.05, 0.05, 0.05, 0.5, 0.6),
         "frame": (0.36, 0.35, 0.34, 0.45, 1), "grip": (0.05, 0.05, 0.05, 0.6, 0), "white": (0.8, 0.8, 0.75, 0.5, 0), "polymer": (0.03, 0.03, 0.03, 0.5, 0), "follower": (0.42, 0.13, 0.03, 0.5, 0), "spring": (0.3, 0.3, 0.32, 0.3, 1),
-        "brass": (0.75, 0.52, 0.22, 0.25, 1), "copper": (0.72, 0.36, 0.2, 0.25, 1), "magazine": (0.07, 0.075, 0.08, 0.3, 1)}
+        "receiver": (0.16, 0.16, 0.165, 0.45, 1), "furniture": (0.16, 0.13, 0.09, 0.6, 0), "optic": (0.03, 0.03, 0.03, 0.4, 0.8), "rubber": (0.02, 0.02, 0.02, 0.7, 0), "carrier": (0.2, 0.2, 0.2, 0.3, 1), "bolt": (0.4, 0.39, 0.38, 0.3, 1), "brass": (0.75, 0.52, 0.22, 0.25, 1), "copper": (0.72, 0.36, 0.2, 0.25, 1), "magazine": (0.07, 0.075, 0.08, 0.3, 1)}
 
 
 def clay():
@@ -127,5 +129,5 @@ if __name__ == "__main__":
     clay()
     for v in view.split(","):
         camera(v, sc)
-        sc.render.filepath = out.replace(".png", f"_{v}.png")
+        sc.render.filepath = out.replace(".png", f"_{v.replace('/', '-')}.png")
         bpy.ops.render.render(write_still=True)
