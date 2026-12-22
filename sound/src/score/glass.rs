@@ -13,7 +13,7 @@ use crate::voices::*;
 const STEP: f32 = 1.7e-4;
 /// Shards of a pane as they come free, dice still wedged in their pane, and one shard alone.
 pub(super) const SHARDS: Ring = Ring { f: (700.0, 11_000.0), t60: (0.03, 0.3), share: 0.22 };
-const WEDGED: Ring = Ring { f: (900.0, 13_000.0), t60: (0.012, 0.09), share: 0.35 };
+const WEDGED: Ring = Ring { f: (2600.0, 16_000.0), t60: (0.012, 0.09), share: 0.35 };
 
 impl Engine {
     fn toughened(&self, pane: i32) -> bool {
@@ -49,14 +49,14 @@ impl Engine {
         if tough {
             // The skin was under tension throughout, so every branch of a crack lets go of a lot at once.
             for _ in 0..(20.0 + 90.0 * area).min(140.0) as usize {
-                let w = rng.log_range(2.0e-6, 14e-6);
+                let w = rng.log_range(1.5e-6, 9e-6);
                 let p = pa * k * 0.30 * rng.spread(0.5) * if rng.next() & 1 == 0 { -1.0 } else { 1.0 };
                 list.push(WEDGED.knock(STEP * rng.uni(), w, p, rng));
             }
             // The dice are now too wide for the frame. They shift and tick until the pane lets go.
             for _ in 0..(25.0 + 80.0 * area).min(130.0) as usize {
                 let u = rng.expo().powf(1.4);
-                let w = rng.log_range(4e-6, 60e-6);
+                let w = rng.log_range(3e-6, 24e-6);
                 let p = pa * k * 0.11 * rng.spread(0.9) / (1.0 + 0.7 * u);
                 list.push(WEDGED.knock(0.0015 + 0.10 * u, w, p, rng));
             }
