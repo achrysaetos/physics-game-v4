@@ -21,7 +21,7 @@ const list = (west) => {
 
 function play(file, speed, area) {
   const w = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(file)), {}).exports, h = w.sound_new(1, 48000);
-  const text = (bytes) => new Uint8Array(w.memory.buffer, w.sound_text(h, bytes.length), bytes.length).set(bytes);
+  const text = (bytes) => { const at = w.sound_text(h, bytes.length); new Uint8Array(w.memory.buffer, at, bytes.length).set(bytes); };
   text(room);
   if (w.sound_set_room(h)) throw new Error('room refused');
   if (area) { text(fs.readFileSync(area)); if (w.sound_set_area(h, 0)) throw new Error('area refused'); }

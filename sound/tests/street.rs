@@ -57,7 +57,8 @@ fn things_outside_are_numbered_past_those_of_the_shop() {
     let o = e.outside.as_ref().unwrap();
     let (panes, props) = (e.room.panes.len(), e.room.props.len());
     assert!(o.pane(panes).is_some() && panes == 11);
-    assert!(o.prop(0).is_some() && e.prop(props).is_some() && e.prop(props + 10).is_none());
+    let own = sound::json::Json::parse(STREET).unwrap().get("props").arr().len();
+    assert!(own > 0 && o.prop(0).is_some() && e.prop(props + own - 1).is_some() && e.prop(props + own).is_none());
     let (id, _) = o.solid_at([-18.3, 1.53, 8.74], e.mats.id("brick")).unwrap();
     assert!(id >= 100_000, "{id}");
 }
@@ -118,4 +119,15 @@ fn a_new_shot_does_not_ride_on_the_lift_of_the_old_tail() {
     };
     let (alone, after) = (heard(false), heard(true));
     assert!((0.5..1.6).contains(&(after / alone)), "{alone} {after}");
+}
+
+#[test]
+fn a_rewind_in_the_street_leaves_nothing_of_the_shot() {
+    let mut e = street();
+    e.tone_on = false;
+    let s = pistol(&e, [-8.0, 1.45, -9.0], [-1.0, 0.0, 0.0]);
+    play(&mut e, &[s], [-7.6, 1.6, -9.1], [-1.0, 0.0, 0.0], 0.8);
+    e.reset();
+    let x = play(&mut e, &[], [-7.6, 1.6, -9.1], [-1.0, 0.0, 0.0], 3.0);
+    assert!(x.iter().all(|v| *v < 1e-5), "{:?}", peak(&x, 0.0, 2990.0));
 }

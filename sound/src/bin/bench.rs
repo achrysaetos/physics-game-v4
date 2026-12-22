@@ -31,7 +31,10 @@ fn main() {
         let text = std::fs::read_to_string(&p).unwrap_or_else(|x| panic!("{p}: {x}"));
         let start = Instant::now();
         e.set_area(0, &text).unwrap_or_else(|x| panic!("{p}: {x}"));
-        println!("{p} opened in {:.0} ms", start.elapsed().as_secs_f64() * 1e3);
+        let open = start.elapsed();
+        let start = Instant::now();
+        (0..20).for_each(|_| e.reset());
+        println!("{p} opened in {:.0} ms, a rewind takes {:.2} ms", open.as_secs_f64() * 1e3, start.elapsed().as_secs_f64() * 50.0);
         for (label, scale) in [("in the street, full speed", 1.0), ("in the street, 1/100 speed", 0.01)] {
             cost(&mut e, label, scale);
         }

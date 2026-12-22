@@ -421,12 +421,14 @@ pub struct Tail {
     scale: f32,
     pub wait: f64,
     last_loud: f64,
+    /// Nothing older than this is still in the lines, though the rings may hold it.
+    since: f64,
 }
 
 impl Tail {
     /// Holds the place of one that is out at work.
     pub fn hollow() -> Tail {
-        Tail { rings: vec![], full: [0.0; LINES], tau: [0.0; LINES], lp: [[0.0; LINES]; 3], g: [[0.0; LINES]; 4], side_lp: 0.0, scale: 0.0, wait: 0.0, last_loud: 0.0 }
+        Tail { rings: vec![], full: [0.0; LINES], tau: [0.0; LINES], lp: [[0.0; LINES]; 3], g: [[0.0; LINES]; 4], side_lp: 0.0, scale: 0.0, wait: 0.0, last_loud: 0.0, since: 0.0 }
     }
     pub fn new() -> Self {
         Tail {
@@ -439,6 +441,7 @@ impl Tail {
             scale: 0.0,
             wait: 0.01,
             last_loud: 0.0,
+            since: 0.0,
         }
     }
     pub fn size_to(&mut self, room: &Room) {
@@ -454,8 +457,9 @@ impl Tail {
     pub fn total(&self) -> f32 {
         self.full.iter().sum::<f64>() as f32
     }
-    pub fn clear(&mut self) {
-        self.rings.iter_mut().for_each(|r| r.fill(0.0));
+    /// Clears it at once: writing zeros over 32 MB would take longer than the sound card waits, and a rewind asks for it every frame.
+    pub fn forget(&mut self, w: u64) {
+        self.since = w as f64;
         self.lp = [[0.0; LINES]; 3];
         self.side_lp = 0.0;
     }
@@ -484,6 +488,10 @@ impl Tail {
         let mut read = [[0.0f32; LINES]; MAX_BLOCK];
         for i in 0..LINES {
             let s = map.span(b, self.tau[i]);
+            let gone = before(self.since, s.i0, s.step, b.n);
+            if gone == b.n {
+                continue;
+            }
             if s.whole {
                 let at = s.i0 as usize & (LINE_RING - 1);
                 for (r, x) in read[..b.n].iter_mut().zip(&self.rings[i][at..at + b.n]) {
@@ -494,6 +502,7 @@ impl Tail {
                     r[i] = read_frac(&self.rings[i], LINE_RING - 1, s.i0 + s.step * j as f64, s.step);
                 }
             }
+            read[..gone].iter_mut().for_each(|r| r[i] = 0.0);
         }
         let ks = pole(430.0, 1.0 / sr);
         let mut top = 0.0f32;
@@ -558,6 +567,11 @@ impl Tail {
             }
         }
     }
+}
+
+/// How many of `n` readings from `at` on, `step` apart, fall before `since`.
+pub fn before(since: f64, at: f64, step: f64, n: usize) -> usize {
+    ((since - at) / step).ceil().clamp(0.0, n as f64) as usize
 }
 
 #[inline(always)]

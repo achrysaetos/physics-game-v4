@@ -34,7 +34,7 @@ def shot(t, at, aim, gun="9mm"):
 
 
 def step(t, at):
-    return [ev(1, t, 0, "concrete", "sole", at, (0, 1, 0), (1.2, 0.9, 2.0, 0.02), 246)] + [ev(2, t + i / 240, 0, "concrete", "sole", at, (0, 1, 0), (600 * math.sin(math.pi * i / 130), 0.12, 0.02, 1 / 240), 246) for i in range(1, 130)]
+    return [ev(1, t, 0, "concrete", "sole", at, (0, 1, 0), (1.2, 0.9, 2.0, 0.02), 246)] + [ev(2, t + i / 240, 0, "concrete", "sole", at, (0, 1, 0), (600 * math.sin(math.pi * i / 130), 0.12, 600 * (math.sin(math.pi * i / 130) - math.sin(math.pi * (i - 1) / 130)), 1 / 240), 246) for i in range(1, 130)]
 
 
 def case(t, at, i=501):
@@ -65,6 +65,12 @@ def peak(x, t0, t1):
     return t0 + int(m.argmax()) / SR, float(m.max())
 
 
+def first(x, t0, t1):
+    """When the first return comes: a later one off the relief of the same fronts may be a little stronger."""
+    m = np.abs(x).max(1)[round(t0 * SR):round(t1 * SR)]
+    return t0 + int((m > 0.7 * m.max()).argmax()) / SR
+
+
 def energy(x, t0, t1, band=None):
     y = x if band is None else sosfilt(butter(3, band, "band", fs=SR, output="sos"), x, axis=0)
     return 10 * math.log10((y[round(t0 * SR):round(t1 * SR)] ** 2).sum() / SR + 1e-20)
@@ -83,7 +89,7 @@ def slap():
         x = play(f"shot_{gun}", [shot(0.1, (-8.0, 1.45, -9.0), (-1, 0.02, 0), gun)], (-7.6, 1.62, -8.8), dur=2.5)
         t, p = peak(x, 0.1, 0.11)
         due = 0.1 + (-8.0 - FAR + -7.6 - FAR) / C
-        t1, p1 = peak(x, due - 0.012, due + 0.012)
+        t1, p1 = first(x, due - 0.012, due + 0.012), peak(x, due - 0.012, due + 0.012)[1]
         say(f"{gun} slap after the shot", (t1 - 0.1) * 1e3, (due - 0.1) * 1e3 - 6, (due - 0.1) * 1e3 + 6, "ms")
         say(f"{gun} slap under the shot", db(p1 / p), -34, -12, "dB")
         t2, p2 = peak(x, due + 0.03, due + 0.11)
@@ -114,7 +120,7 @@ def slow():
         x = play(f"slow_{s:g}", [shot(0.02, (-8.0, 1.45, -9.0), (-1, 0.02, 0))], (-7.6, 1.62, -8.8), dur=min(0.3 / s, 9.0), scale=[[0, s]])
         due = (-8.0 - FAR + -7.6 - FAR) / C
         a, b = (0.02 + due - 0.012) / s, (0.02 + due + 0.012) / s
-        say(f"at {s:g} speed the slap in simulated time", (peak(x, a, b)[0] * s - 0.02) * 1e3, due * 1e3 - 6, due * 1e3 + 6, "ms")
+        say(f"at {s:g} speed the slap in simulated time", (first(x, a, b) * s - 0.02) * 1e3, due * 1e3 - 6, due * 1e3 + 6, "ms")
 
 
 def crack():
@@ -167,6 +173,22 @@ def small():
             say(f"{what} on {n} against the shop's floor", e[n] - e["shop"], lo, hi, "dB")
 
 
+def hits():
+    """Bullets into what stands outside, against the same bullet into the same stuff in the shop."""
+    stop, through = (300, 350, 0, 0), (20, 350, 340, 1)
+    where = {"brick_in_shop": ("brick", (6.018, 1.4, 0.669), (-1, 0, 0), (3.0, 1.6, 0.9), stop), "brick_in_street": ("brick", (-18.3, 1.4, -2.2), (1, 0, 0), (-15.3, 1.6, -2.0), stop),
+             "asphalt": ("concrete", (-12, 0, 1), (0, 1, 0), (-9.5, 1.6, 1.2), stop), "floor": ("concrete", (-3, 0, 0.6), (0, 1, 0), (-0.5, 1.6, 0.8), stop),
+             "front_pane": ("glass_annealed", (-6.12, 1.4, 0.45), (1, 0, 0), (-3.2, 1.6, 0.6), through), "window_above": ("glass_annealed", (-6.142, 4.65, -2.6553), (-1, 0, 0), (-8.0, 2.4, -2.5), through)}
+    e = {}
+    for n, (mat, at, normal, ear, p) in where.items():
+        # No two bullets break the same stone alike, so a few beside each other are taken together.
+        x = [play(f"hit_{n}", [ev(6, 0.1, 0, "lead", mat, np.add(at, (0, 0, 0.02 * s)), normal, p)], ear, np.subtract(at, ear), dur=1.6, seed=s) for s in range(7)]
+        e[n] = [np.median([energy(y, *t) for y in x]) for t in ((0.1, 0.12), (0.4, 1.2))]
+    for n, home, lo, hi in (("brick_in_street", "brick_in_shop", -6, 6), ("asphalt", "floor", -12, 3), ("window_above", "front_pane", -9, 9)):
+        say(f"hit on {n} against {home}", e[n][0] - e[home][0], lo, hi, "dB")
+        say(f"what falls after it, against {home}", e[n][1] - e[home][1], -28, 9, "dB")
+
+
 def bed():
     level = {}
     for n, ear in (("street", (-9.5, 1.62, 1.0)), ("passage", (0, 2.1, 5.2)), ("shop", (-1.5, 1.62, 1.0))):
@@ -200,7 +222,7 @@ def picture(names, file, t1=0.7):
     im.save(os.path.join(OUT, file))
 
 
-ALL = {f.__name__: f for f in (slap, walls, slow, crack, front, walk, small, bed)}
+ALL = {f.__name__: f for f in (slap, walls, slow, crack, front, walk, small, hits, bed)}
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)

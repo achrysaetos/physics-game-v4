@@ -269,7 +269,7 @@ impl Engine {
         self.synced = false;
         self.room.broken.iter_mut().for_each(|b| *b = false);
         if let Some(o) = &mut self.outside {
-            o.mend();
+            o.mend(self.map.w);
         }
         self.panes_stamp += 1;
         self.mute = 0.0;

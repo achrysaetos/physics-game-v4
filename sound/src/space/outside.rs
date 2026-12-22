@@ -185,6 +185,7 @@ struct Town {
     says: Vec<(f64, [f32; 4])>,
     scale: f32,
     until: f64,
+    since: f64,
 }
 
 /// One way through a door: where it crosses, how long it is and what is left of the sound.
@@ -265,7 +266,7 @@ impl Outside {
         }
         tail.wait = 0.008;
         let carriers = (0..emitters).map(|i| Carrier::new(i < muzzles)).collect();
-        Outside { areas: vec![], pockets: vec![], doors: vec![], carriers, tail, inside: Tail::new(), fed: Fed::new(), from_shop: Bus::default(), from_street: Bus::default(), bed: Bed::new(seed), through: Bus::default(), town: Town { ring: vec![[0.0; 4]; TOWN_RING], says: vec![], scale: 0.0, until: f64::MIN }, ease: [0.0, 0.0, 1.0], indoors: 1.0 }
+        Outside { areas: vec![], pockets: vec![], doors: vec![], carriers, tail, inside: Tail::new(), fed: Fed::new(), from_shop: Bus::default(), from_street: Bus::default(), bed: Bed::new(seed), through: Bus::default(), town: Town { ring: vec![[0.0; 4]; TOWN_RING], says: vec![], scale: 0.0, until: f64::MIN, since: 0.0 }, ease: [0.0, 0.0, 1.0], indoors: 1.0 }
     }
 
     /// Reads an area's package. Areas are numbered in the order they are opened, and one given again takes its place.
@@ -476,13 +477,12 @@ impl Outside {
         }
         None
     }
-    pub fn mend(&mut self) {
+    pub fn mend(&mut self, w: u64) {
         self.areas.iter_mut().for_each(|a| a.room.broken.fill(false));
-        self.town.ring.fill([0.0; 4]);
-        self.town.until = f64::MIN;
+        (self.town.until, self.town.since) = (f64::MIN, w as f64);
         self.ease = [0.0, 0.0, 1.0];
-        self.tail.clear();
-        self.inside.clear();
+        self.tail.forget(w);
+        self.inside.forget(w);
         self.carriers.iter_mut().for_each(|c| c.live = false);
     }
     /// The ear is somewhere else all at once.
@@ -638,7 +638,7 @@ impl Outside {
             if map.w as f64 - s.i0 > (TOWN_RING - 2 * MAX_BLOCK) as f64 {
                 break;
             }
-            for (i, o) in fed[..b.n].iter_mut().enumerate() {
+            for (i, o) in fed[..b.n].iter_mut().enumerate().skip(carrier::before(t.since, s.i0, s.step, b.n)) {
                 let v = &t.ring[(s.i0 + s.step * i as f64) as usize & (TOWN_RING - 1)];
                 *o += (0..4).map(|q| v[q] * g[q]).sum::<f32>();
             }
