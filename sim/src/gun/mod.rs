@@ -189,6 +189,18 @@ pub fn add_loose(w: &mut World, gun: usize, what: gunmech::Round, pos: V3, q: Q)
     w.rounds.len() - 1
 }
 
+/// `n` spent cases of a kind of gun let go at random over a stretch of floor, between two corners.
+pub fn scatter(w: &mut World, kind: usize, n: usize, lo: V3, hi: V3) {
+    let (c, mut r) = (AnyGun::loaded(kind, 0, 1).cartridge().clone(), Rng::new(n as u64));
+    for _ in 0..n {
+        let what = gunmech::Round { spent: true, dent: 1.0, heat: 0.0, roll: r.range(0.0, 2.0 * PI) };
+        let l = Loose { what, pos: V3::ZERO, rot: Q::IDENTITY, vel: V3::ZERO, ang: V3::ZERO };
+        let at = v3(r.range(lo.x, hi.x), r.range(lo.y, hi.y), r.range(lo.z, hi.z));
+        let q = rot_y(r.range(0.0, 2.0 * PI)) * rot_x(r.range(-0.6, 0.6));
+        add_round(w, kind, &c, &l, at, q, V3::ZERO, V3::ZERO);
+    }
+}
+
 /// Put a magazine into the world. `pos`, `q` place its reference point.
 pub fn add_magazine(w: &mut World, mag: AnyMagazine, pos: V3, q: Q) -> u32 {
     let p = mag.mass_props();

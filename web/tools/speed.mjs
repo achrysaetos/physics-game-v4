@@ -46,8 +46,9 @@ const scenes = {
   },
   floor() {
     const g = open(Array.from({ length: 10 }, (_, i) => ({ id: ['p01', 'p02', 'p03', 'p04'][i % 4], at: [-3.5 + (i % 5) * 1.3, 0, -1.6 + Math.floor(i / 5) * 1.6], yaw: i, limp: true })), false);
+    x.play_input(g.p, 16, 500, -4.6, 0.05, -2.6, 1.8, 0.4, 2);
     const ms = time(g, 8);
-    for (let s = 0; s < 8; s += 2) say(`ten going limp, ${s} to ${s + 2} s`, ms.slice(s * 60, s * 60 + 120));
+    for (let s = 0; s < 8; s += 2) say(`ten limp, 500 cases, ${s} to ${s + 2} s`, ms.slice(s * 60, s * 60 + 120));
   },
 };
 for (const s of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(scenes)) { scenes[s](); console.log(`${''.padEnd(28)} memory ${(x.memory.buffer.byteLength / 2 ** 20).toFixed(0)} MB`); }
