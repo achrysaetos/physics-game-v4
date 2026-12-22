@@ -783,6 +783,14 @@ impl Instinct {
             p.muscles[[14, 18][i]].jolt.x += 0.6 * k;
             p.muscles[[13, 17][i]].jolt.x += 0.25 * k;
         }
+        // Doubled over they come up slowly, against the pull of what hurts.
+        let hips = w.kin[p.seg[PELVIS] as usize].q;
+        let (up, turns) = (w.kin[p.seg[CHEST] as usize].q * V3::Y, w.kin[p.seg[CHEST] as usize].w);
+        let (bent, rises) = (atan2(up.dot(flat(hips * V3::Z).normalize_or_zero()), up.y.max(0.05)), -turns.dot(hips * V3::X));
+        if bent > 0.2 && rises > 1.0 {
+            let k = (rises - 1.0) * ((bent - 0.2) / 0.3).min(1.0);
+            for (j, x) in [(0, 0.12), (1, 0.12), (2, 0.12), (13, 0.30), (17, 0.30)] { p.muscles[j].jolt.x += (x * k).min(0.8); }
+        }
         // The weight is going over one foot, and the other is in the air and not on its way there.
         let feet = [16, 20].map(|s| w.origin(p.seg[s]));
         let (at, v) = p.com(w);
