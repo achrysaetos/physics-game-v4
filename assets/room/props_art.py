@@ -48,12 +48,18 @@ class Prop(Art):
         self.b.add(None, 'labels', P, N, np.stack([x + u.ravel() * w, y + v.ravel() * h], 1), T, np.stack([u.ravel() * np.linalg.norm(ex), v.ravel() * np.linalg.norm(ey)], 1), 0, tint)
 
 
-def scan(name):
+def scan(name, shape=None):
     d = np.load(f'{CACHE}/{name}.npz'); p = Prop()
     for k in d['keys']:
-        LOOKS[f'p_{k}'] = L(f'p_{k}', SCAN_MAT.get(name, 'steel'), 'core_steel', alpha=str(k) in ALPHA, rough=.68 if name == 'rubble_bag' else 1.0); P = d[f'{k}/P']; p.b.add(None, f'p_{k}', P, d[f'{k}/N'], d[f'{k}/UV'], d[f'{k}/T'], P[:, [0, 2]], 0, (.62, .72, .74) if name == 'cement_bag' else 1.0)
+        LOOKS[f'p_{k}'] = L(f'p_{k}', SCAN_MAT.get(name, 'steel'), 'core_steel', alpha=str(k) in ALPHA, rough=.68 if name == 'rubble_bag' else 1.0); P, N = d[f'{k}/P'], d[f'{k}/N']; P, N = bend(P, N, shape) if shape else (P, N); p.b.add(None, f'p_{k}', P, N, d[f'{k}/UV'], d[f'{k}/T'], P[:, [0, 2]], 0, (.62, .72, .74) if name == 'cement_bag' else 1.0)
     if name in EXTRA: EXTRA[name](p)
     return p.b
+
+
+def bend(P, N, shape):
+    """A mesh with every point moved by `shape`, its normals turned with it."""
+    a = norm(np.cross(N, np.where(np.abs(N[:, :1]) < .7, [[1., 0, 0]], [[0, 1., 0]]))); b = np.cross(N, a); h = 1e-4; at = lambda q: shape(q)
+    return at(P), norm(np.cross(at(P + h * a) - at(P - h * a), at(P + h * b) - at(P - h * b)))
 
 
 def cords(p):
@@ -392,6 +398,7 @@ def library():
         if m in MADE: out[m] = MADE[m]()
         elif m.startswith('chunk_'): out[m] = chunk(d)
         elif m.startswith('offcut_'): p = Prop(); s = d['dims']; p.box(None, 'timber', s, (0, s[1] / 2, 0), bevel=.0015, grain=0, seed=hash_(m)); out[m] = p.b
+        elif m in LY.SACKS: out[m] = scan('rubble_bag', lambda P, k=LY.SACKS[m]: LY.slump(P, *k)) if any(LY.SACKS[m][2:]) else scan(m)
         else: out[m] = scan(m)
     return out
 

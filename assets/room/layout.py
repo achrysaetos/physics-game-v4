@@ -517,6 +517,24 @@ def exterior(R):
 SCANNED = json.load(open(os.path.join(HERE, 'scan_shapes.json')))['shapes']
 
 
+# The one scan of a full sack, settled in three ways: how high it still is, how wide its foot, where the neck leans (m), how far it is twisted (degrees).
+SACKS = {'rubble_bag': (1, 1, 0, 0, 0), 'rubble_bag_low': (.70, 1.17, .085, .030, 38), 'rubble_bag_lean': (.88, 1.06, -.120, .055, -52)}
+
+
+def slump(P, low, wide, dx, dz, turn, h=.53):
+    """Moves points of the scanned sack the way its filling does when it settles: down, outward at the foot, the empty neck to one side."""
+    P = np.asarray(P, float); t = np.clip(P[..., 1] / h, 0, 1.2); a = np.radians(turn) * t; c, s = np.cos(a), np.sin(a); w = 1 + (wide - 1) * np.cos(t * 1.9)
+    return np.stack([(P[..., 0] * c + P[..., 2] * s) * w + dx * t ** 2, P[..., 1] * low, (P[..., 2] * c - P[..., 0] * s) * w + dz * t ** 2], -1)
+
+
+def sack_shapes(kind):
+    out = []
+    for b in SCANNED['rubble_bag']:
+        k = SACKS[kind]; y = b['pos'][1]; mid, x, z, top = slump([b['pos'], [b['box'][0], y, 0], [0, y, b['box'][2]], [0, y + b['box'][1], 0]], *k[:4], 0) if any(k[2:]) else (None,) * 4
+        out.append(b if mid is None else {'box': [round(float(v), 4) for v in (x[0] - k[2] * min(y / .53, 1.2) ** 2, b['box'][1] * k[0], z[2] - k[3] * min(y / .53, 1.2) ** 2)], 'pos': [round(float(v), 4) for v in mid]})
+    return out
+
+
 def props(R):
     rng = np.random.default_rng(11)
     Y = lambda d: quat('y', d)
@@ -595,8 +613,8 @@ def props(R):
         made += 1
         R.prop(f'chunk_{i:02d}', f'chunk_{i:02d}', 'brick' if brick else 'plaster', round((1900 if brick else 1300) * 2.4 * wide * (s / 1.2 * .82) ** 2 * t, 5), [0, t / 2, 0], [{'hull': pts}],
                (x, .0002, min(z, -2.45)), Q0, look='chunk', dims=[s, t])
-    for i, (x, z, yaw) in enumerate(((-4.05, -3.28, 25), (-3.45, -3.36, 190))):
-        R.prop(f'rubble_bag_{i}', 'rubble_bag', 'plaster', 24.0, [0, .20, 0], SCANNED['rubble_bag'], (x, .0003, z), Y(yaw))
+    for i, (kind, x, z, yaw) in enumerate((('rubble_bag', -4.05, -3.28, 25), ('rubble_bag_lean', -3.462, -3.362, 190))):
+        R.prop(f'rubble_bag_{i}', kind, 'plaster', 24.0, [0, .20 * SACKS[kind][0], 0], sack_shapes(kind), (x, .0003, z), Y(yaw))
     for i, (x, z, y_, yaw) in enumerate(((5.15, -2.95, 0, 4), (5.18, -2.93, .1672, -7), (4.55, -3.05, 0, 96))):
         R.prop(f'cement_bag_{i}', 'cement_bag', 'plaster', 25.0, [0, .078, 0], SCANNED['cement_bag'], (x, y_ + .0006, z), Y(yaw))
     h = math.radians(19)      # stood on its head, the end of the handle against the bricks
@@ -619,7 +637,7 @@ def props(R):
     R.prop('compound_bucket', 'bucket_compound', 'polymer', 14.0, [0, .12, 0], [cy(.135, .25, (0, .125, 0))], (1.05, 0, 2.12), Y(80))
     R.prop('dustpan', 'dustpan', 'steel', .55, [0, .03, .03], SCANNED['dustpan'], (-3.12, .0003, -2.45), Y(200))
     # three more sacks of what came off the wall: two in front of the first, one by the door to go out
-    for i, (x, z, yaw) in enumerate(((-3.96, -2.72, 118), (-3.46, -2.86, 285), (-5.62, -1.62, 60))): R.prop(f'rubble_bag_{i + 2}', 'rubble_bag', 'plaster', 24.0, [0, .20, 0], SCANNED['rubble_bag'], (x, .0003, z), Y(yaw))
+    for i, (kind, x, z, yaw) in enumerate((('rubble_bag_low', -3.96, -2.72, 118), ('rubble_bag', -3.46, -2.86, 285), ('rubble_bag_lean', -5.62, -1.62, 60))): R.prop(f'rubble_bag_{i + 2}', kind, 'plaster', 24.0, [0, .20 * SACKS[kind][0], 0], sack_shapes(kind), (x, .0003, z), Y(yaw))
 
 
 def ladder_shapes():

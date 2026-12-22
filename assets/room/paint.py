@@ -618,7 +618,7 @@ def cloth():
 @job
 def cloth_dirt():
     """Unique stains for the 2.46 x 1.94 m dust sheet, multiplied over the weave: years of jobs in cream, white and the green of the dado."""
-    W, H = 2.46, 1.94; S = Surf(W, H, 832, 39); R = np.random.default_rng(3); X, Y = S.X, S.Y; S.col[:] = (.90, .88, .83)
+    W, H = 2.46, 1.94; S = Surf(W, H, 832, 39); R = np.random.default_rng(3); X, Y = S.X, S.Y; S.col[:] = (.88, .855, .79); S.rgh[:] = .97
     w = S.wear('concrete_floor_02', 1.3, 1, blur=.004); grub = .5 * w + S.n(.5, 2) + .5 * S.n(.06, 3); S.col *= (1 - .13 * smooth(.1, 2.2, grub))[..., None] * (1 - np.array([.0, .015, .05], f32) * smooth(.3, 2.0, S.n(.7, 4))[..., None])
     # kept folded in eighths: the creases are soiled and stand up a little
     for a, k, sd in ((X, W, 5), (Y, H, 6)):
