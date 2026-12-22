@@ -5,7 +5,7 @@ import { bake, classify, extra, loadBake, loadGlb, loadTexture, meshes, surfaceO
 import { blockoutLook, propGeometry, roomChunks } from './blockout';
 import type { BloodMesh } from './blood';
 import { u } from './gl';
-import { BONE_NAMES, hullPerson, type PersonSpec } from './people';
+import { BONE_NAMES, hullPerson, type FoldDrive, type PersonSpec } from './people';
 import { Cls, instanced, Kind, type Batch, type Surface, type SurfaceFactory } from './surfaces';
 import type { PropCapsule } from './occluders';
 import type { PoseTable } from './poses';
@@ -17,6 +17,8 @@ export interface Loaded {
   /** Blend shape weights of each person, in the order `FACE`. */
   faces: THREE.IUniform<number[]>[];
   blood: Map<number, BloodMesh[]>;
+  /** Clothes whose folds follow the joints. */
+  folds: { person: number; drive: FoldDrive; weights: number[] }[];
   /** Corneas and tear lines: geometry and whose they are. */
   films: { geometry: THREE.BufferGeometry; person: number }[];
   /** Baked irradiance probes, when there are any. */
@@ -105,19 +107,19 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
 
   const specs = await Promise.all(world.people.map(personSpec));
   const art = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadGlb(`${base}people/${p}.glb`)] as const)));
-  const blood = new Map<number, BloodMesh[]>(), films: Loaded['films'] = [];
+  const blood = new Map<number, BloodMesh[]>(), films: Loaded['films'] = [], folds: Loaded['folds'] = [];
   const faces = world.people.map(() => u([0, 0, 0, 0, 0, 0, 0, 0]));
   world.people.forEach((name, person) => {
     const root = art.get(name), spec = specs[person];
-    if (root) { const list: BloodMesh[] = []; blood.set(person, list); batches.push(...skinned(root, person, factory, id, faces[person]!, list, films, detail)); }
+    if (root) { const list: BloodMesh[] = []; blood.set(person, list); batches.push(...skinned(root, person, factory, id, faces[person]!, list, films, folds, detail)); }
     else if (spec) batches.push(factory.batch(hullPerson(spec), { mat: id('cloth'), ...blockoutLook('cloth'), cls: Cls.Cloth, sheen: 0.4 }, { kind: 'skinned', person }));
   });
 
   batches.push(...poses.batches());
-  return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, grid: light?.grid ?? null };
+  return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, folds, grid: light?.grid ?? null };
 }
 
-function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>): Batch[] {
+function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], folds: Loaded['folds'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>): Batch[] {
   const list = meshes(root), side = Math.ceil(Math.sqrt(list.length));
   return list.flatMap((o, i) => {
     const m = o as THREE.SkinnedMesh, material = Array.isArray(m.material) ? m.material[0]! : m.material;
@@ -140,10 +142,31 @@ function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, 
       const tile = [(i % side) / side, Math.floor(i / side) / side, 1 / side] as const;
       surface.bloodTile = tile; blood.push({ geometry: g, tile, skin: cls === Cls.Skin });
     }
+    const drive = m.userData.drive as FoldDrive | undefined;
+    if (drive) {
+      const weights: number[] = new Array(16).fill(0);
+      surface.folds = { ...foldTexture(g, drive.reach_m), weights: u(weights) };
+      folds.push({ person, drive, weights });
+      return factory.batch(g, surface, { kind: 'skinned', person });
+    }
     const morph = morphs(m, face);
     if (morph) surface.morph = morph;
     return factory.batch(g, surface, { kind: 'skinned', person });
   });
+}
+
+function foldTexture(g: THREE.BufferGeometry, reach: number): { texture: THREE.DataTexture; rows: number } {
+  const n = g.getAttribute('position').count, rows = Math.ceil(n / 2048), half = THREE.DataUtils.toHalfFloat;
+  if (!g.userData.folds) {
+    const d = new Uint16Array(2048 * rows * 16 * 4);
+    ([['position', 0, reach], ['normal', 8, 2]] as const).forEach(([name, first, scale]) => g.morphAttributes[name]?.forEach((t, k) => {
+      for (let v = 0; v < n; v++) { const o = ((first + k) * rows * 2048 + v) * 4; d[o] = half(t.getX(v) * scale); d[o + 1] = half(t.getY(v) * scale); d[o + 2] = half(t.getZ(v) * scale); }
+    }));
+    const tex = new THREE.DataTexture(d, 2048, rows * 16, THREE.RGBAFormat, THREE.HalfFloatType);
+    tex.needsUpdate = true;
+    g.userData.folds = tex;
+  }
+  return { texture: g.userData.folds as THREE.DataTexture, rows };
 }
 
 function morphs(m: THREE.SkinnedMesh, weights: THREE.IUniform<number[]>): Surface['morph'] | undefined {

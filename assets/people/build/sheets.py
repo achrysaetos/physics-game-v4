@@ -285,7 +285,13 @@ def low(sheets, width):
     _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
     T = inv.reshape(-1)[T]
     ar = np.linalg.norm(np.cross(V[first][T[:, 1]] - V[first][T[:, 0]], V[first][T[:, 2]] - V[first][T[:, 0]]), axis=1)
-    return dict(v=V[first], n=N[first], uv=U[first], t=T[ar > 1e-10], sheet=S[first])
+    return dict(v=V[first], n=N[first], uv=U[first], t=T[ar > 1e-10], sheet=S[first], grid=first)
+
+
+def grid_points(sheets):
+    """Places and normals of every grid point `low` starts from; index with its `grid` to pose a mesh again."""
+    g = [np.ix_(s.rows, s.cols) for s in sheets]
+    return np.vstack([s.pos[i].reshape(-1, 3) for s, i in zip(sheets, g)]), np.vstack([s.nrm[i].reshape(-1, 3) for s, i in zip(sheets, g)])
 
 
 def occlusion(points, normals, meshes, reach=0.05, rays=40, seed=1):

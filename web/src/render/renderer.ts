@@ -33,7 +33,7 @@ import { Rafts } from './rafts';
 import { Scars } from './scars';
 import { Shards } from './shards';
 import { Occluders } from './occluders';
-import { Skeletons } from './people';
+import { foldWeights, Skeletons } from './people';
 import { PoseTable } from './poses';
 import { TexturePress } from './press';
 import { SunShadow, draw } from './sun';
@@ -112,6 +112,7 @@ class ShopRenderer implements Renderer {
   private readonly skeletons = new Skeletons();
   private readonly blood = new Blood(this.skeletons.uniform, blank());
   private faces: THREE.IUniform<number[]>[] = [];
+  private folds: Awaited<ReturnType<typeof loadWorld>>['folds'] = [];
   private readonly mirrors = new Reflections();
   private readonly probesU = this.mirrors.uniforms;
   private readonly debug = u(0);
@@ -243,7 +244,7 @@ class ShopRenderer implements Renderer {
     this.pending = Promise.all([loadWorld(world, this.assetsBase, this.factory, this.poses), this.glass.loadFilm(this.assetsBase, this.press)]).then(([loaded]) => {
       if (this.world !== world) return;
       this.gi.setBaked(loaded.grid);
-      this.fixed = loaded.batches; this.scars.clear(); this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces;
+      this.fixed = loaded.batches; this.scars.clear(); this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces; this.folds = loaded.folds;
       this.skeletons.setPeople(loaded.specs);
       this.films = loaded.films.map((f) => clearFilm(f.geometry, f.person, { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU }));
       this.blood.setPeople(loaded.specs, loaded.blood);
@@ -311,6 +312,8 @@ class ShopRenderer implements Renderer {
     this.occluders.update(frame);
     this.blood.update(r, frame);
     frame.people.forEach((p, i) => { const f = this.faces[i]; if (f) for (let k = 0; k < 3; k++) f.value[k] = p.face[k] ?? 0; });
+
+    for (const f of this.folds) { const p = frame.people[f.person]; if (p) foldWeights(p.bones, f.drive, f.weights); }
 
     const shutter = options.shutter ?? 0.5;
     this.flash.update(frame, this.view.uniforms.uExposure!.value, shutter);
