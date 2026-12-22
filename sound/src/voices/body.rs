@@ -300,9 +300,9 @@ impl Body {
         }
     }
     /// A push of a given length, for blows whose other side is no solid thing. `place` in 0..1 picks the
-    /// point struck, `tilt` the frequency the blow favours and how sharply, in nepers.
+    /// point struck, `heard` how much of a mode at some frequency reaches the air.
     #[allow(clippy::too_many_arguments)]
-    pub fn strike(&mut self, t0: f64, len: f32, j: f32, direct: f32, accel: f32, place: f32, tilt: Option<(f32, f32)>) {
+    pub fn strike(&mut self, t0: f64, len: f32, j: f32, direct: f32, accel: f32, place: f32, heard: impl Fn(f32) -> f32) {
         let mut weight = match &self.what {
             Some(w) => w.weights(w.point(2.0 * place - 1.0, &mut self.rng), 1.0, 0.5),
             None => {
@@ -310,10 +310,8 @@ impl Body {
                 (0..self.modes.len()).map(|i| (0.25 + 0.75 * at(i)) * if i & 1 == 1 { -1.0 } else { 1.0 }).collect()
             }
         };
-        if let Some((f, w)) = tilt {
-            for (i, o) in self.order.iter().enumerate() {
-                weight[*o as usize] *= (-((self.modes[i].f / f).ln() / w).powi(2) * 0.5).exp();
-            }
+        for (i, o) in self.order.iter().enumerate() {
+            weight[*o as usize] *= heard(self.modes[i].f);
         }
         self.push(Push { t0, pulse: Pulse::smooth(len, j), weight, direct, thrown: Thrown { gain: accel, tau: 30e-6 }, spares: 1.0 });
     }

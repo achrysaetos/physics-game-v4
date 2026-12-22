@@ -203,7 +203,7 @@ impl Engine {
         let pa = self.bodies[i].mode_sum() * j;
         if !self.lost(at, pa) {
             let g = self.loud(pa);
-            self.bodies[i].strike(t, len, j * g, 0.0, 0.0, place, None);
+            self.bodies[i].strike(t, len, j * g, 0.0, 0.0, place, |_| 1.0);
         }
     }
 
