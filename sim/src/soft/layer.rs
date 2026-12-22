@@ -18,13 +18,18 @@ const CARRIED: f32 = 0.35;
 
 #[derive(Clone, Default)]
 pub struct Layer {
-    /// Awake: place and speed in the room, and the skinned place at the last step. Asleep: `at` is the offset in rest space.
-    pub at: Vec<F3>,
-    pub vel: Vec<F3>,
-    pub aim: Vec<F3>,
-    /// Asleep: its creases.
+    /// Awake: every held node, and a spare one that unused places in a knot pull on. Asleep: nothing.
+    pub node: Vec<Node>,
+    /// Asleep: offsets of the free nodes in rest space, and their creases.
+    pub still: Vec<F3>,
     pub crease: Vec<[f32; 2]>,
 }
+
+/// Offset from the skinned place and speed against it, that place, and its own speed. Between two steps the node goes along with the
+/// skinned place, wherever that is by then, and moves against it at `u`.
+#[derive(Clone, Copy, Default)]
+#[repr(C, align(64))]
+pub struct Node { pub off: F3, pub u: F3, pub aim: F3, pub with: F3 }
 
 /// A box in the room that cloth lies on or hangs against.
 pub struct Solid {
@@ -146,34 +151,33 @@ pub struct Moment<'a> {
 }
 
 impl Layer {
-    pub fn still(s: &Sheet) -> Layer { let n = s.held; Layer { at: vec![F3::ZERO; n], vel: vec![F3::ZERO; n], aim: vec![F3::ZERO; n], crease: vec![] } }
+    pub fn still(s: &Sheet) -> Layer { Layer { still: vec![F3::ZERO; s.free], ..Layer::default() } }
 
     pub fn wake(&mut self, s: &Sheet, bones: &[Frame], folds: &[[f32; TARGETS]; 2]) {
+        self.node.clear();
         for i in 0..s.held {
-            let b = s.threads[i].frame(bones);
-            self.aim[i] = b.point(draped(s, i, folds));
-            let b = Frame::blend(bones, &s.bone[i], &s.weight[i]);
-            self.at[i] = b.point(draped(s, i, folds) + self.at[i]);
-            self.vel[i] = F3::ZERO;
+            let rest = draped(s, i, folds);
+            let aim = s.threads[i].frame(bones).point(rest);
+            let off = if i < s.free { Frame::blend(bones, &s.bone[i], &s.weight[i]).point(rest + self.still[i]) - aim } else { F3::ZERO };
+            self.node.push(Node { off, aim, ..Node::default() });
         }
+        self.node.push(Node::default());
+        (self.still, self.crease) = (vec![], vec![]);
     }
 
     pub fn sleep(&mut self, s: &Sheet, bones: &[Frame], folds: &[[f32; TARGETS]; 2]) {
-        for i in 0..s.held {
-            let b = Frame::blend(bones, &s.bone[i], &s.weight[i]);
-            self.at[i] = b.undo(self.at[i] - b.point(draped(s, i, folds)));
-            self.vel[i] = F3::ZERO;
-        }
+        let at: Vec<F3> = self.node[..s.held].iter().map(|n| n.aim + n.off).collect();
+        self.crease = creases(s, &at);
+        self.still = (0..s.free).map(|i| { let b = Frame::blend(bones, &s.bone[i], &s.weight[i]); b.undo(at[i] - b.point(draped(s, i, folds))) }).collect();
+        self.node = vec![];
     }
 
     /// One step.
     pub fn step(&mut self, s: &Sheet, m: &Moment, desk: &mut Desk) -> Pulse {
         let (n, held) = (s.free, s.held);
         let (dt, rate) = (m.dt, 1.0 / m.dt);
-        let Layer { at, vel, aim, .. } = self;
-        let (at, vel, aim) = (&mut at[..held], &mut vel[..held], &mut aim[..held]);
-        if desk.node.len() < held + 1 { desk.node.resize(held + 1, Node::default()); }
-        let (skin, lost, backs, node) = (&mut desk.skin, &mut desk.lost, &mut desk.backs, &mut desk.node[..held + 1]);
+        let node = &mut self.node[..held + 1];
+        let Desk { skin, lost, backs } = desk;
         backs.clear();
         backs.extend(s.blends.iter().map(|(b, w)| Frame::blend(m.bones, b, w)));
         skin.clear();
@@ -181,9 +185,8 @@ impl Layer {
         node[held] = Node::default();
         for i in n..held {
             let goal = s.threads[i].frame(m.bones).point(draped(s, i, &m.folds));
-            let with = (goal - aim[i]) * rate;
+            let with = (goal - node[i].aim) * rate;
             node[i] = Node { off: F3::ZERO, u: F3::ZERO, aim: goal, with };
-            (at[i], vel[i], aim[i]) = (goal, with, goal);
         }
         let all = Four::all;
         let lean = Flock::all(m.lean);
@@ -202,9 +205,12 @@ impl Layer {
                 centre[l] = c.point(p);
             }
             let (goal, normal, centre, axis) = (Flock::of(goal), Flock::of(normal), Flock::of(centre), Flock::of(axis));
-            let with = (goal - Flock::of(own.map(|i| aim[i]))) * all(rate);
-            let v = Flock::of(own.map(|i| vel[i]));
-            let off = Flock::of(own.map(|i| at[i])) + v * all(dt) - goal;
+            let old = own.map(|i| node[i]);
+            let part = |f: fn(&Node) -> F3| Flock::of(std::array::from_fn(|l| f(&old[l])));
+            let with = (goal - part(|n| n.aim)) * all(rate);
+            let u = part(|n| n.u);
+            let off = part(|n| n.off) + u * all(dt);
+            let (was, v) = (u, u + part(|n| n.with));
             // Nothing can be this far away, and what is no number is not less than anything.
             let sound = (off.square() + v.square() * 1e-4).less(all(100.0));
             let keep = |v: Flock| Flock { x: sound.keep(v.x), y: sound.keep(v.y), z: sound.keep(v.z) };
@@ -217,12 +223,12 @@ impl Layer {
             let bent = (all(0.98) - flat).max(Four::ZERO) * four.bent;
             let past = (u + with * all(1.0 - CARRIED)).dot(out);
             u = u - out * (past * (all(1.0) - all(1.0) / (all(1.0) + past.abs() * (dt * s.drag))));
-            skin.push(Skin { out, centre: centre - out * four.radius, axis: axis * (all(1.0) / axis.square().max(all(1e-12)).root()), bent });
+            skin.push(Skin { out, centre: centre - out * four.radius, axis: axis * (all(1.0) / axis.square().max(all(1e-12)).root()), bent, was });
             let (off, u, goal, with) = (off.each(), u.each(), goal.each(), with.each());
             for l in 0..4 { let p = goal[l] + off[l]; lo = lo.min(p); hi = hi.max(p); }
             for l in 0..4 {
                 let i = 4 * g + l;
-                if i < n { node[i] = Node { off: off[l], u: u[l], aim: goal[l], with: with[l] }; aim[i] = goal[l]; }
+                if i < n { node[i] = Node { off: off[l], u: u[l], aim: goal[l], with: with[l] }; }
             }
         }
         // Boxes that no part of this sheet comes near.
@@ -310,17 +316,15 @@ impl Layer {
             let v2 = u.square();
             u = u * (all(15.0) / v2.max(all(225.0)).root());
             fastest = fastest.max(v2);
-            let v = u + with;
-            change = change + (v - Flock::of(own.map(|i| vel[i]))).square();
-            let (here, v) = (here.each(), v.each());
-            for l in 0..4 { let i = 4 * g + l; if i < n { (at[i], vel[i]) = (here[l], v[l]); } }
+            change = change + (u - d.was).square();
+            let u = u.each();
+            for l in 0..4 { node[own[l]].u = u[l]; }
         }
         for &i in lost.iter() {
             let i = i as usize;
             if i >= n { continue; }
-            let d = &node[i];
-            let l = d.off.len();
-            vel[i] = d.with - d.off * ((0.2 * l * rate).min(1.5) / l.max(1e-6));
+            let l = node[i].off.len();
+            node[i].u = -(node[i].off * ((0.2 * l * rate).min(1.5) / l.max(1e-6)));
             pulse.fastest = 1.0;
         }
         pulse.fastest = fastest.array().into_iter().fold(pulse.fastest, f32::max);
@@ -338,15 +342,10 @@ pub struct Pulse { pub fastest: f32, pub change: f32 }
 
 /// What one step works out, kept only to spare the allocator.
 #[derive(Default)]
-pub struct Desk { node: Vec<Node>, backs: Vec<Frame>, skin: Vec<Skin>, lost: Vec<u32> }
+pub struct Desk { backs: Vec<Frame>, skin: Vec<Skin>, lost: Vec<u32> }
 
-/// Offset from the skinned place and speed against it, that place, and its own speed.
-#[derive(Clone, Copy, Default)]
-#[repr(C, align(64))]
-struct Node { off: F3, u: F3, aim: F3, with: F3 }
-
-/// The body behind four nodes: the way out of it, a point on the axis of its cylinder, that axis.
-struct Skin { out: Flock, centre: Flock, axis: Flock, bent: Four }
+/// The body behind four nodes: the way out of it, a point on the axis of its cylinder, that axis. And how fast they were.
+struct Skin { out: Flock, centre: Flock, axis: Flock, bent: Four, was: Flock }
 
 /// Four edges: the springs that make neighbours move alike, then the length of the cloth, which neither gives nor can be pushed together.
 #[inline(always)]
@@ -429,3 +428,23 @@ fn bound(v: &mut F3, with: F3, u: F3, gap: f32, rate: f32, haste: f32) {
     let l = slip.len();
     *v += u * push - slip * if l > 1e-6 { (FRICTION * push / l).min(1.0) } else { 0.0 };
 }
+
+/// How much the cloth at every node is pushed together, and which way, from where the nodes are.
+pub fn creases(s: &Sheet, at: &[F3]) -> Vec<[f32; 2]> {
+    let mut e = vec![F3::ZERO; s.held];
+    for (pair, tell) in s.pair.chunks(4).zip(s.tell.chunks(4)) {
+        let r = Flock::of(std::array::from_fn(|l| pair.get(l).map_or(F3::ZERO, |p| at[p[1] as usize] - at[p[0] as usize])));
+        let r = r.square().root().array();
+        for ((p, t), r) in pair.iter().zip(tell).zip(r) { for k in 0..2 { e[p[k] as usize] += t.ends[k] * (r * t.chord - 1.0); } }
+    }
+    e.iter().map(|e| {
+        let [x, y, z, _] = e.array();
+        let (mean, half) = (0.5 * (x + y), 0.5 * (x - y));
+        let r = (half * half + z * z).sqrt();
+        // Pushed together evenly from all sides it has no way to choose.
+        let much = (r - mean - EVEN).clamp(0.0, 1.0) / (r + 0.02);
+        [-half * much, -z * much]
+    }).collect()
+}
+/// Cloth this much shorter than at rest still lies smooth.
+const EVEN: f32 = 0.02;

@@ -123,6 +123,9 @@ pub fn draped(s: &Sheet, i: usize, folds: &[[f32; TARGETS]; 2]) -> F3 {
     p
 }
 
+/// What a strain of an edge says about the strain of the cloth at its two ends: along `along(normal)`, across it, and between. And one over its chord.
+pub struct Tell { pub ends: [F3; 2], pub chord: f32 }
+
 /// One layer of soft stuff over the bones: a garment, or skin. All arrays but the edges have one entry a node, in rest space.
 pub struct Sheet {
     pub name: String,
@@ -155,8 +158,9 @@ pub struct Sheet {
     pub chord: Vec<f32>,
     /// Pull of a difference in displacement, 1/s2, and the loss of one in speed, 1/s.
     pub pull: Vec<[f32; 2]>,
-    /// What a strain of each edge says about the strain of the cloth at its two ends: along `along(normal)`, across it, and between.
-    pub tell: Vec<[[f32; 3]; 2]>,
+    pub tell: Vec<Tell>,
+    /// Drawn with other weights than it is held by.
+    pub apart: Vec<bool>,
     pub tri: Vec<[u32; 3]>,
     /// Offsets of the blend targets: node `i` has those from `fold_at[i]` up to `fold_at[i + 1]`.
     pub folds: Vec<Fold>,
@@ -234,13 +238,14 @@ impl Cage {
                 grip: floats("grip")?, loss: floats("loss")?, free: h.free, held: h.held,
                 drag: (0.5 * 1.2 * 1.3 / h.rho) as f32,
                 pair: words(k, "pair")?.chunks_exact(2).map(|c| [c[0], c[1]]).collect(), length: floats("length")?, chord: floats("chord")?, pull: floats("pull")?.iter().map(|k| [*k, 0.6 * k.sqrt()]).collect(),
-                tell: vec![], tri: words(k, "tri")?.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(), folds: own, fold_at, threads: vec![], fours: vec![], knots: vec![], drive: h.drive.as_ref().map(Drive::found),
+                tell: vec![], apart: vec![], tri: words(k, "tri")?.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(), folds: own, fold_at, threads: vec![], fours: vec![], knots: vec![], drive: h.drive.as_ref().map(Drive::found),
             };
             let n = h.count as u32;
             let sound = h.free <= h.held && h.held <= h.count && s.pair.iter().all(|p| p[0] < h.free as u32 && p[1] < h.held as u32) && s.rest.len() == h.count && s.bone.len() == h.count && s.pair.len() == h.edges
                 && s.pair.iter().flatten().chain(s.tri.iter().flatten()).all(|&i| i < n) && s.bone.iter().flatten().all(|&i| (i as usize) < BONES);
             if !sound { return None; }
             s.tell = tellers(&s);
+            s.apart = (0..h.count).map(|i| s.by[i] != s.bone[i] || s.by_weight[i] != s.weight[i]).collect();
             s.threads = (0..h.count).map(|i| {
                 let (p, back) = (s.rest[i].array(), &s.back[i]);
                 let b = back.at.array();
@@ -301,7 +306,7 @@ fn knots(s: &Sheet) -> Vec<Knot> {
 pub fn along(n: F3) -> F3 { let y = F3::new(0.0, 1.0, 0.0); (y - n * n.dot(y)).unit() }
 
 /// Least squares over the edges at each node: the even strain in its plane that explains theirs best.
-fn tellers(s: &Sheet) -> Vec<[[f32; 3]; 2]> {
+fn tellers(s: &Sheet) -> Vec<Tell> {
     let parts = |i: usize, j: usize| {
         let (n, r) = (s.normal[i], s.rest[j] - s.rest[i]);
         let t = along(n);
@@ -317,7 +322,7 @@ fn tellers(s: &Sheet) -> Vec<[[f32; 3]; 2]> {
         }
     }
     let m: Vec<_> = m.iter().map(|m| m.inverse()).collect();
-    s.pair.iter().map(|p| [[p[0], p[1]], [p[1], p[0]]].map(|[i, j]| (m[i as usize] * crate::math::V3::from_array(parts(i as usize, j as usize))).as_vec3().to_array())).collect()
+    s.pair.iter().zip(&s.chord).map(|(p, h)| Tell { ends: [[p[0], p[1]], [p[1], p[0]]].map(|[i, j]| (m[i as usize] * crate::math::V3::from_array(parts(i as usize, j as usize))).into()), chord: 1.0 / h }).collect()
 }
 
 pub fn segment(name: &str, side: &str) -> usize {
