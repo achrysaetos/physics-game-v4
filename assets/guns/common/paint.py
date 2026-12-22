@@ -102,6 +102,11 @@ def main():
     size = ok.shape[0]
     Skin.PART = {n: i + 1 for i, n in enumerate(names)}
     pos, nrm, bev, vis = m["pos"], m["nrm"], m["bev"], m["vis"]
+    if hasattr(finish, "TEXELS"):
+        # How many texels its finest line covers, by what a texel spans on most of the gun.
+        there = ok[:, 1:] & ok[:, :-1]
+        Skin.FINEST = 1 / (finish.TEXELS * float(np.median(np.linalg.norm(np.diff(pos, axis=1)[there], axis=1))))
+        print(f"finest noise {Skin.FINEST:.2f} lines to a mm", flush=True)
     base = np.zeros((size, size, 3), np.float32)
     rough, metal, ao, h = (np.zeros((size, size), np.float32) for _ in range(4))
     # One job a material, cut into runs of texels so that a big one spreads over the cores.

@@ -75,7 +75,7 @@ def loading():
 
 
 def engraving():
-    left = lambda words, size, z, y: engrave(words, size, 0.14, (d.WIDE, y, z), (0, 0, 1), (0, 1, 0))
+    left = lambda words, size, z, y: engrave(words, size, 0.14, (d.WIDE, y, z), (0, 0, -1), (0, 1, 0))
     return [left("MODEL 12-6   12 GA   2\u00be IN", 3.6, -46.0, -9.0), left("S 048213", 3.4, -138.0, -38.5)]
 
 

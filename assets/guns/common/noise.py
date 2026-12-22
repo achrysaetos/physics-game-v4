@@ -71,9 +71,10 @@ def frame_of(along):
     return a, u.astype(np.float32), np.cross(a, u).astype(np.float32)
 
 
-def hairlines(p, n, along, seed, spacing=1.2, length=26.0, slope=0.06, keep=0.7, width=0.05, bend=0.0):
+def hairlines(p, n, along, seed, spacing=1.2, length=26.0, slope=0.06, keep=0.7, width=0.05, bend=0.0, finest=np.inf):
     """Scratches laid one by one on a surface with normals `n`, roughly along a direction: 0 clean, 1 in a
-    scratch. Lanes are `spacing` mm apart and `keep` of their places stay empty."""
+    scratch. Lanes are `spacing` mm apart and `keep` of their places stay empty. A scratch finer than half of one of
+    `finest` lines to a mm is drawn that wide and fainter, or it falls apart into dashes."""
     a, u, v = frame_of(along)
     dice = _cube(seed).ravel()
     s, side = p @ a, np.abs(n @ u) < np.abs(n @ v)
@@ -89,8 +90,9 @@ def hairlines(p, n, along, seed, spacing=1.2, length=26.0, slope=0.06, keep=0.7,
         half = 0.5 * length * (0.15 + 0.85 * roll(1, cell) ** 2)
         x = t - (cell + 0.5 + 0.3 * (roll(2, cell) - 0.5)) * period
         y = c - (lane + roll(3, cell)) * spacing - 2 * slope * (roll(4, cell) - 0.5) * x - bend * (roll(5, cell) - 0.5) * x * x
-        w = width * (0.6 + 0.8 * roll(6, cell))
-        line = (1 - step(0.35 * w, w, np.abs(y))) * (1 - step(0.5, 1.0, np.abs(x) / half)) * (0.3 + 0.7 * roll(7, cell))
+        true = width * (0.6 + 0.8 * roll(6, cell))
+        w = np.maximum(true, 0.6 / finest)
+        line = true / w * (1 - step(0.35 * w, w, np.abs(y))) * (1 - step(0.5, 1.0, np.abs(x) / half)) * (0.3 + 0.7 * roll(7, cell))
         out = np.maximum(out, np.where(roll(8, cell) > keep, line, 0))
     return out
 
