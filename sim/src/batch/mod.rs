@@ -389,8 +389,9 @@ impl Batch {
                 *self.tpos[i].at_mut(k) = (t0p * live * cp * hill(v)).max(self.dry[i]);
                 *self.tneg[i].at_mut(k) = (t0n * live * cn * hill(-v)).max(self.dry[i]);
                 let share = (cn + cp) * 0.5 * self.tone;
+                let rubs = (one - live * (t0p * cp).max(t0n * cn) * (self.dry[i] * 8.0).max(F::of(1e-6)).inv()).max(zero);
                 *self.kp[i].at_mut(k) = self.kp0[i].at(k) * b * share;
-                *self.kd[i].at_mut(k) = self.kd0[i].at(k) * br * share + self.dry[i] * 400.0 * (one - share);
+                *self.kd[i].at_mut(k) = self.kd0[i].at(k) * br * share + self.dry[i] * 400.0 * rubs;
                 let t = self.tau[i].at(k);
                 let un = (-t).max(zero) / t0n.max(F::of(1e-3));
                 let up = t.max(zero) / t0p.max(F::of(1e-3));
