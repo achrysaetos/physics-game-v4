@@ -49,6 +49,7 @@ async function setup(q: URLSearchParams): Promise<RenderOptions> {
     fixture.glass = new Float32Array(defs.flatMap((d, i) => [first + i, ...d.pose]));
   }
   model.pose = q.get('pose');
+  model.face = q.get('face')?.split(',').map(Number) ?? null;
   model.at = (q.get('at') ?? '4.8,0.1,-90').split(',').map(Number) as [number, number, number];
   fixture.gun = q.has('gun') ? await gunMoment(q.get('gun')!) : null;
   // `tier` holds one level of quality; it counts for `warm` frames only, because a capture is always at its finest.
@@ -62,6 +63,8 @@ window.shoot = async (query) => {
   const q = new URLSearchParams(query), num = (k: string, d: number) => Number(q.get(k) ?? d);
   const options = await setup(q), t = num('t', 2), dt = num('dt', 1 / 60), samples = num('samples', 8), warm = num('warm', 0), shots: Shot[] = [];
   const file = q.get('file'), kept = scene.has('moment') && file ? await (moments.get(file) ?? moments.set(file, moment(file)).get(file)!) : null;
+  // `drop=clouds,glow` leaves those parts of the moment out, to find which one a fault comes from.
+  if (kept) for (const k of (q.get('drop') ?? '').split(',').filter(Boolean)) if (k === 'wounds') for (const p of kept.people) Object.assign(p, { wounds: new Float32Array(0) }); else Object.assign(kept, { [k]: new Float32Array(0) });
   const frame = kept ?? mockFrame(t, dt), before = (i: number) => (kept ? { ...kept, paused: true } : mockFrame(t - i * dt, dt));
   if (scene.has('overlay')) options.overlay = mockOverlay(frame);
   renderer.render(frame, camera('wide'), options);
@@ -97,6 +100,7 @@ window.shoot = async (query) => {
       console.log(costs.sort((x, y) => y.ms - x.ms).slice(0, 24).map((c) => `${c.ms.toFixed(0)} ms ${c.what}`).join('\n'));
     }
     if (q.has('memory')) console.log(memory());
+    if (q.has('meter')) { const d = new Float32Array(4); renderer.three.readRenderTargetPixels((renderer as unknown as { meters: THREE.WebGLRenderTarget[] }).meters[1]!, 0, 0, 1, 1, d); console.log(`${name}: lens opened by ${d[0]!.toFixed(2)} stops, light ${d[1]!.toFixed(2)}`); }
     if (q.has('tally')) {
       // Where the triangles are.
       const sums = new Map<string, number>();

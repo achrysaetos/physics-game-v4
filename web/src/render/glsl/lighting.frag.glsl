@@ -27,9 +27,10 @@ vec3 evalLight(Pixel s, vec3 l, vec3 e, float shadow, float edge) {
     vec3 k = 0.8 * vec3(0.112, 0.042, 0.026) * max(s.params.x, 0.02);
     vec3 d = 0.5 * (nl + sqrt(nl * nl + k * k)) * smoothstep(-3.0 * k, vec3(0.0), vec3(nl));
     float hard = sqrt(max(edge * edge - SKIN_BLUR * SKIN_BLUR, 1e-8));
-    vec3 sh = saturate(0.5 + (shadow - 0.5) * vec3(1.0, edge / length(vec2(hard, 0.00068)), edge / length(vec2(hard, 0.00036))));
-    if (edge <= 0.0) sh = vec3(shadow);
-    float a2 = sq(sq(s.rough)), b2 = sq(sq(s.rough * 0.55));
+    // Half of the red goes that far, a fifth of the green half as far, and the rest comes out where it went in.
+    vec3 far = edge <= 0.0 ? vec3(shadow) : saturate(0.5 + (shadow - 0.5) * vec3(1.0, edge / length(vec2(hard, 0.0013)), edge / length(vec2(hard, 0.0004))));
+    vec3 sh = vec3(dot(far, vec3(0.45, 0.2, 0.35)), dot(far.yz, vec2(0.2, 0.8)), far.z);
+    float a2 = sq(sq(s.rough)), b2 = sq(sq(s.rough * 0.7));
     float spec = mix(D_GGX(a2, nh) * V_Smith(a2, s.nv, nls), D_GGX(b2, nh) * V_Smith(b2, s.nv, nls), 0.18);
     return e * (diffuse * d * sh / PI + spec * F_Schlick(vec3(0.028), vh) * nls * shadow);
   }
@@ -38,7 +39,7 @@ vec3 evalLight(Pixel s, vec3 l, vec3 e, float shadow, float edge) {
     vec3 t = b[0] * cos(a) + b[1] * sin(a);
     float tl = dot(t, l), tv = dot(t, s.v), th = dot(t, h);
     float sinTH1 = sqrt(saturate(1.0 - sq(th + 0.06))), sinTH2 = sqrt(saturate(1.0 - sq(th - 0.10)));
-    float wrap = saturate((nl + 0.4) / 1.96);
+    float wrap = saturate((nl + 0.08) / 1.51);
     vec3 r = vec3(0.046) * pow(sinTH1, 36.0) * 0.25 + s.albedo * pow(sinTH2, 12.0) * 0.45;
     return e * shadow * (diffuse * wrap / PI + r * wrap * (0.5 + 0.5 * saturate(1.0 - tv * tv)));
   }

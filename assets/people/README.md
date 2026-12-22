@@ -55,6 +55,28 @@ A hem that hangs free takes part of its weights from the thighs, so it rides up 
 
 A vest is stiff. It follows the trunk without targets, and the cloth under it keeps still.
 
+Where garments meet, `layers.py` settles it after all parts exist: cuffs move with the wrist and the heel of the hand, cloth under a vest strap moves with the strap, and skin beside the neck and trousers under a hem sink out of sight.
+
+## Faces
+
+Skin, brows and teeth carry the same nine blend targets. Each is at full strength at weight 1, and they are made to be mixed. `faces.py` defines them.
+
+| Target | What moves | Reads as |
+|---|---|---|
+| `lids_shut` | upper lids to the lower | blink, unconscious |
+| `lids_wide` | upper lids up | alarm |
+| `jaw_open` | jaw and lower teeth | breath, slack |
+| `brow_knit` | inner brows down and together | pain, effort |
+| `brow_raise` | inner brows up and together | fear, grief |
+| `squint` | lower lids and cheeks up | pain, glare |
+| `snarl` | upper lip up, nose wrinkled, teeth bare | pain, effort |
+| `mouth_stretch` | corners back and down | fear, effort |
+| `grimace` | most of the above at once | pain, for a runtime with one slot to spare |
+
+- Offsets are shares of `mesh.extras.reach_m`, normal offsets are shares of 2.
+- Skin creases as the shapes come on. The blue channel of the skin's roughness picture holds how deep each fold is, forehead to mouth. The vertex attributes `_CREASE0` to `_CREASE2` hold how far each target opens the folds near that vertex, four targets to an attribute in target order. `surface.frag.glsl` (`vWrinkle`) turns both into relief.
+- Pain that convinces: `brow_knit` 1, `squint` 0.9, `snarl` 0.6, `mouth_stretch` 0.7, `jaw_open` 0.35, `lids_shut` 0.25.
+
 ## Looking at people
 
 `poses.json` holds `stand`, `aim`, `armup`, `clutch`, `slump`, `prone`, `fold`, `crawl` and `supine` for everyone in `spec/people`. Rebuild it with `poses.py` after a skeleton changes. From `web/`:
@@ -63,7 +85,7 @@ A vest is stiff. It follows the trunk without targets, and the cloth under it ke
 node tools/shot.mjs out.png "pose=aim&at=-3.4,1.2,-90&ev=12&cam=0,1.5,0.05,10,3,1.6,20" 1280 800
 ```
 
-`at` is `x,z,yaw` in the room. `cam` is `x,y,z,azimuth,elevation,distance,fov` about the posed person. Azimuth 0 is in front of them and 90 is on their left. `-3.4,1.2,-90` stands in full sun, where skin and pale cloth need `ev` near 12. `4.8,0.1,-90` stands in shade at the default exposure.
+`at` is `x,z,yaw` in the room. `cam` is `x,y,z,azimuth,elevation,distance,fov` about the posed person. Azimuth 0 is in front of them and 90 is on their left. `-3.4,1.2,-90` stands in full sun, where skin and pale cloth need `ev` near 12. `4.8,0.1,-90` stands in shade at the default exposure. `face=` replaces the look on the face: lids, jaw, grimace, gaze yaw, gaze pitch, pallor, then whatever else the renderer drives.
 
 ## Extra fields in `spec/people/<id>.json`
 
@@ -78,4 +100,4 @@ node tools/shot.mjs out.png "pose=aim&at=-3.4,1.2,-90&ev=12&cam=0,1.5,0.05,10,3,
 
 ## Rebuild
 
-`assets/people/build/persons.py` lists who the people are, and `looks.py` what they wear. `people.py <id>` builds one person in about ten minutes on four cores. Name stages to repeat only those, such as `people.py p01 hair glb`. Afterwards `cover.py <id>` measures the finished clothes and `spec.py <id>` wraps the collision hulls round them. `detail.py` makes the tiling close-ups in `web/public/assets/people/tex`. The scripts read raw downloads from `/tmp/dl/people` (`PEOPLE_DL`). Sources and licenses are in `assets/LICENSES.md`.
+`assets/people/build/persons.py` lists who the people are, and `looks.py` what they wear. `people.py <id>` builds one person in about ten minutes on four cores. Name stages to repeat only those, such as `people.py p01 hair glb`. Afterwards `cover.py <id>` measures the finished clothes and `spec.py <id>` wraps the collision hulls round them. `soft.py <id>` then rebuilds the cages of the moving cloth from the finished file; its first lines give the command. A cuff that slips off the hand while the cloth is simulated stops the build: change that sleeve's `extra`, `cuff` or the garment's `seed` in `looks.py`. `detail.py` makes the tiling close-ups in `web/public/assets/people/tex`. `glb.py` stores colour as WebP and `pack.mjs` compresses the numbers, which makes a file 8 MB instead of 13. The scripts read raw downloads from `/tmp/dl/people` (`PEOPLE_DL`). Sources and licenses are in `assets/LICENSES.md`.

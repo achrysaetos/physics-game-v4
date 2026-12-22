@@ -1,5 +1,5 @@
 //! air OUT.png [key=value ...]: what a shot leaves in the air, drawn as the game draws it but on a plain backdrop; a
-//! sheet of pictures in a second or two. scene=muzzle|case|hit|floor  wall=drywall|concrete|brick|pine|tile|plaster
+//! sheet of pictures in a second or two. scene=muzzle|vent|hit|floor  wall=drywall|concrete|brick|pine|tile|plaster
 //! kind=0..2  at=ms,ms,...  tall=metres  x= y= (middle of the picture, metres from the muzzle or the hit)  n=shots
 //! seed=  cols=  size=WxH  open=ms (how long the shutter is open)
 use sim::damage::Muzzle;
@@ -43,7 +43,7 @@ fn main() {
     for _ in 0..num("seed", 0.0) as usize { w.rng.next(); w.gas.reseed(w.rng.0); w.damage.rng.get_or_insert_with(|| failure::Rng::new(0x51ab)).f(); }
     let (mass, press, speed) = [(0.35e-3, 30e6, 360.0), (1.65e-3, 55e6, 900.0), (1.9e-3, 25e6, 400.0)][kind];
     let k = [failure::Kind::Nine, failure::Kind::FiveFiveSix, failure::Kind::Buck][kind];
-    let shot = |w: &mut World| { w.fire(&Muzzle { kind: k, gun: kind as u32, dt: 0.4 / 6000.0, pos: from - dir * if hit { 0.0 } else { 0.0 }, dir, vel: dir * speed, gas_mass: if hit { 1e-9 } else { mass }, gas_pressure: press, gas_temperature: 1800.0 }) };
+    let shot = |w: &mut World| { if scene == "vent" { sim::gas::vent(w, from, v3(-0.5, 0.85, 0.0), V3::ZERO, kind as u32); return; } w.fire(&Muzzle { kind: k, gun: kind as u32, dt: 0.4 / 6000.0, pos: from - dir * if hit { 0.0 } else { 0.0 }, dir, vel: dir * speed, gas_mass: if hit { 1e-9 } else { mass }, gas_pressure: press, gas_temperature: 1800.0 }) };
     let at: Vec<f64> = get("at").map_or(vec![0.17, 0.33, 0.5, 0.67, 1.0, 1.5, 2.0, 3.0, 5.0, 10.0, 20.0, 50.0], |v| v.split(',').map(|x| x.parse().unwrap()).collect());
     let size = get("size").unwrap_or("640x400".into());
     let (cw, ch) = size.split_once('x').map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap())).unwrap();
@@ -84,7 +84,7 @@ fn main() {
             if px > 0.60 && px < 0.66 && py < 0.8 { c = [0.05, 0.05, 0.055]; }
             if px > 0.82 { c = c.map(|v| v * 0.22); }
             let q = mid + r * ((x as f64 + 0.5 - cw as f64 * 0.5) / s * 3.5 * tall) - u * ((y as f64 + 0.5 - ch as f64 * 0.5) / s * 3.5 * tall);
-            if !hit && scene != "case" && q.z < from.z && q.z > from.z - 0.18 && (q.y - from.y).abs() < 0.012 { c = [0.10, 0.10, 0.11]; }
+            if !hit && scene != "vent" && q.z < from.z && q.z > from.z - 0.18 && (q.y - from.y).abs() < 0.012 { c = [0.10, 0.10, 0.11]; }
             if hit && q.z > 0.0 && q.z < thick { c = [0.6, 0.58, 0.52]; }
             img[y * cw + x] = c;
         } }

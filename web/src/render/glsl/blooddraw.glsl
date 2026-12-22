@@ -6,7 +6,8 @@ uniform int uPerson;
 vec3 bump(vec3 n, vec3 p, float h) {
   vec3 px = dFdx(p), py = dFdy(p), a = cross(py, n), b = cross(n, px);
   float det = dot(px, a);
-  return normalize(abs(det) * n - sign(det) * (dFdx(h) * a + dFdy(h) * b));
+  // Seen edge on, the pixel spans no surface to tilt.
+  return abs(det) < 1e-14 ? n : normalize(abs(det) * n - sign(det) * (dFdx(h) * a + dFdy(h) * b));
 }
 /** Holes in cloth and skin, and the blood round them. */
 void bleed(inout Surf s, int seg, bool skin) {

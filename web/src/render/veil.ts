@@ -101,7 +101,8 @@ export class Veil {
   private readonly size = u(new THREE.Vector2());
   private readonly onlyFine = u(0);
   private readonly open = u(0.5);
-  private readonly veil = u<THREE.Texture | null>(null);
+  /** What hangs in the air as last drawn, at half size, and whether anything did. For whoever has to tell it from the room behind. */
+  readonly drawn = { uVeil: u<THREE.Texture | null>(null), uVeiled: u(0) };
   private readonly sun = new Shade();
   private readonly sky = new Shade();
   private rows = new Float32Array(0);
@@ -114,10 +115,10 @@ export class Veil {
     this.clouds = new Blobs(new THREE.RawShaderMaterial({ name: 'clouds', ...params, vertexShader: glsl(lightChunk, mediumChunk, grainChunk, splatVs, cloudVs), fragmentShader: glsl(splatFs, cloudFs) }), [['aAt', 4], ['aVar', 3], ['aCov', 3], ['aLook', 4]]);
     this.glow = new Blobs(new THREE.RawShaderMaterial({ name: 'glow', ...params, vertexShader: glsl(splatVs, glowVs), fragmentShader: glsl(splatFs, glowFs) }), [['aAt', 4], ['aVar', 3], ['aCov', 3], ['aHot', 3]]);
     this.scene.matrixWorldAutoUpdate = false;
-    this.laid = new Pass('veil', glsl(veilFs), { ...uniforms, uVeil: this.veil }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
+    this.laid = new Pass('veil', glsl(veilFs), { ...uniforms, ...this.drawn }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
   }
 
-  resize(w: number, h: number): void { this.half?.dispose(); this.half = target(Math.ceil(w / 2), Math.ceil(h / 2), [{}]); this.veil.value = this.half.texture; }
+  resize(w: number, h: number): void { this.half?.dispose(); this.half = target(Math.ceil(w / 2), Math.ceil(h / 2), [{}]); this.drawn.uVeil.value = this.half.texture; }
   compile(r: THREE.WebGLRenderer, cam: THREE.Camera): Promise<unknown> { this.scene.children = [this.clouds.mesh, this.glow.mesh]; return Promise.all([r.compileAsync(this.scene, cam), this.laid.compile(r)]); }
 
   /** `open` is the exposure of the flash in seconds. */
@@ -173,6 +174,7 @@ export class Veil {
   /** Lays it over a finished picture. */
   draw(r: THREE.WebGLRenderer, cam: THREE.Camera, into: THREE.WebGLRenderTarget, shutter: number): void {
     const some = [this.clouds.mesh, this.glow.mesh].filter((m) => m.visible);
+    this.drawn.uVeiled.value = some.length && this.half ? 1 : 0;
     if (!some.length || !this.half) return;
     this.open.value = shutter;
     this.size.value.set(this.half.width, this.half.height); this.onlyFine.value = 0;

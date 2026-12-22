@@ -64,6 +64,8 @@ export class Game {
     return new Game(worker, room, cast, ready.step, ready.props, ready.segments);
   }
 
+  close(): void { this.worker.terminate(); }
+
   get busy(): boolean { return this.waiting !== null; }
 
   /** One picture. Only one question at a time; the arrays of the moment before last are used again. */

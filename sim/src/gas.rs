@@ -19,6 +19,8 @@ const EDDIES: usize = 220;
 /// EPA, AP-42 15.1), and what a kilogram of it hides, m2 (worked out from its measured grain sizes).
 const SOOT: [f64; 3] = [0.028, 0.013, 0.026];
 const HIDES: f64 = 2000.0;
+/// Share of the smoke still in the barrel when its pressure is down to that of the room.
+const LAST: f64 = 0.03;
 
 /// Symmetric 3 x 3: xx, yy, zz, xy, xz, yz.
 #[derive(Clone, Copy, Debug)]
@@ -180,7 +182,21 @@ struct Wisp { from: Source, was: V3, next: u64 }
 
 /// Light given off by one small piece of hot gas over one step.
 #[derive(Clone, Copy, Debug)]
-pub struct Glow { pub id: u32, pub at: V3, pub spread: Sym, pub joules: f64, pub kelvin: f64 }
+pub struct Glow { pub id: u32, pub at: V3, pub spread: Sym, pub joules: f64, pub kelvin: f64, /** Sits in the mouth of the barrel. */ pub throat: bool }
+
+/// A shot, where its gas came out and which way.
+#[derive(Clone, Copy, Debug)]
+pub struct Flash { pub id: u32, tick: u64, at: V3, pub dir: V3 }
+impl Flash {
+    /// The picture shows the gun at the end of the time the shutter was open, and light from the mouth of the barrel
+    /// belongs at the mouth, so it goes along with what the gun has moved since.
+    pub fn carry(&self, w: &World, g: &Glow) -> V3 {
+        if !g.throat { return g.at; }
+        let mouths = w.guns.iter().filter(|g| g.last.as_ref().is_some_and(|l| l.tick == self.tick)).map(|g| { let p = g.pose(w); (p.transform_point(g.nose), p.rotation * V3::Z) });
+        let Some((at, dir)) = mouths.min_by(|a, b| (a.0 - self.at).length().total_cmp(&(b.0 - self.at).length())) else { return g.at };
+        at + Q::from_rotation_arc(self.dir, dir) * (g.at - self.at)
+    }
+}
 
 #[derive(Clone)]
 pub struct Gas {
@@ -195,7 +211,7 @@ pub struct Gas {
     /// Drained by whoever draws.
     pub glow: Vec<Glow>,
     /// The last few shots and the way they went.
-    pub flashes: Vec<(u32, V3)>,
+    pub flashes: Vec<Flash>,
     rng: Rng,
 }
 impl Default for Gas { fn default() -> Self { Gas { clouds: vec![], eddies: vec![], near: Near::default(), brisk: false, jets: vec![], embers: vec![], wisps: vec![], glow: vec![], flashes: vec![], rng: Rng::new(0xa1) } } }
@@ -383,9 +399,9 @@ impl Gas {
     }
 
     /// A round has left the bore; its gas follows over the next thousandths of a second.
-    pub fn shot(&mut self, id: u32, m: &Muzzle, light: Light) {
+    pub fn shot(&mut self, tick: u64, id: u32, m: &Muzzle, light: Light) {
         if self.flashes.len() > 5 { self.flashes.remove(0); }
-        self.flashes.push((id, m.dir));
+        self.flashes.push(Flash { id, tick, at: m.pos, dir: m.dir });
         self.jets.push(Jet { id, m: *m, since: -m.dt, light });
     }
 
@@ -435,7 +451,7 @@ impl Gas {
             let n = 12;
             for _ in 0..n {
                 let off = v3(rng.normal(), rng.normal(), rng.normal()) * (0.62 * e.size);
-                let mut c = Cloud::new(e.at + off, e.v + e.w.cross(off), Sym::round(e.size * rng.range(0.16, 0.42)), whole / (34.0 * n as f64) * rng.range(0.4, 1.6), SMOKE);
+                let mut c = Cloud::new(e.at + off, e.v + e.w.cross(off), Sym::round(e.size * rng.range(0.16, 0.42)), (1.0 - LAST) * whole / (34.0 * n as f64) * rng.range(0.4, 1.6), SMOKE);
                 c.spread.along(dir * (0.25 * e.size), 1.0);
                 c.age = rest;
                 c.lift = 0.13;
@@ -467,24 +483,48 @@ impl Gas {
             let mut s = Sym::round(bore * (0.34 + 0.9 * f * (0.4 + p)));
             s.along(m.dir * (bore * (0.4 + 1.1 * p * f)), 1.0);
             let off = (sx * rng.normal() + sy * rng.normal()) * (0.35 * bore * f);
-            self.glow.push(Glow { id: j.id, at: m.pos + (m.dir + lean * f) * at + off, spread: s, joules: hot * part / sum, kelvin: 2150.0 - 450.0 * f });
+            self.glow.push(Glow { id: j.id, at: m.pos + (m.dir + lean * f) * at + off, spread: s, joules: hot * part / sum, kelvin: 2150.0 - 450.0 * f, throat: true });
         }
         if z > 0.012 {
-            for _ in 0..4 {
+            for _ in 0..9 {
                 let side = (sx * rng.normal() + sy * rng.normal()) * (0.17 * z);
                 let mut s = Sym::round(z * rng.range(0.05, 0.12));
                 s.along(sx * (z * 0.12 * rng.normal()) + sy * (z * 0.12 * rng.normal()), 1.0);
-                self.glow.push(Glow { id: j.id, at: m.pos + m.dir * (z * rng.range(0.9, 1.35)) + side, spread: s, joules: 0.25 * disc * rng.range(0.3, 1.7), kelvin: rng.range(1450.0, 1650.0) });
+                s.along(m.dir * (z * rng.range(0.1, 0.45)), 1.0);
+                self.glow.push(Glow { id: j.id, at: m.pos + m.dir * (z * rng.range(0.75, 1.6)) + side, spread: s, joules: disc / 9.0 * rng.range(0.3, 1.7), kelvin: rng.range(1450.0, 1650.0), throat: true });
             }
         }
         // Grains of powder that did not burn in the barrel.
         for _ in 0..count(8.0 * share * pow(gas, 0.5) * (0.3 + 1.6 * j.light.relight), rng.f()) {
             let turn = 2.0 * PI * rng.f();
             let dir = (m.dir + (sx * cos(turn) + sy * sin(turn)) * (0.30 * rng.f().sqrt())).normalize();
-            self.embers.push(Ember { at: m.pos + m.dir * 0.004, v: dir * rng.range(120.0, 420.0), size: rng.range(0.15e-3, 0.45e-3), heavy: 1600.0, kelvin: 2250.0, left: rng.range(1e-3, 14e-3) * (1.0 + 2.0 * rng.f().powi(6)), legs: 0, next: 0 });
+            self.embers.push(Ember { at: m.pos + m.dir * 0.004 + dir * (0.15 * rng.f().powi(2)), v: dir * rng.range(120.0, 420.0), size: rng.range(0.15e-3, 0.45e-3), heavy: 1600.0, kelvin: 2250.0, left: rng.range(0.3e-3, 3e-3) * (1.0 + 2.0 * rng.f().powi(6)), legs: 0, next: 0 });
         }
         self.rng = rng;
-        b < 9.0 * drain
+        if b < 9.0 * drain { return true; }
+        // With the pressure gone, what the barrel still holds comes out at a walk and hangs about the mouth.
+        self.breath(tick, m.pos, m.dir, V3::ZERO, LAST * whole, 15.0, (0.015, 0.07));
+        false
+    }
+
+    /// A little smoke that comes out of an opening of the gun, area in m2, as torn wisps of all speeds up to `start`.
+    fn breath(&mut self, tick: u64, at: V3, out: V3, v: V3, area: f64, start: f64, reach: (f64, f64)) {
+        let mut rng = self.rng;
+        for _ in 0..6 {
+            let dir = (out + toss(&mut rng) * 0.3).normalize();
+            let size = rng.range(0.004, 0.008);
+            let mut e = Eddy { at: at + dir * size, way: Way { dir, start: start * rng.range(0.2, 1.0).powi(3), reach: rng.range(reach.0, reach.1), gone: 0.0 }, spin: toss(&mut rng) * rng.range(0.3, 0.7), size, widens: 0.16, push: 0.0, shed: 0.02, left: 1.2, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.5 };
+            e.ready();
+            for _ in 0..14 {
+                let off = v3(rng.normal(), rng.normal(), rng.normal()) * (0.6 * size);
+                let mut c = Cloud::new(e.at + off, v + dir * (e.way.start * rng.range(0.3, 1.0)), Sym::round(size * rng.range(0.15, 0.4)), area / 84.0 * rng.range(0.4, 1.6), SMOKE);
+                c.lift = 0.14;
+                c.riot = riot(3e-4);
+                self.add(tick, c);
+            }
+            if self.eddies.len() < EDDIES { self.eddies.push(e); }
+        }
+        self.rng = rng;
     }
 }
 
@@ -512,7 +552,8 @@ impl Gas {
                 let some = [3, 2, 2][k];
                 for _ in 0..some {
                     let off = v3(rng.normal(), rng.normal(), rng.normal()) * (0.35 * g.size);
-                    let fast = rng.range(0.55, 1.25) * [0.8, 1.0, 1.25][k];
+                    // Every speed down to almost none, so that a tail joins the puff to the hole.
+                    let fast = rng.range(0.05, 1.25) * [0.8, 1.0, 1.25][k];
                     let r = g.size * rng.range(0.2, 0.45);
                     let mut c = Cloud::new(g.pos + off + n_out(n, off), dir * (speed * fast) + toss(&mut rng) * (0.12 * speed), Sym::round(r), g.mass * 1e3 * hides * share / some as f64 * rng.range(0.4, 1.6), g.material as u16);
                     c.spread.along(dir * (r * 3.5 * rng.f()), 1.0);
@@ -604,7 +645,7 @@ impl Gas {
             let mut s = Sym::round(0.35 * e.size);
             s.along(e.at - was, if e.legs == 1 { 1.0 / 12.0 } else { 0.2 });
             // It burns at its skin, dimmer toward the end.
-            glow.push(Glow { id: 0, at: (e.at + was) * 0.5, spread: s, joules: 5.67e-8 * 0.8 * e.kelvin.powi(4) * PI * e.size * e.size * dt * (e.left / 3e-3).min(1.0), kelvin: e.kelvin });
+            glow.push(Glow { id: 0, at: (e.at + was) * 0.5, spread: s, joules: 5.67e-8 * 0.8 * e.kelvin.powi(4) * PI * e.size * e.size * dt * (e.left / 3e-3).min(1.0), kelvin: e.kelvin, throat: false });
             e.left -= dt;
             e.left > 0.0
         });
@@ -726,7 +767,7 @@ impl Gas {
             if bend > 0.6 { f *= 0.6 / bend; }
             c.spread = c.spread.carried(&(M3::IDENTITY + f));
             // Fine mixing, by the eddies too small to follow and by its own way through the air.
-            c.spread.grow(2.0 * dt * (3e-5 + s.mix * s.share + 0.014 * slip * small + if wide > 0.0 { 0.02 * wild * small * libm::cbrt(small / wide).min(1.0) } else { 0.0 }));
+            c.spread.grow(2.0 * dt * (3e-5 + 0.5 * s.mix * s.share + 0.014 * slip * small + if wide > 0.0 { 0.008 * wild * small * libm::cbrt(small / wide).min(1.0) } else { 0.0 }));
             if c.fuel > 0.0 && c.age > c.lights {
                 let burnt = c.fuel * (1.0 - exp(-dt / c.burns));
                 c.fuel -= burnt;
@@ -736,7 +777,7 @@ impl Gas {
                 if tick % 3 == 0 || c.fuel == 0.0 {
                     let mut spread = c.spread;
                     spread.along(c.at - c.lit_at, 1.0 / 12.0);
-                    glow.push(Glow { id: c.shot, at: (c.at + c.lit_at) * 0.5, spread, joules: c.lit, kelvin: c.kelvin });
+                    glow.push(Glow { id: c.shot, at: (c.at + c.lit_at) * 0.5, spread, joules: c.lit, kelvin: c.kelvin, throat: false });
                     c.lit = 0.0;
                 }
             }
@@ -885,7 +926,7 @@ fn look(w: &World, s: Source) -> (V3, V3, f64) {
 pub fn settle(w: &mut World, grains: &[failure::Grain], n: V3, rng: &mut failure::Rng) {
     let (mut near, mut far) = (vec![], vec![]);
     for g in grains {
-        if g.kind == failure::GrainKind::Spark { w.gas.embers.push(Ember { at: g.pos, v: g.vel, size: 2.0 * g.size, heavy: 7800.0, kelvin: 1500.0 + 700.0 * g.heat, left: 0.02 + 0.2 * g.heat * rng.f(), legs: 0, next: 0 }); }
+        if g.kind == failure::GrainKind::Spark { w.gas.embers.push(Ember { at: g.pos, v: g.vel, size: 2.0 * g.size, heavy: 7800.0, kelvin: 1500.0 + 700.0 * g.heat, left: 0.001 + 0.2 * g.heat.powi(4) * rng.f(), legs: 0, next: 0 }); }
         else if g.kind != failure::GrainKind::Dust { w.specks.add(w.tick, crate::specks::Speck::from_grain(g, rng)); }
         else if g.vel.dot(n) >= 0.0 { near.push(g); } else { far.push(g); }
     }
@@ -895,23 +936,7 @@ pub fn settle(w: &mut World, grains: &[failure::Grain], n: V3, rng: &mut failure
 
 /// The breech opens on a barrel that still holds a little gas, and it comes out where the case does.
 pub fn vent(w: &mut World, at: V3, out: V3, v: V3, gun: u32) {
-    let g = &mut w.gas;
-    let mut rng = g.rng;
-    let much = [1.5e-4, 3.0e-4, 6e-4][gun.min(2) as usize];
-    for _ in 0..4 {
-        let dir = (out + toss(&mut rng) * 0.22).normalize();
-        let size = rng.range(0.004, 0.008);
-        let mut e = Eddy { at: at + dir * size, way: Way { dir, start: rng.range(9.0, 24.0), reach: rng.range(0.03, 0.055), gone: 0.0 }, spin: toss(&mut rng) * rng.range(0.3, 0.7), size, widens: 0.16, push: 0.0, shed: 0.02, left: 1.2, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.0 };
-        e.ready();
-        for _ in 0..9 {
-            let off = v3(rng.normal(), rng.normal(), rng.normal()) * (0.5 * size);
-            let mut c = Cloud::new(e.at + off, v + dir * (e.way.start * rng.range(0.3, 1.0)), Sym::round(size * rng.range(0.25, 0.5)), much / 36.0 * rng.range(0.4, 1.6), SMOKE);
-            c.lift = 0.14;
-            g.add(w.tick, c);
-        }
-        if g.eddies.len() < EDDIES { g.eddies.push(e); }
-    }
-    g.rng = rng;
+    w.gas.breath(w.tick, at, out, v, [1.5e-4, 3.0e-4, 6e-4][gun.min(2) as usize], 22.0, (0.012, 0.045));
 }
 
 /// The blast of a shot sweeps loose dust off what lies near the muzzle.

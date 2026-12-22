@@ -2,6 +2,7 @@
 import numpy as np
 import scipy.ndimage as nd
 import atlas as A
+import faces
 import flesh as Fl
 from tailor import smooth
 
@@ -37,10 +38,10 @@ def regions(p, form):
     n = A.noise(p, 90, 5, 3)
     beard = smooth(top - up + n * .10, -.12, .20) * smooth(up - low + n * .14, -.25, .35) * smooth(93 - az, 0, 10)
     line = np.interp(az, [0, 16, 30, 44, 58, 68, 76, 88, 100, 125, 150, 180],
-                     [2.18, 2.16, 2.26, 2.12, 1.72, 1.50, .98, 1.32, .92, .20, -.42, -.52])
+                     [2.18, 2.16, 2.26, 2.12, 1.72, 1.50, .98, 1.17, .84, .20, -.42, -.52])
     nape = smooth(az, 105, 150)
     scalp = smooth(up - line + n * .07 + .05 * A.noise(p, 330, 6, 2), -.07 - .10 * nape, .13 + .30 * nape)
-    return dict(az=az, up=up, beard=beard, scalp=scalp)
+    return dict(az=az, up=up, beard=beard, scalp=scalp, line=line)
 
 
 def lip_mask(skin):
@@ -75,6 +76,20 @@ def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=
         # move the mean of the face to a chosen tone without losing local variation
         f = head & mask & (G["az"] < 50) & (G["up"] > 0) & (G["up"] < 1.6)
         col *= np.asarray(tone) / np.median(col[f], 0)
+        # the photograph's own hair and shaved scalp must not show round the hairline that is drawn here
+        below = G["line"] - G["up"]
+        edge = smooth(below, .95, .50) * smooth(below, -.45, -.25) * smooth(G["az"], 38, 55) * head
+        low = nd.gaussian_filter(col, (14, 14, 0))
+        plain = np.asarray(tone) * .94 * (col / np.maximum(low, 1e-4)) ** .3
+        col = col * (1 - edge[..., None]) + plain * edge[..., None]
+        # backs of hands match the face; palms carry little pigment on anyone
+        r, inside = tone[0], np.zeros(p.shape[:2])
+        for s in "lr":
+            inside += (hand & ((p[..., 0] > 0) == (s == "l"))) * smooth(n @ hand_normal(form, s), -.45, .15)
+        flesh = hand & mask & (nails < .1)
+        gain = lambda want, on: np.log(np.asarray(want) / np.median(col[flesh & on], 0))
+        out, pale = gain(np.asarray(tone) * (.86 if r > .25 else 1.0), inside < .1), gain((.19 + .44 * r) * np.array([1, .63, .485]), inside > .9)
+        col *= np.exp(np.where(hand[..., None], out + (pale - out) * inside[..., None], 0))
     # low-frequency colour: blood under thin skin, melanin on top
     blotch = A.noise(p, 55, seed, 4)
     red = np.zeros(p.shape[:2])
@@ -194,21 +209,58 @@ def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=
         w_ = np.exp(-((p[..., 1] - mid) / np.maximum(half, 1e-5)) ** 2 * 1.2) * (half > 2e-5) * smooth(half, 0, .0012) * (n[..., 2] > 0) * head * brow
         w_ = .68 * w_ * np.clip(.75 + .5 * A.noise(p * [1, .6, 1], 700, 61, 2), 0, 1.2)
         col = col * (1 - w_[..., None]) + hr * 1.2 * w_[..., None]
-    # nails: smooth, pinker, pale free edge, dirt under it
-    nl = np.clip(nails * 1.2, 0, 1)
-    col = col * (1 - .55 * nl[..., None]) + np.array([.60, .36, .29]) * (np.median(col[hand & mask].mean(-1)) / .30) * nl[..., None] * .55
-    rim = np.clip(nd.gaussian_filter(nl, 3.0) - nl, 0, 1) * hand
-    height += 1.6e-4 * nd.gaussian_filter(nl, 1.2) + 1.0e-4 * rim
+    nl, rim, relief, shade = plates(p, form, hand, nails, seed)
+    bed = np.exp(np.log(np.maximum(col, 1e-4)) * .45 + np.log(np.array([1, .60, .50]) * (.21 + .42 * np.median(col[head & mask][:, 0]))) * .55)
+    col = col * (1 - nl[..., None]) + bed * shade * nl[..., None]
+    col *= np.exp(-rim[..., None] * np.array([.35, .62, .65]))
+    height += relief
     grime = dirt * (np.clip(-curl, 0, 1) * .8 + rim * 2.2 + .35 * crease * hand * (A.noise(p, 40, 21, 3) > .1) + .5 * hand * np.clip(A.noise(p, 35, 22, 4) - .25, 0, 1))
     col = col * np.exp(-np.clip(grime, 0, 1.4)[..., None] * np.array([1.0, 1.15, 1.25]))
     dust = dirt * hand * np.clip(A.noise(p, 70, 23, 4) - .1, 0, 1) * .35
     col = col * (1 - dust[..., None]) + np.array([.50, .47, .42]) * dust[..., None]
     # the mouth and sockets are only seen in shade
     col = col * (1 - .55 * mouth[..., None])
-    rough = .56 - .13 * zone * smooth(G["up"], .2, 1.4) + .05 * A.noise(p, 300, 24, 2) + .06 * hand + .10 * dust / .35 - .20 * ll - .22 * nl - .30 * mouth
+    rough = .56 - .13 * zone * smooth(G["up"], .2, 1.4) + .05 * A.noise(p, 300, 24, 2) + .06 * hand + .10 * dust / .35 - .20 * ll - .27 * nl - .30 * mouth
     rough += .10 * b + .15 * G["scalp"] - .16 * np.clip(lids, 0, 1)
     ao = 1 - .5 * mouth
-    return dict(color=A.srgb(col), height=height, rough=np.clip(rough, .22, .85), ao=ao, mask=mask, pos=p, n=n, G=G)
+    return dict(color=A.srgb(col), height=height, rough=np.clip(rough, .22, .85), ao=ao, crease=np.max(list(faces.lines(p, form, seed).values()), 0) * head, mask=mask, pos=p, n=n, G=G)
+
+
+def plates(p, form, hand, nails, seed):
+    """Fingernails measured finger by finger: (plate, groove round it, height, colour over the nail bed)."""
+    nl, rim, relief = (np.zeros(p.shape[:2]) for _ in range(3))
+    shade = np.ones(p.shape)
+    white = np.array([1.10, 1.42, 1.50])
+    for s in "lr":
+        near = hand & ((p[..., 0] > 0) == (s == "l"))
+        for name, q in form.fingers[s].items():
+            on = near & (nails > .5) & (np.linalg.norm(p - q[3], axis=-1) < .022)
+            if on.sum() < 40:
+                continue
+            a = A.unit(q[3] - q[2])
+            c = p[on].mean(0)
+            _, _, V = np.linalg.svd((p[on] - c)[:4000], full_matrices=False)
+            side = A.unit(np.cross(a, V[2]))
+            # along: 0 at the cuticle, 1 at the tip; across: -1 to 1
+            u, w = (p - c) @ a, (p - c) @ side
+            u0, u1 = np.percentile(u[on], (2, 98))
+            half = np.percentile(abs(w[on]), 97)
+            t, x = (u - u0) / (u1 - u0), w / half
+            box = near & (np.linalg.norm(p - c, axis=-1) < .020) & (((p - c) @ V[2]) * np.sign(((q[3] - c) @ V[2])) < .004)
+            # a rounded cuticle, straight sides, a gently curved free edge
+            low, high = .16 * x**2 + .10 * x**4, 1 - .10 * x**2
+            d = np.minimum(np.minimum((t - low) * (u1 - u0), (high - t) * (u1 - u0)), (1 - abs(x)) * half) * box - .01 * ~box
+            m = smooth(d, -.00012, .00022)
+            nl = np.maximum(nl, m)
+            fold = np.exp(-((d + .00030) / .00034) ** 2) * box * (1 - smooth(t, .86, .97))
+            rim = np.maximum(rim, fold)
+            moon = (1 - smooth(((t - low) / (.24 if name == "thumb" else .13)) ** 2 + (x / .75) ** 2, .7, 1.2)) * m
+            edge = smooth((t - high) * (u1 - u0), -.00125 - .0003 * A.noise(p, 300, seed + 5, 2), -.00085)
+            ridge = A.noise(np.stack([w * 1.0, u * .04, np.full(w.shape, q[3][1])], -1), 2600, seed + 4, 2)
+            tint = 1 + .10 * moon[..., None] * [1, 1.5, 1.6] + edge[..., None] * (white - 1) * .8 - .06 * smooth(abs(x), .55, 1)[..., None] * [1, 1.3, 1.3]
+            shade = np.where((m > 0)[..., None], tint * (1 + .035 * ridge[..., None]), shade)
+            relief += box * (m * (1.1e-4 + 6e-6 * ridge) - 2.4e-4 * fold + 1.5e-4 * np.exp(-((d + .0011) / .0006) ** 2) * (1 - smooth(t, .80, .95)) - 1.2e-4 * np.exp(-((t - high) * (u1 - u0) / .0002) ** 2) * m)
+    return nl, rim, relief, shade
 
 
 def near_depth(p, a, b, t, normal):

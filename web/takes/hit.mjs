@@ -1,9 +1,9 @@
 /**
- * Someone is shot from close by the camera's side. `on` is the segment, `off` where on it (metres from its joint, room axes), `from` where the
+ * Someone is shot from close by the camera's side. `on` is the segment, `off` where on it (metres from its joint, room axes), `side` where the
  * shot comes from in degrees against the way they face (0 front, 90 their left), `walk` their speed before it. The camera follows segment `seg`.
  * `at=1.1,1.4,2` draws clean single pictures at those moments in place of a film (with only=sheet).
  */
-export default ({ id = 'p01', on = 3, dx = 0, dy = 0.05, dz = 0.06, from: side = 0, shots = 1, gap = 0.3, walk = 0, crouch = 0, x = -0.6, z = 0.4, face = -Math.PI / 2, t0 = 1, view = 0.6, tilt = 0.25, tall = 2.3, up = 0.05, seg = 0, begin = 0.8, to = 6, fps = 30, slow = 1, every, overlay = 0, ev = '', at = '' } = {}) => {
+export default ({ id = 'p01', on = 3, dx = 0, dy = 0.05, dz = 0.06, side = 0, shots = 1, gap = 0.3, walk = 0, crouch = 0, x = -0.6, z = 0.4, face = -Math.PI / 2, t0 = 1, view = 0.6, tilt = 0.25, tall = 2.3, up = 0.05, seg = 0, begin = 0.8, to = 6, fps = 30, slow = 1, every, overlay = 0, ev = '', at = '' } = {}) => {
   const pose = { at: { who: 0, seg: +seg, off: [0, +up, 0] }, yaw: +face + +view, tilt: +tilt, tall: +tall };
   const way = +face + (+side * Math.PI) / 180, d = [Math.sin(way), 0, Math.cos(way)];
   return {

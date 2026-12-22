@@ -32,6 +32,7 @@ const steps = [
   ['back', async () => { await keyboard.press('KeyO'); await held('ArrowLeft', 3); }],
   ['reload', async () => { await keyboard.press('Space'); for (let i = 0; i < 3; i++) await keyboard.press('Comma'); await keyboard.press('KeyR'); await wait(6); }],
   ['drop', async () => { await keyboard.press('KeyG'); await wait(4); }],
+  ['reset', async () => { await keyboard.press('KeyN'); await wait(6); }],
   ['close', async () => { await mouse.wheel(0, -900); await wait(3); }],
 ];
 for (const [i, [name, act]] of steps.entries()) await step(`${String(i + 2).padStart(2, '0')}-${name}`, act);
