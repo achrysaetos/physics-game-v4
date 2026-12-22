@@ -5,7 +5,7 @@ import type { Batch } from '../surfaces';
 import { levelsOf, pickLevel } from '../lod';
 import { TIERS } from '../quality';
 import { draw } from '../sun';
-import { createRenderer, type CameraState, type DebugView, type FrameInput, type RenderOptions, type ScarView, type ShardDef } from '../index';
+import { createRenderer, type CameraState, type DebugView, type FrameInput, type RenderOptions, type ScarView, type ShardDef, type Vec3 } from '../index';
 import { gunMoment, gunView } from './guns';
 import { fixture, mockFrame, mockOverlay, model, near, placed, scene, views, world } from './mock';
 
@@ -58,7 +58,8 @@ async function setup(q: URLSearchParams): Promise<RenderOptions> {
   return { ev: Number(q.get('ev') ?? 9.9), haze: Number(q.get('haze') ?? 1), detail: Number(q.get('detail') ?? 1), ...(q.has('debug') ? { debug: q.get('debug') as DebugView } : {}) };
 }
 
-/** Renders each named view. `warm` plays that many frames up to the moment, `samples` averages the frozen moment. */
+/** Renders each named view. `warm` plays that many frames up to the moment, with the camera moving `slide=x_z` metres a frame, every other frame thrice as far;
+ * `samples` averages the frozen moment. */
 window.shoot = async (query) => {
   const q = new URLSearchParams(query), num = (k: string, d: number) => Number(q.get(k) ?? d);
   const options = await setup(q), t = num('t', 2), dt = num('dt', 1 / 60), samples = num('samples', 8), warm = num('warm', 0), shots: Shot[] = [];
@@ -83,7 +84,11 @@ window.shoot = async (query) => {
       console.log(`${name}: main thread ${sorted[sorted.length >> 1]!.toFixed(1)} ms, worst ${sorted.at(-1)!.toFixed(1)}`);
     }
     const t0 = performance.now();
-    for (let i = warm; i >= 0 && warm; i--) renderer.render(before(i), camera(name), options);
+    const slide = (q.get('slide') ?? '0_0').split('_').map(Number) as [number, number];
+    for (let i = warm; i >= 0 && warm; i--) {
+      const c = camera(name), d = i * 2 - (i & 1), back = ([x, y, z]: Vec3): Vec3 => [x - slide[0] * d, y, z - slide[1] * d];
+      renderer.render(before(i), { ...c, position: back(c.position), target: back(c.target) }, options);
+    }
     if (samples) renderer.capture(frame, camera(name), { ...options, samples });
     if (scene.has('pick')) for (const [x, y] of [[0.5, 0.5], [0.3, 0.6], [0.7, 0.4]] as const) console.log(name, x, y, JSON.stringify(renderer.pick(x * innerWidth, y * innerHeight)));
     shots.push({ name: cams.length ? String(k) : name.replaceAll('/', '~'), png: canvas.toDataURL('image/png') });
