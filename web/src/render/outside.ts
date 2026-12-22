@@ -3,6 +3,7 @@ import type { Area } from '../world/area';
 import { loadArea, outline, planOf, type House, type LoadedArea } from './area';
 import { loadBake } from './art';
 import { StreetSun } from './beam';
+import { loadFar, type Far } from './far';
 import type { CameraState, RoomSpec, Vec3, WorldDefs } from './frame';
 import { u, type Uniforms } from './gl';
 import { MarkTable, STREET_CELLS } from './marks';
@@ -27,8 +28,12 @@ export class Outside {
     uHouseLo: u(Array.from({ length: HOUSES }, () => new THREE.Vector4())), uHouseHi: u(Array.from({ length: HOUSES }, () => new THREE.Vector4())),
   };
   batches: Batch[] = [];
-  /** Everything built, for the far plane. */
+  /** Everything built. */
   readonly box = new THREE.Box3();
+  /** The same with what is only seen from there. */
+  readonly sight = new THREE.Box3();
+  private far: Far | null = null;
+  readonly skyline: Uniforms = { uSkyline: u<THREE.Texture | null>(null), uSkylineBand: u(new THREE.Vector2()) };
   private areas: LoadedArea[] = [];
   /** The shop with the floors over it: one house when the picture is about something outdoors. */
   private shop: House | null = null;
@@ -63,7 +68,9 @@ export class Outside {
     const blocks = [shop, ...all.filter((h) => !h.with)], every = this.box.clone().union(box);
     this.sun.fit(world.room, blocks, every);
     this.probes = streetProbes(blocks, this.box);
-    const baked = areas[0] ? await loadBake(`${areas[0].base}light/`) : null;
+    const [baked, far] = areas[0] ? await Promise.all([loadBake(`${areas[0].base}light/`), loadFar(`${areas[0].base}far/`, factory)]) : [null, null];
+    this.far = far; this.sight.copy(this.box); if (far?.houses) { this.areas[0]!.open.push(far.houses); const g = far.houses.mesh.geometry; g.computeBoundingBox(); this.sight.union(g.boundingBox!); }
+    this.skyline.uSkyline!.value = far?.sky ?? null; (this.skyline.uSkylineBand!.value as THREE.Vector2).set(...(far?.band ?? [0, 0]));
     this.grid = baked?.grid && baked.at ? { ...baked.at, grid: baked.grid } : skyGrid(blocks, every, world.room);
     (this.light.uOutMin!.value as THREE.Vector3).set(...this.grid.origin); (this.light.uOutCells!.value as THREE.Vector3).set(...this.grid.cells); this.light.uOutPerMetre!.value = 1 / this.grid.step;
     const panes = world.room.panes.filter((p) => p.pos[0] < -W / 2);
@@ -105,12 +112,14 @@ export class Outside {
     });
     if (out) for (const p of Object.values(planes)) p.value.w = own.plane.value.w;
     for (const h of this.houses) if (h.with) h.plane.value.w = planes[h.with].value.w;
+    if (this.far) { const at = new THREE.Vector3(...camera.target), back = eye.clone().sub(at).normalize(); this.far.plane.value.set(back.x, back.y, back.z, back.dot(at)); }
   }
 
   /** Stands every house up, for reflections that are taken from the street or in the shop. */
   whole(street: boolean): void {
     this.uniforms.uOut!.value = street ? 1 : 0;
     for (const h of [this.shop!, ...this.houses]) h.plane.value.w = WHOLE;
+    this.far?.plane.value.set(0, 1, 0, WHOLE);
     for (const v of this.uniforms.uHouseHi!.value as THREE.Vector4[]) v.w = WHOLE;
   }
 

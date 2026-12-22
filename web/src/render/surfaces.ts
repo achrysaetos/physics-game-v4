@@ -15,7 +15,7 @@ import { levelsOf, type Level } from './lod';
 import type { CutGroup } from './frame';
 import type { TexturePress } from './press';
 
-export const enum Cls { Std, Skin, Hair, Cloth, Eye, Coat, Aniso }
+export const enum Cls { Std, Skin, Hair, Cloth, Eye, Coat, Aniso, Far = 8 }
 export const enum Kind { Room, Prop, Person, Gun, Round, Shard, Pane }
 
 /** What a surface is made of, whichever file it came from. */

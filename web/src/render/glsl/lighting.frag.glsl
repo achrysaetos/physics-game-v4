@@ -86,7 +86,7 @@ void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   float depth = texelFetch(gDepth, px, 0).r;
 #ifdef OUTSIDE
-  if (depth >= 1.0 && uOut > 0.5) { oColor = vec4(openSky(normalize(worldAt(vUv, 0.5) - uCam)), 1.0); return; }
+  if (depth >= 1.0 && uOut > 0.5) { oColor = vec4(skyline(normalize(worldAt(vUv, 0.5) - uCam)), 1.0); return; }
 #endif
   if (depth >= 1.0) { oColor = vec4(uBackdrop * (0.55 + 0.9 * vUv.y), 1.0); return; }
   vec4 g0 = texelFetch(gAlbedo, px, 0), g1 = texelFetch(gNormal, px, 0), g3 = texelFetch(gIndirect, px, 0), g4 = texelFetch(gParams, px, 0);
@@ -94,10 +94,16 @@ void main() {
   s.p = worldAt(vUv, depth);
   s.n = octDecode(g1.xy); s.rough = g1.z; s.metal = g1.w;
   s.albedo = g0.rgb * g0.rgb; s.cls = int(g0.a * 255.0 + 0.5);
+#ifdef OUTSIDE
+  if (s.cls == CLASS_FAR && uDebug == 0) { oColor = vec4(farLight(s.albedo), 1.0); return; }
+#endif
   if (s.cls == CLASS_CUT && uDebug == 0) {
     // The slice is a drawing, not a surface in the room: even light, dim enough to frame the picture. A stud's end that met the cut wall takes the light beside it.
     bool met = s.n.y < 0.7 && all(lessThan(abs(s.p.xz), 0.5 * uRoom.xz + mix(vec2(-0.001), vec2(0.006), step(0.7, abs(s.n.xz)))));
     vec3 e = met ? 0.6 * giIrradiance(uGi, s.p, s.n) : luma(uSkyE) * vec3(1.12, 0.98, 0.78) * PI * (0.03 + 0.04 * s.n.y);
+#ifdef OUTSIDE
+    if (!met) e *= 1.0 + 3.5 * uOut;
+#endif
     oColor = vec4(mix(vec3(luma(s.albedo)), s.albedo, met ? 1.0 : 0.7) * e / PI, 1.0); return;
   }
   s.v = normalize(uCam - s.p); s.nv = clamp(dot(s.n, s.v), 1e-3, 1.0);

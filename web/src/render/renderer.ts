@@ -247,7 +247,7 @@ class ShopRenderer implements Renderer {
       aoFilter: new Pass('ao-filter', glsl(aoFilterFs), all),
       sunMask: new Pass('sun-mask', glsl(lightChunk, faceChunk, sunMaskFs), all),
       sunFilter: new Pass('sun-filter', glsl(sunFilterFs), { ...all, uRaw2: t(), uStride: u(new THREE.Vector2()) }),
-      light: new Pass('lighting', glsl(lightChunk, faceChunk, ...(this.outside ? [skyChunk] : []), lightingFs), { ...all, uBackdrop: u(new THREE.Color(0.010, 0.0086, 0.0074)) }),
+      light: new Pass('lighting', glsl(lightChunk, faceChunk, ...(this.outside ? ['#define SKYLINE', skyChunk] : []), lightingFs), { ...all, ...this.outside?.skyline, uBackdrop: u(new THREE.Color(0.010, 0.0086, 0.0074)) }),
       ssr: new Pass('ssr', glsl(ssrFs), all),
       composite: new Pass('composite', glsl(lightChunk, probesChunk, compositeFs), all),
       taa: new Pass('taa', glsl(postChunk, taaFs), { ...all, ...this.haze.lens, uColor: t(), uHistory: t(), uWho: t(), uStill: u(0), uReset: u(1), uHistoryScale: u(1) }),
@@ -527,7 +527,7 @@ class ShopRenderer implements Renderer {
     this.exposure(this.outside?.aim(camera, room, options.ev ?? 9.9) ?? options.ev ?? 9.9, room);
     if (frame.time < this.lastTime) this.resetHistory();
     if (this.mirrorsDirty && this.fixed.length) { this.photograph(frame); this.outside?.aim(camera, room, 0); }
-    this.view.update(camera, room, this.w, this.h, this.frame, this.outside?.box);
+    this.view.update(camera, room, this.w, this.h, this.frame, this.outside?.sight);
     this.view.uniforms.uTime!.value = frame.time;
     const paused = frame.paused === true, still = this.view.still && paused && !this.reset;
     if (paused) this.prev = null;
@@ -719,7 +719,7 @@ class ShopRenderer implements Renderer {
         m.uTiles!.value = this.tiles[1].texture; into(this.pass.motion);
       }
       if (now === seen) into(this.pass.copy);
-      this.over(last, [this.haze.motes]);
+      if ((this.outside?.air ?? 1) === 1) this.over(last, [this.haze.motes]);
       this.veil.draw(r, this.view.camera, last, shutter);
     }
     this.clock.mark('glow');

@@ -45,6 +45,9 @@ void main() {
       vec3 envc = probeRadiance(p, reflect(-v, n), 0.08) * so;
       c *= 1.0 - fc; spec = spec * (1.0 - fc) + fc * (ssr.rgb + envc * (1.0 - ssr.a));
     }
+#ifdef OUTSIDE
+    if (cls == CLASS_FAR) spec = vec3(0.0);
+#endif
     if (uDebug == 0 && cls != CLASS_CUT) c += spec;
     if (uDebug == 8) c = seen * 0.3;
     if (uDebug == 9) { vec2 m = texelFetch(gMotion, px, 0).xy * uRes.xy; c = vec3(max(m, vec2(0.0)), max(-m.x, -m.y)) * 0.1; }

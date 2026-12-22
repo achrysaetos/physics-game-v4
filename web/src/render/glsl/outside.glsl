@@ -3,6 +3,7 @@ uniform float uOut;             // 1 while the picture is about something outdoo
 uniform vec4 uHouseLo[10];      // box of each house, the shop with what stands on it first
 uniform vec4 uHouseHi[10];      // w: up to what height it stands in this picture
 uniform int uHouses;
+#define CLASS_FAR 8     // a picture of a house, with its light in it
 
 /** Out of the shop's box, walls and glass left to whichever side is nearer. */
 bool outdoors(vec3 p) { vec2 h = 0.5 * uRoom.xz + 0.12; return p.x < -h.x || p.x > h.x || abs(p.z) > h.y || p.y > uRoom.y + 0.1; }
