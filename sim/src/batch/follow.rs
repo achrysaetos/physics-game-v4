@@ -175,6 +175,8 @@ struct Lane {
     toll: [f32; 4],
     /// Struck or weakened beyond what anyone could stand up to.
     doomed: bool,
+    /// Left alone: nobody pushes, and what is asked seldom changes.
+    quiet: bool,
 }
 
 pub struct Gym {
@@ -261,7 +263,7 @@ impl Lane {
     fn new(seed: u64) -> Self {
         Lane {
             rng: Rng::new(seed), shape: 0, track: 0, at: 0, turn: 0.0, shift: [0.0; 2], size: 1.0, lift: 0.0, felt: [[0.0; FELT]; RING], yaw: [0.0; RING], root: [V3::ZERO; RING], head: 0, delay: 3, t: 0.0, end: 0.0,
-            next_push: 0.0, push_left: 0.0, push_f: V3::ZERO, push_seg: 3, push_at: V3::ZERO, pushed: V3::ZERO, both: false, held: [0.0; 2], since_push: 9.0, want: [0.0; ACTS], last: [0.0; OUT], last2: [0.0; OUT], strength: [1.0; JOINTS], mu: 0.8, sum: [0.0; INFO], failed: None, ask: Ask::default(), busy: Busy::No, over: [0.0; ACTS], over_to: [0.0; ACTS], bear: [0.0; ACTS], lean: [0.0; ACTS], aim: [0.0; AIM], aim_to: [0.0; 5], over_next: 0.0, jolt: [0.0; ACTS], jolt_left: 0.0, down: None, wall: None, ebb: (1e9, 1.0, 1.0, [1.0; JOINTS]), toll: [0.0; 4], doomed: false,
+            next_push: 0.0, push_left: 0.0, push_f: V3::ZERO, push_seg: 3, push_at: V3::ZERO, pushed: V3::ZERO, both: false, held: [0.0; 2], since_push: 9.0, want: [0.0; ACTS], last: [0.0; OUT], last2: [0.0; OUT], strength: [1.0; JOINTS], mu: 0.8, sum: [0.0; INFO], failed: None, ask: Ask::default(), busy: Busy::No, over: [0.0; ACTS], over_to: [0.0; ACTS], bear: [0.0; ACTS], lean: [0.0; ACTS], aim: [0.0; AIM], aim_to: [0.0; 5], over_next: 0.0, jolt: [0.0; ACTS], jolt_left: 0.0, down: None, wall: None, ebb: (1e9, 1.0, 1.0, [1.0; JOINTS]), toll: [0.0; 4], doomed: false, quiet: false,
         }
     }
 
@@ -321,8 +323,9 @@ impl Lane {
         self.last2 = [0.0; OUT];
         self.delay = 3;
         self.t = 0.0;
-        self.end = self.rng.range(6.0, 14.0);
-        self.next_push = self.rng.range(0.5, 3.0);
+        self.quiet = g.lesson == Lesson::Obey && self.rng.f() < 0.3;
+        self.end = if self.quiet { self.rng.range(12.0, 25.0) } else { self.rng.range(6.0, 14.0) };
+        self.next_push = if self.quiet { 1e9 } else { self.rng.range(0.5, 3.0) };
         self.push_left = 0.0;
         self.since_push = 9.0;
         self.sum = [0.0; INFO];
@@ -334,6 +337,7 @@ impl Lane {
         self.jolt = [0.0; ACTS];
         self.jolt_left = 0.0;
         let sn = snap(b, l, s);
+        self.ask.vel = [1.0; 2];
         self.wish(sn.o[0], yaw_of(sn.pelvis), sn.v);
         self.down = None;
         self.doomed = false;
@@ -482,8 +486,9 @@ impl Lane {
     fn wish(&mut self, at: V3, yaw: f64, speed: V3) {
         let r = &mut self.rng;
         let a = &mut self.ask;
-        a.next = self.t + r.range(1.5, 6.0);
+        a.next = self.t + if self.quiet { r.range(4.0, 15.0) } else { r.range(1.5, 6.0) };
         a.crouch = if r.f() < 0.2 { r.f() } else { 0.0 };
+        let stood = a.vel == [0.0; 2];
         a.vel = [0.0; 2];
         a.heading = wrap(yaw + if r.f() < 0.5 { 0.15 * r.normal() } else { r.range(-PI, PI) * r.f() });
         if r.f() < 0.5 {
@@ -491,7 +496,7 @@ impl Lane {
             let (way, v) = if x < 0.18 { (0.1 * r.normal(), r.range(1.8, 3.6)) } else if x < 0.65 { (0.25 * r.normal(), r.range(0.3, 1.7)) } else { (r.range(-PI, PI), r.range(0.3, 0.9)) };
             let y = a.heading + way;
             a.vel = [sin(y) * v, cos(y) * v];
-        } else {
+        } else if !stood || r.f() < 0.3 {
             a.anchor = [at.x + speed.x * 0.35 + 0.05 * r.normal(), at.z + speed.z * 0.35 + 0.05 * r.normal()];
         }
     }
