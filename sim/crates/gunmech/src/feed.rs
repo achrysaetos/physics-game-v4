@@ -71,6 +71,11 @@ impl Works<'_> {
                 // Rear corner of the rim, and the front edge of the rail on the case.
                 let f = c.contact(hits, Hit::RoundRattle, top, -DVec2::Y, top.y - rail_y, v, 0.0, 0.13);
                 self.load_slide -= f.x;
+                let mouth = c.at(ck.case_length, ck.mouth_r);
+                if mouth.x < self.slide {
+                    let f = c.contact(hits, Hit::RoundRattle, mouth, -DVec2::Y, mouth.y - rail_y, v, 0.0, 0.13);
+                    self.load_slide -= f.x;
+                }
                 let corner = p2(self.slide, rail_y);
                 let t = (corner - head).dot(c.a);
                 if t < c.len(ck) {

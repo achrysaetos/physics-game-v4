@@ -8,7 +8,7 @@ use glam::{DMat3, DQuat, DVec2, DVec3};
 
 pub(crate) const MAX: usize = 17;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Magazine {
     /// Bottom round first. Plane positions in magazine axes shifted to the gun origin.
     pub(crate) rounds: [Cart; MAX],
@@ -116,7 +116,7 @@ impl Magazine {
     /// Mass, centre of mass and inertia about it, in magazine axes with the origin
     /// at `magazine.origin` of the spec.
     pub fn mass_props(&self, s: &Spec) -> MassProps {
-        let mut acc = Accumulator::default();
+        let mut acc = Accumulator::new();
         self.accumulate(s, DVec2::ZERO, &mut acc);
         let mut p = acc.finish();
         p.com -= s.magazine.origin;
@@ -162,25 +162,26 @@ impl Magazine {
     }
 }
 
-/// Two cartridges lying side by side, touching near both ends of their overlap.
+/// Two cartridges lying side by side. They can touch at the rear end of their overlap,
+/// at a case mouth, and near a bullet tip.
 pub(crate) fn pair(s: &Spec, hits: &mut Hits, lo: &mut Cart, up: &mut Cart, down: DVec2, slope: (f64, f64)) {
     let c = &s.cartridge;
     let ahead = (up.head() - lo.head()).dot(lo.a);
-    let reach = |k: &Cart| if k.round.spent { c.case_length } else { NOSE.0 };
-    let t0 = ahead.max(0.0) + 5.0e-4;
-    let t1 = (ahead + reach(up)).min(reach(lo)) - 5.0e-4;
-    if t1 <= t0 {
-        return;
-    }
+    let tip = |k: &Cart| if k.round.spent { c.case_length } else { NOSE.0 };
+    let last = (ahead + tip(up)).min(tip(lo)) - 5.0e-4;
+    let stations = [ahead.max(0.0) + 5.0e-4, ahead.min(0.0) + c.case_length - 5.0e-4, last];
     let n = up.a.perp();
     let dx = up.x - lo.x;
-    for t in [t0, t1] {
+    for (i, t) in stations.into_iter().enumerate() {
+        if t > last || t < stations[0] || (i > 0 && t < stations[i - 1] + 1.0e-3) {
+            continue;
+        }
         let p = lo.at(t, 0.0);
         let rel = up.head() - p;
         let dn = rel.dot(n);
         let along = -rel.dot(up.a);
         let dist = (dn * dn + dx * dx).sqrt();
-        let pen = hull(c, lo.round.spent, t) + hull(c, up.round.spent, along) - dist;
+        let pen = side(c, lo, t) + side(c, up, along) - dist;
         if pen <= 0.0 || dist < 1.0e-4 {
             continue;
         }
@@ -204,6 +205,13 @@ pub(crate) fn pair(s: &Spec, hits: &mut Hits, lo: &mut Cart, up: &mut Cart, down
 #[inline(always)]
 pub(crate) fn hull(c: &crate::spec::Cartridge, spent: bool, t: f64) -> f64 {
     if t < c.groove_z { c.body_r } else { radius(c, spent, t) }
+}
+
+/// Radius against a neighbour. The tube's ribs keep the rounds parallel in spite of
+/// their taper, so the case counts as a plain cylinder here.
+#[inline(always)]
+fn side(c: &crate::spec::Cartridge, k: &Cart, t: f64) -> f64 {
+    if t <= c.case_length { 0.5 * (c.body_r + c.mouth_r) } else { radius(c, k.round.spent, t) }
 }
 
 /// The parts of the gun a stack of rounds touches, as velocities and mobilities.
@@ -246,8 +254,7 @@ impl Magazine {
             let inv = col.n.dot(col.down).powi(2) * tube.follower_inv;
             let c = &mut self.rounds[0];
             for t in [0.0008, 0.0172] {
-                let r = hull(&s.cartridge, c.round.spent, t);
-                let p = c.at(t, -r);
+                let p = c.at(t, -side(&s.cartridge, c, t));
                 let pen = (line - p).dot(col.n);
                 let f = c.contact(hits, Hit::RoundRattle, p, col.n, pen, vf, inv, 0.14);
                 load.follower -= f.dot(col.down);
@@ -269,12 +276,13 @@ impl Magazine {
                 let f = c.contact(hits, Hit::RoundRattle, p, -col.across, p.dot(col.across) - col.front, vm, 0.0, 0.14);
                 load.mag -= f.dot(col.down);
             }
-            let wall = slip((c.v - vm).dot(col.down), 0.12 * c.lat, c.m);
+            // Rounds roll along the side walls more than they slide.
+            let wall = slip((c.v - vm).dot(col.down), 0.015 * c.lat, c.m);
             c.f -= col.down * wall;
             load.mag += wall;
-            if depth < 0.0035 {
-                load.mag += lips(s, col, hits, c, home, vm, inv);
-            }
+        }
+        if n > 0 {
+            load.mag += lips(s, col, hits, &mut self.rounds[n - 1], home, vm, inv);
         }
         load
     }
@@ -315,7 +323,6 @@ pub struct MassProps {
     pub inertia: DMat3,
 }
 
-#[derive(Default)]
 pub(crate) struct Accumulator {
     m: f64,
     mc: DVec3,
@@ -323,6 +330,11 @@ pub(crate) struct Accumulator {
 }
 
 impl Accumulator {
+    pub fn new() -> Accumulator {
+        // glam's default matrix is the identity, so spell the zero out.
+        Accumulator { m: 0.0, mc: DVec3::ZERO, io: DMat3::ZERO }
+    }
+
     pub fn add(&mut self, m: f64, c: DVec3, i: DMat3) {
         self.m += m;
         self.mc += c * m;

@@ -1,0 +1,115 @@
+{
+  "id": "pistol",
+  "name": "9 mm service pistol, double/single action, tilting barrel",
+  "units": "SI. Gun axes: +Z muzzle, +Y up, +X left. Origin on the bore axis at the breech face with the slide in battery. Angles are radians.",
+
+  "slide": {
+    "mass": 0.330, "com": [0, -0.0005, 0.024],
+    "z_rear": -0.060, "z_front": 0.1115, "width": 0.0262, "y_top": 0.0123, "y_bottom": -0.0130,
+    "travel": 0.0450,
+    "rail_y": -0.0083, "channel_y": -0.0103,
+    "friction": 3.0, "friction_mu": 0.10,
+    "stop_e": 0.38, "battery_e": 0.12
+  },
+  "port": { "z_rear": -0.0008, "z_front": 0.0335, "y_low": -0.0082, "x_top": 0.0030, "wall_r": 0.0118 },
+  "breech": { "recess_r": 0.0054, "face_top": 0.0060 },
+
+  "barrel": {
+    "mass": 0.105, "com": [0, -0.0010, 0.050], "inertia": 1.15e-4,
+    "length": 0.114, "r_muzzle": 0.0072, "r_body": 0.0067, "hood_z": 0.0,
+    "travel": 0.0064, "lock_travel": 0.0026, "drop_end": 0.0060, "drop": 0.0027, "tilt": 0.0262,
+    "cam_z": 0.0100,
+    "lug_height": 0.0014, "lug_clearance": 0.00006, "hood_clearance": 0.00008,
+    "lug_z": 0.0335,
+    "friction": 3.0, "stop_e": 0.05
+  },
+  "chamber": {
+    "face_z": 0.0030, "r_mouth": 0.00520, "r_rear": 0.00502, "r_front": 0.00489, "depth_z": 0.01925,
+    "ramp_z0": 0.0024, "ramp_y0": -0.0108, "ramp_z1": 0.0080, "ramp_y1": -0.00500,
+    "throat_r": 0.00455
+  },
+
+  "recoil_spring": {
+    "force0": 28.0, "rate": 800.0, "mass": 0.0085, "damping": 0.35,
+    "y": -0.0152, "z_seat": 0.0255, "z_front": 0.1030, "r": 0.0053, "wire": 0.0011, "coils": 17
+  },
+  "guide_rod": { "mass": 0.013, "r": 0.0031, "z0": 0.0225, "z1": 0.1095 },
+
+  "hammer": {
+    "mass": 0.027, "com_r": 0.0125, "inertia": 9.5e-6,
+    "pivot": [0, -0.0270, -0.0570], "face_offset": 0.0030, "length": 0.0350, "strike_r": 0.0270,
+    "cock": 0.930, "half": 0.260, "max": 1.170,
+    "hook_r": 0.0080, "hook_depth": 0.00055, "half_depth": 0.00160,
+    "lug_r": 0.0085, "lug_overlap": 0.0027, "hold_travel": 0.0036,
+    "spur_r": 0.0290,
+    "friction": 0.010
+  },
+  "mainspring": { "strut_r": 0.0068, "strut_phase": 0.60, "seat": [0, -0.0800, -0.0720], "force0": 66.0, "rate": 5200.0 },
+
+  "sear": {
+    "mass": 0.0040, "inertia": 2.6e-7, "pivot": [0, -0.04044, -0.05912],
+    "nose_r": 0.0110, "tab_r": 0.0100, "spring0": 0.026, "spring_rate": 0.05, "max": 0.26, "mu": 0.20
+  },
+  "disconnector": { "mass": 0.0016, "z": -0.0390, "drop": 0.0032, "cam_start": 0.0012, "cam_end": 0.0032, "spring": 1.2 },
+
+  "trigger": {
+    "mass": 0.0085, "inertia": 1.25e-6, "pivot": [0, -0.0300, 0.0170], "pad_r": 0.0215, "pad_phase": 0.10,
+    "bar_r": 0.0120, "max": 0.640, "spring0": 0.060, "spring_rate": 0.055, "friction": 0.010
+  },
+  "trigger_bar": {
+    "mass": 0.0090, "com": [-0.0118, -0.0200, -0.0220],
+    "sear_gap": 0.0051, "sear_overlap": 0.0029, "hammer_gap": 0.0005,
+    "drop_max": 0.0036, "spring": 1.6, "drop_mass": 0.0050
+  },
+  "firing_pin": {
+    "mass": 0.0048, "length": 0.0596, "rest_gap": 0.0016, "rear_proud": 0.0011, "travel": 0.0032,
+    "spring0": 5.0, "rate": 1400.0, "tip_r": 0.0008, "block_travel": 0.0046, "block_gap": 0.0008
+  },
+  "extractor": {
+    "mass": 0.0045, "eff_mass": 0.0022, "pivot": [-0.0092, 0.0002, -0.0240],
+    "x_free": -0.00425, "y": 0.0002, "half_width": 0.0024, "hook_z": 0.00142, "hook_len": 0.0016, "bevel": 0.0009,
+    "spring0": 22.0, "rate": 9000.0, "max": 0.0016
+  },
+  "ejector": { "tip": [0.0034, -0.0046, -0.0368], "r": 0.0009 },
+  "slide_stop": {
+    "mass": 0.0125, "inertia": 2.6e-6, "pivot": [0, -0.0172, 0.0185],
+    "catch_z": -0.0100, "catch_y": -0.0142, "tab_z": -0.0120, "tab_y": -0.0212, "tab_x": 0.0062, "thumb_z": -0.0230,
+    "lift": 0.0026, "notch_z": 0.0330, "notch_len": 0.0062, "spring": 0.7, "mu": 0.22
+  },
+  "decocker": { "mass": 0.0080, "inertia": 9.0e-7, "pivot": [0.0135, -0.0290, -0.0300], "thumb_r": 0.0180, "max": 0.42, "spring0": 0.050, "spring_rate": 0.12, "lift": 0.098 },
+  "mag_catch": { "mass": 0.0045, "z": 0.0010, "y": -0.0535, "travel": 0.0026, "overlap": 0.0019, "spring0": 7.0, "rate": 2200.0 },
+
+  "magazine": {
+    "mass": 0.074, "com": [0, -0.0660, -0.0560], "origin": [0, -0.0050, -0.0385],
+    "capacity": 16, "axis": [0, -0.95106, -0.30902],
+    "round_tilt": 0.0611, "top_y": -0.0106, "head_z": -0.0385,
+    "front_gap": 0.0002, "rear_gap": 0.0001,
+    "lip_front": 0.0135, "front_wall_drop": 0.0052,
+    "half_width": 0.00425, "taper": 0.0215,
+    "wall": 0.0009, "well_length": 0.1080, "insert_over": 0.0012, "friction": 1.2,
+    "spring0": 9.5, "rate": 185.0, "spring_mass": 0.012,
+    "follower_mass": 0.0085, "follower_height": 0.0130, "follower_empty_rise": 0.0045, "stop_shelf": -0.0083,
+    "mouth_tolerance": 0.0035, "angle_tolerance": 0.10
+  },
+
+  "cartridge": {
+    "bullet_mass": 0.0080, "case_mass": 0.0040, "powder_mass": 0.00040,
+    "length": 0.0297, "case_length": 0.01915, "rim_r": 0.00498, "rim_t": 0.00127, "groove_r": 0.00440, "groove_z": 0.0029,
+    "body_r": 0.00496, "mouth_r": 0.00483, "bullet_r": 0.00451, "bullet_base": 0.0145, "primer_r": 0.0022,
+    "com_live": 0.0169, "com_case": 0.0080,
+    "it_live": 8.6e-7, "ia_live": 1.25e-7, "it_case": 1.75e-7, "ia_case": 7.0e-8
+  },
+
+  "ballistics": {
+    "area": 6.39e-5, "chamber_volume": 6.2e-7, "force": 1.14e6, "gamma": 1.22, "covolume": 9.5e-4,
+    "burn_time": 4.0e-4, "burn_ref": 1.0e8, "burn_exp": 0.75, "start_pressure": 2.2e7,
+    "engrave_force": 900.0, "bore_friction": 260.0, "heat_loss": 0.03,
+    "variation": 0.005, "ignition_delay": 2.0e-4, "blowdown": 3.0e-4, "gas_exit_speed": 1150.0, "gas_temperature": 1700.0,
+    "primer_force": 520.0, "primer_energy": 0.085, "primer_depth": 0.00055
+  },
+
+  "frame": {
+    "mass": 0.420, "com": [0, -0.0560, -0.0290], "inertia": [9.4e-4, 5.9e-4, 4.6e-4],
+    "web": [0, -0.0320, -0.0640], "grip_axis": [0, -0.95106, -0.30902], "grip_width": 0.0325
+  }
+}

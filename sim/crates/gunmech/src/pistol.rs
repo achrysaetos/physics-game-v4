@@ -242,10 +242,12 @@ impl Pistol {
         self.sides.latch = Side::Behind;
         let press = self.spec.slide.rail_y;
         let mut mag = mag;
-        // The closed slide holds the top round down.
+        // The closed slide holds the top round down and flat. Start a little lower still,
+        // so the spring lifts the column into contact.
         if mag.n > 0 {
-            let top = &mag.rounds[mag.n - 1];
-            let need = (top.at(0.0, self.spec.cartridge.rim_r).y - press).max(0.0) + 1.0e-5;
+            let top = &mut mag.rounds[mag.n - 1];
+            *top = Cart::new(&self.spec.cartridge, top.round, top.side, top.head(), DVec2::X);
+            let need = top.at(0.0, self.spec.cartridge.rim_r).y - press + 0.0012;
             let by = self.col.down * (need / -self.col.down.y);
             mag.shift(by);
             for c in &mut mag.rounds[..mag.n] {
@@ -577,7 +579,7 @@ impl Pistol {
 
     fn weigh(&self) -> MassProps {
         let s = &*self.spec;
-        let mut acc = Accumulator::default();
+        let mut acc = Accumulator::new();
         let small = |m: f64, r: f64| DMat3::from_diagonal(DVec3::splat(m * r * r));
         acc.add(s.frame.mass, s.frame.com, DMat3::from_diagonal(s.frame.inertia));
         acc.add(s.guide_rod.mass, DVec3::new(0.0, s.recoil_spring.y, 0.5 * (s.guide_rod.z0 + s.guide_rod.z1)), DMat3::from_diagonal(DVec3::new(8.2e-6, 8.2e-6, 6.0e-8)));
@@ -866,6 +868,19 @@ impl Pistol {
             }
             Part::MagSpring => (s.magazine.origin + s.magazine.axis * 0.1130 + sunk, DQuat::IDENTITY),
         })
+    }
+
+    #[doc(hidden)]
+    pub fn flights(&self) -> Vec<String> {
+        self.loose.iter().flatten().filter_map(|c| c.fly.map(|f| {
+            let a = f.rot * DVec3::Z;
+            format!("com {:6.2} {:6.2} {:6.2} v {:5.2} {:5.2} {:5.2} axis {:5.2} {:5.2} {:5.2} w {:5.0} {:5.0} {:5.0} {:?}", f.pos.x * 1e3, f.pos.y * 1e3, f.pos.z * 1e3, f.vel.x, f.vel.y, f.vel.z, a.x, a.y, a.z, f.ang.x, f.ang.y, f.ang.z, c.hook)
+        })).collect()
+    }
+
+    #[doc(hidden)]
+    pub fn debug(&self) -> String {
+        format!("e {:.4} bar {:.2} disc {:.2} {:?}", self.q[3], self.q[5] * 1e3, self.q[6] * 1e3, self.sides)
     }
 
     pub(crate) fn barrel_pose(&self) -> (DVec2, DVec2) {

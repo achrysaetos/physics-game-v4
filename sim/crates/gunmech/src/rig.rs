@@ -1,0 +1,138 @@
+//! A gun held by a simple hand, for tests, strips and tuning without the full world.
+//! `Rig::step` is also the reference for how a rigid-body world drives a `Pistol`.
+
+use crate::pistol::{Inputs, Output, Pistol, DT};
+use glam::{DMat3, DQuat, DVec3};
+
+/// Hand flesh between grip and hand, and an arm behind the hand.
+#[derive(Clone, Copy, Debug)]
+pub struct Hold {
+    pub mass: f64,
+    pub flesh: (f64, f64),
+    pub twist: (f64, f64),
+    pub arm: (f64, f64),
+}
+
+impl Hold {
+    pub const FIRM: Hold = Hold { mass: 1.8, flesh: (30.0e3, 150.0), twist: (55.0, 0.85), arm: (2600.0, 95.0) };
+    pub const RELAXED: Hold = Hold { mass: 0.9, flesh: (9.0e3, 50.0), twist: (16.0, 0.25), arm: (500.0, 25.0) };
+    pub const LIMP: Hold = Hold { mass: 0.25, flesh: (1200.0, 5.0), twist: (1.2, 0.02), arm: (40.0, 3.0) };
+    pub const FREE: Hold = Hold { mass: 0.25, flesh: (0.0, 0.0), twist: (0.0, 0.0), arm: (0.0, 0.0) };
+
+    /// Geometric blend, so each step loosens the hold by the same factor.
+    pub fn blend(a: Hold, b: Hold, t: f64) -> Hold {
+        let m = |x: f64, y: f64| libm::exp(libm::log(x) * (1.0 - t) + libm::log(y) * t);
+        let p = |x: (f64, f64), y: (f64, f64)| (m(x.0, y.0), m(x.1, y.1));
+        Hold { mass: m(a.mass, b.mass), flesh: p(a.flesh, b.flesh), twist: p(a.twist, b.twist), arm: p(a.arm, b.arm) }
+    }
+}
+
+/// Finger that follows a wanted pad travel with limited force.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Finger {
+    pub want: f64,
+    pub force: f64,
+}
+
+#[derive(Clone)]
+pub struct Rig {
+    pub gun: Pistol,
+    pub hold: Hold,
+    pub pos: DVec3,
+    pub rot: DQuat,
+    pub lin: DVec3,
+    pub ang: DVec3,
+    pub gravity: DVec3,
+    pub finger: Finger,
+    /// Everything else pressed or pulled, gun axes. Motion, gravity and finger are filled in.
+    pub touch: Inputs,
+    hand: (DVec3, DVec3),
+    anchor: DVec3,
+    /// Impulse the hand and gravity gave the gun so far, world axes.
+    pub given: DVec3,
+}
+
+impl Rig {
+    pub fn new(gun: Pistol, hold: Hold) -> Rig {
+        let gravity = DVec3::new(0.0, -9.81, 0.0);
+        let grip = Rig::grip(&gun);
+        Rig {
+            gun,
+            hold,
+            pos: DVec3::ZERO,
+            rot: DQuat::IDENTITY,
+            lin: DVec3::ZERO,
+            ang: DVec3::ZERO,
+            gravity,
+            finger: Finger::default(),
+            touch: Inputs::at_rest(gravity),
+            hand: (grip, DVec3::ZERO),
+            anchor: grip,
+            given: DVec3::ZERO,
+        }
+    }
+
+    fn grip(gun: &Pistol) -> DVec3 {
+        gun.spec.frame.web + gun.spec.frame.grip_axis * 0.035
+    }
+
+    pub fn momentum(&self) -> DVec3 {
+        let p = self.gun.mass_props();
+        (self.lin + self.ang.cross(self.rot * p.com)) * p.mass
+    }
+
+    /// Trigger pad travel from rest, metres.
+    pub fn pad_travel(&self) -> f64 {
+        let t = &self.gun.spec.trigger;
+        t.pivot.z + t.pad_r * libm::sin(t.pad_phase) - self.gun.trigger_pad().0.z
+    }
+
+    pub fn step(&mut self) -> Output {
+        let back = self.rot.inverse();
+        let pad_v = self.gun.trigger_pad().1.z;
+        self.finger.force = if self.finger.want > 0.0 {
+            (9.0e3 * (self.finger.want - self.pad_travel()) + 9.0 * pad_v).clamp(0.0, 90.0)
+        } else {
+            0.0
+        };
+        let inp = Inputs { lin: back * self.lin, ang: back * self.ang, gravity: back * self.gravity, finger: self.finger.force, ..self.touch };
+        let out = self.gun.step(&inp);
+
+        let props = self.gun.mass_props();
+        let m = props.mass;
+        let arm = self.rot * Rig::grip(&self.gun);
+        let h = self.hold;
+        let stretch = self.hand.0 - (self.pos + arm);
+        let rate = self.hand.1 - (self.lin + self.ang.cross(arm));
+        let pull = stretch * h.flesh.0 + rate * h.flesh.1;
+        // The palm carries the weight, so the hold starts in balance.
+        let weight = if h.flesh.0 > 0.0 { DVec3::ZERO } else { self.gravity * m };
+        let twist = -self.rot.to_scaled_axis() * h.twist.0 - self.ang * h.twist.1;
+
+        let com = self.rot * props.com;
+        let force = self.rot * out.force + pull + weight;
+        let torque = self.rot * out.torque + arm.cross(pull) + twist + com.cross(weight);
+        let r = DMat3::from_quat(self.rot);
+        let inertia = r * props.inertia * r.transpose();
+        let spin = inertia.inverse() * (torque - com.cross(force) - self.ang.cross(inertia * self.ang));
+        let acc = force / m - spin.cross(com) - self.ang.cross(self.ang.cross(com));
+        self.given += (pull + weight) * DT;
+
+        self.lin += acc * DT;
+        self.ang += spin * DT;
+        self.pos += self.lin * DT;
+        self.rot = (DQuat::from_scaled_axis(self.ang * DT) * self.rot).normalize();
+        let push = -pull + (self.anchor - self.hand.0) * h.arm.0 - self.hand.1 * h.arm.1;
+        self.hand.1 += push / h.mass * DT;
+        self.hand.0 += self.hand.1 * DT;
+        out
+    }
+
+    pub fn run(&mut self, seconds: f64, mut see: impl FnMut(&mut Rig, &Output, f64)) {
+        let n = (seconds / DT).round() as usize;
+        for i in 0..n {
+            let out = self.step();
+            see(self, &out, i as f64 * DT);
+        }
+    }
+}

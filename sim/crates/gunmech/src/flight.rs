@@ -134,8 +134,12 @@ impl Pistol {
         let v = DVec3::new;
         let hood_y = bo.y + s.breech.recess_r;
         let floor_y = match &self.mag {
-            Some(_) if self.q[D::Mag as usize] < 0.004 => -0.0058,
-            _ => -0.2,
+            Some(m) if m.n > 0 => {
+                let top = &m.rounds[m.n - 1];
+                top.at(0.010, ck.body_r).y
+            }
+            Some(_) => (self.col.lip - self.col.n * ck.rim_r + self.col.down * self.q[D::Follower as usize]).y,
+            None => -0.2,
         };
         let blocks: [Block; 7] = [
             (v(-half + 0.0006, s.slide.rail_y, s.slide.z_rear + sz), v(half, s.slide.y_top, sz), On::Slide),
@@ -144,14 +148,14 @@ impl Pistol {
             (v(-half, s.port.y_low, sz + s.port.z_front), v(half, s.slide.y_top, sz + s.port.z_front + 0.02), On::Slide),
             (v(-0.0085, -0.02, bo.x + s.chamber.face_z), v(0.0085, bo.y + 0.0092, bo.x + 0.034), On::Barrel),
             (v(-0.0040, hood_y, bo.x), v(0.0040, bo.y + 0.0092, bo.x + 0.034), On::Barrel),
-            (v(-0.0100, -0.03, -0.046), v(0.0100, floor_y, bo.x - 0.001), On::Frame),
+            (v(-0.0045, floor_y - 0.01, -0.044), v(0.0045, floor_y, -0.012), On::Frame),
         ];
         let rings = if c.round.spent { [0.0003, 0.007, 0.013, len] } else { [0.0003, 0.010, ck.case_length, len - 0.002] };
         for t in rings {
             let r = radius(ck, c.round.spent, t.min(len - 1.0e-4)).max(0.0015);
             for (x, y) in SPOKES {
                 let p = head + axis * t + (rot.x_axis * x + rot.y_axis * y) * r;
-                if p.x.abs() > 0.0135 || p.y > 0.0125 || p.z < sz - 0.004 && p.y > -0.0058 {
+                if p.x.abs() > 0.0135 || p.y > 0.0125 || p.z < sz - 0.004 && p.y > s.slide.rail_y {
                     continue;
                 }
                 for (lo, hi, on) in &blocks {

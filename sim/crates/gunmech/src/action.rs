@@ -128,7 +128,7 @@ impl Pistol {
         // The cocked hammer holds the bar part way forward.
         let bar = &s.trigger_bar;
         let x = tr.bar_r * t;
-        let u = ((h - 0.62) / 0.2).clamp(0.0, 1.0);
+        let u = ((h - 0.58) / 0.2).clamp(0.0, 1.0);
         let (hold, slope) = (hm.hold_travel * u * u * (3.0 - 2.0 * u), hm.hold_travel * 6.0 * u * (1.0 - u) / 0.2);
         self.between(Hit::BarHammer, hold - x, (D::Trigger, tr.bar_r), (D::Hammer, -slope), hp);
 
@@ -154,7 +154,7 @@ impl Pistol {
         // Bar hook on the sear tab and on the hammer's double action lug.
         let ahead = x - bar.sear_gap - sr.tab_r * e;
         let over = bar.sear_overlap + d;
-        self.sides.tab = beside(self.sides.tab, ahead, over);
+        self.sides.tab = beside(self.sides.tab, ahead, over, 1.0e-4);
         if self.sides.tab == Side::Behind {
             self.between(Hit::SearTab, ahead, (D::Trigger, -tr.bar_r), (D::Sear, sr.tab_r), rear);
         } else {
@@ -163,7 +163,8 @@ impl Pistol {
         let (sh, ch) = (libm::sin(h), libm::cos(h));
         let ahead = x - bar.hammer_gap - hm.lug_r * sh;
         let over = hm.lug_overlap - hm.lug_r * (1.0 - ch) + d;
-        self.sides.lug = beside(self.sides.lug, ahead, over);
+        // The lug's flank turns with the hammer, so a falling hammer lands on the hook's slope.
+        self.sides.lug = beside(self.sides.lug, ahead, over, 0.0020 * sh);
         if self.sides.lug == Side::Behind {
             self.between(Hit::BarHammer, ahead, (D::Trigger, -tr.bar_r), (D::Hammer, hm.lug_r * ch), rear);
         } else {
@@ -273,7 +274,7 @@ impl Pistol {
         self.add(D::Pin, -f);
         self.add(D::Slide, f);
         self.between(Hit::PinReturn, -out, (D::Pin, 1.0), (D::Slide, -1.0), at);
-        let freed = self.q[D::Trigger as usize] * s.trigger.bar_r > fp.block_travel && self.q[D::Bar as usize] > -0.0031;
+        let freed = self.q[D::Trigger as usize] * s.trigger.bar_r > fp.block_travel && self.q[D::Bar as usize] > -0.0030;
         let reach = if freed || out > fp.block_gap + 2.0e-4 { fp.travel } else { fp.block_gap };
         self.between(Hit::PinReturn, out - reach, (D::Pin, -1.0), (D::Slide, 1.0), at);
 
@@ -393,11 +394,11 @@ impl Pistol {
 }
 
 /// Follow a hook relative to the edge it catches on. `ahead` is how far it has pushed
-/// into the edge, `over` how much height they share.
-fn beside(side: Side, ahead: f64, over: f64) -> Side {
+/// into the edge, `over` how much height they share, `slope` the length of its bevel.
+fn beside(side: Side, ahead: f64, over: f64, slope: f64) -> Side {
     match side {
-        Side::Behind if over <= 0.0 && ahead > -5.0e-4 => Side::Past,
-        Side::Past if ahead <= 0.0 => Side::Behind,
+        Side::Behind if over <= 0.0 && ahead > -slope => Side::Past,
+        Side::Past if ahead <= -slope => Side::Behind,
         s => s,
     }
 }

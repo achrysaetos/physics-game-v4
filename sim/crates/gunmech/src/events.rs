@@ -29,7 +29,7 @@ hits! {
     PinPrimer = "firing_pin_primer", FiringPin, 2.0e6, 0.0, 0.3;
     PinReturn = "firing_pin_return", FiringPin, 3.0e7, 0.3, 0.3;
     Unlock = "slide_unlock", Slide, 1.5e9, 0.2, 0.5;
-    BarrelStop = "barrel_stop", Barrel, 2.0e8, 0.15, 0.2;
+    BarrelStop = "barrel_stop", Barrel, 2.0e8, 0.05, 0.2;
     SlideRear = "slide_rear_stop", Slide, 9.0e7, 0.38, 0.05;
     Battery = "slide_battery", Slide, 2.0e8, 0.12, 0.08;
     Lugs = "locking_lugs", Barrel, 4.0e8, 0.2, 0.3;
