@@ -1,6 +1,338 @@
-use crate::world::World;
+//! One simulated adult: 22 rigid segments held together and moved only by joint torques.
+pub mod anatomy;
+pub mod def;
+pub mod policy;
+pub mod sense;
+
+use crate::body::*;
+use crate::joint::*;
+use crate::math::*;
+use crate::world::*;
+pub use anatomy::self_collides;
+pub use def::*;
+use parry3d_f64::shape::SharedShape;
+use policy::Policy;
+use sense::*;
+use std::sync::Arc;
+
+pub const JOINTS: usize = SEGS - 1;
+const REFLEX_MS: usize = 35;
+
+/// Muscles acting across one joint.
+#[derive(Clone, Debug)]
+pub struct Muscle {
+    pub kp: V3,
+    pub kd: V3,
+    pub tneg: V3,
+    pub tpos: V3,
+    pub vmax: f64,
+    pub dry: f64,
+    /// Where the nervous system wants the joint, and the same after activation lag.
+    pub want: V3,
+    pub lag: V3,
+    /// Extra voluntary target that replaces the policy's for this joint (aiming, reaching, guarding), with weight.
+    pub over: V3,
+    pub over_w: V3,
+    /// Share of strength left: 1 healthy, 0 destroyed. Kept per direction so a cut extensor still flexes.
+    pub cap_neg: V3,
+    pub cap_pos: V3,
+    pub tired_neg: V3,
+    pub tired_pos: V3,
+}
+
+#[derive(Clone, Debug)]
+pub struct Command {
+    /// Wanted ground velocity in world x, z.
+    pub vel: [f64; 2],
+    pub heading: f64,
+    /// 0 standing tall, 1 a deep crouch.
+    pub crouch: f64,
+    /// Ground point to stay over when `vel` is zero.
+    pub anchor: [f64; 2],
+}
 
 #[derive(Clone)]
-pub struct Person;
-impl Person { pub fn update(&mut self, _w: &mut World) {} }
-pub fn self_collides(_a: u8, _b: u8) -> bool { false }
+pub struct Person {
+    pub def: Arc<PersonDef>,
+    pub id: u32,
+    pub seg: [u32; SEGS],
+    pub joint: [u32; JOINTS],
+    pub muscles: Vec<Muscle>,
+    pub act: Vec<(usize, usize)>,
+    pub rest_c: Vec<f64>,
+    pub scale: Vec<f64>,
+    pub cmd: Command,
+    /// 1 awake, 0 unconscious or dead: every active torque is multiplied by it.
+    pub tone: f64,
+    /// Global multiplier on strength (fitness, blood loss).
+    pub vigor: f64,
+    /// Co-contraction of legs, trunk and arms.
+    pub brace: [f64; 3],
+    brace_lag: [f64; 3],
+    pub weight: f64,
+    pub leg: f64,
+    /// Control delay in 50 Hz steps before activation lag.
+    pub delay: usize,
+    pub history: Vec<Vec<f32>>,
+    pub load: [f64; SEGS],
+    load_acc: [f64; SEGS],
+    load_n: u32,
+    pub action: Vec<f32>,
+    pub policy: Option<Arc<Policy>>,
+    pub reflex_gain: f64,
+    past: Vec<[V3; JOINTS]>,
+    past_i: usize,
+    pub external: bool,
+}
+
+pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
+    let id = w.people.len() as u32;
+    let r = Q::from_rotation_y(yaw);
+    let (skin, cloth, sole) = (w.mat("skin"), w.mat("cloth"), w.mat("sole"));
+    let mut seg = [0u32; SEGS];
+    for s in 0..SEGS {
+        let j = def.joint(s);
+        let pts: Vec<V3> = def.hulls[NAMES[s]].iter().map(|p| arr(*p) - j).collect();
+        let hull = SharedShape::convex_hull(&pts).expect("segment hull");
+        let mp = anatomy::segment_mass(&def, s, &hull);
+        let b = w.add_body(mp.m, mp.com, mp.i, pos + r * j, r, Tag::Segment { person: id, seg: s as u8 });
+        let mat = match s { FOOT_L | FOOT_R | TOES_L | TOES_R => sole, HEAD | HAND_L | HAND_R => skin, _ => cloth };
+        w.add_collider(b, hull, Pose::IDENTITY, mat, L_BODY, u32::MAX);
+        w.bodies[b as usize].can_sleep = false;
+        seg[s] = b;
+    }
+    let size = def.mass * def.height / (82.0 * 1.80);
+    let sex = |s: usize| if def.sex == "m" { 1.0 } else if s >= 14 { 0.88 } else { 0.74 };
+    let mut joint = [0u32; JOINTS];
+    let mut muscles = vec![];
+    let mut act = vec![];
+    for s in 1..SEGS {
+        let p = PARENT[s];
+        let sp = anatomy::spec(s);
+        let f = anatomy::frame(&def, s);
+        let at = def.joint(s);
+        let la = at - def.joint(p) - w.bodies[seg[p] as usize].com;
+        let lb = -w.bodies[seg[s] as usize].com;
+        let mut j = Joint::new(seg[p], seg[s], la, lb, f, f);
+        j.lo = arr(sp.lo);
+        j.hi = arr(sp.hi);
+        j.soft = 0.14;
+        j.k_soft = arr(sp.ks) * size;
+        j.damp = arr(sp.d) * size;
+        joint[s - 1] = w.joints.len() as u32;
+        w.joints.push(j);
+        let q = size * sex(s);
+        muscles.push(Muscle {
+            kp: arr(sp.kp) * size, kd: arr(sp.kd) * size, tneg: arr(sp.tneg) * q, tpos: arr(sp.tpos) * q, vmax: sp.vmax, dry: sp.dry * size,
+            want: V3::ZERO, lag: V3::ZERO, over: V3::ZERO, over_w: V3::ZERO,
+            cap_neg: V3::ONE, cap_pos: V3::ONE, tired_neg: V3::ZERO, tired_pos: V3::ZERO,
+        });
+        for k in 0..3 { if sp.act[k] { act.push((s - 1, k)); } }
+    }
+    let (rest_c, scale) = posture(&act);
+    let leg = def.joint(14).y;
+    let mut p = Person {
+        id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
+        cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
+        tone: 1.0, vigor: 1.0, brace: [1.0; 3], brace_lag: [1.0; 3], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
+        action: vec![], policy: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; REFLEX_MS], past_i: 0, external: false,
+    };
+    p.action = vec![0.0; p.act.len() + 3];
+    p.pose(w, pos, yaw);
+    w.sleep_now_dirty();
+    w.people.push(p);
+    id as usize
+}
+
+/// Upright relaxed posture and how far one unit of policy output moves each coordinate.
+fn posture(act: &[(usize, usize)]) -> (Vec<f64>, Vec<f64>) {
+    let d = PI / 180.0;
+    let mut c = vec![];
+    let mut s = vec![];
+    for &(j, k) in act {
+        let n = NAMES[j + 1].trim_end_matches("_l").trim_end_matches("_r");
+        let (a, b) = match (n, k) {
+            ("abdomen", _) | ("thorax", _) | ("chest", _) => (0.0, 0.25),
+            ("neck", _) | ("head", _) => (0.0, 0.3),
+            ("clav", _) => (0.0, 0.2),
+            ("uarm", 0) => (4.0 * d, 0.9),
+            ("uarm", 1) => (-38.0 * d, 0.7),
+            ("uarm", _) => (-8.0 * d, 0.5),
+            ("farm", 0) => (16.0 * d, 0.8),
+            ("farm", _) => (0.0, 0.5),
+            ("hand", 0) => (6.0 * d, 0.3),
+            ("hand", _) => (0.0, 0.2),
+            ("thigh", 0) => (5.0 * d, 0.8),
+            ("thigh", 1) => (1.0 * d, 0.4),
+            ("thigh", _) => (4.0 * d, 0.35),
+            ("shank", 0) => (8.0 * d, 0.9),
+            ("foot", 0) => (3.0 * d, 0.6),
+            ("foot", _) => (0.0, 0.25),
+            ("toes", _) => (0.0, 0.3),
+            _ => (0.0, 0.3),
+        };
+        c.push(a);
+        s.push(b);
+    }
+    (c, s)
+}
+
+impl Person {
+    /// Put the body at rest in its relaxed posture with the soles on the floor.
+    pub fn pose(&mut self, w: &mut World, pos: V3, yaw: f64) {
+        for (i, &(j, k)) in self.act.iter().enumerate() {
+            let c = self.rest_c[i];
+            self.muscles[j].want[k] = c;
+            self.muscles[j].lag[k] = c;
+        }
+        let r = Q::from_rotation_y(yaw);
+        let mut o = [V3::ZERO; SEGS];
+        let mut q = [r; SEGS];
+        o[0] = pos + r * self.def.joint(0);
+        for s in 1..SEGS {
+            let p = PARENT[s];
+            let f = w.joints[self.joint[s - 1] as usize].fa;
+            q[s] = (q[p] * f * from_swing_twist(self.muscles[s - 1].lag) * f.conjugate()).normalize();
+            o[s] = o[p] + q[p] * (self.def.joint(s) - self.def.joint(p));
+        }
+        let mut low = f64::INFINITY;
+        for s in [FOOT_L, TOES_L, FOOT_R, TOES_R] {
+            for h in &self.def.hulls[NAMES[s]] { low = low.min((o[s] + q[s] * (arr(*h) - self.def.joint(s))).y); }
+        }
+        for s in 0..SEGS {
+            let b = self.seg[s] as usize;
+            let com = w.bodies[b].com;
+            let k = &mut w.kin[b];
+            k.q = q[s];
+            k.rot = M3::from_quat(q[s]);
+            k.x = o[s] + v3(0.0, pos.y - low, 0.0) + q[s] * com;
+            k.v = V3::ZERO;
+            k.w = V3::ZERO;
+        }
+        for &j in &self.joint { w.joints[j as usize].clear_impulses(); }
+        self.history.clear();
+        for p in self.past.iter_mut() { *p = [V3::ZERO; JOINTS]; }
+    }
+
+    pub fn joint_pos(&self, w: &World, s: usize) -> V3 { w.origin(self.seg[s]) }
+
+    pub fn com(&self, w: &World) -> (V3, V3) {
+        let (mut c, mut v, mut m) = (V3::ZERO, V3::ZERO, 0.0);
+        for &b in &self.seg {
+            let mb = w.bodies[b as usize].m;
+            c += w.kin[b as usize].x * mb;
+            v += w.kin[b as usize].v * mb;
+            m += mb;
+        }
+        (c / m, v / m)
+    }
+
+    pub fn update(&mut self, w: &mut World) {
+        let h = w.rates.h;
+        let ms = ((0.001 / h).round() as u64).max(1);
+        if w.tick % w.rates.collide == 0 { self.feel(w); }
+        let brain = ((0.02 / h).round() as u64).max(1);
+        if !self.external && (w.tick + (self.id as u64 * 7 % 10) * (brain / 10)) % brain == 0 {
+            self.sense(w);
+            if let Some(p) = self.policy.clone() {
+                let o = self.observation(w);
+                let mut a = std::mem::take(&mut self.action);
+                p.eval(&o, &mut a);
+                self.act_on(&a);
+                self.action = a;
+            }
+        }
+        if w.tick % ms == 0 { self.activate(w, h * ms as f64); }
+    }
+
+    /// Ground and object loads on each segment, averaged between control steps.
+    fn feel(&mut self, w: &World) {
+        let first = self.seg[0];
+        let last = first + SEGS as u32;
+        for &i in &w.active {
+            let p = &w.pairs[i as usize];
+            let ain = p.a >= first && p.a < last;
+            let bin = p.b >= first && p.b < last;
+            if ain == bin { continue; }
+            let s = if ain { p.a - first } else { p.b - first };
+            self.load_acc[s as usize] += p.load() / w.rates.h;
+        }
+        self.load_n += 1;
+    }
+
+    pub fn sense(&mut self, w: &World) {
+        let n = self.load_n.max(1) as f64;
+        for s in 0..SEGS { self.load[s] = self.load_acc[s] / n / self.weight; self.load_acc[s] = 0.0; }
+        self.load_n = 0;
+        let o = body_senses(self, w);
+        if self.history.is_empty() { self.history = vec![o; self.delay + 1]; return; }
+        self.history.remove(0);
+        self.history.push(o);
+        while self.history.len() < self.delay + 1 { let f = self.history[0].clone(); self.history.insert(0, f); }
+        while self.history.len() > self.delay + 1 { self.history.remove(0); }
+    }
+
+    pub fn observation(&self, w: &World) -> Vec<f32> {
+        let mut o = self.history[0].clone();
+        inner_senses(self, w, &mut o);
+        o
+    }
+
+    pub fn act_on(&mut self, a: &[f32]) {
+        for (i, &(j, k)) in self.act.iter().enumerate() {
+            let x = (a[i] as f64).clamp(-3.0, 3.0);
+            self.muscles[j].want[k] = self.rest_c[i] + self.scale[i] * x;
+        }
+        let n = self.act.len();
+        for i in 0..3 { self.brace[i] = (1.0 + 0.5 * a[n + i] as f64).clamp(0.35, 1.8); }
+    }
+
+    fn activate(&mut self, w: &mut World, dt: f64) {
+        let k_lag = dt / 0.040;
+        for i in 0..3 { self.brace_lag[i] += (self.brace[i] - self.brace_lag[i]) * k_lag; }
+        let old = self.past[self.past_i];
+        let mut now = [V3::ZERO; JOINTS];
+        for i in 0..JOINTS {
+            let j = &mut w.joints[self.joint[i] as usize];
+            let m = &mut self.muscles[i];
+            now[i] = j.cdot;
+            let want = m.want + (m.over - m.want) * m.over_w;
+            m.lag += (want - m.lag) * k_lag;
+            let s = i + 1;
+            let b = if s >= 14 { self.brace_lag[0] } else if s <= 5 { self.brace_lag[1] } else { self.brace_lag[2] };
+            let live = self.tone * self.vigor;
+            let reflex = (old[i] * self.reflex_gain * self.tone).clamp(V3::splat(-0.2), V3::splat(0.2));
+            j.target = m.lag - reflex;
+            for k in 0..3 {
+                let v = j.cdot[k] / m.vmax;
+                // Force falls as the muscle shortens faster and rises when it is stretched.
+                let hill = |v: f64| if v > 0.0 { ((1.0 - v) / (1.0 + 3.0 * v)).max(0.0) } else { 1.0 + 0.3 * (-v * 6.0).min(1.0) };
+                let (cn, cp) = (m.cap_neg[k] * (1.0 - 0.6 * m.tired_neg[k]), m.cap_pos[k] * (1.0 - 0.6 * m.tired_pos[k]));
+                j.tpos[k] = (m.tpos[k] * live * cp * hill(v)).max(m.dry);
+                j.tneg[k] = (m.tneg[k] * live * cn * hill(-v)).max(m.dry);
+                let share = 0.5 * (cn + cp);
+                j.kp[k] = m.kp[k] * b * self.tone * share;
+                j.kd[k] = m.kd[k] * b.sqrt() * self.tone * share + m.dry * 400.0 * (1.0 - self.tone * share);
+                let t = j.tau[k];
+                let use_n = (-t).max(0.0) / m.tneg[k].max(1e-3);
+                let use_p = t.max(0.0) / m.tpos[k].max(1e-3);
+                m.tired_neg[k] = (m.tired_neg[k] + dt * (use_n * use_n / 40.0 - m.tired_neg[k] / 90.0)).clamp(0.0, 1.0);
+                m.tired_pos[k] = (m.tired_pos[k] + dt * (use_p * use_p / 40.0 - m.tired_pos[k] / 90.0)).clamp(0.0, 1.0);
+            }
+        }
+        self.past[self.past_i] = now;
+        self.past_i = (self.past_i + 1) % self.past.len();
+    }
+
+    /// Set every muscle's strength share at joint `j` (index of the child segment minus one).
+    pub fn weaken(&mut self, j: usize, share: f64) {
+        self.muscles[j].cap_neg = V3::splat(share);
+        self.muscles[j].cap_pos = V3::splat(share);
+    }
+
+    /// Unconscious or dead bodies may come to rest and sleep.
+    pub fn set_tone(&mut self, w: &mut World, tone: f64) {
+        self.tone = tone;
+        for &b in &self.seg { w.bodies[b as usize].can_sleep = tone <= 0.0; w.wake(b); }
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "failure"
+version = "0.1.0"
+edition = "2021"
+description = "Bullets in flight, what happens when they hit, and how each material fails"
+
+[dependencies]
+glam = { version = "0.33", default-features = false, features = ["f64", "libm"] }
+libm = "0.2"
+
+[dev-dependencies]
+png = "0.17"
+
+[profile.release]
+opt-level = 3
+
+[profile.test]
+opt-level = 2

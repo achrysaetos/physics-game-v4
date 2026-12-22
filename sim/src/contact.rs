@@ -12,11 +12,7 @@ pub struct Point {
     pub rb: V3,
     pub sep: f64,
     pub ln: f64,
-    pub lt: V3,
-    /// Elastic tangential offset held by static friction.
-    pub d: V3,
     pub kn: f64,
-    pub kt: f64,
     pub touching: bool,
 }
 
@@ -49,6 +45,17 @@ pub struct Pair {
     pub t2: V3,
     pub pts: ArrayVec<Point, 8>,
     pub flat: Option<Flat>,
+    /// Friction acts at the load-weighted middle of the patch, so it survives points coming and going.
+    /// `d` and `da` are the elastic slide and twist that static friction is holding.
+    pub lt: V3,
+    pub d: V3,
+    pub ls: f64,
+    pub da: f64,
+    pub ca_r: V3,
+    pub cb_r: V3,
+    pub kt: f64,
+    pub ks: f64,
+    pub patch: f64,
     pub lr: V3,
     pub kr: f64,
     pub fresh: bool,
@@ -86,8 +93,8 @@ impl Pair {
             mu: (ma.mu * mb.mu).sqrt(),
             rest: ma.rest.min(mb.rest),
             hz: ma.hz.min(mb.hz),
-            crr: if round { 0.00011 + 0.02 / ma.hz.min(mb.hz).powi(2) * 40.0 } else { 0.0 },
-            n: V3::Y, t1: V3::X, t2: V3::Z, pts: ArrayVec::new(), flat: None, lr: V3::ZERO, kr: 0.0,
+            crr: if round { 0.00011 + 0.8 / ma.hz.min(mb.hz).powi(2) } else if ma.hz.min(mb.hz) < 60.0 { 0.004 } else { 0.0 },
+            n: V3::Y, t1: V3::X, t2: V3::Z, pts: ArrayVec::new(), flat: None, lt: V3::ZERO, d: V3::ZERO, ls: 0.0, da: 0.0, ca_r: V3::ZERO, cb_r: V3::ZERO, kt: 1.0, ks: 1.0, patch: 0.0, lr: V3::ZERO, kr: 0.0,
             fresh: true, touching: false, since: 1.0, hit_t: -1.0, hit_j: 0.0, hit_v: 0.0, slide_n: 0.0, slide_v: 0.0, man: vec![],
         }
     }
@@ -108,8 +115,7 @@ impl Pair {
                     for i in 0..4 {
                         let prev = old.iter().find(|p| p.fid == i as u64);
                         self.pts.push(Point { fid: i as u64, ra_l: V3::ZERO, rb_l: V3::ZERO, ra: V3::ZERO, rb: V3::ZERO, sep: 1.0,
-                            ln: prev.map_or(0.0, |p| p.ln), lt: prev.map_or(V3::ZERO, |p| p.lt), d: prev.map_or(V3::ZERO, |p| p.d),
-                            kn: 1.0, kt: 1.0, touching: prev.map_or(false, |p| p.touching) });
+                            ln: prev.map_or(0.0, |p| p.ln), kn: 1.0, touching: prev.map_or(false, |p| p.touching) });
                     }
                     self.place_flat(a, b, ka, kb);
                     self.masses(ka, kb);
@@ -128,12 +134,16 @@ impl Pair {
         }
         let Some((mi, _)) = deepest else { return };
         let m = &self.man[mi];
-        self.n = (pa.rotation * m.local_n1).normalize();
+        let n = (pa.rotation * m.local_n1).normalize();
+        self.n = n;
+        self.lt -= n * self.lt.dot(n);
+        self.d -= n * self.d.dot(n);
         let (t1, t2) = tangents(self.n);
         self.t1 = t1;
         self.t2 = t2;
         for p in m.points.iter() {
             if p.dist > margin || self.pts.is_full() { continue; }
+            if self.pts.iter().any(|q| (q.ra_l - a.local.transform_point(p.local_p1)).length_squared() < 1e-7) { continue; }
             let ra_l = a.local.transform_point(p.local_p1);
             let rb_l = b.local.transform_point(p.local_p2);
             let fid = ((p.fid1.0 as u64) << 32) | p.fid2.0 as u64;
@@ -141,31 +151,44 @@ impl Pair {
             let prev = old.iter().find(|q| q.fid == fid && near(q)).or_else(|| {
                 old.iter().filter(|q| (q.ra_l - ra_l).length_squared() < 1e-4 && !self.pts.iter().any(|r| r.fid == q.fid)).next()
             });
-            let (ln, mut lt, mut d, touching) = prev.map_or((0.0, V3::ZERO, V3::ZERO, false), |q| (q.ln, q.lt, q.d, q.touching));
-            lt -= self.n * lt.dot(self.n);
-            d -= self.n * d.dot(self.n);
+            let (ln, touching) = prev.map_or((0.0, false), |q| (q.ln, q.touching));
             let ra = ka.rot * ra_l;
             let rb = kb.rot * rb_l;
-            self.pts.push(Point { fid, ra_l, rb_l, ra, rb, sep: p.dist, ln, lt, d, kn: 1.0, kt: 1.0, touching });
+            self.pts.push(Point { fid, ra_l, rb_l, ra, rb, sep: p.dist, ln, kn: 1.0, touching });
         }
         self.masses(ka, kb);
     }
 
     fn masses(&mut self, a: &Kin, b: &Kin) {
         let im = a.im + b.im;
-        for p in self.pts.iter_mut() {
-            let (ra, rb) = (p.ra, p.rb);
-            let k = |u: V3| {
-                let ca = ra.cross(u);
-                let cb = rb.cross(u);
-                im + ca.dot(a.ii * ca) + cb.dot(b.ii * cb)
-            };
-            p.kn = k(self.n).max(1e-12);
-            p.kt = (0.5 * (k(self.t1) + k(self.t2))).max(1e-12);
-        }
+        let k = |ra: V3, rb: V3, u: V3| {
+            let ca = ra.cross(u);
+            let cb = rb.cross(u);
+            im + ca.dot(a.ii * ca) + cb.dot(b.ii * cb)
+        };
+        for p in self.pts.iter_mut() { p.kn = k(p.ra, p.rb, self.n).max(1e-12); }
+        self.centre();
+        let (ra, rb) = (self.ca_r, self.cb_r);
+        self.kt = (0.5 * (k(ra, rb, self.t1) + k(ra, rb, self.t2))).max(1e-12);
+        self.ks = self.n.dot((a.ii + b.ii) * self.n).max(1e-12);
         if self.crr > 0.0 {
             let k = a.ii + b.ii;
             self.kr = ((k.x_axis.x + k.y_axis.y + k.z_axis.z) / 3.0).max(1e-12);
+        }
+    }
+
+    fn centre(&mut self) {
+        let mut total = 0.0;
+        let (mut a, mut b) = (V3::ZERO, V3::ZERO);
+        for p in &self.pts { total += p.ln; a += p.ra * p.ln; b += p.rb * p.ln; }
+        if total > 0.0 {
+            self.ca_r = a / total;
+            self.cb_r = b / total;
+            self.patch = self.pts.iter().map(|p| p.ln * (p.ra - self.ca_r).length()).sum::<f64>() / total;
+        } else if let Some(p) = self.pts.iter().min_by(|p, q| p.sep.total_cmp(&q.sep)) {
+            self.ca_r = p.ra;
+            self.cb_r = p.rb;
+            self.patch = 0.0;
         }
     }
 
@@ -218,18 +241,23 @@ impl Pair {
                 p.sep = (b.x + p.rb - a.x - p.ra).dot(self.n);
             }
         }
+        if !self.touching { return; }
+        self.centre();
+        let (mut j, mut ta, mut tb) = (V3::ZERO, self.lr + self.n * self.ls, self.lr + self.n * self.ls);
         for p in self.pts.iter() {
             if p.ln == 0.0 { continue; }
-            let j = self.n * p.ln + p.lt;
-            a.v -= j * a.im;
-            b.v += j * b.im;
-            a.w -= a.ii * p.ra.cross(j);
-            b.w += b.ii * p.rb.cross(j);
+            let q = self.n * p.ln;
+            j += q;
+            ta += p.ra.cross(q);
+            tb += p.rb.cross(q);
         }
-        if self.crr > 0.0 {
-            a.w -= a.ii * self.lr;
-            b.w += b.ii * self.lr;
-        }
+        j += self.lt;
+        ta += self.ca_r.cross(self.lt);
+        tb += self.cb_r.cross(self.lt);
+        a.v -= j * a.im;
+        b.v += j * b.im;
+        a.w -= a.ii * ta;
+        b.w += b.ii * tb;
     }
 
     #[inline]
@@ -270,23 +298,34 @@ impl Pair {
             }
             total += p.ln;
         }
-        if total == 0.0 && self.pts.iter().all(|p| p.lt == V3::ZERO) { self.lr = V3::ZERO; return; }
-        for p in self.pts.iter_mut() {
-            let s = soft(p.kt, self.hz, 1.0, h);
-            let v = b.v + b.w.cross(p.rb) - a.v - a.w.cross(p.ra);
-            let e = v + p.d * s.beta + p.lt * s.gamma;
-            let x = -(self.t1 * e.dot(self.t1) + self.t2 * e.dot(self.t2)) / (p.kt + s.gamma);
-            let old = p.lt;
+        if total == 0.0 && !self.touching { return; }
+        {
+            let s = soft(self.kt, self.hz, 1.0, h);
+            let v = b.v + b.w.cross(self.cb_r) - a.v - a.w.cross(self.ca_r);
+            let e = v + self.d * s.beta + self.lt * s.gamma;
+            let x = -(self.t1 * e.dot(self.t1) + self.t2 * e.dot(self.t2)) / (self.kt + s.gamma);
+            let old = self.lt;
             let mut l = old + x;
-            let lim = self.mu * p.ln;
+            let lim = self.mu * total;
             let m = l.length();
             if m > lim { l *= if m > 0.0 { lim / m } else { 0.0 }; }
-            p.lt = l;
+            self.lt = l;
             let j = l - old;
             a.v -= j * a.im;
             b.v += j * b.im;
-            a.w -= a.ii * p.ra.cross(j);
-            b.w += b.ii * p.rb.cross(j);
+            a.w -= a.ii * self.ca_r.cross(j);
+            b.w += b.ii * self.cb_r.cross(j);
+        }
+        let grip = self.patch + if self.hz < 200.0 { 0.012 } else { 0.0003 };
+        {
+            let s = soft(self.ks, self.hz, 1.0, h);
+            let e = (b.w - a.w).dot(n) + self.da * s.beta + self.ls * s.gamma;
+            let lim = self.mu * total * grip;
+            let old = self.ls;
+            self.ls = (old - e / (self.ks + s.gamma)).clamp(-lim, lim);
+            let j = n * (self.ls - old);
+            a.w -= a.ii * j;
+            b.w += b.ii * j;
         }
         if self.crr > 0.0 {
             let lim = self.crr * total;
@@ -308,17 +347,26 @@ impl Pair {
         let mut vs = 0.0;
         for p in self.pts.iter_mut() {
             p.touching = p.ln > 0.0;
-            if !p.touching { p.d = V3::ZERO; p.lt = V3::ZERO; continue; }
-            let v = b.v + b.w.cross(p.rb) - a.v - a.w.cross(p.ra);
-            let vt = v - self.n * v.dot(self.n);
-            p.d += vt * h;
-            let w = 2.0 * PI * self.hz.min(0.16 / h);
-            let kt = w * w / p.kt;
-            let lim = self.mu * p.ln / h / kt;
-            let m = p.d.length();
-            if m > lim { p.d *= lim / m; }
             j += p.ln;
-            vs += vt.length() * p.ln;
+        }
+        if j > 0.0 {
+            let v = b.v + b.w.cross(self.cb_r) - a.v - a.w.cross(self.ca_r);
+            let vt = v - self.n * v.dot(self.n);
+            vs = vt.length() * j;
+            let w = 2.0 * PI * self.hz.min(0.16 / h);
+            self.d += vt * h;
+            let lim = self.mu * j / h * self.kt / (w * w);
+            let m = self.d.length();
+            if m > lim { self.d *= lim / m; }
+            let grip = self.patch + if self.hz < 200.0 { 0.012 } else { 0.0003 };
+            let lim = self.mu * j * grip / h * self.ks / (w * w);
+            self.da = (self.da + (b.w - a.w).dot(self.n) * h).clamp(-lim, lim);
+        } else {
+            self.d = V3::ZERO;
+            self.da = 0.0;
+            self.lt = V3::ZERO;
+            self.ls = 0.0;
+            self.lr = V3::ZERO;
         }
         if j > 0.0 {
             self.slide_n += j;

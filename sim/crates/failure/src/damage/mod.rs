@@ -1,0 +1,385 @@
+//! What a hit leaves behind. A `Scar` is a compact, permanent description; `Scar::geometry`
+//! rebuilds the same triangles from it whenever the renderer asks.
+mod eject;
+mod metal;
+mod paper;
+mod soft;
+mod spall;
+mod timber;
+
+use crate::geom::{Convex, Frame, Layer, Mesh};
+use crate::hit::{Cell, Context};
+use crate::m;
+use crate::material::{Family, Material};
+use crate::rng::Rng;
+use glam::{DQuat, DVec2, DVec3};
+
+pub use metal::{Dish, Petals};
+pub use paper::{Blown, Punched};
+pub use soft::{Lip, Threads};
+pub use spall::{Cone, Spall, TileBreak};
+pub use timber::{Splintered, Tuck};
+
+/// Points round every closed outline, so faces and bores always stitch.
+pub const N: usize = 60;
+
+/// A loose solid that has just broken off. `shape` is centred on its centre of mass.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub material: Material,
+    pub shape: Convex,
+    pub pos: DVec3,
+    pub rot: DQuat,
+    pub vel: DVec3,
+    pub ang: DVec3,
+    pub mass: f64,
+}
+
+impl Piece {
+    pub fn energy(&self) -> f64 {
+        0.5 * self.mass * self.vel.length_squared() + 0.5 * self.ang.dot(self.spin_momentum())
+    }
+    /// Rough inertia: a solid ball of the same extent. Chips are too small for more to show.
+    pub fn spin_momentum(&self) -> DVec3 {
+        let r2 = self.shape.verts.iter().map(|v| v.length_squared()).fold(0.0, f64::max);
+        self.ang * (0.25 * self.mass * r2)
+    }
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrainKind {
+    /// Airborne powder. `size` is the radius of the puff it stands for.
+    Dust = 0,
+    /// A solid crumb that falls and stays.
+    Crumb = 1,
+    Splinter = 2,
+    Spark = 3,
+    Fibre = 4,
+    /// Fine droplets from a body.
+    Mist = 5,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grain {
+    pub kind: GrainKind,
+    pub material: Material,
+    pub pos: DVec3,
+    pub vel: DVec3,
+    pub size: f64,
+    pub mass: f64,
+    pub opacity: f64,
+    /// 0 cold to 1 glowing.
+    pub heat: f64,
+}
+
+impl Grain {
+    pub fn energy(&self) -> f64 {
+        0.5 * self.mass * self.vel.length_squared()
+    }
+}
+
+/// A crack in a face, as points in that face's `u`, `v`, widest at the first point.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Crack {
+    pub path: Vec<DVec2>,
+    pub width: f64,
+}
+
+/// One face of the scar. Every variant can stand alone or open into a bore.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Face {
+    Spall(Spall),
+    Tile(TileBreak),
+    Cone(Cone),
+    Punched(Punched),
+    Blown(Blown),
+    Dish(Dish),
+    Petals(Petals),
+    Tuck(Tuck),
+    Splintered(Splintered),
+    Threads(Threads),
+    Lip(Lip),
+}
+
+impl Face {
+    fn build(&self, seed: u32, hole: Option<&[DVec3]>, out: &mut Mesh) -> Vec<DVec2> {
+        let mut rng = Rng::new(seed as u64);
+        match self {
+            Face::Spall(f) => f.build(seed, &mut rng, hole, out),
+            Face::Tile(f) => f.build(seed, &mut rng, hole, out),
+            Face::Cone(f) => f.build(seed, &mut rng, hole, out),
+            Face::Punched(f) => f.build(&mut rng, hole, out),
+            Face::Blown(f) => f.build(seed, &mut rng, hole, out),
+            Face::Dish(f) => f.build(seed, &mut rng, hole, out),
+            Face::Petals(f) => f.build(&mut rng, hole, out),
+            Face::Tuck(f) => f.build(&mut rng, hole, out),
+            Face::Splintered(f) => f.build(&mut rng, hole, out),
+            Face::Threads(f) => f.build(&mut rng, hole, out),
+            Face::Lip(f) => f.build(&mut rng, hole, out),
+        }
+    }
+    /// Depth below the face at which the bore starts.
+    fn mouth(&self) -> f64 {
+        match self {
+            Face::Spall(f) => f.depth,
+            Face::Tile(f) => f.spall.depth,
+            Face::Cone(f) => f.depth,
+            Face::Punched(f) => f.dimple + 0.4e-3,
+            Face::Blown(f) => f.depth,
+            Face::Dish(f) => f.depth,
+            Face::Petals(_) => 0.0,
+            Face::Tuck(f) => f.depth,
+            Face::Splintered(f) => f.depth * 0.5,
+            Face::Threads(_) => 0.0,
+            Face::Lip(_) => 0.3e-3,
+        }
+    }
+}
+
+/// The way through, an ellipse that grows from entry to exit when the bullet travels side-on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bore {
+    /// Half axes at entry and at exit.
+    pub entry: DVec2,
+    pub exit: DVec2,
+    /// Direction of the long axis, angle in the entry frame.
+    pub turn: f64,
+    /// Unevenness of the wall as a share of the radius.
+    pub rough: f64,
+    pub layer: Layer,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scar {
+    pub material: Material,
+    pub seed: u32,
+    /// Entry face. Origin is the point struck.
+    pub frame: Frame,
+    /// Direction the bullet was going.
+    pub dir: DVec3,
+    pub front: Face,
+    /// The far face, when it was hurt.
+    pub back: Option<(Frame, Face)>,
+    /// Open from one face to the other. Light passes.
+    pub bore: Option<Bore>,
+    pub cracks: Vec<Crack>,
+    /// Largest distance from the origin that the scar changes, for culling and overlap tests.
+    pub reach: f64,
+}
+
+/// Triangles of a scar in entry-frame coordinates, and the outlines to remove from the flat faces.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Geometry {
+    /// Cut this out of the entry face, in `frame` u, v.
+    pub cut_front: Vec<DVec2>,
+    /// Cut this out of the far face, in the back frame's u, v.
+    pub cut_back: Vec<DVec2>,
+    /// The clear opening at the entry face. Empty when nothing shows through.
+    pub open: Vec<DVec2>,
+    pub mesh: Mesh,
+}
+
+fn ellipse(half: DVec2, turn: f64, i: usize) -> DVec2 {
+    let t = m::TAU * i as f64 / N as f64 - turn;
+    let (c, s) = (m::cos(t), m::sin(t));
+    let r = half.x * half.y / m::sqrt((half.y * c) * (half.y * c) + (half.x * s) * (half.x * s));
+    ang(i) * r
+}
+
+pub(crate) fn ang(i: usize) -> DVec2 {
+    let t = m::TAU * i as f64 / N as f64;
+    DVec2::new(m::cos(t), m::sin(t))
+}
+
+impl Scar {
+    pub fn geometry(&self) -> Geometry {
+        let mut g = Geometry::default();
+        let mut rng = Rng::new(self.seed as u64 ^ 0xb0_4e);
+        let d = self.frame.dir_to_local(self.dir);
+        // Sideways drift of the bore per metre of depth.
+        let skew = DVec2::new(d.x, d.y) / (-d.z).max(0.15);
+        let rings = self.bore.map(|b| {
+            let nz = crate::rng::RimNoise::new(&mut rng, 0.5);
+            let wall = |half: DVec2, c: DVec2, z: f64, k: f64| -> Vec<DVec3> {
+                (0..N).map(|i| (c + ellipse(half, b.turn, i) * (1.0 + b.rough * k * nz.at(m::TAU * i as f64 / N as f64 + k))).extend(-z)).collect()
+            };
+            let z0 = self.front.mouth();
+            let first = wall(b.entry, skew * z0, z0, 1.0);
+            let (z1, c1) = match &self.back {
+                Some((f, face)) => {
+                    let o = self.frame.to_local(f.o);
+                    let z = (-o.z - face.mouth()).max(z0 + 1e-5);
+                    (z, DVec2::new(o.x, o.y) - skew * face.mouth().min(-o.z))
+                }
+                None => (z0 + 1e-3, skew * z0),
+            };
+            let mid = wall((b.entry + b.exit) * 0.5, (skew * z0 + c1) * 0.5, (z0 + z1) * 0.5, 1.6);
+            let last = wall(b.exit, c1, z1, 2.2);
+            (first, mid, last, b.layer)
+        });
+        g.cut_front = self.front.build(self.seed, rings.as_ref().map(|r| &r.0[..]), &mut g.mesh);
+        if let Some((frame, face)) = &self.back {
+            let hole = rings.as_ref().map(|r| {
+                (0..N).map(|i| frame.to_local(self.frame.to_world(r.2[(N - i) % N]))).collect::<Vec<_>>()
+            });
+            let mut far = Mesh::default();
+            g.cut_back = face.build(self.seed ^ 0x5bd1_e995, hole.as_deref(), &mut far);
+            let base = g.mesh.pos.len() as u32;
+            for (i, p) in far.pos.iter().enumerate() {
+                let w = frame.to_world(DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64));
+                let q = self.frame.to_local(w);
+                g.mesh.pos.push([q.x as f32, q.y as f32, q.z as f32]);
+                g.mesh.layer.push(far.layer[i]);
+                g.mesh.amount.push(far.amount[i]);
+            }
+            g.mesh.tri.extend(far.tri.iter().map(|t| t.map(|i| i + base)));
+        }
+        if let Some((first, mid, last, layer)) = rings {
+            let (a, b, c) = (g.mesh.ring(&first, layer, 1.0), g.mesh.ring(&mid, layer, 1.0), g.mesh.ring(&last, layer, 1.0));
+            g.mesh.band(a, b, N as u32);
+            g.mesh.band(b, c, N as u32);
+            g.open = first.iter().map(|p| p.truncate()).collect();
+        }
+        for c in &self.cracks {
+            crack_ribbon(c, &mut g.mesh);
+        }
+        g.mesh = g.mesh.finish();
+        g
+    }
+}
+
+/// Cracks lie a hair above the face so they draw over it.
+fn crack_ribbon(c: &Crack, out: &mut Mesh) {
+    let n = c.path.len();
+    let (mut l, mut r) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    for i in 0..n {
+        let d = c.path[(i + 1).min(n - 1)] - c.path[i.saturating_sub(1)];
+        let side = d.perp().normalize_or_zero();
+        let t = 1.0 - i as f64 / (n - 1).max(1) as f64;
+        let w = side * (0.5 * c.width * m::sqrt(t));
+        l.push(out.vert((c.path[i] + w).extend(4e-5), Layer::Crack, 0.3 + 0.7 * t));
+        r.push(out.vert((c.path[i] - w).extend(4e-5), Layer::Crack, 0.3 + 0.7 * t));
+    }
+    out.ribbon(&l, &r);
+}
+
+/// A wandering crack from `from` along `dir`.
+pub(crate) fn wander(from: DVec2, dir: DVec2, len: f64, jag: f64, rng: &mut Rng) -> Vec<DVec2> {
+    let steps = 7 + (len / 0.012) as usize;
+    let steps = steps.min(24);
+    let (mut p, mut d) = (from, dir);
+    let mut out = vec![p];
+    for _ in 0..steps {
+        let turn = jag * rng.gauss();
+        d = DVec2::new(m::cos(turn), m::sin(turn)).rotate(d);
+        d = (d * 0.8 + dir * 0.2).normalize();
+        p += d * (len / steps as f64) * rng.range(0.6, 1.4);
+        out.push(p);
+    }
+    out
+}
+
+pub(crate) struct Made {
+    pub scar: Scar,
+    pub pieces: Vec<Piece>,
+    pub grains: Vec<Grain>,
+}
+
+/// Half axes of the hole the bullet punches, long when it arrives or leaves side-on.
+fn print(b: &crate::bullet::Bullet, sin: f64) -> DVec2 {
+    let r = 0.5 * b.calibre;
+    let long = m::mix(r, 0.5 * b.length.max(b.calibre), m::sin(b.yaw).abs());
+    DVec2::new((long / sin.max(0.35)).max(r), r)
+}
+
+pub(crate) fn fail(cx: &Context, rng: &mut Rng) -> Made {
+    let seed = (rng.u64() >> 32) as u32;
+    let d = cx.frame.dir_to_local(cx.dir);
+    let entry = print(cx.before, cx.sin);
+    let exit = print(cx.after, cx.sin);
+    let lean = if entry.x > entry.y * 1.05 && cx.sin < 0.97 {
+        DVec2::new(d.x, d.y)
+    } else {
+        let y = cx.frame.dir_to_local(cx.after.yaw_dir);
+        DVec2::new(y.x, y.y)
+    };
+    let mut job = Job {
+        cx,
+        rng,
+        made: Made {
+            scar: Scar {
+                material: cx.hit.material,
+                seed,
+                frame: cx.frame,
+                dir: cx.dir,
+                front: Face::Lip(Lip { radius: 0.0, lip: 0.0, stress: 0.0, slit: 0.0 }),
+                back: None,
+                bore: cx.exit.map(|_| Bore { entry, exit, turn: m::atan2(lean.y, lean.x), rough: 0.04, layer: Layer::Broken }),
+                cracks: Vec::new(),
+                reach: 0.0,
+            },
+            pieces: Vec::new(),
+            grains: Vec::new(),
+        },
+        tangent: DVec2::new(d.x, d.y),
+    };
+    match cx.family {
+        Family::Masonry => job.masonry(),
+        Family::Tile => job.tile(),
+        Family::Board => job.drywall(),
+        Family::Card => job.card(),
+        Family::Timber => job.timber(),
+        Family::Metal => job.metal(),
+        Family::Glass => job.glass(),
+        Family::Polymer => job.polymer(),
+        Family::Rubber => job.rubber(),
+        Family::Weave => job.weave(),
+        Family::Skin => job.skin(),
+        Family::Wool => job.wool(),
+    }
+    let mut made = job.made;
+    eject::limit(&mut made, 0.45 * cx.lost);
+    made
+}
+
+/// One hit being turned into damage.
+pub(crate) struct Job<'a, 'b> {
+    cx: &'a Context<'b>,
+    rng: &'a mut Rng,
+    made: Made,
+    /// Bullet direction within the face, length cos of the incidence angle.
+    tangent: DVec2,
+}
+
+impl Job<'_, '_> {
+    fn through(&self) -> bool {
+        self.cx.exit.is_some()
+    }
+    /// Stretch along the path for a slanting or skipping hit.
+    fn stretch(&self) -> f64 {
+        let s = (1.0 / self.cx.sin).min(4.5);
+        if self.cx.skipped { s.max(1.5) } else { s.min(1.8) }
+    }
+    fn front(&mut self, f: Face, reach: f64) {
+        self.made.scar.front = f;
+        self.made.scar.reach = self.made.scar.reach.max(reach);
+    }
+    fn back(&mut self, f: Face, reach: f64) {
+        if let Some(fr) = self.cx.exit.or(self.cx.back) {
+            self.made.scar.back = Some((fr, f));
+            self.made.scar.reach = self.made.scar.reach.max(reach + self.cx.path);
+        }
+    }
+    fn cell(&self) -> Cell {
+        self.cx.hit.cell.unwrap_or_else(|| {
+            let f = &self.cx.frame;
+            let v = (DVec3::Y - f.n * f.n.y).try_normalize().unwrap_or(f.v);
+            let u = v.cross(f.n);
+            let (a, b) = (f.o.dot(u), f.o.dot(v));
+            let s = 0.2;
+            let centre = f.o + u * ((m::floor(a / s) + 0.5) * s - a) + v * ((m::floor(b / s) + 0.5) * s - b);
+            Cell { centre, u, v, size: DVec2::splat(s - 0.002) }
+        })
+    }
+}

@@ -91,7 +91,7 @@ impl World {
             ii: rot * inv * rot.transpose(), rot, f: V3::ZERO, t: V3::ZERO,
         });
         self.bodies.push(Body {
-            m, inertia, inv_inertia: inv, com, tag, awake: dynamic, can_sleep: true, still: 0.0, group: 0,
+            m, inertia, inv_inertia: inv, com, tag, awake: dynamic, can_sleep: true, still: 0.0, was: (V3::ZERO, Q::IDENTITY), group: 0,
             colliders: vec![], alive: true, lin_damp: 0.0, ang_damp: 0.0,
         });
         self.sleep_dirty = true;
@@ -151,6 +151,8 @@ impl World {
         self.pairs.retain(|p| p.ca != c && p.cb != c);
         for b in touched { self.wake(b); }
     }
+
+    pub fn sleep_now_dirty(&mut self) { self.sleep_dirty = true; }
 
     pub fn origin(&self, b: u32) -> V3 {
         let k = &self.kin[b as usize];
@@ -471,8 +473,9 @@ impl World {
         for &b in &self.awake {
             let k = &self.kin[b as usize];
             let bd = &mut self.bodies[b as usize];
-            let quiet = bd.can_sleep && k.v.length_squared() < 0.02f64.powi(2) && k.w.length_squared() < 0.15f64.powi(2);
-            bd.still = if quiet { bd.still + dt } else { 0.0 };
+            let turned = 1.0 - k.q.dot(bd.was.1).abs();
+            let quiet = bd.can_sleep && (k.x - bd.was.0).length_squared() < 0.0012f64.powi(2) && turned < 3.0e-5;
+            if quiet { bd.still += dt } else { bd.still = 0.0; bd.was = (k.x, k.q); }
             let r = find(&mut root, b) as usize;
             least[r] = least[r].min(bd.still);
         }

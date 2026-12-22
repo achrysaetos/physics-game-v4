@@ -39,6 +39,8 @@ pub struct Body {
     pub awake: bool,
     pub can_sleep: bool,
     pub still: f64,
+    /// Pose when it last started to look still.
+    pub was: (V3, Q),
     pub group: u32,
     pub colliders: Vec<u32>,
     pub alive: bool,
