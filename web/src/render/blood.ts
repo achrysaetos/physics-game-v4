@@ -131,7 +131,8 @@ export class Blood {
           this.scene.children = [mesh]; r.render(this.scene, this.camera);
         }
       }
-      if (t.fresh || f.time < p.time - 1e-6) {
+      // Going back, it is grown again once it is a tenth of its age too old, not for every picture.
+      if (t.fresh || f.time < p.time - 0.1 * t.age - 1e-6) {
         r.setRenderTarget(this.frame(this.now, t.patch)); r.clear(true, false, false);
         p.time = f.time - t.age; p.lost = 0;
       }

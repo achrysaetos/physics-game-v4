@@ -29,26 +29,14 @@ pub struct Air {
 
 #[inline] fn at(x: usize, y: usize, z: usize) -> usize { x + N[0] * (z + N[2] * y) }
 
-fn sample(f: &[f32], p: [f64; 3]) -> f64 {
-    let mut i = [0usize; 3];
-    let mut t = [0.0; 3];
-    for k in 0..3 {
-        let x = p[k].clamp(0.0, N[k] as f64 - 1.001);
-        i[k] = x as usize;
-        t[k] = x - i[k] as f64;
-    }
-    let g = |a: usize, b: usize, c: usize| f[at(i[0] + a, i[1] + b, i[2] + c)] as f64;
-    let row = |b: usize, c: usize| g(0, b, c) * (1.0 - t[0]) + g(1, b, c) * t[0];
-    (row(0, 0) * (1.0 - t[2]) + row(0, 1) * t[2]) * (1.0 - t[1]) + (row(1, 0) * (1.0 - t[2]) + row(1, 1) * t[2]) * t[1]
-}
-
 impl Air {
     pub fn at(&self, p: V3) -> V3 {
         if self.u.is_empty() || self.asleep { return V3::ZERO; }
         self.sample_at((p - ORG) / CELL)
     }
     fn sample_at(&self, g: V3) -> V3 {
-        v3(sample(&self.u, [g.x, g.y - 0.5, g.z - 0.5]), sample(&self.v, [g.x - 0.5, g.y, g.z - 0.5]), sample(&self.w, [g.x - 0.5, g.y - 0.5, g.z]))
+        let g = g.as_vec3();
+        v3(pick(&self.u, [g.x, g.y - 0.5, g.z - 0.5]) as f64, pick(&self.v, [g.x - 0.5, g.y, g.z - 0.5]) as f64, pick(&self.w, [g.x - 0.5, g.y - 0.5, g.z]) as f64)
     }
 
     /// Hand dust or smoke of this much extinction area, m2, to the cells round a point.
@@ -58,20 +46,21 @@ impl Air {
         let r = (size / CELL).clamp(0.6, 2.0);
         let c = [g.x.round() as i64, g.y.round() as i64, g.z.round() as i64];
         let mut near = [(0usize, 0.0f64); 27];
-        let (mut n, mut sum) = (0, 0.0);
+        let (mut n, mut sum, mut closest) = (0, 0.0, (0, f64::MAX));
         for y in c[1] - 1..=c[1] + 1 { for z in c[2] - 1..=c[2] + 1 { for x in c[0] - 1..=c[0] + 1 {
             if x < 0 || y < 0 || z < 0 || x >= N[0] as i64 || y >= N[1] as i64 || z >= N[2] as i64 { continue; }
             let i = at(x as usize, y as usize, z as usize);
             if !self.open.is_empty() && self.open[i] == 0.0 { continue; }
             let d = (v3(x as f64, y as f64, z as f64) - g).length_squared();
             let k = (1.0 - d / (4.0 * r * r)).max(0.0);
-            // Beside a wall every open cell can lie out of reach; then the nearest takes it all.
-            let k = k * k * k + 1e-9 * exp(-8.0 * d);
-            near[n] = (i, k);
+            if d < closest.1 { closest = (i, d); }
+            near[n] = (i, k * k * k);
             n += 1;
-            sum += k;
+            sum += near[n - 1].1;
         } } }
-        if sum <= 0.0 { return; }
+        if n == 0 { return; }
+        // Beside a wall every open cell can lie out of reach; then the nearest takes it all.
+        if sum <= 1e-9 { (near[0], n, sum) = ((closest.0, 1.0), 1, 1.0); }
         for (i, k) in &near[..n] { self.haze[*i] += (area / (CELL * CELL * CELL) * k / sum) as f32; }
     }
 
@@ -128,13 +117,17 @@ impl Air {
 
     pub fn step(&mut self, w: &World) {
         let every = (EVERY / w.rates.h).round() as u64;
-        if w.tick % every != 0 || self.haze.is_empty() { return; }
+        // In two halves, so that no picture has to wait for both.
+        let (push, carry) = (w.tick % every == 0, w.tick % every == every / 2);
+        if !(push || carry) || self.haze.is_empty() { return; }
         if self.open.is_empty() { self.map(w); }
         let dt = every as f64 * w.rates.h;
         if w.tick % (8 * every) == 0 { self.thin(8.0 * dt); }
         if self.u.is_empty() || self.asleep { return; }
-        self.bodies(w, dt);
-        self.project();
+        if push {
+            self.bodies(w, dt);
+            return self.project();
+        }
         self.carry(dt);
         let mut e = 0.0f64;
         for i in 0..CELLS { e += (self.u[i] * self.u[i] + self.v[i] * self.v[i] + self.w[i] * self.w[i]) as f64; }

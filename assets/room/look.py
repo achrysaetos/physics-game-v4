@@ -1,12 +1,13 @@
 """Pictures of the room from the player's own camera, in the game's renderer.
 
     cd web && node tools/shot.mjs --serve 5990 &
-    /opt/tr/bin/python assets/room/look.py OUT [set or view ...] [w=960] [samples=4] [fresh=1] [file=moment.bin]
+    /opt/tr/bin/python assets/room/look.py OUT [set or view ...] [w=960] [samples=4] [fresh=1] [file=moment.bin] [port=5990,5991] [name=views]
 
 Views are x, y, z, yaw, tilt, tall of the crane in web/src/app/camera.ts: yaw 0 looks north, pi/2 west, -pi/2 east.
-Writes OUT/<view>.png and OUT/<set>.jpg with the views of a set side by side.
+Writes OUT/<view>.png and OUT/<set>N.jpg with the views of a set four at a time. Several ports share the work between several servers.
 """
 import json, math, os, sys, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageDraw
 
 P = math.pi
@@ -25,27 +26,34 @@ SETS = {
 }
 HITS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../web/takes/breaks.json')))
 SETS['hits'] = {k: (*h['to'], h['yaw'], h['tilt'], h['tall']) for k, h in HITS.items()}     # after takes/breaks.mjs
+SETS['close'] = {'c_' + k: (*h['to'], h['yaw'], h['tilt'], .22) for k, h in HITS.items()}
 ALL = {k: v for s in SETS.values() for k, v in s.items()}
+
+
+def shoot(port, out, opt, views, w, h):
+    """One request to one shot server: the pictures of these views, and its closing line."""
+    q = f"scene={'moment&file=' + opt['file'] if 'file' in opt else 'empty'}&samples={opt.get('samples', 4)}&view=" + ','.join('~' + '_'.join(f'{x:.4f}' for x in v) for v in views.values()) + ('&' + opt['q'] if 'q' in opt else '')
+    a = dict(out=f'{out}/v{port}.png', q=q, w=w, h=h, **({'fresh': 1} if 'fresh' in opt else {}))
+    log = urllib.request.urlopen(f'http://localhost:{port}/shot?' + urllib.parse.urlencode(a), timeout=1200).read().decode(); files = [l for l in log.splitlines() if l.endswith('.png') and l.startswith('/')]
+    if len(files) != len(views): sys.exit(log)
+    for f, k in zip(files, views): os.replace(f, f'{out}/{k}.png')
+    return log.splitlines()[-1]
 
 
 def main(out, *rest):
     opt = dict(a.split('=', 1) for a in rest if '=' in a); names = [a for a in rest if '=' not in a] or ['round', 'mid', 'near']
-    w = int(opt.get('w', 960)); h = w * 5 // 8; os.makedirs(out, exist_ok=True)
-    for name in names:
-        views = SETS.get(name) or {name: ALL[name] if name in ALL else tuple(map(float, name.split(',')))}
-        q = f"scene={'moment&file=' + opt['file'] if 'file' in opt else 'empty'}&samples={opt.get('samples', 4)}&view=" + ','.join('~' + '_'.join(f'{x:.4f}' for x in v) for v in views.values()) + ('&' + opt['q'] if 'q' in opt else '')
-        a = dict(out=f'{out}/v.png', q=q, w=w, h=h, **({'fresh': 1} if 'fresh' in opt else {})); opt.pop('fresh', None)
-        log = urllib.request.urlopen(f"http://localhost:{opt.get('port', 5990)}/shot?" + urllib.parse.urlencode(a), timeout=1200).read().decode()
-        files = [l for l in log.splitlines() if l.endswith('.png') and l.startswith('/')]
-        if len(files) != len(views): sys.exit(log)
-        ims = []
-        for f, k in zip(files, views):
-            os.replace(f, f'{out}/{k}.png'); im = Image.open(f'{out}/{k}.png').convert('RGB'); ImageDraw.Draw(im).text((8, 6), k, fill=(255, 220, 90)); ims.append(im)
+    w = int(opt.get('w', 960)); h = w * 5 // 8; os.makedirs(out, exist_ok=True); ports = opt.get('port', '5990').split(','); sets = {n: SETS[n] for n in names if n in SETS}
+    single = {n: ALL[n] if n in ALL else tuple(map(float, n.split(','))) for n in names if n not in SETS}
+    if single: sets[opt.get('name', 'views')] = single
+    for name, views in sets.items():
+        ks = list(views); parts = [{k: views[k] for k in ks[i * len(ks) // len(ports):(i + 1) * len(ks) // len(ports)]} for i in range(len(ports))]
+        with ThreadPoolExecutor() as pool: done = list(pool.map(lambda a: shoot(a[0], out, opt, a[1], w, h), [(p, v) for p, v in zip(ports, parts) if v]))
+        opt.pop('fresh', None); ims = []
+        for k in ks: im = Image.open(f'{out}/{k}.png').convert('RGB'); ImageDraw.Draw(im).text((8, 6), k, fill=(255, 220, 90)); ims.append(im)
         if len(ims) > 1:
-            cols = 2 if len(ims) <= 8 else 4; cw = 1920 // 2 if cols == 2 else 720; ch = cw * 5 // 8; per = cols * (3 if cols == 2 else 2)
             for s in range(0, len(ims), 4):
                 part = ims[s:s + 4]; S = Image.new('RGB', (1920, 1200 if len(part) > 2 else 600)); [S.paste(i.resize((960, 600), Image.LANCZOS), (k % 2 * 960, k // 2 * 600)) for k, i in enumerate(part)]; S.save(f'{out}/{name}{s // 4}.jpg', quality=92)
-        print(name, log.splitlines()[-1])
+        print(name, *done)
 
 
 if __name__ == '__main__': main(*sys.argv[1:])

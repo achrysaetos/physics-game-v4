@@ -111,6 +111,8 @@ impl Shotgun {
             mouth.brink(63, c, lead[2], -1.0, long, 0.004, side, &mut q);
             mouth.flat(56, c, front[1], long, ck.mouth_r - LIP, &mut q);
             mouth.flat(57, c, front[2], long, ck.mouth_r - LIP, &mut q);
+            mouth.flat(58, c, lead[1], long, ck.mouth_r - LIP, &mut q);
+            mouth.flat(59, c, lead[2], long, ck.mouth_r - LIP, &mut q);
             let where_ = |p: DVec2| if p.y > hi + 0.002 { Hit::ShellChamber } else { Hit::ShellTube };
             wall.press(hits, TUBE, c, &p, where_);
             mouth.press(hits, spot::BARREL, c, &q, where_);
@@ -214,7 +216,8 @@ impl Shotgun {
         // Once its mouth is clear of the barrel and of the front of the port, what the ejector pushes swings out of the plane.
         let clear = ch.mouth_z.min(s.port.z_front) - 1.0e-4;
         for c in carts[1..].iter_mut().flatten().filter(|c| c.fly.is_none()) {
-            let mouth = c.at(c.len(ck), 0.0).x;
+            // The corner of the mouth that reaches farthest forward.
+            let mouth = c.at(c.len(ck), 0.0).x + ck.mouth_r * c.a.y.abs();
             let kicked = self.sides.kick == Some(c.tag) && c.hook == Hook::Under && c.head().x < s.ejector.tip.z + self.k.q[D::Ejector as usize];
             if mouth < clear && c.rail == Rail::Front && (kicked || c.a.x < 0.77) {
                 c.take_off();

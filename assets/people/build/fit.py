@@ -128,6 +128,19 @@ def fit(pid):
     return dict(id=pid, person=p, v=v, balls=balls, sliders=x, measured=_measure(v), rig=B.rig(v))
 
 
+# MakeHuman bends the fingers where they part from each other; the knuckles are this much nearer the wrist, m at 1.80 m
+KNUCKLE = dict(index=.015, middle=.013, ring=.013, little=.012)
+
+
+def knuckle(q, wrist, f, k):
+    """The joints of finger `f` with the first of them in its knuckle."""
+    q = np.array(q, float)
+    if f in KNUCKLE:
+        back = np.asarray(wrist) - q[0]
+        q[0] += back / np.linalg.norm(back) * KNUCKLE[f] * k
+    return q
+
+
 def skeleton(F):
     """Anatomical joint centres. MakeHuman's limb joints are used where they sit right; the hip, spine,
     shoulder and skull base come from published proportions measured against this person's own skin."""
@@ -162,7 +175,7 @@ def skeleton(F):
         J[f"farm_{s}"] = r[f"lowerarm01.{S}"][1]
         J[f"hand_{s}"] = r[f"wrist.{S}"][1]
         tips[f"hand_{s}"] = r[f"finger3-3.{S}"][2]
-    fingers = {s: {f: np.array([r[f"finger{i+1}-{j}.{S}"][1] for j in (1, 2, 3)] + [r[f"finger{i+1}-3.{S}"][2]])
+    fingers = {s: {f: knuckle([r[f"finger{i+1}-{j}.{S}"][1] for j in (1, 2, 3)] + [r[f"finger{i+1}-3.{S}"][2]], J[f"hand_{s}"], f, k)
                    for i, f in enumerate(FINGERS)} for s, (S, _) in SIDE.items()}
     eyes = np.array([F["balls"][s][0] for s in "lr"])
     return J, tips, fingers, eyes

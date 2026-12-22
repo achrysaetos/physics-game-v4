@@ -266,6 +266,7 @@ pub struct Life {
     slack: f64,
     /// How far the skills of the floor have taken over.
     low: f64,
+    tumble: super::tumble::Tumble,
     /// What the body has made of the wishes so far: velocity, facing, crouch.
     eased: Option<([f64; 2], f64, f64)>,
 }
@@ -303,7 +304,7 @@ fn ease(was: ([f64; 2], f64, f64), vel: [f64; 2], heading: f64, crouch: f64, yaw
 }
 
 impl Life {
-    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, lain: 0.0, idle: 0.0, slack: 0.0, low: 0.0, eased: None } }
+    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, lain: 0.0, idle: 0.0, slack: 0.0, low: 0.0, tumble: Default::default(), eased: None } }
 
     /// The velocity it is after at this moment.
     pub fn going(&self) -> [f64; 2] { self.eased.map_or([0.0; 2], |e| e.0) }
@@ -350,6 +351,8 @@ impl Life {
             let able = 0.5 * (leg(13..16) + leg(17..20)) * p.tone > 0.65 && p.cmd.crouch < 0.5 && self.net.floor.is_some();
             // The shock has to pass first, sooner for some than for others, and soonest for who has a gun in the hand.
             let shock = if p.shooter.as_ref().is_some_and(|s| s.gun.is_some()) { 0.25 } else { 0.7 + 1.3 * (p.def.mass * 0.37).fract() };
+            // The present floor part only knows how to get up: nobody crawls yet.
+            wish.vel = [0.0; 2];
             wish.on_floor(able && self.lain > shock, *root, *yaw);
             // Where it ends up is where it will want to stand.
             p.cmd.anchor = wish.anchor;
@@ -370,15 +373,23 @@ impl Life {
             let b = decide(floor, &wish);
             for (a, b) in a.iter_mut().zip(b) { *a += (b.clamp(-4.0, 4.0) - *a) * self.low as f32; }
         }
+        self.tumble.beat(s.com_v, s.chest * V3::Y, s.pelvis * V3::Z, high, *yaw, BEAT);
+        let lost = self.tumble.on * (1.0 - self.low);
         // Legs that lose their strength give: the knees fold long before nothing is left.
         let give = [13, 17].map(|j| ((0.8 - (strength[j] + strength[j + 1]) as f64 * 0.5 * p.tone) / 0.45).clamp(0.0, 1.0));
         for (i, &(j, k)) in p.act.iter().enumerate() {
             let r = &w.joints[p.joint[j] as usize];
             let fold = if j < 13 || k > 0 { 0.0 } else { give[(j - 13) / 4] * [0.5, 1.2, 0.45, 0.0][(j - 13) % 4] };
-            let want = (p.rest_c[i] + p.scale[i] * a[i] as f64 + fold).clamp(r.lo[k] - 0.4, r.hi[k] + 0.4);
+            let mut want = p.rest_c[i] + p.scale[i] * a[i] as f64 + fold;
+            if j >= 13 && (j - 13) % 4 < 3 {
+                let to = if k == 0 { self.tumble.leg((j - 13) / 4)[(j - 13) % 4] } else { p.rest_c[i] };
+                want += (to - want) * lost;
+            }
+            let want = want.clamp(r.lo[k] - 0.4, r.hi[k] + 0.4);
             p.muscles[j].want[k] = slacken(want as f32, self.slack, s.c[i], p.rest_c[i] as f32) as f64;
         }
         for (g, i) in [0, 1, 2, 0].into_iter().enumerate() { p.brace[g] = brace(a[ACTS + i]) as f64 * (1.0 - self.slack) + 0.5 * self.slack; }
+        p.brace[0] += (self.tumble.firm() - p.brace[0]) * lost;
         p.action = a;
     }
 

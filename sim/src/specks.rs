@@ -4,6 +4,7 @@ use crate::body::Tag;
 use crate::damage::PERSON_MARK;
 use crate::math::*;
 use crate::world::*;
+use std::{cmp::Reverse, collections::BinaryHeap};
 
 pub const CRUMB: u32 = 1;
 pub const SPARK: u32 = 3;
@@ -52,8 +53,8 @@ impl Speck {
 #[derive(Clone, Default)]
 pub struct Specks {
     pub all: Vec<Speck>,
-    /// Indices of those still moving.
-    moving: Vec<u32>,
+    /// Those still moving, by index, the one with something to do soonest on top.
+    moving: BinaryHeap<Reverse<(u64, u32)>>,
     /// Places left by drops that have landed.
     free: Vec<u32>,
     /// Where to look next for grit that can make way.
@@ -76,7 +77,7 @@ impl Specks {
                 k as u32
             }
         };
-        self.moving.push(i);
+        self.moving.push(Reverse((tick, i)));
     }
 
     pub fn moving(&self) -> usize { self.moving.len() }
@@ -84,16 +85,12 @@ impl Specks {
     pub fn live(&self) -> impl Iterator<Item = &Speck> { self.all.iter().filter(|s| s.size > 0.0) }
 
     pub fn step(&mut self, w: &mut World) {
-        if self.moving.is_empty() { return; }
-        let mut k = 0;
-        while k < self.moving.len() {
-            let i = self.moving[k] as usize;
-            if self.all[i].next > w.tick { k += 1; continue; }
-            let s = &mut self.all[i];
-            let keep = if s.mist() { drift(s, w) } else { fall(s, w) };
-            if keep { k += 1; continue; }
-            if !s.resting() { s.size = 0.0; self.free.push(i as u32); }
-            self.moving.swap_remove(k);
+        while let Some(&Reverse((next, i))) = self.moving.peek() {
+            if next > w.tick { return; }
+            self.moving.pop();
+            let s = &mut self.all[i as usize];
+            if if s.mist() { drift(s, w) } else { fall(s, w) } { self.moving.push(Reverse((s.next, i))); }
+            else if !s.resting() { s.size = 0.0; self.free.push(i); }
         }
     }
 }
@@ -145,7 +142,7 @@ fn fall(s: &mut Speck, w: &mut World) -> bool {
 fn plan(s: &mut Speck, w: &World) {
     let h = w.rates.h;
     let v = s.vel.length();
-    let ticks = ((0.06 / v.max(0.1)).clamp(h, 0.016) / h).round().max(1.0);
+    let ticks = ((0.09 / v.max(0.1)).clamp(h, 0.016) / h).round().max(1.0);
     let d = s.vel * (ticks * h);
     let len = d.length();
     let mut n = ticks;

@@ -2,6 +2,7 @@
 import math, os
 import bpy  # puts mathutils on the path
 import numpy as np
+from scipy.interpolate import CubicSpline
 from mathutils.geometry import tessellate_polygon
 import layout as LY
 from layout import XE, XW, ZN, ZS, PL, BR, TOP, WX0, SHEET, H, _wob
@@ -53,7 +54,7 @@ class Art:
                 if lk == 'ply_edge': w = int(np.argmin(h)) if int(np.argmin(h)) != ax else w; gg = [i for i in o if i != w][0]
                 uv = np.stack([(P[:, gg] + rs.uniform(0, 2)) / m['rep'][0], (P[:, w] + (rs.uniform(0, 2) if lk != 'ply_edge' else h[w] + rs.integers(0, 6) * .012)) / m['rep'][1]], 1)
             else: uv = flat_uv(W if q is None else P, ax, m['rep'], rs.uniform(0, 3, 2) if q is not None or lk in ('plaster_edge', 'gypsum', 'galvanised', 'plastic', 'metal_plain', 'mineral_wool') else (0, 0))
-            self.b.add(cut, lk, W, N @ M.T, uv, T, P[:, o], 0, t, weight)
+            self.b.add(cut, lk, W, N @ M.T, uv, T, P[:, o] if weight else W[:, [0, 2]], 0, t, weight)
 
     def solid(self, s, look, **kw): self.done.add(s['id']); self.box(s['cut'], look, s['size'], s['pos'], None if np.allclose(s['quat'], LY.Q0) else s['quat'], **kw)
 
@@ -62,7 +63,7 @@ class Art:
         self.solid(s, look, tint=np.clip(t, .2, 1.3), bevel=bevel, grain=g, seed=abs(hash_(s['id'])), **kw)
 
     def sweep(self, cut, look, path, r, n=12, tint=1.0, caps=True, weight=1.0, **kw):
-        P, N, UV, T, LUV, ch = tube(path, r, n, caps, **kw); m = LOOKS[look]; self.b.add(cut, look, P, N, UV[:, ::-1] / A(m['rep']), T, LUV, ch, tint, weight)
+        P, N, UV, T, LUV, ch = tube(path, r, n, caps, **kw); m = LOOKS[look]; self.b.add(cut, look, P, N, UV[:, ::-1] / A(m['rep']), T, LUV if weight else P[:, [0, 2]], ch, tint, weight)
 
     def turn(self, cut, look, profile, pos, q=None, n=32, tint=1.0, weight=1.0, **kw):
         P, N, UV, T, LUV, ch = lathe(profile, n, **kw); M = np.eye(3) if q is None else LY.qmat(q); self.b.add(cut, look, P @ M.T + V(*pos), N @ M.T, UV * [1, -1] / A(LOOKS[look]['rep']), T, LUV, ch, tint, weight)
@@ -241,14 +242,20 @@ def partition(a):
         w = s['id'].startswith('part_sheet_w'); f = {(1, 1): 'gypsum', (1, -1): 'gypsum', (2, 1): 'gypsum', (2, -1): 'gypsum'}; a.solid(s, 'drywall_w' if w else 'drywall_e', bevel=.0009, faces={**f, (0, 1 if w else -1): 'board'}, div=(1, 2, 2))
     r = np.random.default_rng(6)
     for s in a.like('part_wool_'):
-        ph = r.uniform(0, 6, 4); wob = lambda P: np.stack([.006 * np.sin(P[:, 1] * 17 + ph[0]) * np.sin(P[:, 2] * 23 + ph[1]) + .003 * np.sin(P[:, 1] * 61 + P[:, 2] * 47), .004 * np.sin(P[:, 2] * 31 + ph[2]), .003 * np.sin(P[:, 1] * 27 + ph[3])], 1) * [1, 1, 1]
-        a.solid(s, 'mineral_wool', bevel=.012, seg=2, div=(3, 24, 8), warp=wob, weight=.7)
+        ph = r.uniform(0, 6, 4); wob = lambda P: np.stack([.006 * np.sin(P[:, 1] * 17 + ph[0]) * np.sin(P[:, 2] * 23 + ph[1]) + .0025 * np.sin(P[:, 1] * 37 + P[:, 2] * 29), .004 * np.sin(P[:, 2] * 31 + ph[2]), .003 * np.sin(P[:, 1] * 27 + ph[3])], 1) * [1, 1, 1]
+        a.solid(s, 'mineral_wool', bevel=.012, seg=2, div=(3, 48, 16), warp=wob, weight=.7)
     # galvanised back box with knockouts, cable down the bay through drilled noggins, dead cores
-    for s in a.like('part_backbox_'): a.solid(s, 'galvanised', bevel=.0003, weight=.5)
-    k = np.linspace(0, 1, 26); path = [(x - .012 + .010 * math.sin(q * 9), 3.17 - q * (3.17 - 1.31), 1.16 + .02 * math.sin(q * 6 + 1) + .05 * q) for q in k] + [(x - .010, 1.300, 1.222), (x - .016, 1.285, 1.228), (x - .040, 1.262, 1.232), (x - .075, 1.250, 1.236), (x - .088, 1.238, 1.240)]
+    for s in a.like('part_backbox_'): a.solid(s, 'galvanised', bevel=.0008, weight=.5)
+    bx0, by, bz, bh = 1.5525, 1.26, 1.23, .0375; knock = [(.0002, -.0002), (.0002, .0004), (.0086, .0004), (.0092, .0002), (.0098, .0006), (.0106, .0006), (.0112, 0)]
+    for p, n in (((bx0 + .024, by, bz - bh), (0, 0, -1)), ((bx0 + .024, by, bz + bh), (0, 0, 1)), ((bx0 + .047, by, bz - .017), (1, 0, 0)), ((bx0 + .047, by, bz + .017), (1, 0, 0)), ((bx0 + .0457, by, bz - .017), (-1, 0, 0)), ((bx0 + .0457, by, bz + .017), (-1, 0, 0))): a.turn('partition', 'galvanised', knock, p, LY.align_y(n), n=18, weight=.2)
+    for sz in (-1, 1):      # lugs that take the plate's screws, and the grommets the cables come through
+        a.box('partition', 'galvanised', (.0012, .011, .012), (bx0 + .0035, by, bz + sz * (bh - .0072)), bevel=.0003, weight=.2, tint=.95); a.turn('partition', 'plastic', [(0, .0002), (.0019, .0002), (.0019, -.0002)], (bx0 + .0029, by, bz + sz * (bh - .0092)), LY.align_y((-1, 0, 0)), n=10, tint=(.03, .03, .032), weight=.05)
+        a.screw_head('partition', (bx0 + .0455, by - .020, bz + sz * .012), (-1, 0, 0), .0042, (.55, .5, .35))
+    grom = [(.0046, .0030), (.0070, .0030), (.0088, .0022), (.0104, .0012), (.0104, 0)]; a.turn('partition', 'plastic', grom, (1.5875, by + .0376, 1.2265), n=18, tint=(.045, .045, .048), weight=.2); a.turn('partition', 'plastic', grom, (bx0 + .030, by, bz + bh), LY.align_y((0, 0, 1)), n=18, tint=(.045, .045, .048), weight=.2)
+    k = np.linspace(0, 1, 26); path = [(x - .012 + .010 * math.sin(q * 9), 3.17 - q * (3.17 - 1.31), 1.16 + .02 * math.sin(q * 6 + 1) + .05 * q) for q in k] + [(x - .0118, 1.308, 1.2255), (x - .0130, 1.290, 1.2268), (x - .032, 1.264, 1.232), (x - .075, 1.250, 1.236), (x - .088, 1.238, 1.240)]
     a.sweep('partition', 'plastic', path, .0046, n=10, tint=(.66, .66, .64), weight=.3); e = V(*path[-1])
     for j, c in enumerate(((.24, .11, .06), (.03, .08, .30), (.33, .36, .05))): a.sweep('partition', 'plastic', [e, e + V(-.012, -.004 + .004 * j, .006 * (j - 1)), e + V(-.030, -.014 + .008 * j, .013 * (j - 1)), e + V(-.043, -.030 + .013 * j, .016 * (j - 1))], .0016, n=8, tint=c, weight=.1)
-    path = [(x + .020, 3.17 - q * 1.9, 1.30 + .012 * math.sin(q * 11)) for q in k]; a.sweep('partition', 'plastic', path, .0046, n=10, tint=(.66, .66, .64), weight=.3)
+    path = [(x + .020 - .022 * q ** 8, 3.17 - q * 1.86, 1.30 + .012 * math.sin(q * 11) * (1 - q ** 4)) for q in k] + [(x - .008, 1.286, 1.2985), (x - .0145, 1.271, 1.291), (x - .0172, 1.262, 1.279), (x - .0175, 1.260, 1.262), (x - .024, 1.257, 1.250), (x - .046, 1.250, 1.243), (x - .070, 1.236, 1.246)]; a.sweep('partition', 'plastic', path, .0046, n=10, tint=(.66, .66, .64), weight=.3)
     path = [(x + .010, 2.75 + .01 * math.sin(q * 8), 1.045 + q * .74) for q in np.linspace(0, 1, 14)]; a.sweep('partition', 'plastic', path, .0046, n=10, tint=(.12, .12, .125), weight=.3)
     for z in (1.0225, 1.4225, 1.8225, 2.2225):          # skew nails at the plates, dark heads
         for y in (.075, 3.13):
@@ -305,6 +312,7 @@ def landing(a):
             for sz in (-1, 1): a.turn(None, 'metal_plain', [(0, .0085), (.0045, .0085), (.0062, .007), (.0065, .0015), (.0095, .0012), (.0095, 0)], (x + sx * .034, y + .003, z + sz * .024), n=6, tint=(.42, .40, .36), weight=.2)
     # fire door
     for s in a.like('fire_frame_'): a.solid(s, 'railing', bevel=.003, seg=2, tint=(1.15, 1.25, 1.4))
+    for w, h_, y, z in ((.006, 2.03, 2.04, -3.4165), (.006, 2.03, 2.04, -2.4835), (.94, .006, 3.0515, -2.95), (.94, .012, 1.030, -2.95)): a.box('east', 'plastic', (.012, h_, w), (6.034, y, z), bevel=0, tint=(.035, .035, .037), weight=.3)      # smoke seal, which also keeps the daylight out
     a.solid(*a.take('fire_threshold'), look='galvanised', bevel=.002); a.take('fire_core')
     a.solid(*a.take('fire_skin_in'), look='fire_door', bevel=.0006, weight=1.2, tint=1.0); a.solid(*a.take('fire_skin_out'), look='railing', bevel=.0006, weight=.2)
     x0, z0, z1, y0, y1 = 6.004, -3.415, -2.485, 1.032, 3.05
@@ -320,7 +328,35 @@ def landing(a):
         for dy in (-.017, .017): a.sweep('east', 'metal_plain', [(5.997, y + dy - .0004, z1 + .003), (5.997, y + dy + .0004, z1 + .003)], .0079, tint=(.05, .05, .05), n=14, weight=.1)
 
 
-# ------------------------------------------------------------------ small fittings and the street
+# ------------------------------------------------------------------ small fittings, litter and the street
+
+def crumbs(a, look, at, size, seed, tint=1.0):
+    """Grains and chips lying on the floor at `at` (x, z), lit by the floor's own light map."""
+    r = np.random.default_rng(seed); at = np.asarray(at, float); ok = (np.abs(at[:, 0]) < 5.99) & (np.abs(at[:, 1]) < 3.74) & (np.maximum(np.abs(at[:, 0] + 1.2), np.abs(at[:, 1] + .9)) > .205); at, size = at[ok], np.broadcast_to(size, len(ok))[ok]; n = len(at); K = 5
+    an = (np.arange(K)[None] + r.uniform(-.3, .3, (n, K))) * 2 * math.pi / K + r.uniform(0, 6.28, (n, 1)); rad = size[:, None] / 2 * r.uniform(.6, 1.0, (n, K)); sq = r.uniform(.55, 1, (n, 1)); hi = size[:, None] * r.uniform(.22, .55, (n, 1)); ring = lambda k, y: np.stack([np.cos(an) * rad * k, np.broadcast_to(y, rad.shape), np.sin(an) * rad * sq * k], -1)
+    P = np.concatenate([ring(1.05, -.0002), ring(.85, hi * r.uniform(.2, .85, (n, K))), np.stack([np.cos(an[:, 0]) * rad[:, 0] * .3, hi[:, 0], np.sin(an[:, 0]) * rad[:, 0] * .3], -1)[:, None]], 1)
+    i = np.arange(K); j = (i + 1) % K; T = np.concatenate([np.stack([i, i + K, j + K], 1), np.stack([i, j + K, j], 1), np.stack([i + K, np.full(K, 2 * K), j + K], 1)]); V3 = P[:, T].reshape(-1, 3); f = np.repeat(np.cross(P[:, T[:, 1]] - P[:, T[:, 0]], P[:, T[:, 2]] - P[:, T[:, 0]]), 3, 1).reshape(-1, 3)
+    N = np.zeros_like(P); idx = np.broadcast_to(T.reshape(-1), (n, 3 * len(T))); [np.add.at(N[..., c], (np.arange(n)[:, None], idx), f.reshape(n, -1, 3)[..., c]) for c in range(3)]; q = P + np.stack([at[:, 0], 0 * size, at[:, 1]], 1)[:, None]; m = P.shape[1]
+    a.b.add(None, look, q.reshape(-1, 3), norm(N).reshape(-1, 3), ((P[..., [0, 2]] + r.uniform(0, 1, (n, 1, 2))) / A(LOOKS[look]['rep'])).reshape(-1, 2), (T[None] + (np.arange(n) * m)[:, None, None]).reshape(-1, 3), q.reshape(-1, 3)[:, [0, 2]], 0, np.repeat(tint * (1 + .12 * r.standard_normal((n, 1))) * np.ones(3), m, 0), 0.0)
+
+
+def litter(a):
+    r = np.random.default_rng(21); foot = lambda n, x0, x1, z, away, reach: np.stack([r.uniform(x0, x1, n), z + away * r.exponential(reach, n)], 1); grain = lambda n, mid, most, spread=.5: np.clip(r.lognormal(math.log(mid), spread, n), .0012, most)
+    body, skim = A((1.02, .97, .88)), A((1.22, 1.20, 1.15)); ch = [p for p in a.R.props if p['id'].startswith('chunk')]
+    crumbs(a, 'plaster_edge', foot(520, -4.7, .75, -3.757, 1, .11), grain(520, .0032, .016, .6), 22, body); crumbs(a, 'plaster_edge', foot(160, -4.7, .75, -3.75, 1, .20), grain(160, .0036, .012), 23, skim); crumbs(a, 'core_brick', foot(70, -4.5, .75, -3.757, 1, .12), grain(70, .0045, .017), 24, .95)
+    near = np.concatenate([[p['pos'][0], p['pos'][2]] + (lambda an, d: np.stack([np.cos(an), np.sin(an)], 1) * d[:, None])(r.uniform(0, 6.28, 7), p['dims'][0] * .75 + r.exponential(.03, 7)) for p in ch]); crumbs(a, 'plaster_edge', near, grain(len(near), .0040, .012), 25, body)
+    for cx in (-3.92, 3.18): crumbs(a, 'plaster_edge', np.stack([cx + r.normal(0, .10, 70), 3.72 - r.exponential(.05, 70)], 1), grain(70, .0034, .011), 26 + int(cx > 0), body * 1.05)
+    side = lambda n, z0, z1: np.stack([1.6 + r.choice([-1, 1], n) * (.062 + r.exponential(.05, n)), r.uniform(z0, z1, n)], 1); crumbs(a, 'gypsum', side(110, .9, 2.45), grain(110, .0030, .010), 28, .97); crumbs(a, 'gypsum', side(40, 3.45, 3.7), grain(40, .0030, .010), 29, .97)
+    crumbs(a, 'core_concrete', np.stack([-1.2 + r.choice([-1, 1], 40) * (.205 + r.exponential(.02, 40)), -.9 + r.uniform(-.22, .22, 40)], 1), grain(40, .0028, .008), 30, .9)
+    crumbs(a, 'tile_body', np.stack([r.uniform(.95, 2.3, 60), -3.75 + r.exponential(.16, 60)], 1), grain(60, .0036, .012), 31, .95)
+    # the lamp's lead, run off the reel and round the end of the partition
+    k = A([(1.02, 1.47), (1.10, 1.22), (.98, .98), (1.16, .74), (1.52, .66), (1.90, .78), (2.14, 1.05), (2.38, 1.12), (2.52, .94), (2.42, .80), (2.30, .92), (2.46, 1.16), (2.76, 1.24), (2.98, 1.36)]); s = np.linspace(0, len(k) - 1, 150); i = np.arange(len(k)); lay = np.stack([CubicSpline(i, k[:, 0])(s), CubicSpline(i, k[:, 1])(s)], 1)
+    over = np.exp(-(np.linalg.norm(lay - A([2.445, 1.115]), axis=1) / .03) ** 2) * (s > 10.5); a.sweep(None, 'plastic', np.stack([lay[:, 0], .0040 + .0085 * over + .10 * np.clip(.35 - s, 0, None), lay[:, 1]], 1), .0041, n=8, tint=(.62, .20, .035), weight=0.0)
+    # splinters under the saw cuts and by the studs
+    for (x0, x1, z0, z1, n, sd) in ((-.45, -.30, 1.8, 2.8, 26, 32), (.62, .82, 1.8, 2.75, 30, 33), (1.35, 1.85, .95, 2.3, 24, 34)):
+        for _ in range(n): x, z = r.uniform(x0, x1), r.uniform(z0, z1); l = min(.03, r.lognormal(math.log(.008), .5)); a.box(None, 'timber', (l, .0008, l * r.uniform(.12, .4)), (x, .0006, z), LY.quat('y', r.uniform(0, 360)), bevel=0, skip=[(1, -1)], weight=0.0, tint=A(PLANED) * r.uniform(.85, 1.1))
+
+
 
 def fittings(a):
     a.solid(*a.take('skirting_old'), look='cream_painted', bevel=.006, seg=2, grain=0, tint=.92)
@@ -349,7 +385,7 @@ def street(a):
 
 
 def build_room(layout=None):
-    a = Art(layout or LY.build()); floor(a); north(a); column(a); masonry(a); ceiling(a); partition(a); glass(a); landing(a); fittings(a); street(a)
+    a = Art(layout or LY.build()); floor(a); north(a); column(a); masonry(a); ceiling(a); partition(a); glass(a); landing(a); fittings(a); litter(a); street(a)
     left = [i for i in a.S if i not in a.done]
     if left: raise SystemExit(f'not drawn: {left}')
     return a.b

@@ -167,6 +167,8 @@ struct Eddy {
     /// Tick at which `at` was true, and the next one at which it is looked at.
     born: u64,
     next: u64,
+    /// Way it may still go before it can meet something.
+    clear: f64,
 }
 
 impl Eddy {
@@ -431,10 +433,13 @@ impl Near {
     }
 }
 
+/// Whether a cloud is new and fast, or aflame.
+fn brisk(c: &Cloud) -> bool { c.fuel > 0.0 || (c.age < 0.0015 && c.v.length_squared() > 25.0) }
+
 /// The tick about `n` after this one. They fall together on a few, so that there is nothing to do on most.
 fn later(tick: u64, n: f64, most: f64, beat: u64) -> u64 {
     let n = (n.min(most) as u64).max(beat);
-    tick + n - (tick + n) % if n < 4 { beat } else if n < 8 { 4 } else { 8 }
+    tick + n - (tick + n) % if n < 4 { beat } else if n < 8 { beat.max(4) } else { 8 }
 }
 
 fn stir(near: &Near, p: V3) -> Stir {
@@ -483,7 +488,8 @@ impl Gas {
         c.born = tick;
         c.next = tick;
         c.first = tick;
-        (self.brisk, self.due) = (true, tick);
+        self.brisk |= brisk(&c);
+        self.due = tick;
         self.clouds.push(c);
     }
 
@@ -529,7 +535,7 @@ impl Gas {
             let from = m.pos + m.dir * (0.004 + z * (0.95 - 0.55 * rim) * rng.range(0.8, 1.0)) + side * ((0.0025 + 0.30 * z) * out);
             let size = (0.007 + 0.17 * z) * rng.range(0.7, 1.3);
             let axis = m.dir.cross(side) * 0.62 + toss(&mut rng) * 0.55;
-            let mut e = Eddy { at: from, way: Way { dir, start, reach, gone: 0.0 }, spin: axis * (0.36 * rng.range(0.4, 1.4)), size, widens: 0.085, push: m.gas_mass * 1350.0 / (34.0 * pow(gas, 0.3)), shed: 0.05, left: 1.6, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.4, born: tick, next: tick };
+            let mut e = Eddy { at: from, way: Way { dir, start, reach, gone: 0.0 }, spin: axis * (0.36 * rng.range(0.4, 1.4)), size, widens: 0.085, push: m.gas_mass * 1350.0 / (34.0 * pow(gas, 0.3)), shed: 0.05, left: 1.6, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.4, born: tick, next: tick, clear: 0.0 };
             let rest = b - t;
             e.at += dir * e.way.go(rest);
             e.size += e.widens * e.way.gone;
@@ -602,7 +608,7 @@ impl Gas {
         for _ in 0..6 {
             let dir = (out + toss(&mut rng) * 0.3).normalize();
             let size = rng.range(0.004, 0.008);
-            let mut e = Eddy { at: at + dir * size, way: Way { dir, start: start * rng.range(0.2, 1.0).powi(3), reach: rng.range(reach.0, reach.1), gone: 0.0 }, spin: toss(&mut rng) * rng.range(0.3, 0.7), size, widens: 0.16, push: 0.0, shed: 0.02, left: 1.2, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.5, born: tick, next: tick };
+            let mut e = Eddy { at: at + dir * size, way: Way { dir, start: start * rng.range(0.2, 1.0).powi(3), reach: rng.range(reach.0, reach.1), gone: 0.0 }, spin: toss(&mut rng) * rng.range(0.3, 0.7), size, widens: 0.16, push: 0.0, shed: 0.02, left: 1.2, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.5, born: tick, next: tick, clear: 0.0 };
             e.ready();
             for _ in 0..14 {
                 let off = v3(rng.normal(), rng.normal(), rng.normal()) * (0.6 * size);
@@ -639,7 +645,7 @@ impl Gas {
             let speed = g.vel.length();
             let dir = g.vel / speed.max(1e-6);
             let size = 0.5 * g.size;
-            let e = Eddy { at: g.pos + dir * size, way: Way { dir, start: speed, reach: reach * rng.range(0.6, 1.3), gone: 0.0 }, spin: (n.cross(dir).normalize_or(V3::Y) * 0.5 + toss(&mut rng) * 0.6) * (0.5 * rng.range(0.4, 1.4)), size, widens: 0.14, push: mass * speed / parts.len() as f64 * every as f64, shed: 0.03, left: 1.6, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.6, born: tick, next: tick };
+            let e = Eddy { at: g.pos + dir * size, way: Way { dir, start: speed, reach: reach * rng.range(0.6, 1.3), gone: 0.0 }, spin: (n.cross(dir).normalize_or(V3::Y) * 0.5 + toss(&mut rng) * 0.6) * (0.5 * rng.range(0.4, 1.4)), size, widens: 0.14, push: mass * speed / parts.len() as f64 * every as f64, shed: 0.03, left: 1.6, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.6, born: tick, next: tick, clear: 0.0 };
             if i % every == 0 && self.eddies.len() < EDDIES { let mut e = e; e.ready(); self.eddies.push(e); }
             for (k, &(sink, hides, share)) in CLASS.iter().enumerate() {
                 let some = [3, 2, 2][k] * times;
@@ -663,7 +669,7 @@ impl Gas {
             let g = parts[(rng.f() * parts.len() as f64) as usize % parts.len()];
             let dir = (n * 0.7 + toss(&mut rng) * 0.6).normalize_or(n);
             let size = 0.25 * reach * rng.range(0.7, 1.3);
-            let mut e = Eddy { at: g.pos + n * (size * rng.range(0.5, 1.6)) + toss(&mut rng) * (0.5 * size), way: Way { dir, start: rng.range(0.7, 1.8), reach: 0.8 * reach, gone: 0.0 }, spin: toss(&mut rng) * rng.range(0.5, 0.9), size, widens: 0.15, push: 0.0, shed: 0.01, left: 2.5, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.0, born: tick, next: tick };
+            let mut e = Eddy { at: g.pos + n * (size * rng.range(0.5, 1.6)) + toss(&mut rng) * (0.5 * size), way: Way { dir, start: rng.range(0.7, 1.8), reach: 0.8 * reach, gone: 0.0 }, spin: toss(&mut rng) * rng.range(0.5, 0.9), size, widens: 0.15, push: 0.0, shed: 0.01, left: 2.5, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.0, born: tick, next: tick, clear: 0.0 };
             e.ready();
             self.eddies.push(e);
         }
@@ -678,7 +684,7 @@ impl Gas {
         let dir = along.normalize_or_zero();
         if v > 0.3 && self.eddies.len() < EDDIES {
             let wide = size.min(0.08);
-            let mut e = Eddy { at: at + face * (0.4 * wide), way: Way { dir, start: v, reach: 3.0 * wide, gone: 0.0 }, spin: dir.cross(face) * -0.6 + toss(&mut rng) * 0.25, size: 0.6 * wide, widens: 0.12, push: 0.0, shed: 0.05, left: 1.0, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.0, born: tick, next: tick };
+            let mut e = Eddy { at: at + face * (0.4 * wide), way: Way { dir, start: v, reach: 3.0 * wide, gone: 0.0 }, spin: dir.cross(face) * -0.6 + toss(&mut rng) * 0.25, size: 0.6 * wide, widens: 0.12, push: 0.0, shed: 0.05, left: 1.0, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.0, born: tick, next: tick, clear: 0.0 };
             e.ready();
             self.eddies.push(e);
         }
@@ -765,8 +771,12 @@ impl Gas {
             }
             by += w.air.at(e.at) * dt;
             let len = by.length();
-            if len > 1e-5 {
-                if let Some(r) = w.cast(e.at, by / len, len + 0.3 * e.size, |_, _| true) {
+            let reach = len + 0.3 * e.size;
+            if reach > e.clear {
+                let far = reach + 0.1;
+                let hit = w.cast(e.at, by / len.max(1e-9), far, |_, _| true);
+                e.clear = hit.as_ref().map_or(far, |r| r.t);
+                if let Some(r) = hit.filter(|r| r.t < reach) {
                     // It spreads along what it meets.
                     if r.normal.length_squared() > 0.5 {
                         let n = r.normal;
@@ -780,6 +790,7 @@ impl Gas {
                 }
             }
             e.at += by;
+            e.clear -= len;
             e.size += e.widens * step;
             e.ready();
             e.born = tick;
@@ -798,7 +809,7 @@ impl Gas {
             e.push = 0.0;
             e.trail = 0.0;
             e.shed = 1e9;
-            e.next = tick;
+            (e.next, e.clear) = (tick, 0.0);
             e.left = (7.0 * e.size / p.v.length().max(0.05)).min(0.6);
             e.ready();
             self.eddies.push(e);
@@ -814,17 +825,18 @@ impl Gas {
     }
 
     /// The fewest ticks from one look to the next, while something is new and once it is not.
-    fn beat(&self) -> u64 { if self.brisk { 2 } else { 4 } }
+    fn beat(&self) -> u64 { if self.brisk { 2 } else { 8 } }
 
     fn drift(&mut self, w: &mut World) {
         // The slow ones are looked at every few steps, and between looks they go straight on.
-        if self.clouds.is_empty() || w.tick % self.beat() != 0 { return; }
-        let rouse = w.tick % if self.brisk { 8 } else { 16 } == 0;
+        let beat = self.beat();
+        if self.clouds.is_empty() || w.tick % beat != 0 { return; }
+        let rouse = w.tick % if self.brisk { 8 } else { 16 } == 0 && !self.near.gusts.is_empty();
         if self.due > w.tick && !rouse { return; }
         let h = w.rates.h;
         let t = w.time();
         let waves = waves(t);
-        let mut brisk = false;
+        let mut hasty = false;
         let full = self.clouds.len() as f64 / MOST as f64;
         let (room_left, tick) = (MOST.saturating_sub(self.clouds.len()), w.tick);
         // While there are few, even faint ones may divide: else dust off a dark wall shows as so many petals.
@@ -901,8 +913,7 @@ impl Gas {
             // Straight on, until it has gone a hand's width, or the air has stopped it, or bent it by much.
             let unlit = (c.lights - c.age).max(0.0);
             let burning = c.fuel > 0.0 && unlit < 2.0 * h;
-            let young = c.age < 0.0015 || burning;
-            brisk |= young;
+            hasty |= brisk(c);
             let slip = (c.v - u).length();
             // A cloud is wide: what bends all of it is less than what bends the point at its middle.
             let mut f = (s.g * s.share + rg) * 0.72;
@@ -911,7 +922,7 @@ impl Gas {
             let bend = (f.x_axis.length_squared() + f.y_axis.length_squared() + f.z_axis.length_squared()).sqrt();
             let step = (0.1 / (speed + 0.03)).min((4.0 * small + 0.01) / slip.max(1e-9)).min(0.7 / bend.max(1e-9)) / h;
             let most = if burning { 4.0 } else if c.fuel > 0.0 { unlit / h } else { 1.0 / (40.0 * h) };
-            c.next = later(tick, step, most, if young { 2 } else { 4 });
+            c.next = later(tick, step, most, beat);
             let step = (c.next - tick) as f64;
             let dt = step * h;
             f *= dt.min(1.0 / bend.max(1e-9));
@@ -947,7 +958,7 @@ impl Gas {
         while i < self.clouds.len() { if look(&mut self.clouds[i]) { i += 1; } else { self.clouds.swap_remove(i); } }
         self.due = if split.is_empty() { due } else { tick };
         self.rng = rng;
-        self.brisk = brisk || !split.is_empty();
+        self.brisk = hasty;
         for d in split { self.clouds.push(d); }
     }
 

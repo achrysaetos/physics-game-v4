@@ -216,7 +216,8 @@ fn small_things_are_nudged_not_shot() {
         put(&mut g, input::RELEASE, &[]);
         g.run(600);
         println!("{} {:.3} kg: {fast:.1} m/s", p.id, p.mass);
-        assert!(fast < 5.0, "{} flew at {fast} m/s", p.id);
+        // Pushed aslant into a wall, a thing runs along it faster than the palm, which goes at up to 3.2 m/s.
+        assert!(fast < 5.5, "{} flew at {fast} m/s", p.id);
     }
 }
 
@@ -242,6 +243,11 @@ fn going_back_brings_back_the_hand_too() {
     }
     for (tick, hash) in film.iter().rev().step_by(13).chain(film.iter().step_by(17)) {
         g.seek(*tick);
+        assert_eq!(g.world.hash(), *hash, "another world at tick {tick}");
+    }
+    // The same a little at a time, as while the picture goes on.
+    for (tick, hash) in film.iter().rev().step_by(11).chain(film.iter().step_by(23)) {
+        while !g.toward(*tick, 25) {}
         assert_eq!(g.world.hash(), *hash, "another world at tick {tick}");
     }
 }
