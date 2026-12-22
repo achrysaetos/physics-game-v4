@@ -101,7 +101,7 @@ fn run(pol: &Option<Brain>, s: &Scene, film: bool) -> (Out, Vec<Vec<u8>>) {
             for &(end, force, seg) in &pushes { if t < end + 0.1 { let at = w.origin(w.people[id].seg[seg]) + v3(0.0, 0.1, 0.0); let d = force.normalize(); f.arrow(at - d * 0.85, d * 0.6, [0.9, 0.1, 0.1]); } }
             frames.push(f.frame().to_vec());
         }
-        let nod = w.kin[w.people[id].seg[HEAD] as usize].v.length();
+        let nod = (-w.kin[w.people[id].seg[HEAD] as usize].v.y).max(0.0);
         let drop = w.kin[w.people[id].seg[PELVIS] as usize].v.length();
         w.step();
         let p = &w.people[id];
