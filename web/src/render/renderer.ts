@@ -437,7 +437,7 @@ class ShopRenderer implements Renderer {
     const scars = this.scars.poses, before = prev?.scars.length === scars.length ? prev.scars : null;
     this.scars.setBase(p.add(scars.length / 7, () => Scars.KEY, scars, before, 7, 0, () => 0, (i) => Math.max(f.scars![i]!.body, 0)));
     this.bullets(f);
-    f.guns.forEach((g, i) => p.add(g.length / 7, (k) => `gun:${w.guns[i]!.id}:${k}`, g, prev?.guns[i] ?? null, 7, 0, () => 0, (k) => i * 64 + k));
+    f.guns.forEach((g, i) => p.add(g.length / 7, (k) => `gun:${w.guns[i]!.id}:${k}`, g, prev?.guns[i] ?? null, 7, 0, (k) => p.squeeze(`gun:${w.guns[i]!.id}:${k}`, g), (k) => i * 64 + k));
     p.end();
   }
   private bullets(f: FrameInput): void {

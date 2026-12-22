@@ -24,6 +24,9 @@ uniform int uBase;
 #ifdef SLOTTED
 in float aSlot;
 #endif
+#ifdef SPRING
+in vec3 aSqueeze;            // to the fully squeezed shape
+#endif
 vec4 poseTexel(int i) { return texelFetch(uPoses, ivec2(i & 1023, i >> 10), 0); }
 #endif
 #ifdef SKINNED
@@ -88,6 +91,9 @@ void main() {
   #endif
   vec4 a = poseTexel(i), q = poseTexel(i + 1), c = poseTexel(i + 2), d = poseTexel(i + 3);
   id.y = int(a.w); extra.x = c.w;
+  #ifdef SPRING
+  p += aSqueeze * c.w;
+  #endif
   world = qrot(q, p) + a.xyz; wn = qrot(q, n); prev = qrot(d, p) + c.xyz;
   #ifdef LAYERED
   vLayer = int(aLayer.x + 0.5); vAmount = aLayer.y; vTurn = q;

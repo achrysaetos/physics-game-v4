@@ -1,4 +1,6 @@
-"""Writes the GLB: export.py <pistol|round9> <work dir> <out.glb>"""
+"""Writes the GLB: export.py <gun|rounds> <work dir> <out.glb>"""
+import json
+import struct
 import sys
 from pathlib import Path
 
@@ -42,6 +44,26 @@ def material(name, work):
     return m
 
 
+# Fine tiling map under the renderer's normal map: name, repeats across the atlas both ways, strength.
+DETAIL = {"gun": ["blast", 34, 34, 0.35], "rounds": ["blast", 10, 10, 0.12]}
+
+
+def annotate(path, what):
+    """Extras that Blender cannot write: the material's detail map and what drives each spring."""
+    raw = Path(path).read_bytes()
+    n = struct.unpack_from("<I", raw, 12)[0]
+    doc = json.loads(raw[20:20 + n])
+    for m in doc["materials"]:
+        m["extras"] = {"detail": DETAIL[what]}
+    for o in doc["nodes"]:
+        if o.get("name") in parts.SPRINGS:
+            o["extras"] = {"spring": parts.SPRINGS[o["name"]]}
+    text = json.dumps(doc, separators=(",", ":")).encode()
+    text += b" " * (-len(text) % 4)
+    rest = raw[20 + n:]
+    Path(path).write_bytes(struct.pack("<4sIIII", b"glTF", 2, 20 + len(text) + len(rest), len(text), 0x4E4F534A) + text + rest)
+
+
 def main():
     what, work, out = sys.argv[1:4]
     # JPEG with full colour resolution: the channels of these two maps are not colours.
@@ -74,6 +96,7 @@ def main():
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", use_selection=True, export_yup=True, export_apply=False, export_morph=True, export_morph_normal=True,
                               export_morph_tangent=False, export_tangents=False, export_animations=False, export_image_format="AUTO", export_materials="EXPORT", export_extras=False)
+    annotate(out, what)
     print(out, Path(out).stat().st_size / 1e6, "MB")
 
 

@@ -8,7 +8,7 @@ import { u } from './gl';
 import { BONE_NAMES, hullPerson, type FoldDrive, type PersonSpec } from './people';
 import { Cls, instanced, Kind, type Batch, type Surface, type SurfaceFactory } from './surfaces';
 import type { PropCapsule } from './occluders';
-import type { PoseTable } from './poses';
+import type { PoseTable, Spring } from './poses';
 
 export interface Loaded {
   batches: Batch[];
@@ -38,6 +38,13 @@ const CORES: Record<string, readonly [string, number, number]> = {
   core_aluminium: ['aluminium', 0.5, 0.5], core_tile: ['core_gypsum', 0.25, 0.25], core_polymer: ['grime', 0.4, 0.4], core_cardboard: ['cardboard', 0.5, 0.5],
 };
 
+/** What moves a spring's end, as written by the gun's exporter with node names for the parts. */
+type SpringDrive = Omit<Spring, 'part' | 'on'> & { part: string; on: string };
+/** Hands the squeezed shape of a spring to the vertex shader as an offset per vertex. */
+function squeezable(node: THREE.Object3D): void {
+  for (const m of meshes(node)) { const d = m.geometry.morphAttributes.position?.[0]; if (d) m.geometry.setAttribute('aSqueeze', d); }
+}
+
 /** Builds every batch for a world: real art where the files exist, blockout where they do not. */
 export async function loadWorld(world: WorldDefs, base: string, factory: SurfaceFactory, poses: PoseTable): Promise<Loaded> {
   const matId = new Map(world.materials.map((m, i) => [m.id, i]));
@@ -51,7 +58,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     const c = group ? CORES[core] : undefined, map = c && slices.get(c[0]), cutMap = map && { map, metres: [c[1], c[2]] as const };
     return { cut: group, ...(cutMap ? { cutMap } : {}) }; };
 
-  const details = new Map(await Promise.all([...['concrete', 'brick', 'plaster', 'paper'].map((n) => ['room', n]), ...['denim', 'flannel', 'fleece', 'canvas'].map((n) => ['people', n])].map(async ([dir, n]) => [n!, await loadTexture(`${base}${dir}/tex/detail_${n}.webp`, false)] as const)));
+  const details = new Map(await Promise.all([...['concrete', 'brick', 'plaster', 'paper'].map((n) => ['room', n]), ...['denim', 'flannel', 'fleece', 'canvas'].map((n) => ['people', n]), ['guns', 'blast']].map(async ([dir, n]) => [n!, await loadTexture(`${base}${dir}/tex/detail_${n}.webp`, false)] as const)));
   /** `extras.detail` on a material: map name, repeats across uv in u and v, strength. */
   const detail = (m: THREE.Material): Pick<Surface, 'detail'> => {
     const d = m.userData.detail as [string, number, number, number] | undefined, map = d && details.get(d[0]);
@@ -85,12 +92,21 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     else poses.register(`body:${name}`, [factory.batch(instanced(stand), { mat: id(mat), ...blockoutLook(mat), dust: 0.12 }, { kind: 'instanced', object: Kind.Prop, marks: true })]);
   }
 
-  for (const g of new Map(world.guns.map((x) => [x.id, x])).values()) {
-    const art = await loadGlb(`${base}guns/${g.id}.glb`);
-    if (!art) continue;
-    ['frame', ...g.parts].forEach((part, k) => { const node = art.getObjectByName(part); if (node) register(`gun:${g.id}:${k}`, node, id('steel'), Kind.Gun, () => Cls.Std); });
-    ['round_9mm_live', 'round_9mm_empty'].forEach((n, k) => { const node = art.getObjectByName(n); if (node) register(`round:${k}`, node, id('brass'), Kind.Round, () => Cls.Std); });
-  }
+  await Promise.all([...new Map(world.guns.map((x) => [x.id, x])).values()].map(async (g) => {
+    const art = await loadGlb(`${base}guns/${g.id}.glb`), names = ['frame', ...g.parts];
+    if (!art) return;
+    names.forEach((part, k) => {
+      const node = art.getObjectByName(part), key = `gun:${g.id}:${k}`;
+      if (!node) return;
+      const spring = extra(node, 'spring') as SpringDrive | undefined;
+      if (spring) { poses.springs.set(key, { ...spring, part: names.indexOf(spring.part), on: names.indexOf(spring.on) }); squeezable(node); }
+      register(key, node, id('steel'), Kind.Gun, () => Cls.Std);
+    });
+  }));
+  await Promise.all([['round9', '9mm'], ['round556', '556'], ['round12', '12ga']].map(async ([file, name], k) => {
+    const art = await loadGlb(`${base}guns/${file}.glb`);
+    ['live', 'empty'].forEach((n, spent) => { const node = art?.getObjectByName(`round_${name}_${n}`); if (node) register(`round:${2 * k + spent}`, node, id('brass'), Kind.Round, () => Cls.Std); });
+  }));
   if (!poses.has('round:1')) {
     const profile = [[0, -0.0095], [0.0048, -0.0095], [0.0049, -0.0085], [0.0042, -0.0082], [0.0049, -0.0072], [0.0048, 0.0095], [0.0044, 0.0095], [0.0044, -0.006], [0, -0.006]];
     const g = instanced(mergeVertices(new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)), 20).rotateX(Math.PI / 2)));

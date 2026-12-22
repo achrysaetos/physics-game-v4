@@ -92,6 +92,7 @@ export class SurfaceFactory {
     if (has('uv')) defines.HAS_UV = '';
     if (has('color')) defines.HAS_COLOR = '';
     if (has('aLayer')) defines.LAYERED = '';
+    if (has('aSqueeze')) defines.SPRING = '';
     if (s.map) defines.MAP = '';
     if (s.alpha) defines.ALPHA = '';
     if (s.twoSided) defines.TWO_SIDED = '';
