@@ -38,7 +38,7 @@ mod run {
         let mut rng = Rng::new(7);
         let mut g = Gym::new(envs, threads, 1000.0, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(), &clip, &w, &mats);
         g.lesson = Lesson::Rise;
-        g.task = Task { push: 25.0, vary: 0.8, hurt: 0.15, load: 0.2, effort: 1.0, hop: 0.0, arms: 0.0, aim: 0.0, jolt: 0.1, fell: 0.0, fade: 0.0, wall: 0.0, fallen: 0.6 };
+        g.task = Task { push: 25.0, vary: 0.8, hurt: 0.15, load: 0.2, effort: 1.0, hop: 0.0, arms: 0.0, aim: 0.0, jolt: 0.1, fell: 0.0, fade: 0.0, wall: 0.0, fallen: 0.6, zeal: sim::person::track::ZEAL };
         g.drop(128);
         std::fs::create_dir_all(&dir).unwrap();
         let mut pupil = match std::fs::read(&last) { Ok(b) => Mind { kind: Kind::One, nets: vec![Net::import(&b, 3e7)] }, _ => Mind::one(&elder, &[512, 384, 256], &mut rng) };

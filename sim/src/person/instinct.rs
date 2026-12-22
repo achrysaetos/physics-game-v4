@@ -151,6 +151,9 @@ impl Instinct {
     /// Whether an arm is busy guarding, bracing, warding off or breaking a fall.
     pub fn at_work(&self, i: usize) -> bool { !matches!(self.arm[i].task, Task::Free | Task::Hang) }
 
+    /// How sure they are of falling, 0 to 1.
+    pub fn falling(&self) -> f64 { self.falling }
+
     pub fn new(p: &Person, w: &World) -> Self {
         let mut rng = Rng::new(p.id as u64 * 15_485_863 + 11);
         let still = Arm { task: Task::Free, rest: Task::Free, doing: Task::Free, from: 0, share: 0.0, at: V3::ZERO, v: V3::ZERO, was: Plan::still(HANG), bend: LAX, prop: None };
@@ -218,7 +221,7 @@ impl Instinct {
             let fold = if at.is_some() { Some(self.fold.map(|b| b * k)) } else if cowers { Some(cower(self.fear)) } else { None };
             p.push = if self.mood == Mood::Wall && !self.down { 0.6 } else { 0.0 };
             let slides = leans && self.giving.map_or(false, |g| w.tick >= g.from);
-            self.posture.hold(p, w, at.as_ref(), fold, self.down, slides, pain, breath, dt, &mut self.rng);
+            self.posture.hold(p, w, at.as_ref().filter(|_| !rises(p)), fold, self.down, slides, pain, breath, dt, &mut self.rng);
             self.flee(p, w, dt);
             for j in [3, 4] { p.muscles[j].stiff = V3::ONE; }
             // In a flinch both sides of every joint pull, which is what makes it so abrupt.
@@ -570,16 +573,16 @@ impl Instinct {
             }
             // The hand on a wound stays there unless the fall is a hard one.
             let busy = matches!(self.arm[i].task, Task::Guard(_) | Task::Tuck);
-            if !(busy && self.mood == Mood::Wall) && self.lean.length() > if busy { 0.14 } else if self.arm[i].task != Task::Land { 0.05 } else { 0.10 } && !self.down {
+            if !(busy && self.mood == Mood::Wall) && self.lean.length() > if busy { 0.14 } else if self.arm[i].task != Task::Land { 0.05 } else { 0.10 } && !self.down && !rises(p) {
                 if let Some(x) = self.support(i, p, w) {
                     let a = &mut self.arm[i];
                     if a.prop.is_none() { a.task = Task::Brace; a.from = soon; a.prop = Some(x); continue; }
                 }
             }
             let a = &mut self.arm[i];
-            if self.falling > if busy { 0.7 } else { 0.35 } && !self.down {
+            if self.falling > if busy { 0.7 } else { 0.35 } && !self.down && !rises(p) {
                 if a.task != Task::Land { a.task = Task::Land; a.from = soon; }
-            } else if a.task == Task::Land && self.falling < 0.1 {
+            } else if a.task == Task::Land && (self.falling < 0.1 || rises(p)) {
                 a.task = Task::Free;
                 a.from = w.tick + (self.rng.range(0.25, 0.6) / w.rates.h) as u64;
             }
@@ -835,6 +838,9 @@ pub fn look_about(w: &mut World) {
 }
 
 fn yaw_near(a: f64, by: f64) -> f64 { by + sin(a - by).atan2(cos(a - by)) }
+
+/// Whether they are on their way up from the floor, with hands and trunk busy at that.
+fn rises(p: &Person) -> bool { p.life.as_ref().is_some_and(|l| l.rises()) }
 
 /// How far, and which way, the falling weight lies outside the feet. Zero while they can still hold it.
 fn astray(p: &Person, w: &World) -> V3 {

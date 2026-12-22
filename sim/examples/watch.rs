@@ -24,7 +24,7 @@ fn main() {
         let (name, at) = n.split_once('@').map_or((n.as_str(), None), |(a, b)| (a, Some(b.parse::<f64>().unwrap())));
         let w: Vec<f32> = clips.iter().map(|c| (c.name == *name) as u32 as f32).collect();
         let mut g = Gym::new(16, 1, 1000.0, 5, &clips, &w, &mats);
-        g.task = Task { push, vary: 0.0, hurt: 0.0, load: 0.0, effort: 1.0, hop: 0.0, arms: 0.0, aim: 0.0, jolt: 0.0, fell: 0.0, fade: 0.0, wall: 0.0, fallen: 0.0 };
+        g.task = Task { push, vary: 0.0, hurt: 0.0, load: 0.0, effort: 1.0, hop: 0.0, arms: 0.0, aim: 0.0, jolt: 0.0, fell: 0.0, fade: 0.0, wall: 0.0, fallen: 0.0, zeal: std::env::var("ZEAL").map_or(1.0, |x| x.parse().unwrap()) };
         g.lesson = mind.lesson();
         if std::env::var("HEAPS").is_ok() { g.drop(4); g.task.fallen = 1.0; }
         if let Some(t) = at { g.cue(0, (t * 50.0) as usize); }

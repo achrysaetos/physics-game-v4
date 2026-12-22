@@ -119,6 +119,8 @@ pub struct Task {
     pub wall: f64,
     /// Share of bodies that start as they came to lie after a fall and have to get into a clip that rises.
     pub fallen: f64,
+    /// Strength of a body as a share of its own.
+    pub zeal: f64,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -327,7 +329,7 @@ impl Lane {
             for _ in 0..1 + self.rng.next() % 2 { self.strength[(self.rng.next() % JOINTS as u64) as usize] = self.rng.range(0.1, 0.9) as f32; }
         }
         for j in 0..JOINTS { b.cap[j].set(l, self.strength[j]); }
-        b.vigor.set(l, (1.0 + k.vary * self.rng.range(-0.25, 0.25)) as f32);
+        b.vigor.set(l, (k.zeal * (1.0 + k.vary * self.rng.range(-0.25, 0.25))) as f32);
         self.held = [0.0; 2];
         self.busy = if self.rng.f() >= k.arms { Busy::No } else if g.aims.rows.is_empty() || self.rng.f() >= k.aim { Busy::Arms } else { Busy::Aiming };
         if self.busy == Busy::Aiming {
@@ -904,7 +906,7 @@ impl Gym {
         }
         let mut g = Gym {
             blocks: (0..n / L).map(|i| (Batch::new(Rates::at(hz)), (0..L).map(|l| Lane::new(seed.wrapping_mul(7919).wrapping_add((i * L + l) as u64 * 104729))).collect())).collect(),
-            shapes, tracks, task: Task { push: 0.0, vary: 0.3, hurt: 0.0, load: 0.0, effort: 1.0, hop: 0.1, arms: 0.0, aim: 0.0, jolt: 0.0, fell: 0.0, fade: 0.0, wall: 0.0, fallen: 0.0 }, lesson: Lesson::Follow, aims: Aims::default(), threads, heaps: vec![], beds: vec![], fail: vec![0.1; bins.len()], cum: vec![], bins, steps: 0,
+            shapes, tracks, task: Task { push: 0.0, vary: 0.3, hurt: 0.0, load: 0.0, effort: 1.0, hop: 0.1, arms: 0.0, aim: 0.0, jolt: 0.0, fell: 0.0, fade: 0.0, wall: 0.0, fallen: 0.0, zeal: 1.0 }, lesson: Lesson::Follow, aims: Aims::default(), threads, heaps: vec![], beds: vec![], fail: vec![0.1; bins.len()], cum: vec![], bins, steps: 0,
         };
         g.weigh();
         let (shapes, tracks, task, cum, bins) = (&g.shapes, &g.tracks, g.task, &g.cum, &g.bins);
