@@ -10,6 +10,8 @@ import grainsVs from './glsl/grains.vert.glsl?raw';
 import grainsFs from './glsl/grains.frag.glsl?raw';
 
 const MOTES = 26000;
+/** Extinction per metre of the dust that never settles. */
+const HAZE = 0.0035;
 const quad = (): THREE.InstancedBufferGeometry => {
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
@@ -29,7 +31,7 @@ export class Air {
   private look = new Float32Array(0);
 
   constructor(light: Uniforms, tex: Uniforms, flash: Uniforms, outSize: THREE.IUniform<THREE.Vector2>) {
-    this.box = { uAirMin: u(new THREE.Vector3()), uAirSize: u(new THREE.Vector3(1, 1, 1)), uAirGrid: this.grid, uAirFull: u(AIR_FULL), uHaze: u(0.007) };
+    this.box = { uAirMin: u(new THREE.Vector3()), uAirSize: u(new THREE.Vector3(1, 1, 1)), uAirGrid: this.grid, uAirFull: u(AIR_FULL), uHaze: u(HAZE) };
     const all = { ...light, ...tex, ...flash, ...this.box, ...this.lens, uOutSize: outSize };
     this.pass = new Pass('air', glsl(lightChunk, mediumChunk, airFs), all);
     const add = { glslVersion: THREE.GLSL3, uniforms: all, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor } as const;
@@ -44,8 +46,9 @@ export class Air {
     (this.box.uAirSize!.value as THREE.Vector3).set(room.size[0], room.size[1], room.size[2]);
   }
 
-  update(f: FrameInput, cam: THREE.Vector3): void {
+  update(f: FrameInput, cam: THREE.Vector3, haze: number): void {
     this.setGrid(f.air);
+    this.box.uHaze!.value = HAZE * haze;
     const extra = threads(f);
     const S = STRIDE.grains, n = f.grains.length / S, m = extra.length / S, total = n + m;
     const g = this.grains.geometry as THREE.InstancedBufferGeometry;

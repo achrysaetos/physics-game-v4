@@ -209,6 +209,8 @@ export interface RenderOptions {
   /** Fraction of the frame interval the shutter is open. */
   shutter?: number;
   overlay?: OverlayItems | null;
+  /** How dusty the still air is; 1 is a shop where people have been sanding. */
+  haze?: number;
   /** 0 lets the wall stand, 1 cuts it away; left out, the camera decides. */
   cut?: Partial<Record<CutGroup, number>>;
   /** Development timings. Never for the player's view. */

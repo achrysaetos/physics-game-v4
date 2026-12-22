@@ -93,12 +93,14 @@ vec3 faceNormal(vec3 p, float d, vec3 fallback) {
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   float depth = texelFetch(gDepth, px, 0).r;
-  if (depth >= 1.0) { oColor = vec4(uBackdrop, 1.0); return; }
+  if (depth >= 1.0) { oColor = vec4(uBackdrop * (0.55 + 0.9 * vUv.y), 1.0); return; }
   vec4 g0 = texelFetch(gAlbedo, px, 0), g1 = texelFetch(gNormal, px, 0), g3 = texelFetch(gIndirect, px, 0), g4 = texelFetch(gParams, px, 0);
   Pixel s;
   s.p = worldAt(vUv, depth);
   s.n = octDecode(g1.xy); s.rough = g1.z; s.metal = g1.w;
   s.albedo = g0.rgb * g0.rgb; s.cls = int(g0.a * 255.0 + 0.5);
+  // The slice is a drawing, not a surface in the room: even light.
+  if (s.cls == CLASS_CUT && uDebug == 0) { oColor = vec4(s.albedo * uSkyE * 0.28, 1.0); return; }
   s.v = normalize(uCam - s.p); s.nv = clamp(dot(s.n, s.v), 1e-3, 1.0);
   s.f0 = mix(vec3(0.04), s.albedo, s.metal); s.params = g4;
 
@@ -115,7 +117,7 @@ void main() {
 
   float ao = textureLod(uAo, vUv, 0.0).r * g4.w;
   float occ = textureLod(uOcclusion, vUv, 0.0).r;
-  vec3 e = g3.a > 0.5 ? g3.rgb : giIrradiance(uGi, s.p, s.n);
+  vec3 e = g3.a > 0.5 ? g3.rgb : s.p.x < OUTDOORS ? uSkyE * 0.55 * PI * (0.6 + 0.4 * s.n.y) : giIrradiance(uGi, s.p, s.n);
   vec3 flash = vec3(0.0);
   if (uFlashOn > 0.0) {
     e += giIrradiance(uFlashGi, s.p, s.n);

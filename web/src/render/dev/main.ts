@@ -26,7 +26,7 @@ async function setup(q: URLSearchParams): Promise<RenderOptions> {
     fixture.glass = new Float32Array(defs.flatMap((d, i) => [first + i, ...d.pose]));
   }
   renderer.resize(innerWidth, innerHeight, Number(q.get('scale') ?? 1));
-  return { ev: Number(q.get('ev') ?? 9.5), ...(q.has('debug') ? { debug: q.get('debug') as DebugView } : {}) };
+  return { ev: Number(q.get('ev') ?? 9.9), haze: Number(q.get('haze') ?? 1), ...(q.has('debug') ? { debug: q.get('debug') as DebugView } : {}) };
 }
 
 /** Renders each named view. `warm` plays that many frames up to the moment, `samples` averages the frozen moment. */

@@ -5,7 +5,7 @@ import { bake, classify, extra, loadGlb, loadTexture, meshes, surfaceOf } from '
 import { blockoutLook, propGeometry, roomChunks } from './blockout';
 import type { BloodMesh } from './blood';
 import { u } from './gl';
-import { BONE_NAMES, EYE_BONES, hullPerson, type PersonSpec } from './people';
+import { BONE_NAMES, hullPerson, type PersonSpec } from './people';
 import { Cls, instanced, Kind, type Batch, type Surface, type SurfaceFactory } from './surfaces';
 import type { PropCapsule } from './occluders';
 import type { PoseTable } from './poses';
@@ -121,11 +121,11 @@ function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, 
     const cls = classify(`${material.name} ${m.name}`), g = m.geometry;
     if (!g.userData.remapped) {
       g.userData.remapped = true;
-      const from = g.getAttribute('skinIndex'), weight = g.getAttribute('skinWeight'), pos = g.getAttribute('position');
+      const from = g.getAttribute('skinIndex'), weight = g.getAttribute('skinWeight');
       const names = m.skeleton.bones.map((b) => Math.max(BONE_NAMES.indexOf(b.name), 0));
       const idx = new Float32Array(from.count * 4), w = new Float32Array(from.count * 4);
       for (let v = 0; v < from.count; v++) for (let k = 0; k < 4; k++) {
-        idx[v * 4 + k] = cls === Cls.Eye ? EYE_BONES[pos.getX(v) > 0 ? 0 : 1] : names[from.getComponent(v, k)] ?? 0;
+        idx[v * 4 + k] = names[from.getComponent(v, k)] ?? 0;
         w[v * 4 + k] = weight.getComponent(v, k);
       }
       g.setAttribute('skinIndex', new THREE.BufferAttribute(idx, 4));

@@ -77,16 +77,15 @@ void main() {
   s.p = vPos;
   vec3 ng = normalize(vNormal);
   vec3 toEye = normalize(uCam - vPos);
-  bool cap = false;
+  bool cap = false; int cls = uClass;
 #ifdef CUT
   float over = dot(uCut.xyz, vPos) - uCut.w;
   if (over > 0.0) discard;
   if (!gl_FrontFacing) {
     // Looking into a sliced solid: show the slice instead of the far inside face.
-    float t = -over / min(dot(uCut.xyz, uCam - vPos), -1e-4);
     if (dot(uCut.xyz, uCam) <= uCut.w) discard;
     s.p = vPos + (uCam - vPos) * (over / -dot(uCut.xyz, uCam - vPos));
-    ng = uCut.xyz; cap = true;
+    ng = uCut.xyz; cap = true; cls = CLASS_CUT;
   }
 #else
   #ifdef TWO_SIDED
@@ -203,7 +202,7 @@ void main() {
   float a = sq(s.rough);
   s.rough = sqrt(sqrt(saturate(a * a + min(2.0 * variance, 0.18))));
 
-  if (uClass == CLASS_ANISO || uClass == CLASS_HAIR) {
+  if (cls == CLASS_ANISO || cls == CLASS_HAIR) {
 #ifdef HAS_UV
     vec3 t = tbn[0];
 #else
@@ -213,13 +212,13 @@ void main() {
     params.y = fract(atan(dot(t, b[1]), dot(t, b[0])) / PI + 1.0);
     params.z = uAniso;
   }
-  if (uClass == CLASS_CLOTH) params.x = uSheen;
-  if (uClass == CLASS_SKIN) {
+  if (cls == CLASS_CLOTH) params.x = uSheen;
+  if (cls == CLASS_SKIN) {
     params.x = saturate(length(fwidth(ng)) / max(length(fwidth(vPos)), 1e-6) * 0.01);
     params.y = uSheen;
   }
 
-  oAlbedo = vec4(sqrt(saturate(s.albedo)), float(uClass) / 255.0);
+  oAlbedo = vec4(sqrt(saturate(s.albedo)), float(cls) / 255.0);
   oNormal = vec4(octEncode(s.n), clamp(s.rough, 0.045, 1.0), saturate(s.metal));
   vec2 v = (vClip.xy / vClip.w - vPrevClip.xy / vPrevClip.w) * 0.5;
   oMotion = vec4(v, float(vId.x + 16 * (vId.y >> 11)), float(vId.y & 2047));

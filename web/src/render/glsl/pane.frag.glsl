@@ -10,21 +10,15 @@ flat in vec4 vQuat;
 layout(location = 0) out vec4 o;    // light, share of the background that is hidden
 uniform sampler2D gDepth;
 uniform float uWestCut;
-uniform vec3 uSkyE;                 // exposed sky radiance
+uniform sampler2D uStreet;          // fourth root of radiance, sun azimuth in the middle
 uniform samplerCube uFlashDistance;
 uniform vec3 uFlashPos, uFlashI;
 
-vec3 outside(vec3 p, vec3 v) {
-  // The street as a lens focused indoors sees it: bright and soft.
-  vec3 ground = (uSunE * uSunDir.y + uSkyE * 2.2) * vec3(0.30, 0.285, 0.265) / PI;
-  if (v.y < -0.01) {
-    float t = (p.y + 0.12) / -v.y; vec2 q = p.xz + v.xz * t;
-    float road = smoothstep(-9.2, -9.8, q.x);
-    vec3 c = ground * mix(1.0, 0.42, road) * (0.85 + 0.3 * vnoise(vec3(q * 0.9, 1.0)));
-    c *= mix(0.6, 1.0, smoothstep(0.02, 0.10, abs(q.x + 9.5)));
-    return mix(c, uSkyE * 0.55, 1.0 - exp(-t * 0.02));
-  }
-  return mix(uSkyE * vec3(1.15, 1.0, 0.85), uSkyE * 0.7, saturate(v.y * 1.5));
+vec3 outside(vec3 v) {
+  float turn = atan(uSunDir.z * v.x - uSunDir.x * v.z, dot(uSunDir.xz, v.xz));
+  vec3 c = textureLod(uStreet, vec2(0.5 - turn / (2.0 * PI), 0.5 - asin(clamp(v.y, -1.0, 1.0)) / PI), 0.0).rgb;
+  c *= c;
+  return c * c * 25.4 * uSkyE;
 }
 void main() {
   if (vInfo.w > 0.5 && vWorld.y > uWestCut) discard;
@@ -82,7 +76,6 @@ void main() {
   float hide = 1.0 - (1.0 - cover) * (1.0 - F) * 0.94;
   vec3 broken = (uSunE * sun * (dustPhase(through) * 0.5 + 0.05) + ambient / PI * 0.8 + (front > 0.5 ? uSkyE * 0.4 : vec3(0.0)));
   L = mix(L, broken, crushed); hide = mix(hide, 0.95, crushed);
-  vec3 behind = uCam + v * (z / max(dot(v, uCamFwd), 1e-3));
-  if (front > 0.5 && v.x < 0.0 && (zs >= 1.0 || behind.x < -6.45)) { L += outside(vWorld, v) * (1.0 - hide); hide = 1.0; }
+  if (front > 0.5 && zs >= 1.0) { L += outside(v) * (1.0 - hide); hide = 1.0; }
   o = vec4(L, hide);
 }

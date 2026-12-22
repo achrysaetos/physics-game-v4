@@ -18,19 +18,25 @@ export interface PersonSpec {
 
 const HAND = { l: SEGMENTS.indexOf('hand_l'), r: SEGMENTS.indexOf('hand_r') } as const;
 const HEAD = SEGMENTS.indexOf('head');
-/** 22 segments, then fingers l/r x five x three joints, then the two eyeballs. */
+/** Joints that spread a limb's roll or bend along the skin: helper, parent segment, child segment, and the segment the roll axis points at. */
+const HELPERS: readonly (readonly [string, Segment, Segment, Segment | null])[] = (['l', 'r'] as const).flatMap((s) => [
+  [`twist_uarm_${s}`, `clav_${s}`, `uarm_${s}`, `farm_${s}`], [`twist_farm_${s}`, `uarm_${s}`, `farm_${s}`, `hand_${s}`],
+  [`twist_thigh_${s}`, 'pelvis', `thigh_${s}`, `shank_${s}`], [`bend_shank_${s}`, `thigh_${s}`, `shank_${s}`, null],
+] as const);
+/** 22 segments, then fingers l/r x five x three joints, then the two eyeballs, then the helpers. */
 export const BONE_NAMES: readonly string[] = [
   ...SEGMENTS,
   ...(['l', 'r'] as const).flatMap((s) => FINGERS.flatMap((f) => [0, 1, 2].map((k) => `finger_${s}_${f}_${k}`))),
-  'eye_l', 'eye_r',
+  'eye_l', 'eye_r', ...HELPERS.map((h) => h[0]),
 ];
-export const EYE_BONES = [BONE_NAMES.length - 2, BONE_NAMES.length - 1] as const;
+const EYES = BONE_NAMES.indexOf('eye_l');
 const CURL: Record<Finger, readonly [number, number, number]> = {
   thumb: [0.35, 0.65, 0.95], index: [1.25, 1.65, 1.05], middle: [1.4, 1.7, 1.1], ring: [1.45, 1.7, 1.1], little: [1.45, 1.65, 1.1],
 };
 const WIDTH = 256;
 
-const q0 = new THREE.Quaternion(), q1 = new THREE.Quaternion(), v0 = new THREE.Vector3(), v1 = new THREE.Vector3();
+const q0 = new THREE.Quaternion(), q1 = new THREE.Quaternion(), qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), roll = new THREE.Quaternion();
+const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
 
 /** Bone rotations and offsets for everyone, this frame's and the last's, in one texture. */
 export class Skeletons {
@@ -80,7 +86,20 @@ export class Skeletons {
         seg(HEAD, q0, v0);
         v0.add(v1.set(e[0] - spec.joints.head[0], e[1] - spec.joints.head[1], e[2] - spec.joints.head[2]).applyQuaternion(q0));
         q0.multiply(q1.setFromEuler(new THREE.Euler(-(p.face[4] ?? 0), p.face[3] ?? 0, 0, 'YXZ')));
-        put(EYE_BONES[k]!, q0, v0, e);
+        put(EYES + k, q0, v0, e);
+      });
+      HELPERS.forEach(([, parent, child, toward], k) => {
+        const at = spec.joints[child], rel = q1;
+        seg(SEGMENTS.indexOf(parent), qa, v0); seg(SEGMENTS.indexOf(child), qb, v0);
+        rel.copy(qa).invert().multiply(qb);
+        if (toward) {
+          const to = spec.joints[toward], a = v1.set(to[0] - at[0], to[1] - at[1], to[2] - at[2]).normalize(), d = a.dot(v2.set(rel.x, rel.y, rel.z));
+          roll.set(a.x * d, a.y * d, a.z * d, rel.w).normalize();
+          if (roll.w < 0) roll.set(-roll.x, -roll.y, -roll.z, -roll.w);
+          qa.multiply(rel).multiply(qb.copy(roll).invert());
+        } else roll.copy(rel);
+        q0.identity().slerp(roll, 0.5);
+        put(EYES + 2 + k, qa.multiply(q0), v0, at);
       });
       if (!this.seen || frozen) d.copyWithin(base + 512, base, base + 512);
     });

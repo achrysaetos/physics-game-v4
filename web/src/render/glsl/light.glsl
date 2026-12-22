@@ -6,15 +6,18 @@ uniform vec4 uSunScale;        // uv per metre x, y; metres of depth; texel in m
 uniform vec3 uSunDir;          // toward the sun
 uniform vec3 uSunRight, uSunUp;
 uniform vec3 uSunE;            // exposed irradiance on a surface facing the sun, before any glass
+uniform vec3 uSkyE;            // exposed mean radiance of the street sky
 
 uniform sampler2D uGi;         // probe atlas: nx*ny by nz*3; rows of R, G, B; texel = SH L0, L1xyz
 uniform sampler2D uFlashGi;
 uniform vec3 uGiMin;
 uniform vec3 uGiCells;
 uniform float uGiPerMetre;
+uniform vec4 uGiWall;          // plane x of the partition, and the z it starts at
 uniform float uFlashOn;
 
 #define SUN_TAN 0.00465
+#define OUTDOORS -6.35       // west of the shop front's glass
 
 vec4 giTexel(sampler2D atlas, vec3 g, float band) {
   float y0 = floor(g.y), fy = g.y - y0, y1 = min(y0 + 1.0, uGiCells.y - 1.0);
@@ -23,7 +26,13 @@ vec4 giTexel(sampler2D atlas, vec3 g, float band) {
   return mix(textureLod(atlas, (at + vec2(y0 * uGiCells.x, 0.0)) / size, 0.0),
              textureLod(atlas, (at + vec2(y1 * uGiCells.x, 0.0)) / size, 0.0), fy);
 }
-vec3 giCoord(vec3 p) { return clamp((p - uGiMin) * uGiPerMetre, vec3(0.0), uGiCells - 1.0); }
+vec3 giCoord(vec3 p) {
+  vec3 g = clamp((p - uGiMin) * uGiPerMetre, vec3(0.0), uGiCells - 1.0);
+  // Never blend probes that stand on the two sides of the partition.
+  float w = floor((uGiWall.x - uGiMin.x) * uGiPerMetre);
+  if (p.z > uGiWall.y && floor(g.x) == w) g.x = p.x < uGiWall.x ? w : w + 1.0;
+  return g;
+}
 vec3 giIrradiance(sampler2D atlas, vec3 p, vec3 n) {
   vec3 g = giCoord(p + n * 0.22);
   return PI * vec3(shIrradiance(giTexel(atlas, g, 0.0), n), shIrradiance(giTexel(atlas, g, 1.0), n), shIrradiance(giTexel(atlas, g, 2.0), n));
@@ -58,7 +67,7 @@ float sunSoft(vec3 p, vec3 n, vec2 px, int taps) {
   vec2 slope = clamp(-nl.xy / min(nl.z, -0.03), vec2(-14.0), vec2(14.0));
   p += n * 0.0015;
   vec3 c = sunCoord(p);
-  if (any(lessThan(c.xy, vec2(-0.01))) || any(greaterThan(c.xy, vec2(1.01)))) return 0.0;
+  if (any(lessThan(c.xy, vec2(-0.01))) || any(greaterThan(c.xy, vec2(1.01)))) return p.x < OUTDOORS ? 1.0 : 0.0;
   float phi = ign(px, uFrame) * 6.2831853;
   float wide = min(c.z * uSunScale.z, 12.0) * SUN_TAN;
   float sum = 0.0, count = 0.0;

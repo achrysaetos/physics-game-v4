@@ -132,7 +132,7 @@ class ShopRenderer implements Renderer {
     this.shared = { ...this.view.uniforms, ...this.marks.uniforms, uPoses: this.poses.uniform, uBones: this.skeletons.uniform };
     this.lightU = {
       ...this.shared,
-      uSunDepth: u(this.sun.map), uSunGlass: u<THREE.Texture | null>(null), uSunMatrix: u(this.sun.matrix), uSunScale: u(this.sun.scale), uSunDir: u(this.sun.dir), uSunRight: u(this.sun.right), uSunUp: u(this.sun.up), uSunE: u(new THREE.Vector3()),
+      uSunDepth: u(this.sun.map), uSunGlass: u<THREE.Texture | null>(null), uSunMatrix: u(this.sun.matrix), uSunScale: u(this.sun.scale), uSunDir: u(this.sun.dir), uSunRight: u(this.sun.right), uSunUp: u(this.sun.up), uSunE: u(new THREE.Vector3()), uSkyE: u(new THREE.Vector3()),
       uFlashOn: u(0), uGi: u<THREE.Texture | null>(null), uFlashGi: u<THREE.Texture | null>(null),
     };
     const t = () => u<THREE.Texture | null>(null);
@@ -151,7 +151,7 @@ class ShopRenderer implements Renderer {
     this.pass = {
       ao: new Pass('ao', glsl(aoFs), { ...all, uRadius: u(0.42) }),
       aoFilter: new Pass('ao-filter', glsl(aoFilterFs), all),
-      light: new Pass('lighting', glsl(lightChunk, lightingFs), { ...all, uBackdrop: u(new THREE.Color(0.004, 0.004, 0.005)) }),
+      light: new Pass('lighting', glsl(lightChunk, lightingFs), { ...all, uBackdrop: u(new THREE.Color(0.021, 0.018, 0.015)) }),
       ssr: new Pass('ssr', glsl(ssrFs), all),
       composite: new Pass('composite', glsl(lightChunk, probesChunk, compositeFs), all),
       taa: new Pass('taa', glsl(postChunk, taaFs), { ...all, uColor: t(), uHistory: t(), uStill: u(0), uReset: u(1), uHistoryScale: u(1) }),
@@ -225,10 +225,10 @@ class ShopRenderer implements Renderer {
       }
       return Math.min(a, 1);
     };
-    this.gi.setShell(room.size, [
-      { n: [0, 1, 0], color: [0.36, 0.34, 0.31] }, { n: [0, -1, 0], color: [0.42, 0.38, 0.33] },
-      { n: [1, 0, 0], color: [0.4, 0.36, 0.32], open }, { n: [-1, 0, 0], color: [0.58, 0.55, 0.49] },
-      { n: [0, 0, 1], color: [0.5, 0.46, 0.41] }, { n: [0, 0, -1], color: [0.58, 0.55, 0.49] },
+    this.gi.setShell(room, [
+      { n: [0, 1, 0], color: [0.26, 0.245, 0.22] }, { n: [0, -1, 0], color: [0.27, 0.2, 0.135] },
+      { n: [1, 0, 0], color: [0.42, 0.4, 0.34], open }, { n: [-1, 0, 0], color: [0.56, 0.47, 0.4] },
+      { n: [0, 0, 1], color: [0.37, 0.31, 0.25] }, { n: [0, 0, -1], color: [0.52, 0.455, 0.38] },
     ]);
     this.giDirty = true;
     this.haze.setRoom(room);
@@ -250,8 +250,8 @@ class ShopRenderer implements Renderer {
     const c = kelvinRGB(room.sun.kelvin), e = room.sun.lux * k;
     (this.lightU.uSunE!.value as THREE.Vector3).set(c.r * e, c.g * e, c.b * e);
     const s = kelvinRGB(6200), l = 5200 * k;
-    (this.glass.own.uSkyE!.value as THREE.Vector3).set(s.r * l, s.g * l, s.b * l);
-    this.gi.skyL.value.setRGB(s.r * l, s.g * l, s.b * l).multiplyScalar(0.62);
+    (this.lightU.uSkyE!.value as THREE.Vector3).set(s.r * l, s.g * l, s.b * l);
+    this.gi.skyL.value.setRGB(s.r * l, s.g * l, s.b * l).multiplyScalar(0.42);
     this.mirrors.setExposure(k);
     this.pass.taa.material.uniforms.uHistoryScale!.value = this.lastEv ? 2 ** (this.lastEv - ev) : 1;
     if (ev !== this.lastEv) { this.giDirty = true; this.lastEv = ev; }
@@ -280,7 +280,7 @@ class ShopRenderer implements Renderer {
     const r = this.three, room = frame.world.room;
     r.info.reset();
     this.frame++;
-    this.exposure(options.ev ?? 9.5, room);
+    this.exposure(options.ev ?? 9.9, room);
     if (frame.time < this.lastTime) this.resetHistory();
     if (this.mirrorsDirty && this.fixed.length) this.photograph(frame);
     this.view.update(camera, room, this.w, this.h, this.frame);
@@ -300,7 +300,7 @@ class ShopRenderer implements Renderer {
     const shutter = options.shutter ?? 0.5;
     this.flash.update(frame, this.view.uniforms.uExposure!.value, shutter);
     this.lightU.uFlashOn!.value = this.flash.lit ? 1 : 0;
-    this.haze.update(frame, this.view.camera.position);
+    this.haze.update(frame, this.view.camera.position, options.haze ?? 1);
     this.glass.update(frame, this.view.camera.position);
     this.rafts.update(frame, this.view.camera.position);
     this.lens(options);

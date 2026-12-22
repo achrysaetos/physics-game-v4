@@ -30,7 +30,7 @@ export class Glass {
   private readonly geometry = new THREE.InstancedBufferGeometry();
   private panes: RoomSpec['panes'] = [];
   private order: number[] = [];
-  readonly own: Uniforms = { uWestCut: u(10), uSkyE: u(new THREE.Vector3()) };
+  readonly own: Uniforms = { uWestCut: u(10), uStreet: u<THREE.Texture | null>(null) };
   private readonly film: Uniforms = { uFilmFront: u<THREE.Texture>(film(34)), uFilmInner: u<THREE.Texture>(film(10)) };
 
   constructor(light: Uniforms, tex: Uniforms, flash: Uniforms, probes: Uniforms, private readonly sun: SunShadow) {
@@ -58,7 +58,8 @@ export class Glass {
   shade(mesh: THREE.Mesh): void { this.sunScene.add(mesh); }
 
   async loadFilm(base: string): Promise<void> {
-    const [front, inner] = await Promise.all([loadTexture(`${base}room/tex/glass_w_d.webp`, true), loadTexture(`${base}room/tex/glass_p_d.webp`, true)]);
+    const [front, inner, street] = await Promise.all([loadTexture(`${base}room/tex/glass_w_d.webp`, true), loadTexture(`${base}room/tex/glass_p_d.webp`, true), loadTexture(`${base}sky/street.webp`, false)]);
+    this.own.uStreet!.value = street;
     if (front) this.film.uFilmFront!.value = front;
     if (inner) this.film.uFilmInner!.value = inner;
   }
