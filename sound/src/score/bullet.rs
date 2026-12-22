@@ -295,7 +295,7 @@ impl Engine {
         let (reach, deep, touch, fine, stuff) = match name {
             "concrete" => (2.55e-3, 0.36, 60e-6, 0.55, CONCRETE),
             "brick" => (3.1e-3, 0.42, 110e-6, 0.36, BRICK),
-            _ => (3.3e-3, 0.30, 190e-6, 0.30, PLASTER),
+            _ => (3.3e-3, 0.30, 170e-6, 0.42, PLASTER),
         };
         let r = reach * (h.lost * less).cbrt();
         let mass = m.rho * 0.55 * 3.14 * r * r * r * deep * 0.55;
@@ -361,7 +361,7 @@ impl Engine {
     fn wood(&mut self, h: &Hit, mat: usize, m: &Mat, body: i32, rng: &mut Rng) {
         let ply = self.mats.name(mat) == "plywood";
         // Fibres are pushed aside and tear one bundle after another.
-        let f = Fracture { p: 110.0, w: 90e-6, dig: 170e-6, chips: 40, fine: (28e-6, 150e-6), share: 0.4, after: 60, tail: 9e-3, late: 0.22, ring: Some(FIBRE) };
+        let f = Fracture { p: 114.0, w: 90e-6, dig: 170e-6, chips: 40, fine: (28e-6, 150e-6), share: 0.4, after: 60, tail: 9e-3, late: 0.22, ring: Some(FIBRE) };
         self.fracture(h, &f, rng);
         if body <= 0 {
             let (id, d, place) = self.part_at(h, mat, m);

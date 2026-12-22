@@ -43,9 +43,9 @@ pub struct Stuff {
 /// bits of masonry for 25 to 110 ms with their strongest lines from 0.6 to 1.4 kHz.
 pub const GLASS: Stuff = Stuff { flat: true, f: 3400.0, t60: 0.075, slope: 0.0, tilt: 0.0, bite: 28e-6, loud: 5.0, corners: (2.0, 5.0) };
 pub const CHINA: Stuff = Stuff { flat: true, f: 2300.0, t60: 0.10, slope: 0.1, tilt: 0.1, bite: 38e-6, loud: 4.0, corners: (2.0, 5.0) };
-pub const BRICK: Stuff = Stuff { flat: false, f: 1500.0, t60: 0.034, slope: 0.4, tilt: 0.3, bite: 48e-6, loud: 7.0, corners: (2.0, 4.0) };
+pub const BRICK: Stuff = Stuff { flat: false, f: 1500.0, t60: 0.034, slope: 0.4, tilt: 0.1, bite: 40e-6, loud: 7.0, corners: (2.0, 4.0) };
 pub const CONCRETE: Stuff = Stuff { flat: false, f: 2500.0, t60: 0.016, slope: 0.4, tilt: 0.4, bite: 42e-6, loud: 8.0, corners: (1.0, 3.0) };
-pub const PLASTER: Stuff = Stuff { flat: false, f: 900.0, t60: 0.007, slope: 0.5, tilt: 0.7, bite: 115e-6, loud: 3.4, corners: (2.0, 6.0) };
+pub const PLASTER: Stuff = Stuff { flat: false, f: 900.0, t60: 0.007, slope: 0.5, tilt: 0.5, bite: 85e-6, loud: 6.0, corners: (2.0, 6.0) };
 
 impl Stuff {
     pub fn named(name: &str) -> Option<Stuff> {
@@ -140,11 +140,11 @@ impl Engine {
                 let corners = if a > 0.3 * most { 1 + (rng.next() % 3) as usize } else { 1 };
                 let (mut t, mut p) = (t, whole);
                 for _ in 0..corners {
-                    let w = 0.16 * s.touch * (m / (s.rho * 1.1e-8)).cbrt() * (5.0 / v.max(0.1)).powf(0.2) * rng.spread(0.4);
+                    let w = 0.11 * s.touch * (m / (s.rho * 1.1e-8)).cbrt() * (5.0 / v.max(0.1)).powf(0.2) * rng.spread(0.4);
                     // The corner crushes and the crumb with it: a body to the click, gone in a millisecond or two.
                     let f = (s.stuff.f * (1e-3 / m).cbrt().powf(0.6) * rng.spread(0.4)).clamp(700.0, 9000.0);
-                    let ring = 0.8 * p / (1.0 + (2.0 * f * w).powi(2));
-                    list.push(Knock { t, w, p: 0.55 * p, f, sigma: 6.9 / (s.stuff.t60 * rng.range(0.1, 0.3)).max(0.0025), ring, at });
+                    let ring = 0.7 * p / (1.0 + (2.0 * f * w).powi(2));
+                    list.push(Knock { t, w, p: 0.8 * p, f, sigma: 6.9 / (s.stuff.t60 * rng.range(0.1, 0.3)).max(0.0025), ring, at });
                     // What it lands on gives way for longer than the corner bites.
                     if a > 0.3 * most {
                         let slow = rng.range(2.5, 6.0);
@@ -169,12 +169,16 @@ impl Engine {
             let go = add(mul(n, lean.cos()), add(mul(side, lean.sin() * turn.cos()), mul(up, lean.sin() * turn.sin())));
             // Air has slowed the small ones by the time they are half way.
             let v = s.speed * (1e-3 / a).sqrt() * rng.spread(0.45) / (1.0 + 0.7e-3 / a);
-            let (mut vy, along) = (v * go[1], v * dot(go, n));
-            if vy > 0.0 && vy * vy > 2.0 * 9.81 * roof && !self.room.open {
-                vy = 0.5 * (2.0 * 9.81 * roof).sqrt();
-            }
+            let (vy, along) = (v * go[1], v * dot(go, n));
             let mut when = (vy + (vy * vy + 2.0 * 9.81 * start).sqrt()) / 9.81;
             let mut hit = (2.0 * 9.81 * start + vy * vy).sqrt();
+            if vy > 0.0 && vy * vy > 2.0 * 9.81 * roof && !self.room.open {
+                // Off the ceiling, and down again with what is left.
+                let up = (vy * vy - 2.0 * 9.81 * roof).sqrt();
+                let down = up * rng.range(0.15, 0.5);
+                hit = (down * down + 2.0 * 9.81 * (roof + start)).sqrt();
+                when = (vy - up + hit - down) / 9.81;
+            }
             if wall && along * when > clear {
                 // It meets what stands opposite first and drops from there.
                 let there = clear / along;
