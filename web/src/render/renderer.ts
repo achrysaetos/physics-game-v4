@@ -603,6 +603,8 @@ class ShopRenderer implements Renderer {
     if (this.world !== world) return;
     this.world = play.world; this.open = true; this.mode = 'trial';
     play.frames.forEach((f, i) => { if (i) this.mirrorsDirty = true; this.render(f, play.camera, { overlay: play.overlay }); });
+    // Stands in for the lens and the shutter when neither blurs anything.
+    this.pass.copy.run(r, this.picture[0]);
     if (this.governor) {
       const time = () => {
         this.retier();
