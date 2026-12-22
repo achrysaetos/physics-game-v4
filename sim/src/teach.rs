@@ -31,7 +31,7 @@ impl Default for Plan {
     fn default() -> Self {
         Plan {
             run: String::new(), from: String::new(), base: String::new(), teacher: String::new(), out: "/tmp/train".into(), clips: "/tmp/train/clips.bin".into(), keep: "/mnt/project-files/body/a".into(),
-            envs: 2048, threads: 4, hz: 1000.0, minutes: 60.0, level: None, seed: 1, epochs: 3, batches: 4, kl: 0.03, std: 0.0, least: 0.05, style: 1.0, entropy: 0.0, every: 20, lr: 0.0, even: 0.5, keep_to: 0.05, warm: 15, knobs: vec![],
+            envs: 2048, threads: 4, hz: 1000.0, minutes: 60.0, level: None, seed: 1, epochs: 2, batches: 4, kl: 0.1, std: 0.0, least: 0.05, style: 1.0, entropy: 0.0, every: 20, lr: 0.0, even: 0.5, keep_to: 0.05, warm: 15, knobs: vec![],
         }
     }
 }
@@ -463,7 +463,7 @@ impl Mind {
             self.sm[j] = 0.9 * self.sm[j] + 0.1 * g[j];
             self.sv[j] = 0.999 * self.sv[j] + 0.001 * g[j] * g[j];
             let k = (1.0 / (1.0 - 0.9f32.powf(t * 12.0)), 1.0 / (1.0 - 0.999f32.powf(t * 12.0)));
-            self.std[j] = (self.std[j] - self.lr * self.sm[j] * k.0 / ((self.sv[j] * k.1).sqrt() + 1e-6)).clamp(least.ln(), -0.5);
+            self.std[j] = (self.std[j] - 3e-4 * self.sm[j] * k.0 / ((self.sv[j] * k.1).sqrt() + 1e-6)).clamp(least.ln(), -0.5);
         }
     }
 }
@@ -584,7 +584,7 @@ pub fn teach(a: Plan) {
         laps.push(tick.elapsed().as_secs_f64());
         if kls.is_empty() { kls.push(a.kl); }
         let kl = kls[kls.len().saturating_sub(2)..].iter().sum::<f32>() / kls.len().min(2) as f32;
-        m.lr = if kl > 1.6 * a.kl { (m.lr / 1.3).max(1e-5) } else if kl < 0.7 * a.kl { (m.lr * 1.15).min(1.5e-3) } else { m.lr };
+        m.lr = if kl > 1.6 * a.kl { (m.lr / 1.3).max(3e-6) } else if kl < 0.7 * a.kl { (m.lr * 1.15).min(1.5e-3) } else { m.lr };
         let mut d = [0.0; 2];
         if ws.iter().all(|w| w.replay.len() > 200) { for _ in 0..3 {
             let r = crew(&mut ws, &mut gd, |w, g| w.compare(&m.disc, &prior, &mirror, a.threads, g));

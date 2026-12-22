@@ -271,7 +271,7 @@ impl Env {
             let m = r.range(0.7, 4.2);
             if r.f() < 0.75 { self.taken = [true; 2]; let q = r.range(0.2, 0.6); self.held = [m * q, m * (1.0 - q)]; } else { let i = (r.f() < 0.7) as usize; self.taken[i] = true; self.held[i] = m.min(1.6); }
             self.script.kick = m.min(2.0) * r.range(1.0, 4.0);
-            self.script.firm = r.range(1.0, 2.8);
+            self.script.firm = r.range(1.0, 3.2);
         } else if r.f() < k.load { for i in 0..2 { if r.f() < 0.7 { self.held[i] = r.range(0.3, 4.0); } } }
         for (i, h) in [HAND_L, HAND_R].into_iter().enumerate() { if self.held[i] > 0.0 { b.add_mass(l, h, self.held[i] as f32); } }
         let yaw = r.range(-PI, PI);
@@ -451,12 +451,13 @@ impl Env {
         let c = &mut self.script;
         if t >= c.next {
             c.from = self.want;
-            let wide = r.f() < 0.25;
-            let even = r.f() < 0.6;
+            // Often the arms are held straight out, sights at the eye.
+            let (kind, even) = (r.f(), r.f() < 0.6);
+            let (wide, aim) = (kind < 0.2, kind > 0.55);
             for (i, &(j, x)) in body.act.iter().enumerate() {
                 if !(3..13).contains(&j) { continue; }
                 let (lo, hi, rest) = (lo(j, x), hi(j, x), body.rest_c[i] as f64);
-                let want = if wide && j >= 5 { r.range(lo + 0.15 * (hi - lo), hi - 0.15 * (hi - lo)) } else {
+                let want = if aim && j >= 5 { 0.08 * r.normal() + match ((j - 5) % 4, x) { (0, _) => 0.05, (1, 0) => 1.45, (1, 1) => 0.25, (2, 0) => 0.12, _ => 0.0 } } else if wide && j >= 5 { r.range(lo + 0.15 * (hi - lo), hi - 0.15 * (hi - lo)) } else {
                     rest + if j < 5 { r.range(-0.25, 0.25) } else { match ((j - 5) % 4, x) { (0, _) => r.range(-0.15, 0.2), (1, 0) => r.range(0.4, 1.5), (1, 1) => r.range(-0.4, 0.3), (1, _) => r.range(-0.7, 0.7), (2, 0) => r.range(-0.1, 1.2), (2, _) => r.range(-0.8, 0.8), _ => r.range(-0.3, 0.3) } }
                 };
                 c.to[i] = want.clamp(lo, hi) as f32;
@@ -490,8 +491,8 @@ impl Env {
             let mut w = (body.rest_c[i] + body.scale[i] * a[i].clamp(-4.0, 4.0)).clamp(body.lo[j][x] - 0.4, body.hi[j][x] + 0.4);
             let c = &self.script;
             if match j { 3 | 4 => busy && !c.land, 5..=8 => self.taken[0], 9..=12 => self.taken[1], _ => false } { w = c.from[i] + (c.to[i] - c.from[i]) * g; }
-            // Whoever aims also twists the spine, on top of what balance asks of it.
-            if busy && j < 3 && x == 2 { w += (c.twist * [0.16, 0.24, 0.34][j]) as f32; }
+            // Whoever aims also twists the spine, and stiffens it about its middle rather than about what balance asks.
+            if busy && j < 3 { w /= c.firm as f32; if x == 2 { w += (c.twist * [0.16, 0.24, 0.34][j]) as f32; } }
             for q in &self.jolts { w += (q.bend[j][x] * q.now(self.t)) as f32; }
             self.want[i] = w;
         }
