@@ -273,15 +273,15 @@ class ShopRenderer implements Renderer {
       { type: THREE.UnsignedByteType, filter: near }, { type: half, filter: near }, { type: half, filter: near },
       { type: half, filter: near }, { type: THREE.UnsignedByteType, filter: near },
     ], this.depth);
-    this.aoRaw = target(w2, h2, [{ type: half, format: THREE.RGFormat, filter: near }]);
-    this.ao = target(w, h, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }]);
+    this.aoRaw = target(w2, h2, [{ type: half, filter: near }]);
+    this.ao = target(w2, h2, [{ type: half, filter: near }]);
     this.sunMask = [0, 1].map(() => target(w, h, [{ type: THREE.UnsignedByteType, filter: near }])) as [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
     this.lit = target(w, h, [{}]);
     this.ssr = target(w2, h2, [{}]);
     this.hdr = target(w, h, [{}]);
     const tw = Math.ceil(w / TILE), th = Math.ceil(h / TILE);
     this.tiles = [target(tw, th, [{ type: half, format: THREE.RGFormat, filter: near }]), target(tw, th, [{ type: half, format: THREE.RGFormat }])];
-    this.occlusion = target(w2, h2, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }]);
+    this.occlusion = target(w2, h2, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat, filter: near }]);
     this.air = target(w2, h2, [{}]);
     const [a, n, m, e, p] = this.g.textures;
     this.tex.gAlbedo.value = a!; this.tex.gNormal.value = n!; this.tex.gMotion.value = m!; this.tex.gIndirect.value = e!; this.tex.gParams.value = p!;
@@ -412,6 +412,9 @@ class ShopRenderer implements Renderer {
       if (g === 'west') this.glass.own.uWestCut!.value = THREE.MathUtils.lerp(top, low, a);
       this.factory.cutPlanes[g].value.set(0, 1, 0, THREE.MathUtils.lerp(top, low, a));
     }
+    const stands = this.factory.cutPlanes, V = this.view.uniforms, inner = this.inner!;
+    (V.uStands!.value as THREE.Vector4).set(stands.west.value.w, stands.east.value.w, stands.north.value.w, stands.south.value.w);
+    if (!inner.isEmpty()) (V.uStandsIn!.value as THREE.Vector4).set((inner.min.x + inner.max.x) / 2, (inner.max.x - inner.min.x) / 2, inner.min.z, stands.partition.value.w);
   }
 
   render(frame: FrameInput, camera: CameraState, options: RenderOptions = {}): void {

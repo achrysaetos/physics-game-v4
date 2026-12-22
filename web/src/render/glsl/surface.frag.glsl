@@ -119,13 +119,16 @@ void main() {
 #elif defined(CUT)
   if (dot(uCut.xyz, vPos) > uCut.w) discard;
 #endif
+#ifdef WALLED
+  if (unwalled(vPos)) discard;
+#endif
 #ifdef TWO_SIDED
   if (!gl_FrontFacing) ng = -ng;
 #endif
 #ifdef STATIC
   if (strayStreet(vPos, ng)) discard;
   // Tops of walls and whatever leans on the shell from outside or in: only a cutaway ever shows them.
-  cap = cap || (vPos.x > -0.5 * uRoom.x - 0.5 && ((ng.y > 0.7 && vPos.y > uRoom.y - 0.02) || (abs(ng.x) > 0.7 && vPos.x * sign(ng.x) > 0.5 * uRoom.x - 0.004) || (abs(ng.z) > 0.7 && vPos.z * sign(ng.z) > 0.5 * uRoom.z - 0.004)));
+  cap = cap || (vPos.x > -0.5 * uRoom.x - 0.5 && ((ng.y > 0.7 && vPos.y > uRoom.y - 0.02) || (abs(ng.x) > 0.7 && vPos.x * sign(ng.x) > 0.5 * uRoom.x - 0.006) || (abs(ng.z) > 0.7 && vPos.z * sign(ng.z) > 0.5 * uRoom.z - 0.006)));
 #endif
   if (cap) cls = CLASS_CUT;
   s.n = ng;
@@ -209,6 +212,7 @@ void main() {
 #endif
 
   vec3 params = vec3(s.coat, 0.0, 0.0);
+  float nap = 1.0;
 #ifdef BLOOD
   bleed(s, int(vExtra.y), cls == CLASS_SKIN);
 #endif
@@ -251,7 +255,7 @@ void main() {
     params.y = fract(atan(dot(t, b[1]), dot(t, b[0])) / PI + 1.0);
     params.z = uAniso;
   }
-  if (cls == CLASS_CLOTH) params.x = uSheen;
+  if (cls == CLASS_CLOTH) params.x = uSheen * nap;
 #ifdef HAS_UV
   if (cls == CLASS_EYE) {
     // Iris and pupil lie dry behind the cornea, which is drawn on its own. Only the white is wet here.
