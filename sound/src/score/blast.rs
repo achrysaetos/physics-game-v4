@@ -1,74 +1,93 @@
-//! The muzzle: shock, escaping gas, gas burning outside, and the crack the bullet drags along.
+//! The muzzle: the blast in three directions, its roughness, and the crack the bullet drags along.
 
+use crate::beam::LOBES;
 use crate::dsp::*;
-use crate::engine::Engine;
+use crate::engine::{port, Engine};
 use crate::room::*;
 use crate::space::Bore;
 use crate::voices::*;
 
-struct Gun {
-    bore: f32,
-    barrel: f32,
-    calibre: f32,
-    bullet_len: f32,
-    /// Peak of the escaping gas noise, Hz.
-    jet: f32,
-    /// Level of that noise against the shock.
-    hiss: f32,
-    /// Centre of the rumble from gas burning outside the muzzle, Hz, and its level.
-    boom: f32,
-    flash: f32,
+/// One direction's share of a blast, pascal at one metre and milliseconds: a push that falls
+/// through zero after `d`, then the swells and hollows of the gas that follows it.
+struct Lobe {
+    peak: f32,
+    d: f32,
+    b: f32,
+    humps: [(f32, f32, f32); 3],
+    /// Level of the small shocks at their strongest, when they are, and how fast they fade.
+    rough: f32,
+    rise: f32,
+    fall: f32,
 }
 
+struct Gun {
+    calibre: f32,
+    bullet_len: f32,
+    /// Muzzle pressure times bullet speed of the rounds that were measured.
+    power: f32,
+    lobes: [Lobe; LOBES],
+}
+
+/// Fitted to the mean of 9, 10 and 3 shots per direction, recorded 3 m from the muzzle.
 const GUNS: [Gun; 3] = [
-    Gun { bore: 6.36e-5, barrel: 0.102, calibre: 9.0e-3, bullet_len: 0.0155, jet: 1900.0, hiss: 0.13, boom: 520.0, flash: 0.24 },
-    Gun { bore: 2.55e-5, barrel: 0.368, calibre: 5.7e-3, bullet_len: 0.0230, jet: 3900.0, hiss: 0.40, boom: 430.0, flash: 0.26 },
-    Gun { bore: 2.69e-4, barrel: 0.470, calibre: 18.5e-3, bullet_len: 0.0250, jet: 950.0, hiss: 0.15, boom: 215.0, flash: 0.30 },
+    Gun {
+        calibre: 9.0e-3,
+        bullet_len: 0.0155,
+        power: 35e6 * 363.0,
+        lobes: [
+            Lobe { peak: 8940.0, d: 0.494, b: 0.60, humps: [(-0.205, 0.439, 0.179), (0.307, 0.804, 0.759), (0.0, 0.0, 1.0)], rough: 560.0, rise: 0.45, fall: 0.55 },
+            Lobe { peak: 6290.0, d: 0.545, b: 1.08, humps: [(-0.235, 0.179, 0.382), (0.178, 0.812, 0.399), (0.0, 0.0, 1.0)], rough: 400.0, rise: 0.45, fall: 0.60 },
+            Lobe { peak: 2200.0, d: 0.376, b: 1.10, humps: [(-0.212, 0.440, 0.144), (0.059, 0.847, 0.203), (0.0, 0.0, 1.0)], rough: 300.0, rise: 0.40, fall: 0.50 },
+        ],
+    },
+    Gun {
+        calibre: 5.7e-3,
+        bullet_len: 0.0230,
+        power: 72e6 * 890.0,
+        lobes: [
+            Lobe { peak: 11_900.0, d: 0.608, b: 0.76, humps: [(-0.166, 0.336, 0.494), (0.257, 1.040, 0.654), (0.0, 0.0, 1.0)], rough: 620.0, rise: 0.7, fall: 1.3 },
+            Lobe { peak: 6110.0, d: 0.860, b: 1.81, humps: [(-0.287, 0.144, 0.404), (0.087, 0.748, 0.331), (0.0, 0.0, 1.0)], rough: 620.0, rise: 0.6, fall: 1.7 },
+            Lobe { peak: 1480.0, d: 0.418, b: 1.32, humps: [(-0.264, 0.677, 0.309), (0.204, 0.887, 0.133), (0.0, 0.0, 1.0)], rough: 330.0, rise: 0.4, fall: 2.0 },
+        ],
+    },
+    Gun {
+        calibre: 18.5e-3,
+        bullet_len: 0.0250,
+        power: 6.5e6 * 400.0,
+        lobes: [
+            Lobe { peak: 9610.0, d: 0.814, b: 0.95, humps: [(-0.186, 1.110, 0.468), (0.229, 0.721, 0.413), (-0.013, 2.204, 0.185)], rough: 820.0, rise: 0.5, fall: 1.4 },
+            Lobe { peak: 5850.0, d: 0.991, b: 2.81, humps: [(-0.214, 0.133, 0.131), (0.199, 0.947, 0.310), (-0.193, 1.628, 0.551)], rough: 620.0, rise: 0.4, fall: 1.9 },
+            Lobe { peak: 1660.0, d: 0.730, b: 0.70, humps: [(-0.325, 0.423, 0.117), (0.720, 1.258, 0.252), (-0.202, 2.017, 0.342)], rough: 380.0, rise: 0.4, fall: 1.7 },
+        ],
+    },
 ];
 
 impl Engine {
     pub(super) fn muzzle(&mut self, t: f64, at: V3, dir: V3, p: [f32; 4], rng: &mut Rng) {
         let gun = (p[0].max(0.0) as usize).min(2);
         let g = &GUNS[gun];
-        let (pe, gas, v) = (p[1].max(1e5), p[2].max(1e-5), p[3].max(30.0));
+        let v = p[3].max(30.0);
         let axis = unit(dir, [1.0, 0.0, 0.0]);
-        // Blast scaling after Fansler: the length set by how fast energy leaves the bore.
-        let power = 1.25 / 0.25 * pe * v * g.bore * (1.0 + 0.125 * (v / 1000.0).powi(2));
-        let reach = (power / (101_325.0 * 344.0)).sqrt();
-        let side = 0.626 * reach;
-        let ps = 2.05e4 * side.powf(1.25) * rng.range(0.93, 1.07);
-        let r0 = (gas * 2.0e6 / 101_325.0).cbrt();
-        let slow = g.barrel / (pe / 7.0e7).powf(0.25).clamp(0.4, 1.2) / 1000.0;
-        let plus = (0.32 * r0 / 344.0 + 0.35 * slow) * rng.range(0.92, 1.08);
-        let empty = gas * 0.4 / (pe / 330_000.0 * 0.6 * g.bore * 900.0);
+        // Blast scaling after Fansler: length grows with the root of the power leaving the bore.
+        let power = (p[1].max(1e5) * v / g.power).clamp(0.05, 8.0);
+        let (loudness, length) = (power.powf(0.6), power.powf(0.3));
         let e = self.emitter(at, Some(Bore { dir: axis, gun }));
-        let k = self.loud(ps);
-        let ps = ps * k;
-        let lead = (g.barrel / 344.0 - g.barrel / (0.5 * v).max(344.0)).max(0.0) * 0.35;
-        for i in 0..2 {
-            let w = rng.range(0.04, 0.10) / (1.0 + i as f32);
-            self.add_shock(Shock { e, t0: t, p: ps * w, wave: Wave::Blast { t: plus * 0.35, b: 1.6 } });
+        let k = self.loud(g.lobes[1].peak * loudness) * loudness * rng.spread(0.05);
+        let length = length * rng.spread(0.04);
+        for (i, l) in g.lobes.iter().enumerate() {
+            let e = port(e, i);
+            let ms = 1e-3 * length;
+            let peak = l.peak * k;
+            self.add_shock(Shock { e, t0: t, p: peak, wave: Wave::Blast { t: l.d * ms * rng.spread(0.03), b: l.b } });
+            // The bow of the shock, too thin to hear at full speed.
+            self.add_shock(Shock { e, t0: t, p: peak * rng.range(0.7, 1.3), wave: Wave::Blast { t: 40e-6, b: 4.0 } });
+            for (a, start, d) in l.humps.into_iter().filter(|h| h.0 != 0.0) {
+                let t0 = t + (start * ms * rng.spread(0.06)) as f64;
+                self.add_shock(Shock { e, t0, p: peak * a * rng.spread(0.08), wave: Wave::Hump { t: d * ms * rng.spread(0.06) } });
+            }
+            let r = Rng::new(rng.next() as u64);
+            self.crackles.push(Crackle::new(e, t, l.rise * ms, l.fall * ms, l.rough * k * rng.spread(0.12), r));
         }
-        let t0 = t + (lead * rng.range(0.8, 1.2)) as f64;
-        self.add_shock(Shock { e, t0, p: ps, wave: Wave::Blast { t: plus, b: rng.range(1.0, 1.35) } });
-        // Gas leaves in lumps: later, weaker shocks no two shots share.
-        let mut when = t0;
-        for i in 0..3 {
-            when += (plus * rng.range(0.7, 2.6)) as f64;
-            let w = rng.range(0.05, 0.22) / (1.0 + 0.5 * i as f32);
-            self.add_shock(Shock { e, t0: when, p: ps * w, wave: Wave::Blast { t: plus * rng.range(0.3, 0.8), b: 1.4 } });
-        }
-        let mut child = |s: u64| Rng::new(mix(rng.next() as u64 ^ s));
-        let (r1, r2, r3, r4) = (child(1), child(2), child(3), child(4));
-        self.add_burst(Burst::new(e, t0, 0.00012, 0.0009 + 1.5 * empty, g.jet * rng.range(0.85, 1.2), 0.42, ps * g.hiss, r1));
-        self.add_burst(Burst::new(e, t0, 0.0006, 0.0035 + 3.0 * empty, g.jet * 0.42 * rng.range(0.85, 1.2), 0.5, ps * g.hiss * 0.4, r2));
-        // The gas mixes with air and burns again a millisecond later: a swell that repeats, with a
-        // rumble that does not.
-        let flash = g.flash * rng.spread(0.14);
-        let swell = 1.2 / g.boom * rng.range(0.92, 1.09);
-        self.add_shock(Shock { e, t0: t0 + 3.5 * plus as f64, p: ps * flash, wave: Wave::Swell { t: swell } });
-        self.add_burst(Burst::new(e, t0, 0.0011, 0.0065 + 6.0 * plus, g.boom * rng.range(0.85, 1.2), 0.8, ps * 0.26 * flash, r3).low());
-        self.add_burst(Burst::new(e, t0, 0.004, 0.030, 700.0, 0.4, ps * 0.0035, r4));
 
         let m = v / 344.0;
         if m > 1.02 {

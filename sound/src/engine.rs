@@ -20,6 +20,20 @@ const MAX_BURSTS: usize = 64;
 const MAX_SHOWERS: usize = 14;
 const MAX_QUEUE: usize = 6000;
 
+/// Where a voice puts its signal: an emitter as a whole, or one lobe of a muzzle.
+pub fn port(emitter: usize, lobe: usize) -> usize {
+    emitter | (lobe + 1) << 8
+}
+fn split(port: usize) -> (usize, usize) {
+    (port & 255, port >> 8)
+}
+fn slot(em: &mut [Emitter], port: usize) -> &mut [f32; MAX_BLOCK] {
+    match split(port) {
+        (e, 0) => &mut em[e].inp,
+        (e, lobe) => &mut em[e].lobes[lobe - 1],
+    }
+}
+
 pub struct Engine {
     pub mats: Materials,
     pub room: Room,
@@ -37,6 +51,7 @@ pub struct Engine {
     ear: Ear,
     pub shocks: Vec<Shock>,
     pub bursts: Vec<Burst>,
+    pub crackles: Vec<Crackle>,
     pub bodies: Vec<Body>,
     pub showers: Vec<Shower>,
     pub whines: Vec<Whine>,
@@ -102,6 +117,7 @@ impl Engine {
             ear: Ear::new(sr),
             shocks: Vec::with_capacity(MAX_SHOCKS),
             bursts: Vec::with_capacity(MAX_BURSTS),
+            crackles: Vec::with_capacity(12),
             bodies: Vec::with_capacity(MAX_BODIES),
             showers: Vec::with_capacity(MAX_SHOWERS),
             whines: Vec::with_capacity(6),
@@ -210,6 +226,7 @@ impl Engine {
         self.queue.clear();
         self.shocks.clear();
         self.bursts.clear();
+        self.crackles.clear();
         self.bodies.clear();
         self.showers.clear();
         self.whines.clear();
@@ -386,19 +403,21 @@ impl Engine {
 
     fn voices(&mut self, b: &Block) {
         let n = b.n;
-        self.stats.voices = self.shocks.len() + self.bursts.len() + self.bodies.len() + self.showers.len() + self.scuffs.len() + self.breaths.len();
+        self.stats.voices = self.shocks.len() + self.bursts.len() + self.crackles.len() + self.bodies.len() + self.showers.len() + self.scuffs.len() + self.breaths.len();
         let em = &mut self.emitters;
-        let one = |e: usize| [e; 3];
+        let one = |e: usize| [split(e).0; 3];
         let held = (self.shocks.iter().map(|v| one(v.e)))
             .chain(self.bursts.iter().map(|v| one(v.e)))
+            .chain(self.crackles.iter().map(|v| one(v.e)))
             .chain(self.bodies.iter().map(|v| one(v.e)))
             .chain(self.whines.iter().map(|v| one(v.e)))
             .chain(self.scuffs.iter().map(|v| one(v.e)))
             .chain(self.breaths.iter().map(|v| one(v.e)))
             .chain(self.showers.iter().map(|v| v.e));
         held.flatten().for_each(|e| em[e].held = true);
-        self.shocks.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
-        self.bursts.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
+        self.shocks.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
+        self.bursts.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
+        self.crackles.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
         self.bodies.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
         self.whines.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
         self.scuffs.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
