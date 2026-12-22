@@ -4,14 +4,21 @@ from scipy.spatial import cKDTree
 from tailor import smooth
 
 
-def covered(inner, outer, reach=.07):
-    """Which vertices of `inner` have `outer` in front of them."""
+BEHIND = .020
+
+
+def room(inner, outer, reach=.07):
+    """How far in front of each vertex of `inner` the cloth of `outer` lies: negative where it is behind, inf where there is none."""
     import bpy  # noqa: F401, provides mathutils
     from mathutils import Vector
     from mathutils.bvhtree import BVHTree
     b = BVHTree.FromPolygons(outer["v"].tolist(), outer["t"].tolist())
-    # from just inside, so cloth that already pokes through counts as covered
-    return np.array([b.ray_cast(Vector(p) - Vector(n) * .012, Vector(n), reach)[0] is not None for p, n in zip(inner["v"], inner["n"])])
+    hit = [b.ray_cast(Vector(p) - Vector(n) * BEHIND, Vector(n), reach)[3] for p, n in zip(inner["v"], inner["n"])]
+    return np.array([np.inf if h is None else h - BEHIND for h in hit])
+
+
+def covered(inner, outer, reach=.07):
+    return np.isfinite(room(inner, outer, reach))
 
 
 def apart(v, where):
@@ -36,27 +43,33 @@ def only(part, keep):
     return out
 
 
-def under_hem(inner, outer, give=.020, rim=.11, ramp=.054):
+def under_hem(inner, outer, give=.020, rim=.11, ramp=.054, way=None):
     """Trousers under a loose hem: they slim beneath it, into the skin if need be since
-    neither shows, and what no movement of the hem can bare is dropped."""
-    under = covered(inner, outer, .10)
+    neither shows, and what no movement of the hem can bare is dropped. `way` is outward, if not each vertex's normal."""
+    n = inner["n"] if way is None else way.astype(np.float32)
+    gap = room(inner | dict(n=n), outer, .10)
+    under = np.isfinite(gap)
     inside = apart(inner["v"], ~under) * under
     s = smooth(inside, .002, ramp)[:, None].astype(np.float32)
-    out = inner | dict(v=inner["v"] - inner["n"] * give * s)
+    push = np.maximum(give * s[:, 0], np.where(under, .004 - gap, 0).clip(0))
+    out = inner | dict(v=inner["v"] - n * push[:, None].astype(np.float32))
     if "fold" in inner:
         out["fold"] = {k: (dp * (1 - s), dn * (1 - s)) for k, (dp, dn) in inner["fold"].items()}
     return only(out, ~(inside > rim)[inner["t"]].all(1))
 
 
-def ride(part, who, on, near=.008, far=.030):
-    """Where vertices `who` lie close over vertices `on` they move as those do, so a collar never sinks into the shirt."""
+def ride(part, who, shirt, on, near=.008, far=.030):
+    """Where vertices `who` of a part lie close to vertices `on` of the shirt they move as those do, so neither sinks into the other."""
     who, on = np.flatnonzero(who), np.flatnonzero(on)
-    d, i = cKDTree(part["v"][on]).query(part["v"][who], k=6)
+    d, i = cKDTree(shirt["v"][on]).query(part["v"][who], k=6)
     w = 1 / (d + .002) ** 2
     w = (w / w.sum(1, keepdims=True))[..., None]
     s = 1 - smooth(d[:, :1], near, far)
-    def carry(a):
+    def carry(a, b):
         out = a.copy()
-        out[who] = (1 - s) * a[who] + s * (a[on][i] * w).sum(1)
+        out[who] = (1 - s) * a[who] + s * (b[on][i] * w).sum(1)
         return out
-    return part | dict(W=carry(part["W"]), fold={k: (carry(dp), carry(dn)) for k, (dp, dn) in part["fold"].items()})
+    still = np.zeros(part["v"].shape, np.float32)
+    mine = part.get("fold") or {k: (still, still) for k in shirt["fold"]}
+    fold = {k: tuple(carry(a, b) for a, b in zip(mine[k], shirt["fold"][k])) for k in mine}
+    return part | dict(W=carry(part["W"], shirt["W"]), fold=fold, drive=shirt["drive"])

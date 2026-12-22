@@ -161,7 +161,7 @@ def clothes_stage(P):
                     fold=fold, drive=Fm.drive(f, P.kind(name)))
         piece = np.array([s.piece for s in sheets])[low["sheet"]][m["src"]]
         if (piece == "collar").any():
-            part = layers.ride(part, piece == "collar", np.char.startswith(piece, "front") | np.char.startswith(piece, "back"))
+            part = layers.ride(part, piece == "collar", part, np.char.startswith(piece, "front") | np.char.startswith(piece, "back"))
         parts = [part]
         if name == "top" and "vest" in lk:
             import vest
@@ -177,7 +177,9 @@ def clothes_stage(P):
 
 def layer_stage(P):
     """What lies beneath gives way: a T-shirt under the shirt, trousers under a shirt worn loose."""
-    P.put("under", [layers.under_hem(p, P.get("top")[0], .012, .008, .010) for p in P.get("under_cut")])
+    shirt = P.get("top")[0]
+    tee = [layers.ride(p, np.ones(len(p["v"]), bool), shirt, np.ones(len(shirt["v"]), bool), .012, .050) for p in P.get("under_cut")]
+    P.put("under", [layers.under_hem(p, shirt, .010, .012, .012, way=A.unit(p["v"] * [4, 0, 0] + [0, .3, 1])) for p in tee])
     if P.look["top"]["drape"].get("tucked", True):
         return
     P.put("legs", [layers.under_hem(p, P.get("top")[0]) for p in P.get("legs_cut")])

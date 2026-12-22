@@ -29,8 +29,10 @@ void main() {
   bool wraps = cls == CLASS_SKIN || cls == CLASS_HAIR;
   if (nl <= 0.0 && !(wraps && nl > -0.4)) return;
   vec3 face = faceNormal(p, depth, n);
-  vec2 s = sunSoft(p, wraps ? normalize(n + uSunDir) : face, gl_FragCoord.xy, 16);
-  if (s.x > 0.0) s.x *= contactShadow(p, face, ign(gl_FragCoord.xy, uFrame));
+  // Where the sun grazes round cloth, its flat triangles would shade themselves in teeth. The test moves out to the curve they stand for.
+  float graze = cls == CLASS_CLOTH ? 1.0 - smoothstep(0.12, 0.5, nl) : 0.0;
+  vec2 s = sunSoft(p + n * 0.007 * graze, wraps ? normalize(n + uSunDir) : normalize(mix(face, n + uSunDir, graze)), gl_FragCoord.xy, 16);
+  if (s.x > 0.0) s.x *= mix(contactShadow(p, face, ign(gl_FragCoord.xy, uFrame)), 1.0, graze);
   float perM = uRes.y / (2.0 * uProjInfo.y * dot(p - uCam, uCamFwd));
   oSun = vec4(s.x, saturate(max(s.y, 0.003) * perM / 16.0), 0.0, 1.0);
 }
