@@ -50,12 +50,24 @@ def group(name):
 def target(rel):
     key = "t:" + rel
     if key not in _cache:
-        path = f"{MH}/targets/{rel}.target.gz"
-        rows = [l.split() for l in gzip.open(path, "rt") if l.strip() and l[0] != "#"]
+        if rel.startswith("faceunits/"):
+            path, opener = f"{DL}/anny/anny/data/faceunits01/targets/{rel}.target", open
+        else:
+            path, opener = f"{MH}/targets/{rel}.target.gz", gzip.open
+        rows = [l.split() for l in opener(path, "rt") if l.strip() and l[0] != "#"]
         idx = np.array([int(r[0]) for r in rows], int)
         off = np.array([[float(x) for x in r[1:4]] for r in rows]).reshape(-1, 3) * 0.1
         _cache[key] = (idx, off)
     return _cache[key]
+
+
+def offsets(details, n):
+    """Summed vertex offsets of {target: amount}."""
+    d = np.zeros((n, 3))
+    for rel, w in details.items():
+        i, o = target(rel)
+        d[i] += o * w
+    return d
 
 
 def _split(value, low, mid, high):

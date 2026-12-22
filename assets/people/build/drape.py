@@ -1,5 +1,5 @@
 """Drapes a tailor.Garment on the body with cloth.c. Fabric numbers are physical (SI)."""
-import ctypes, hashlib, os, subprocess
+import ctypes, functools, hashlib, os, subprocess
 import numpy as np
 import fit
 
@@ -16,13 +16,16 @@ FABRIC = {
 }
 
 
-def lib():
-    src = open(f"{HERE}/cloth.c", "rb").read()
-    so = f"/tmp/people/cloth_{hashlib.md5(src).hexdigest()[:10]}.so"
+@functools.lru_cache(None)
+def lib(name="cloth"):
+    """Compiles <name>.c on first use."""
+    src = open(f"{HERE}/{name}.c", "rb").read()
+    so = f"/tmp/people/{name}_{hashlib.md5(src).hexdigest()[:10]}.so"
     if not os.path.exists(so):
-        subprocess.check_call(["gcc", "-O3", "-march=native", "-ffast-math", "-shared", "-fPIC", "-o", so, f"{HERE}/cloth.c", "-lm"])
+        subprocess.check_call(["gcc", "-O3", "-march=native", "-ffast-math", "-shared", "-fPIC", "-o", so, f"{HERE}/{name}.c", "-lm"])
     L = ctypes.CDLL(so)
-    L.drape.restype = ctypes.c_double
+    if name == "cloth":
+        L.drape.restype = ctypes.c_double
     return L
 
 

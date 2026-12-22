@@ -116,11 +116,16 @@ def fit(pid):
     x = _solve(p)
     v = _rest_pose(_raw(p, x), p.get("stance", 0.100) * p["height"] / 1.80)
     v *= p["height"] / _measure(v)[0]
+    # the face is given its own, uneven features after the body is measured
+    v += B.offsets(p.get("face", {}), len(v))
     r = B.rig(v)
     hips = 0.5 * (r["upperleg01.L"][1] + r["upperleg01.R"][1])
     sole = v[:B.N_BODY][:, 1].min()
     v = v + np.array([0, SOLE - sole, -hips[2]])
-    return dict(id=pid, person=p, v=v, sliders=x, measured=_measure(v), rig=B.rig(v))
+    import eyes  # needs FACES from this module
+    balls = {s: eyes.fit_ball(v, s, v[B.group(f"helper-{s}-eye")].mean(0)) for s in "lr"}
+    v = eyes.seat_lids(v, balls)
+    return dict(id=pid, person=p, v=v, balls=balls, sliders=x, measured=_measure(v), rig=B.rig(v))
 
 
 def skeleton(F):
@@ -159,5 +164,5 @@ def skeleton(F):
         tips[f"hand_{s}"] = r[f"finger3-3.{S}"][2]
     fingers = {s: {f: np.array([r[f"finger{i+1}-{j}.{S}"][1] for j in (1, 2, 3)] + [r[f"finger{i+1}-3.{S}"][2]])
                    for i, f in enumerate(FINGERS)} for s, (S, _) in SIDE.items()}
-    eyes = np.array([v[B.group(f"helper-{s}-eye")].mean(0) for s in "lr"])
+    eyes = np.array([F["balls"][s][0] for s in "lr"])
     return J, tips, fingers, eyes
