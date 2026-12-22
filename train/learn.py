@@ -5,6 +5,10 @@ RUSTFLAGS="-C target-cpu=native" cargo build --release --lib        (its own tar
 python learn.py --run NAME [--from other/last.pt] [--set push=100 crouch=0.5 ...]
 Checkpoints every few minutes and resumes by itself when started again with the same --run."""
 import argparse, ctypes, json, os, struct, sys, time
+# Idle torch workers must sleep while the solver runs, and big buffers must be reused rather than returned.
+ENV = dict(OMP_WAIT_POLICY='PASSIVE', GOMP_SPINCOUNT='2000', MALLOC_MMAP_MAX_='0', MALLOC_TRIM_THRESHOLD_='100000000000', MALLOC_TOP_PAD_='268435456')
+if __name__ == '__main__' and os.environ.get('OMP_WAIT_POLICY') != 'PASSIVE':
+    os.execve(sys.executable, [sys.executable, *sys.argv], {**os.environ, **ENV})
 import numpy as np
 import torch
 import torch.nn as nn
@@ -278,7 +282,7 @@ def main():
             m = (e[:, :19] * 1.0).sum(0) / n.sum()
             lvl = e[:, 20].mean()
             c = bs[..., -2] > 0.5
-            s = (f'{it} {total/1e6:.1f}M {(time.time()-t0)/60:.0f}min fps {T*N/(time.time()-tick):.0f} sim {T*N/sim_t:.0f} roll {roll_t:.2f} | lvl {lvl:.2f} fell {e[:,-1].mean():.2f} len {n.mean()/30:.1f}s | rew {m[0]:.2f} vel {m[1]:.2f} head {m[2]:.2f} h {m[3]:.2f}({m[18]:.2f}) up {m[4]:.2f} '
+            s = (f'{it} {total/1e6:.1f}M {(time.time()-t0)/60:.0f}min fps {T*N/(time.time()-tick):.0f} sim {T*N/sim_t:.0f} roll {roll_t:.2f} of {time.time()-tick:.2f} | lvl {lvl:.2f} fell {e[:,-1].mean():.2f} len {n.mean()/30:.1f}s | rew {m[0]:.2f} vel {m[1]:.2f} head {m[2]:.2f} h {m[3]:.2f}({m[18]:.2f}) up {m[4]:.2f} '
                  f'slip {m[5]:.3f} eff {m[6]:.2f} pow {m[7]:.2f} rate {m[8]:.1f} jerk {m[9]:.1f} bang {m[10]:.2f} steps {m[11]*30:.2f}/s lift {m[12]:.3f} footv {m[13]:.3f} over {m[14]:.2f} calm {m[15]:.2f} | '
                  f'style {style_mean:.2f} calm {style[c & ok].mean().item() if (c & ok).any() else 0:.2f} D {dr.mean().item():.2f}/{df.mean().item():.2f} | kl {kl:.3f}/{len(kls)} lr {lr:.1e} std {ag.log_std.exp().mean():.3f} vl {np.mean(vls):.3f} V {ag.rm:.2f}+-{ag.rs:.2f}')
             print(s, flush=True); log.write(s + '\n'); log.flush()
