@@ -6,6 +6,7 @@
 //! pick up the absorption that applies there. The head stays at normal speed: interaural
 //! delays are counted in heard frames.
 
+use crate::beam::{all_round, beam, LOBES};
 use crate::dsp::*;
 use crate::materials::{air_db_per_m, Materials};
 use crate::room::*;
@@ -15,10 +16,16 @@ const CENTRES: [f32; 4] = [170.0, 700.0, 2800.0, 10_000.0];
 const RING: usize = 1 << 17;
 pub const REACH: f64 = 0.2;
 const FADE: usize = 1024;
-/// How strongly each band of a muzzle blast follows the bore, as a power of Fansler's
-/// direction law, and that law's mean square over the sphere (one at the side).
-const BEAM: [f32; 4] = [0.35, 0.75, 1.1, 1.35];
-const BEAM_POWER: [f32; 4] = [1.10, 1.53, 2.31, 3.27];
+/// What a voice that knows no direction sends into each lobe, per band: Fansler's direction law at
+/// 30, 90 and 150 degrees, bent harder for high bands.
+const PLAIN: [[f32; 4]; LOBES] = [[1.39, 2.02, 2.80, 3.54], [1.0; 4], [0.72, 0.49, 0.36, 0.28]];
+/// The gun an emitter stands for: which way the bore points, and 0 pistol, 1 carbine, 2 shotgun.
+#[derive(Clone, Copy)]
+pub struct Bore {
+    pub dir: V3,
+    pub gun: usize,
+}
+
 const HEAD: f32 = 0.0875;
 
 #[derive(Clone, Copy)]
@@ -45,6 +52,7 @@ struct Tap {
     delay: f64,
     lag: [f32; 2],
     gain: [[f32; 4]; 2],
+    lobe: usize,
 }
 
 /// Head shadow of a rigid sphere (Brown and Duda) plus a coarse outer-ear cue.
@@ -71,16 +79,21 @@ fn head(l: &Listener, d: V3) -> ([f32; 2], [[f32; 4]; 2]) {
 }
 
 pub struct Emitter {
-    ring: Vec<[f32; 4]>,
-    lp: [f32; 3],
+    /// One ring for a thing that sounds the same all round, three for a muzzle.
+    rings: Vec<Vec<[f32; 4]>>,
+    lp: [[f32; 3]; LOBES + 1],
+    /// What leaves in every direction, in pascal at 1 m.
     pub inp: [f32; MAX_BLOCK],
+    /// Muzzles only: what leaves to the front, the side and the rear (0 to 60, 60 to 120 and 120 to
+    /// 180 degrees from the bore), in pascal at 1 m in the middle of each. Adds to `inp`.
+    pub lobes: [[f32; MAX_BLOCK]; LOBES],
     pub pos: V3,
-    /// Bore direction for a muzzle, which is louder and brighter to the front.
-    pub axis: Option<V3>,
+    pub bore: Option<Bore>,
     now: Vec<Tap>,
     next: Vec<Tap>,
     fade: usize,
-    pub send: [f32; 4],
+    /// Gain into the tail, per lobe and band.
+    pub send: [[f32; 4]; LOBES],
     pub live: bool,
     pub held: bool,
     pub last_loud: f64,
@@ -103,18 +116,19 @@ pub struct Scene<'a> {
 }
 
 impl Emitter {
-    pub fn new() -> Self {
+    pub fn new(muzzle: bool) -> Self {
         let l = Listener::new([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         Emitter {
-            ring: vec![[0.0; 4]; RING + MAX_BLOCK],
-            lp: [0.0; 3],
+            rings: vec![vec![[0.0; 4]; RING + MAX_BLOCK]; if muzzle { LOBES } else { 1 }],
+            lp: [[0.0; 3]; LOBES + 1],
             inp: [0.0; MAX_BLOCK],
+            lobes: [[0.0; MAX_BLOCK]; LOBES],
             pos: [0.0; 3],
-            axis: None,
+            bore: None,
             now: Vec::with_capacity(100),
             next: Vec::with_capacity(100),
             fade: 0,
-            send: [0.0; 4],
+            send: [[0.0; 4]; LOBES],
             live: false,
             held: false,
             last_loud: 0.0,
@@ -127,17 +141,18 @@ impl Emitter {
         }
     }
 
-    pub fn wake(&mut self, pos: V3, axis: Option<V3>, map: &TimeMap, t: f64) {
+    pub fn wake(&mut self, pos: V3, bore: Option<Bore>, map: &TimeMap, t: f64) {
         let from = map.index(t - REACH) as u64;
         let count = (map.w.saturating_sub(from) as usize + 8).min(RING);
-        for k in 0..count {
-            self.ring[(map.w as usize).wrapping_sub(k + 1) & (RING - 1)] = [0.0; 4];
+        for ring in &mut self.rings {
+            for k in 0..count {
+                ring[(map.w as usize).wrapping_sub(k + 1) & (RING - 1)] = [0.0; 4];
+            }
+            ring.copy_within(..MAX_BLOCK, RING);
         }
-        let head = self.ring[..MAX_BLOCK].to_vec();
-        self.ring[RING..].copy_from_slice(&head);
-        self.lp = [0.0; 3];
+        self.lp = [[0.0; 3]; LOBES + 1];
         self.pos = pos;
-        self.axis = axis;
+        self.bore = bore;
         self.live = true;
         self.placed = false;
         self.last_loud = t;
@@ -147,28 +162,46 @@ impl Emitter {
         self.notch = [[0.0; 7]; 2];
     }
 
+    /// Takes the block the voices wrote, and leaves the inputs empty.
     pub fn write(&mut self, b: &Block, map: &TimeMap, k: &[f32; 3]) {
+        let split = |x: f32, lp: &mut [f32; 3]| {
+            for j in 0..3 {
+                lp[j] += k[j] * (x - lp[j]);
+            }
+            [lp[0], lp[1] - lp[0], lp[2] - lp[1], x - lp[2]]
+        };
+        let at = |i: usize| (map.w as usize + i) & (RING - 1);
         let mut peak = 0.0f32;
+        let muzzle = self.rings.len() > 1;
         for i in 0..b.n {
             let x = self.inp[i];
             peak = peak.max(x.abs());
-            for j in 0..3 {
-                self.lp[j] += k[j] * (x - self.lp[j]);
+            let f = split(x, &mut self.lp[0]);
+            if !muzzle {
+                self.rings[0][at(i)] = f;
+                continue;
             }
-            let f = [self.lp[0], self.lp[1] - self.lp[0], self.lp[2] - self.lp[1], x - self.lp[2]];
-            let at = (map.w as usize + i) & (RING - 1);
-            self.ring[at] = f;
-            if at < MAX_BLOCK {
-                self.ring[RING + at] = f;
+            for q in 0..LOBES {
+                let y = self.lobes[q][i];
+                peak = peak.max(y.abs());
+                let g = split(y, &mut self.lp[q + 1]);
+                self.rings[q][at(i)] = [0, 1, 2, 3].map(|j| f[j] * PLAIN[q][j] + g[j]);
             }
+        }
+        for ring in &mut self.rings {
+            for i in 0..b.n {
+                if at(i) < MAX_BLOCK {
+                    ring[RING + at(i)] = ring[at(i)];
+                }
+            }
+        }
+        self.lp.iter_mut().flatten().filter(|x| x.abs() < 1e-15).for_each(|x| *x = 0.0);
+        self.inp[..b.n].fill(0.0);
+        if muzzle {
+            self.lobes.iter_mut().for_each(|x| x[..b.n].fill(0.0));
         }
         if peak > 1e-6 {
             self.last_loud = b.end();
-        }
-        for j in 0..3 {
-            if self.lp[j].abs() < 1e-15 {
-                self.lp[j] = 0.0;
-            }
         }
     }
 
@@ -219,26 +252,28 @@ impl Emitter {
             for b in 0..4 {
                 g[b] *= (-air[b] * r).exp() / r;
             }
-            if let Some(ax) = self.axis {
-                let c = dot(ax, leave);
-                let d = (0.78 * c + (1.0 - 0.6084 * (1.0 - c * c)).sqrt()) / 0.626;
-                for (b, e) in BEAM.iter().enumerate() {
-                    g[b] *= d.powf(*e);
+            let (mut lobe, mut plain) = (0, [1.0; 4]);
+            if let Some(a) = self.bore {
+                for b in 0..4 {
+                    let (l, k) = beam(a.gun, dot(a.dir, leave), f[b]);
+                    g[b] *= k;
+                    lobe = l;
                 }
+                plain = PLAIN[lobe];
             }
             let (lag, h) = head(&s.me, dir);
             let gain = [0, 1].map(|e| [0, 1, 2, 3].map(|b| g[b] * h[e][b]));
-            let peak = gain.iter().flatten().fold(0.0f32, |a, b| a.max(*b));
+            let peak = gain.iter().flatten().fold(0.0f32, |a, b| a.max(*b)) * plain[1];
             let first = out.is_empty();
             if !first {
                 for b in 0..4 {
-                    early[b] += g[b] * g[b];
+                    early[b] += (g[b] * plain[b]).powi(2);
                 }
             }
             if first || peak * straight > 2e-3 {
                 let delay = (r / C - shift).max(0.0) as f64;
                 if first || delay < REACH - 0.01 {
-                    out.push(Tap { delay, lag, gain });
+                    out.push(Tap { delay, lag, gain, lobe });
                 }
             }
         };
@@ -250,12 +285,12 @@ impl Emitter {
             let img = [src[0], -src[1], src[2]];
             let d = unit(sub(me, img), [0.0, 1.0, 0.0]);
             push(img, wall[2], [d[0], -d[1], d[2]], &mut out);
-            self.send = [0.0; 4];
+            self.send = [[0.0; 4]; LOBES];
             return out;
         }
 
-        let deep = if self.axis.is_some() { 3 } else { 2 };
-        let far = if self.axis.is_some() { 9 } else { 5 };
+        let deep = if self.bore.is_some() { 3 } else { 2 };
+        let far = if self.bore.is_some() { 9 } else { 5 };
         for nx in -deep..=deep {
             for ny in -far..=far {
                 for nz in -far..=far {
@@ -351,23 +386,27 @@ impl Emitter {
         }
 
         // The strongest arrivals carry the place; the rest is dense enough to belong to the tail.
-        let keep = if self.axis.is_some() { 44 } else { 14 };
+        let keep = if self.bore.is_some() { 44 } else { 14 };
         if out.len() > keep {
-            let size = |t: &Tap| t.gain.iter().flatten().map(|g| g * g).sum::<f32>();
+            let muzzle = self.bore.is_some();
+            let plain = |t: &Tap| if muzzle { PLAIN[t.lobe] } else { [1.0; 4] };
+            let size = |t: &Tap| (0..4).map(|b| (t.gain[0][b].powi(2) + t.gain[1][b].powi(2)) * plain(t)[b].powi(2)).sum::<f32>();
             out[1..].sort_by(|a, b| size(b).total_cmp(&size(a)));
             for t in out.drain(keep..) {
                 for b in 0..4 {
-                    early[b] = (early[b] - 0.5 * (t.gain[0][b].powi(2) + t.gain[1][b].powi(2))).max(0.0);
+                    early[b] = (early[b] - 0.5 * (t.gain[0][b].powi(2) + t.gain[1][b].powi(2)) * plain(&t)[b].powi(2)).max(0.0);
                 }
             }
         }
 
         for b in 0..4 {
             let t60 = room.rt60(f[b]);
-            let all_round = if self.axis.is_some() { BEAM_POWER[b] } else { 1.0 };
+            let share = self.bore.map_or([1.0, 0.0, 0.0], |a| all_round(a.gun, f[b]));
+            let all_round = if self.bore.is_some() { (0..LOBES).map(|q| (share[q] * PLAIN[q][b]).powi(2)).sum() } else { 1.0 };
             let whole = 312.0 * t60 / room.volume * all_round * (-13.8 * straight / C / t60).exp();
             let want = (whole - early[b]).max(0.4 * whole);
-            self.send[b] = (want * 13.8 * s.tail / t60).sqrt();
+            let g = (want / all_round * 13.8 * s.tail / t60).sqrt();
+            (0..LOBES).for_each(|q| self.send[q][b] = g * share[q]);
         }
         out
     }
@@ -375,13 +414,13 @@ impl Emitter {
     /// Adds this emitter at both ears and feeds the tail.
     pub fn hear(&mut self, b: &Block, map: &TimeMap, acc: &mut [[[f32; 4]; MAX_BLOCK]; 2], near: &mut [[[f32; 4]; MAX_BLOCK]; 2], sr: f32) {
         if self.fade == 0 {
-            read_taps(&self.ring, map, b, &self.now, sr, near, acc);
+            read_taps(&self.rings, map, b, &self.now, sr, near, acc);
             return;
         }
         for (taps, w0, dw) in [(&self.now, self.fade as f32 / FADE as f32, -1.0 / FADE as f32), (&self.next, 1.0 - self.fade as f32 / FADE as f32, 1.0 / FADE as f32)] {
             let mut first = [[[0.0f32; 4]; MAX_BLOCK]; 2];
             let mut rest = [[[0.0f32; 4]; MAX_BLOCK]; 2];
-            read_taps(&self.ring, map, b, taps, sr, &mut first, &mut rest);
+            read_taps(&self.rings, map, b, taps, sr, &mut first, &mut rest);
             for (from, to) in [(&first, &mut *near), (&rest, &mut *acc)] {
                 for e in 0..2 {
                     for (i, (o, x)) in to[e][..b.n].iter_mut().zip(&from[e]).enumerate() {
@@ -430,11 +469,15 @@ impl Emitter {
 
     pub fn feed(&self, b: &Block, map: &TimeMap, wait: f64, out: &mut [f32; MAX_BLOCK]) {
         let d = self.now.first().map(|t| t.delay).unwrap_or(0.0) + wait;
-        let s = map.span(b, d);
-        for i in 0..b.n {
-            let k = (s.i0 + s.step * i as f64) as usize & (RING - 1);
-            let v = &self.ring[k];
-            out[i] += v[0] * self.send[0] + v[1] * self.send[1] + v[2] * self.send[2] + v[3] * self.send[3];
+        for (q, ring) in self.rings.iter().enumerate() {
+            // Apart in time, so that lobes that carry the same wave add as energy.
+            let s = map.span(b, d + 0.0021 * q as f64);
+            let send = &self.send[q];
+            for i in 0..b.n {
+                let k = (s.i0 + s.step * i as f64) as usize & (RING - 1);
+                let v = &ring[k];
+                out[i] += v[0] * send[0] + v[1] * send[1] + v[2] * send[2] + v[3] * send[3];
+            }
         }
     }
 
@@ -449,7 +492,7 @@ impl Emitter {
 type Ears = [[[f32; 4]; MAX_BLOCK]; 2];
 
 /// Adds what every tap reads. The first tap is the direct sound and is kept apart.
-fn read_taps(ring: &[[f32; 4]], map: &TimeMap, b: &Block, taps: &[Tap], sr: f32, near: &mut Ears, acc: &mut Ears) {
+fn read_taps(rings: &[Vec<[f32; 4]>], map: &TimeMap, b: &Block, taps: &[Tap], sr: f32, near: &mut Ears, acc: &mut Ears) {
     let Some((direct, rest)) = taps.split_first() else { return };
     for e in 0..2 {
         let place = |t: &Tap| {
@@ -458,36 +501,36 @@ fn read_taps(ring: &[[f32; 4]], map: &TimeMap, b: &Block, taps: &[Tap], sr: f32,
             let heard = map.w as f64 - i0 <= (RING - 2 * MAX_BLOCK) as f64;
             heard.then_some((i0, s, t.gain[e]))
         };
-        let slice = |i0: f64| {
+        let slice = |i0: f64, lobe: usize| {
             let at = i0 as usize & (RING - 1);
-            &ring[at..at + b.n]
+            &rings[lobe][at..at + b.n]
         };
         if let Some((i0, s, g)) = place(direct) {
             if s.whole {
-                add_one(&mut near[e][..b.n], slice(i0), &g);
+                add_one(&mut near[e][..b.n], slice(i0, direct.lobe), &g);
             } else {
-                add_between(&mut near[e][..b.n], ring, i0, s.step, &g);
+                add_between(&mut near[e][..b.n], &rings[direct.lobe], i0, s.step, &g);
             }
         }
         // Four reads share one pass over the output, which spares most of the loads and stores.
-        let mut held: [(f64, [f32; 4]); 4] = [(0.0, [0.0; 4]); 4];
+        let mut held: [(f64, usize, [f32; 4]); 4] = [(0.0, 0, [0.0; 4]); 4];
         let mut n = 0;
         let dst = &mut acc[e][..b.n];
         for t in rest {
             let Some((i0, s, g)) = place(t) else { continue };
             if !s.whole {
-                add_between(dst, ring, i0, s.step, &g);
+                add_between(dst, &rings[t.lobe], i0, s.step, &g);
                 continue;
             }
-            held[n] = (i0, g);
+            held[n] = (i0, t.lobe, g);
             n += 1;
             if n == 4 {
-                add_four(dst, held.map(|h| slice(h.0)), &held.map(|h| h.1));
+                add_four(dst, held.map(|h| slice(h.0, h.1)), &held.map(|h| h.2));
                 n = 0;
             }
         }
         for h in &held[..n] {
-            add_one(dst, slice(h.0), &h.1);
+            add_one(dst, slice(h.0, h.1), &h.2);
         }
     }
 }

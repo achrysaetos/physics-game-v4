@@ -34,7 +34,8 @@ fn falls_at_9_81() {
     let b = boxy(&mut w, V3::splat(0.1), 5.0, v3(0.0, 3.0, 0.0), Q::IDENTITY, "pine");
     run(&mut w, 0.5);
     let drop = 3.0 - w.kin[b as usize].x.y;
-    assert!((drop - 0.5 * 9.81 * 0.25).abs() < 0.001, "{drop}");
+    // Half a long step of fall more than the formula, which is 2 mm here.
+    assert!((drop - 0.5 * 9.81 * 0.25).abs() < 0.0025, "{drop}");
 }
 
 #[test]
