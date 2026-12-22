@@ -34,8 +34,8 @@ MATERIALS = {
 
 def timber(grain, kind="pine"):
     rho, el, er, et, glr, glt, grt, eta = {
-        "pine": (510, 10e9, 0.9e9, 0.5e9, 0.8e9, 0.7e9, 0.06e9, 0.012),
-        "hickory": (800, 15e9, 1.6e9, 1.0e9, 1.2e9, 1.0e9, 0.35e9, 0.012),
+        "pine": (510, 10e9, 0.9e9, 0.5e9, 0.8e9, 0.7e9, 0.06e9, 0.009),
+        "hickory": (800, 15e9, 1.6e9, 1.0e9, 1.2e9, 1.0e9, 0.35e9, 0.008),
         "beech": (700, 13e9, 1.8e9, 1.0e9, 1.2e9, 0.9e9, 0.40e9, 0.012),
     }[kind]
     return rho, fem.wood(el, er, et, glr, glt, grt, 0.35, grain), eta
@@ -58,17 +58,20 @@ def plywood(thin):
 
 class Model:
     def __init__(self, name, x, t, mat, materials, mass=None, sheet=None, gap=0.0, joint=0.0, contacts=(), liquid=None,
-                 dead=0.0, air=None, guess=300.0, count=40, points=16):
+                 dead=0.0, air=None, turned=None, guess=300.0, count=40, points=16):
         """x, t: straight tets; mat: index into `materials` per tet; mass: of the simulation, reached by scaling density.
         sheet: (vertices, triangles) of the middle of a thin open wall, else the outside radiates as a closed body.
         gap: openings up to this wide do not breathe. joint: loss factor at 4 kHz added by whatever is fastened on or loose inside.
         contacts: (id, position, normal or None). liquid: dict(points, normals, areas, level, rho, eta, mass, com).
         dead: mass that hangs loosely inside and takes no part. air: outline (height, radius) in metres of an open hollow, from its closed end.
+        turned: axis of a body of revolution; its edges are then bent to arcs, which thin walls need.
         guess: a frequency near or below the first mode."""
         self.name, self.mat, self.dead, self.air, self.guess = name, np.asarray(mat), dead, air, guess
         used, t = np.unique(t, return_inverse=True)
         x, t = x[used], t.reshape(-1, 4)
         self.x, self.t = fem.quadratic(x, t)
+        if turned is not None:
+            fem.bend(self.x, self.t, turned)
         self.materials = [MATERIALS[m] if isinstance(m, str) else m for m in materials]
         self.rho = np.array([m[0] for m in self.materials], float)[self.mat]
         self.vol = shapes.volumes(x, t)

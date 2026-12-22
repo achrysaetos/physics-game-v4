@@ -57,8 +57,8 @@ part("pistol", "barrel", "steel", 5, 0.20, 0.015, gap=0.006)
 part("pistol", "guide_rod", "steel", 3, 0.10, 0.030)
 part("pistol", "hammer", "steel", 3, 0.10, 0.020)
 part("pistol", "sear", "steel", 2, 0.06, 0.030, count=24)
-part("pistol", "disconnector", "steel", 0.6, 0.03, 0.030, count=16)
 part("pistol", "trigger", "aluminium", 3, 0.10, 0.030, count=32)
+# The disconnector is drawn as a nub of 3 mm on the trigger bar, so its contacts sound through the bar.
 part("pistol", "trigger_bar", "steel", 2, 0.06, 0.025, count=32)
 part("pistol", "firing_pin", "steel", 2, 0.05, 0.020, count=32)
 part("pistol", "extractor", "steel", 2, 0.05, 0.030, count=24)
@@ -66,7 +66,8 @@ part("pistol", "slide_stop", "steel", 2, 0.08, 0.025, count=32)
 part("pistol", "decocker", "steel", 2, 0.06, 0.030, count=24)
 part("pistol", "mag_catch", "steel", 2, 0.06, 0.030, count=24)
 part("pistol", "ejector", "steel", 1.5, 0.05, 0.030, count=16)
-part("pistol", "follower", "nylon", 3, 0.08, 0.060, count=24)
+# The spec's mass counts the spring's end that rides on it.
+part("pistol", "follower", "nylon", 3, 0.08, 0.060, None, dead=0.006, count=24)
 # Aluminium frame with moulded grip panels.
 part("pistol", "frame", ["aluminium", "nylon"], 8, 0.30, 0.035, gap=0.010, split=lambda p: (np.abs(p[:, 0]) > 12.8) & (p[:, 1] < -38), points=16)
 
@@ -104,12 +105,14 @@ def carbine_frame():
 
 
 @thing("pistol.magazine")
-def pistol_magazine():
+def pistol_magazine(fine=1.5):
     """Pressed steel tube, 0.9 mm by the spec, open between its lips, on a moulded floor plate; spring and follower inside."""
     m = GUNS["pistol"]["magazine"]
     o = np.array(m["origin"]) * 1e3
-    v, f, foot = loft("pistol.magazine", o, m["axis"], (1, 0, 0), [-2.6, -1, 1, 3, 5, 8, 12, 16, 20, 25, 30, 36, 42, 48, 54, 60, 66, 72, 78, 84, 90, 96, 102, 108, 113], 44)
-    more, g = lid(v, foot, 4)
+    down = [-2.6, -1, 1, 3, 5, 8, 12, 16, 20, 25, 30, 36, 42, 48, 54, 60, 66, 72, 78, 84, 90, 96, 102, 108, 113]
+    down = np.interp(np.linspace(0, 24, int(24 * fine) + 1), np.arange(25), down)
+    v, f, foot = loft("pistol.magazine", o, m["axis"], (1, 0, 0), down, int(44 * fine))
+    more, g = lid(v, foot, int(4 * fine))
     wall = np.concatenate([np.full(len(v), 0.9), np.full(len(more), 4.0)])
     return sheet("pistol.magazine", np.vstack([v, more]), np.vstack([f, g]), wall, ["steel", "nylon"], np.repeat([0, 1], [len(f), len(g)]),
                  m["mass"], outer=True, joint=0.012, contacts=ids("pistol", contacts.of_part("pistol", "magazine")), points=16)
@@ -205,9 +208,9 @@ PINE = {a: timber(a) for a in range(3)}
 GRIP = scaled("steel", 0.42, 0.35, 0.08)
 
 prop("screw", "steel", 1.2, 0.06, guess=1000.0)
-prop("claw_hammer", ["steel", timber(0, "hickory")], 8, 0.4, 0.004, split="mesh", faces=[0, 1], points=20)
-prop("sledgehammer", ["steel", timber(1, "hickory")], 22, 1.0, 0.004, split=lambda p: p[:, 1] < 912)
-prop("crowbar", "steel", 9, 0.4)
+prop("claw_hammer", ["steel", timber(0, "hickory")], 8, 0.4, 0.0015, split="mesh", faces=[0, 1], points=20)
+prop("sledgehammer", ["steel", timber(1, "hickory")], 22, 1.0, 0.0015, split=lambda p: p[:, 1] < 912)
+prop("crowbar", "steel", 9, 0.4, 0.0006)
 prop("pliers", ["steel", GRIP], 5, 0.25, 0.015, split=lambda p: p[:, 2] < -32)
 prop("screwdriver", ["steel", "acetate"], 5, 0.25, 0.003,
      split=lambda p: (p[:, 0] < 9) & ((np.hypot(p[:, 1] - 13.6, p[:, 2]) > 3.3) | (p[:, 0] < -45)))
@@ -220,17 +223,17 @@ prop("sawhorse", PINE[1], 40, 2.0, 0.030, guess=60.0)
 prop("stepladder", PINE[1], 40, 2.0, 0.030, guess=60.0)
 prop("bench", PINE[0], 70, 3.0, 0.035, guess=60.0)
 # 25 mm tube with a 1.5 mm wall, drawn as solid rod: the same mass and bending stiffness per length.
-prop("stool", [scaled("steel", 0.226, 0.40), "plywood"], 22, 1.0, 0.010, guess=60.0, split=lambda p: p[:, 1] > 428)
+prop("stool", [scaled("steel", 0.226, 0.40), plywood(1)], 22, 1.0, 0.010, guess=60.0, split=lambda p: p[:, 1] > 428)
 
 
 # ---- vessels: walls of the real gauge along the outline of the mesh ----
 
 @thing("small_tin")
-def small_tin():
+def small_tin(size=3.2, sides=60):
     """Tinplate with rolled seams and beaded ends, full to 15 mm below the shoulder."""
     wall = [(0, 3), (13, 3), (15, 4.4), (25, 4.4), (27, 3), (39, 3), (40.5, 0), (43.8, 0), (43.8, 3.2), (42.7, 3.6), (42.7, 112.6), (43.8, 113),
             (43.8, 116), (42.2, 116), (41.5, 114), (36.2, 114), (36.2, 130.4), (24, 130.4), (22, 129.4), (0, 129.4)]
-    return tin("small_tin", wall, 0.23, size=4.6, sides=44, liquid=(99, 1.0, 0.03, MASS["small_tin"] - 0.110))
+    return tin("small_tin", wall, 0.23, size=size, sides=sides, count=56, liquid=(99, 1.0, 0.03, MASS["small_tin"] - 0.110))
 
 
 @thing("rusty_can")
@@ -238,14 +241,14 @@ def rusty_can():
     """An old gallon-style can without its lid, a crust of dried paint inside."""
     wall = [(0, 4), (18, 4), (20, 5.4), (36, 5.4), (38, 4), (57, 4), (58.5, 0), (62.2, 0), (62.2, 3.4), (60.8, 4), (60.8, 146), (62.2, 147), (62.2, 151.4),
             (60, 151.4), (59, 147), (51, 147), (50, 141)]
-    return tin("rusty_can", wall, 0.26, size=5.5, sides=44, mass=None, dead=0.055, joint=0.004, air=[(0.004, 0.0608), (0.142, 0.0608), (0.147, 0.050)])
+    return tin("rusty_can", wall, 0.26, size=4.0, sides=60, count=64, mass=None, dead=0.055, joint=0.004, air=[(0.004, 0.0608), (0.142, 0.0608), (0.147, 0.050)])
 
 
 @thing("paint_tin")
 def paint_tin():
     wall = [(0, 5), (28, 5), (30, 6.6), (55, 6.6), (57, 5), (75, 5), (77, 0), (82, 0), (82, 3.6), (80, 4.4), (80, 166), (82, 167), (82, 171.5), (79, 171.5), (78, 167),
             (69, 167), (68, 160)]
-    return tin("paint_tin", wall, 0.30, size=7.0, sides=44, liquid=(155, 1.25, 0.05, MASS["paint_tin"] - 0.33), guess=100.0,
+    return tin("paint_tin", wall, 0.30, size=5.0, sides=64, liquid=(155, 1.25, 0.05, MASS["paint_tin"] - 0.33), guess=100.0,
                air=[(0.155, 0.080), (0.160, 0.080), (0.162, 0.068), (0.167, 0.068)])
 
 
@@ -253,7 +256,7 @@ def paint_tin():
 def spray_can():
     """Aerosol tin under a push-on polythene cap; half full, with a steel ball loose inside."""
     wall = [(0, 9), (12, 7.5), (24, 1.5), (31, 0), (32.8, 0.5), (32.8, 3), (31.8, 3.5), (31.8, 168), (32.8, 169), (32.8, 171.5), (32.8, 173), (32.8, 227), (31, 228.6), (0, 228.6)]
-    return tin("spray_can", wall, None, ["steel", "polypropylene"], size=4.6, sides=36, bands=lambda y: (1, 1.1) if y > 172 else (0, 0.22 if 4 < y < 167 else 0.35),
+    return tin("spray_can", wall, None, ["steel", "polypropylene"], size=3.4, sides=52, count=56, bands=lambda y: (1, 1.1) if y > 172 else (0, 0.22 if 4 < y < 167 else 0.35),
                liquid=(95, 0.85, 0.02, MASS["spray_can"] - 0.125), joint=0.004)
 
 
@@ -261,7 +264,7 @@ def spray_can():
 def thermos():
     """Steel jacket; the vacuum flask hangs in it from the neck. The carrying handle is left out."""
     wall = [(0, 2), (30, 2), (32, 4), (44, 4), (46, 0), (50, 1), (50, 192), (49, 206), (45, 222), (38, 238), (34, 250), (34, 268), (32, 284), (18, 292), (18, 306), (0, 306)]
-    return tin("thermos", wall, None, ["steel", "polypropylene"], size=7.0, sides=40, bands=lambda y: (1, 2.0) if y > 252 else (0, 0.5), dead=MASS["thermos"] - 0.42, joint=0.008)
+    return tin("thermos", wall, None, ["steel", "polypropylene"], size=5.5, sides=48, count=56, bands=lambda y: (1, 2.0) if y > 252 else (0, 0.5), dead=MASS["thermos"] - 0.42, joint=0.008)
 
 
 @thing("extinguisher")
@@ -287,8 +290,8 @@ THINGS["bucket_compound"] = lambda: bucket("bucket_compound", [(0, 6), (108, 6),
 @thing("toolbox")
 def toolbox():
     """The lower box of folded sheet, open; lid, latches and the tools in it are weight and loss."""
-    v, f = patches(box((-200, 0, -110), (200, 122, 114), True), 16)
-    return sheet("toolbox", v, f, 0.9, ["steel"], dead=MASS["toolbox"] - 1.6, joint=0.020, guess=60.0, count=48,
+    v, f = patches(box((-200, 0, -110), (200, 122, 114), True), 12)
+    return sheet("toolbox", v, f, 0.9, ["steel"], dead=MASS["toolbox"] - 1.6, joint=0.020, guess=60.0, count=110,
                  air=[(0, 0.17), (0.122, 0.17)])
 
 
@@ -334,7 +337,7 @@ def handsaw():
     blade = [(-60, 20), (-60, -10), (-78, -30), (-80, -80), (0, -87), (78, -80), (80, 0), (70, 40), (50, 60), (18, 546), (-30, 546)]
     hole = [(-45, -20), (-45, -62), (40, -62), (40, -20)]
     beech = timber(0, "beech")
-    return plate("handsaw", blade, 13, lambda a, b: (1, 22.0) if b < 22 else (0, 0.9), ["steel", beech], MASS["handsaw"], holes=[hole], joint=0.004, guess=60.0)
+    return plate("handsaw", blade, 9, lambda a, b: (1, 22.0) if b < 22 else (0, 0.9), ["steel", beech], MASS["handsaw"], holes=[hole], joint=0.004, guess=60.0)
 
 
 @thing("clipboard")
@@ -352,7 +355,7 @@ def dustpan():
     a, b, c, d = (-166, 1, 175), (166, 1, 175), (122, 1, -96), (-122, 1, -96)
     up = lambda p, h, k: (p[0] * k, h, p[2] * k if p[2] < 0 else p[2])
     e, g, h, i = up(b, 24, 1.0), up(c, 78, 1.08), up(d, 78, 1.08), up(a, 24, 1.0)
-    v, f = patches([[a, b, c, d], [b, e, g, c], [c, g, h, d], [d, h, i, a]], 11)
+    v, f = patches([[a, b, c, d], [b, e, g, c], [c, g, h, d], [d, h, i, a]], 8)
     return sheet("dustpan", v, f, 0.5, ["steel"], dead=MASS["dustpan"] - 0.49, guess=60.0, joint=0.002)
 
 
@@ -372,8 +375,8 @@ def lumber(name, axis, step, across, layers=None, material=None, **more):
     THINGS[name] = make
 
 
-lumber("batten", 2, 30, 24, guess=60.0)
-lumber("stud_long", 0, 50, 32, guess=20.0)
+lumber("batten", 2, 30, 12, guess=60.0)
+lumber("stud_long", 0, 45, 22, guess=20.0)
 lumber("offcut_0", 0, 16, 16)
 lumber("offcut_1", 0, 11, 13)
 lumber("offcut_2", 0, 8, 8)

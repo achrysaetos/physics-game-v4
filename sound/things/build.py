@@ -24,16 +24,20 @@ def solid(name, mesh, material, mass, edge, tight, split=None, faces=(), keep=No
 def turned(name, polygons, materials, sizes, sides, mass, warp=None, axis=2, **more):
     """Filled outlines (r, height) turned round an axis; each has its own material."""
     x, t, m = shapes.revolve([shapes.fill(np.array(p) * 1e-3, s * 1e-3) for p, s in zip(polygons, sizes)], sides, warp)
-    return Model(name, x[:, {2: [0, 1, 2], 1: [1, 2, 0]}[axis]], t, m, materials, mass, **more)
+    return Model(name, x[:, {2: [0, 1, 2], 1: [1, 2, 0]}[axis]], t, m, materials, mass, turned=axis, **more)
 
 
 def skin(profile, sides, size):
-    """The middle of a thin wall turned round z, as triangles: profile (r, z) from the axis outward."""
+    """The middle of a thin wall turned round z, as triangles of about `size`: profile (r, z) from the axis outward."""
     p = np.array(profile, float) * 1e-3
     out = [p[:1]]
     for a, b in zip(p[:-1], p[1:]):
-        n = max(1, int(np.ceil(np.linalg.norm(b - a) / size / 1e-3)))
-        out.append(a + (b - a) * (np.arange(1, n + 1) / n)[:, None])
+        # A thin wall bends sharply next to a corner and hardly at all between: rows lie close there and wide apart here.
+        long, u = np.linalg.norm(b - a) * 1e3, np.linspace(0, 1, 200)
+        row = np.minimum(1.6 * size, 0.4 * size + 0.35 * long * np.minimum(u, 1 - u))
+        rows = np.concatenate([[0], np.cumsum(0.5 * (1 / row[1:] + 1 / row[:-1]))]) * long / 199
+        n = max(1, int(np.ceil(rows[-1])))
+        out.append(a + (b - a) * np.interp(np.arange(1, n + 1) / n, rows / rows[-1], u)[:, None])
     p = np.vstack(out)
     n = len(p)
     th = 2 * np.pi * (np.arange(sides)[None] + 0.5 * (np.arange(n) % 2)[:, None]) / sides
@@ -84,7 +88,7 @@ def tin(name, profile, wall, materials="steel", size=4.0, sides=48, bands=None, 
     if bands:
         which = np.array([bands(y)[0] for y in v[f].mean(1)[:, 1] * 1e3])
         wall = np.array([bands(y)[1] for y in v[:, 1] * 1e3])
-    return sheet(name, v, f, wall, materials if isinstance(materials, list) else [materials], which, closed=profile[-1][0] == 0, **more)
+    return sheet(name, v, f, wall, materials if isinstance(materials, list) else [materials], which, closed=profile[-1][0] == 0, turned=1, **more)
 
 
 def patches(quads, size):

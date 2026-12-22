@@ -21,7 +21,7 @@ def against(what, got, want):
 
 def bar():
     a, l = 6e-3, 0.3
-    m = slab("bar", rect(-3, 3, -3, 3), (0, 300), 50, 6, "steel", None, 1, count=12).solve()
+    m = slab("bar", rect(-3, 3, -3, 3), (0, 300), 50, 3, "steel", None, 1, count=12).solve()
     c = np.sqrt(E / RHO)
     k = np.array([4.73004, 7.85320, 10.99561])
     bend = k ** 2 / (2 * np.pi * l ** 2) * c * a / np.sqrt(12)
@@ -93,20 +93,22 @@ def converge():
         rows = []
         for tag, make in makers:
             m = make()
-            m.count = 12
+            m.count, m.liquid = 12, None
             m.solve()
             rows.append(m.hz[:12])
             print(f"   {name} {tag:14} {len(m.x):6} nodes  " + " ".join(f"{f:8.0f}" for f in rows[-1]), flush=True)
         d = 100 * (rows[-2] / rows[-1] - 1)
         print(f"   {name}: the mesh in use is off by at most {np.abs(d).max():.2f} % from the finest, first mode {d[0]:.2f} %", flush=True)
 
-    from catalogue import CASE9, MASS, case, contacts, ids, mass_of, solid
+    from catalogue import CASE9, MASS, case, pistol_magazine, small_tin, solid
     pick = sys.argv[2:]
     todo = {
         "case9": [(f"{s} mm/{n}", lambda s=s, n=n: case("case9", "pistol", CASE9, s, n)) for s, n in ((1.0, 24), (0.6, 36), (0.42, 52))],
         "screw": [(f"{e} mm", lambda e=e, t=t: solid("screw", "props.screw", "steel", MASS["screw"], e, t)) for e, t in ((2, 0.1), (1.2, 0.06), (0.8, 0.04))],
         "pistol.barrel": [(f"{e} mm", lambda e=e, t=t: solid("b", "pistol.barrel", "steel", 0.105, e, t)) for e, t in ((8, 0.35), (5, 0.2), (3.2, 0.12))],
         "pistol.slide": [(f"{e} mm", lambda e=e, t=t: solid("s", "pistol.slide", "steel", 0.44, e, t)) for e, t in ((12, 0.5), (7, 0.25), (4.5, 0.16))],
+        "small_tin": [(f"{e} mm/{n}", lambda e=e, n=n: small_tin(e, n)) for e, n in ((4.6, 44), (3.2, 60), (2.4, 80))],
+        "pistol.magazine": [(f"44 x {k} round", lambda k=k: pistol_magazine(k)) for k in (1.0, 1.5, 2.2)],
     }
     for name, makers in todo.items():
         if not pick or name in pick:
