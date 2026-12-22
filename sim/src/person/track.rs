@@ -118,6 +118,8 @@ pub fn asked(k: &Wish, root: V3, yaw: f64, o: &mut [f32]) {
 pub const UP: f64 = 0.75;
 /// Nobody crawls faster, m/s.
 pub const CRAWL: f64 = 0.45;
+/// How much stronger than in everyday movement someone is who gets off the floor.
+pub const ZEAL: f64 = 1.5;
 /// Whether a body counts as on the floor, by its pelvis height over leg length: once down, until well up again.
 pub fn floored(was: bool, high: f64) -> bool { high < if was { UP } else { 0.4 } }
 
@@ -317,6 +319,10 @@ impl Life {
 
     /// The velocity it is after at this moment.
     pub fn going(&self) -> [f64; 2] { self.eased.map_or([0.0; 2], |e| e.0) }
+    /// On the way up from the floor, or crawling.
+    pub fn rises(&self) -> bool { self.low > 0.3 }
+    /// Lying there or on the way up from it.
+    pub fn on_floor(&self) -> bool { self.down || self.rises() }
 
     pub fn beat(&mut self, p: &mut Person, w: &World) {
         let arms = [5, 9].map(|a| (a..a + 4).any(|j| p.muscles[j].over_w.max_element() > 0.5));
@@ -340,7 +346,7 @@ impl Life {
         let lag = of(&|j, k| { let m = &p.muscles[j]; m.lag[k] + pull(m, m.push_lag, k) });
         let f = |v: &[f64]| -> [f32; ACTS] { std::array::from_fn(|i| v[i] as f32) };
         let strength: [f32; JOINTS] = std::array::from_fn(|j| ((p.muscles[j].cap_neg + p.muscles[j].cap_pos).element_sum() / 6.0) as f32);
-        known(&want, &lag, &f(&p.rest_c), &f(&p.scale), &strength, p.def.height as f32, p.def.mass as f32, p.vigor as f32, p.tone as f32, &mut o[FELT..SELF]);
+        known(&want, &lag, &f(&p.rest_c), &f(&p.scale), &strength, p.def.height as f32, p.def.mass as f32, (p.vigor * p.strain) as f32, p.tone as f32, &mut o[FELT..SELF]);
         let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { p.cmd.vel } else { [0.0; 2] };
         let high = (s.o[0].y - s.floor) / p.leg;
         self.down = floored(self.down, high);
@@ -354,8 +360,9 @@ impl Life {
         if self.down {
             let leg = |r: std::ops::Range<usize>| strength[r].iter().fold(1.0, |a: f32, b| a.min(*b)) as f64;
             let able = 0.5 * (leg(13..16) + leg(17..20)) * p.tone > 0.65 && p.cmd.crouch < 0.5 && self.net.floor.is_some();
-            // The shock has to pass first, sooner for some than for others.
-            wish.on_floor(able && self.lain > 0.7 + 1.3 * (p.def.mass * 0.37).fract(), *root, *yaw);
+            // The shock has to pass first, sooner for some than for others, and soonest for who has a gun in the hand.
+            let shock = if p.shooter.as_ref().is_some_and(|s| s.gun.is_some()) { 0.25 } else { 0.7 + 1.3 * (p.def.mass * 0.37).fract() };
+            wish.on_floor(able && self.lain > shock, *root, *yaw);
             // Where it ends up is where it will want to stand.
             p.cmd.anchor = wish.anchor;
         }
@@ -363,6 +370,7 @@ impl Life {
         self.slack = let_go(self.slack, self.idle, s.com_v.length());
         let busy_there = self.down && (wish.crouch == 0.0 || wish.vel != [0.0; 2]);
         self.low = if self.net.floor.is_some() { (self.low + if busy_there { BEAT / 0.2 } else { -BEAT / 0.4 }).clamp(0.0, 1.0) } else { 0.0 };
+        p.strain = 1.0 + (ZEAL - 1.0) * self.low;
         let mut decide = |net: &Net, wish: &Wish| {
             asked(wish, *root, *yaw, &mut o[SELF..]);
             net.decide(&o.map(|x| x.clamp(-10.0, 10.0)))

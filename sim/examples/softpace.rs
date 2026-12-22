@@ -44,7 +44,7 @@ fn main() {
             }
             for _ in 0..100 {
                 p.run(1);
-                for (k, q) in p.world.people.iter().enumerate() { if let Some(s) = &q.soft { let (rest, since) = s.pace(p.world.tick); n[k][0] += rest as u32; n[k][1] += (!rest && since <= 1 && p.world.tick % 5 == 1) as u32; } }
+                for (k, q) in p.world.people.iter().enumerate() { if let Some(s) = &q.soft { let (rest, since) = s.pace(p.world.tick); n[k][0] += rest as u32; n[k][1] += (!rest && since == 1) as u32; } }
             }
         }
         println!("{s} s  % at rest, steps a second otherwise: {}", n[..cast.len()].iter().map(|c| format!("{:3} {:5.0}", c[0] / 60, c[1] as f64 * 6000.0 / (6000 - c[0]).max(1) as f64)).collect::<Vec<_>>().join("  "));

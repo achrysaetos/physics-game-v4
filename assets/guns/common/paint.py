@@ -3,6 +3,7 @@ The gun's own `finish.py` holds a function per material. Colours are linear unti
 are in mm and join the rounding of the edges in the normal map."""
 import multiprocessing
 import sys
+import warnings
 
 import finish
 import numpy as np
@@ -17,6 +18,24 @@ RUN = 400_000
 def bleed(ok):
     """Index of the nearest painted texel for every texel, to carry colours past the islands."""
     return tuple(distance_transform_edt(~ok, return_distances=False, return_indices=True))
+
+
+def calm(bev, ok):
+    """Rounded normals without the lone texels where the bake met a hair-thin triangle: each such texel takes what
+    most of its neighbours say."""
+    around = np.stack([np.roll(bev, (i, j), (0, 1)) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j])
+    there = np.stack([np.roll(ok, (i, j), (0, 1)) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j])
+    around[~there] = np.nan
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        middle = np.nanmedian(around, axis=0)
+    # Whole neighbourhoods that agree with each other but not with the texel. A rounded edge is never that.
+    agree = (np.linalg.norm(around - middle, axis=3) < 0.15).sum(0)
+    lone = ok & (agree >= 5) & (np.linalg.norm(bev - middle, axis=2) > 0.25)
+    out = bev.copy()
+    out[lone] = middle[lone]
+    print(int(lone.sum()), "lone texels calmed", flush=True)
+    return out
 
 
 def slopes(h, pos, nrm, bev, ok, part):
@@ -83,6 +102,11 @@ def main():
     size = ok.shape[0]
     Skin.PART = {n: i + 1 for i, n in enumerate(names)}
     pos, nrm, bev, vis = m["pos"], m["nrm"], m["bev"], m["vis"]
+    if hasattr(finish, "TEXELS"):
+        # How many texels its finest line covers, by what a texel spans on most of the gun.
+        there = ok[:, 1:] & ok[:, :-1]
+        Skin.FINEST = 1 / (finish.TEXELS * float(np.median(np.linalg.norm(np.diff(pos, axis=1)[there], axis=1))))
+        print(f"finest noise {Skin.FINEST:.2f} lines to a mm", flush=True)
     base = np.zeros((size, size, 3), np.float32)
     rough, metal, ao, h = (np.zeros((size, size), np.float32) for _ in range(4))
     # One job a material, cut into runs of texels so that a big one spreads over the cores.
@@ -105,7 +129,7 @@ def main():
             base.reshape(-1, 3)[at] = made[0]
             for a, b in zip((rough, metal, h, ao), made[1:]):
                 a.ravel()[at] = b
-    slope, good = slopes(h, pos, nrm, bev, ok, ident[..., 0])
+    slope, good = slopes(h, pos, nrm, calm(bev, ok), ok, ident[..., 0])
     slope = slope[bleed(good)]
     n = np.dstack([slope[..., 0], slope[..., 1], np.ones_like(h)])
     n /= np.linalg.norm(n, axis=2)[..., None]

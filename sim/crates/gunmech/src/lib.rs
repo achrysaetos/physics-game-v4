@@ -14,6 +14,7 @@ mod magazine;
 mod pistol;
 pub mod rig;
 mod shot;
+mod shotgun;
 mod spec;
 mod walls;
 
@@ -26,4 +27,5 @@ pub use magazine::{Magazine, MassProps};
 pub use core::{Inputs, Loose, Output, DT, SUBSTEPS};
 pub use pistol::Pistol;
 pub use shot::Muzzle;
+pub use shotgun::{Shotgun, ShotgunSpec, SHOTGUN_JSON};
 pub use spec::{Cartridge, FrameSpec, MagazineSpec, Spec, Trigger, PISTOL_JSON};

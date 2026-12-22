@@ -96,11 +96,14 @@ impl<'a, const M: usize> Tumble<'a, M> {
     }
 
     /// Claw behind the rim, and its tip in the groove. Returns the force that opens the claw.
-    pub fn claw(&mut self, ck: &Cartridge, e: &Extractor, open: f64, on: usize) -> f64 {
+    /// `undercut` is the slope of the claw's face, which draws the rim toward it.
+    pub fn claw(&mut self, ck: &Cartridge, e: &Extractor, open: f64, on: usize, undercut: f64) -> f64 {
         if self.c.hook != Hook::Under {
             return 0.0;
         }
         let claw_x = e.x_free - open;
+        // A rim that leans rolls out of it.
+        let undercut = undercut * ((self.axis.z - 0.8) / 0.2).clamp(0.0, 1.0);
         let mut held = false;
         let mut load = 0.0;
         for (i, y) in [(0, e.y - 0.7 * e.half_width), (1, e.y + 0.7 * e.half_width)] {
@@ -111,7 +114,9 @@ impl<'a, const M: usize> Tumble<'a, M> {
             let rho = out.length();
             if rho < ck.rim_r - 5.0e-5 && z > -2.0e-4 && z < ck.rim_t + 6.0e-4 {
                 held = true;
-                self.press(spot::EDGES + i, Hit::RimPickup, on, p, -self.axis, ck.rim_t - z, 0.15);
+                let long = undercut.hypot(1.0);
+                let n = (out * (undercut / rho.max(1.0e-6)) - self.axis) / long;
+                self.press(spot::EDGES + i, Hit::RimPickup, on, p, n, (ck.rim_t - undercut * (ck.rim_r - rho) - z) / long, 0.15);
             }
             if rho < ck.groove_r && z >= ck.rim_t && z < ck.groove_z {
                 let n = self.press(spot::EDGES + 2 + i, Hit::RoundRattle, on, p, -out / rho, ck.groove_r - rho, 0.15);
@@ -181,6 +186,33 @@ impl<'a, const M: usize> Tumble<'a, M> {
                     }
                 }
             }
+        }
+    }
+
+    /// The rounded edge of a wall from `a` to `b` against the side of the case.
+    #[allow(clippy::too_many_arguments)]
+    pub fn edge(&mut self, ck: &Cartridge, spot: u32, hit: Hit, a: DVec3, b: DVec3, r: f64, mu: f64) {
+        let len = self.c.len(ck);
+        let along = b - a;
+        let long = along.length();
+        let e = along / long;
+        // Nearest places on two lines, then on the stretch of each that is there.
+        let w = self.head - a;
+        let across = self.axis.dot(e);
+        let square = 1.0 - across * across;
+        let free = if square > 1.0e-6 { (across * e.dot(w) - self.axis.dot(w)) / square } else { 0.5 * len };
+        let s = (w + self.axis * free.clamp(0.0, len)).dot(e).clamp(0.0, long);
+        let t = (a + e * s - self.head).dot(self.axis);
+        if t <= 0.0 || t >= len {
+            return;
+        }
+        let p = a + e * s;
+        let off = self.head + self.axis * t - p;
+        let gap = off.length();
+        let pen = radius(ck, self.c.round.spent, t) + r - gap;
+        if pen > 0.0 && pen < 0.004 && gap > 1.0e-6 {
+            let n = off / gap;
+            self.press(spot, hit, 0, p + n * r, n, pen, mu);
         }
     }
 

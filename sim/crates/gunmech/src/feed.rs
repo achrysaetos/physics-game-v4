@@ -397,7 +397,7 @@ impl Pistol {
         let rings = if c.round.spent { [0.0003, 0.007, 0.013, len] } else { [0.0003, 0.010, ck.case_length, len - 0.002] };
         let mut t = Tumble::new(c, on, &mut self.k.hits, &mut self.k.ext);
         t.ejector(ck, s.ejector.tip, 0, 0.003);
-        let claw = t.claw(ck, &s.extractor, self.k.q[D::Extractor as usize], SLIDE);
+        let claw = t.claw(ck, &s.extractor, self.k.q[D::Extractor as usize], SLIDE, 0.0);
         t.blocks(ck, rings, &blocks, |p| p.x.abs() <= 0.0135 && p.y <= 0.0125 && (p.z >= sz - 0.004 || p.y <= s.slide.rail_y));
         // Past the lips it falls into the magazine, or through the empty well.
         let (g, col) = (&s.magazine, &self.col);
