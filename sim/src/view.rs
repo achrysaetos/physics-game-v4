@@ -73,7 +73,7 @@ impl Views {
         for p in &w.people {
             for s in 0..SEGS { pose(&mut of[id::BONES], w.origin(p.seg[s]), w.kin[p.seg[s] as usize].q); }
             for finger in p.fingers().iter().flatten() { put(&mut of[id::FINGERS], finger); }
-            put(&mut of[id::FACE], &p.face());
+            put(&mut of[id::FACE], &p.face(w.tick, h));
             for o in &p.harm.openings {
                 of[id::WOUNDS].push(p.id as f32);
                 of[id::WOUNDS].push(o.seg as f32);

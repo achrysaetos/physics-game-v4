@@ -155,3 +155,38 @@ impl Chain {
         out
     }
 }
+
+/// Coordinates a chain is meant to have, with their speed and acceleration.
+#[derive(Clone, Copy, Debug)]
+pub struct Plan { pub c: [V3; MAX], pub v: [V3; MAX], pub a: [V3; MAX] }
+
+impl Plan {
+    pub fn still(c: [V3; MAX]) -> Self { Plan { c, v: [V3::ZERO; MAX], a: [V3::ZERO; MAX] } }
+
+    /// The plan one control step later, when the coordinates should be `c`.
+    pub fn next(&self, c: &[V3; MAX], n: usize, dt: f64) -> Self {
+        let k = (dt / 0.016).min(1.0);
+        let mut p = Plan { c: *c, ..*self };
+        for i in 0..n {
+            p.v[i] += ((c[i] - self.c[i]) / dt - self.v[i]) * k;
+            p.a[i] += (((p.v[i] - self.v[i]) / dt).clamp(V3::splat(-120.0), V3::splat(120.0)) - self.a[i]) * k;
+        }
+        p
+    }
+}
+
+/// Give a chain's muscles their targets and the torque the planned motion needs, ahead of the lag of activation.
+/// `eager` is the share of the planned acceleration that is paid for in advance.
+#[allow(clippy::too_many_arguments)]
+pub fn drive(p: &mut Person, w: &World, ch: &Chain, plan: &Plan, l: &Laid, load: &Load, eager: f64) {
+    const LAG: f64 = 0.040;
+    let tau = ch.torque(p, w, l, &plan.v, &plan.a.map(|a| a * eager), load);
+    for i in 0..ch.len() {
+        let n = ch.joints[i];
+        let j = &w.joints[p.joint[n] as usize];
+        let slow = j.kd + j.damp + j.kp * p.reflex_gain * p.muscles[n].quick;
+        let m = &mut p.muscles[n];
+        m.over = plan.c[i] + plan.v[i] * LAG;
+        m.push = tau[i] + slow * plan.v[i];
+    }
+}

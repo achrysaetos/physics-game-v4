@@ -155,7 +155,7 @@ impl Film {
         for (e, x) in ["eye_l", "eye_r"].iter().zip(&p.def.eyes) {
             let j = p.def.joint(HEAD);
             let (o, q) = (w.origin(p.seg[HEAD]), w.kin[p.seg[HEAD] as usize].q);
-            let f = p.face();
+            let f = p.face(w.tick, w.rates.h);
             bone.insert(e.to_string(), (o + q * (arr(*x) - j), M3::from_quat(q * rot_y(f[3]) * rot_x(-f[4])), arr(*x)));
         }
         for (n, a, b, to) in [("twist_uarm_l", 6, 7, 8), ("twist_farm_l", 7, 8, 9), ("twist_thigh_l", 0, 14, 15), ("bend_shank_l", 14, 15, 0), ("twist_uarm_r", 10, 11, 12), ("twist_farm_r", 11, 12, 13), ("twist_thigh_r", 0, 18, 19), ("bend_shank_r", 18, 19, 0)] {
