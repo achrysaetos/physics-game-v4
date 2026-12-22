@@ -73,6 +73,7 @@ fn main() {
     let mut p = Play::new(w);
     let mut sheet = vec![0u8; cw * cols * ch * (n / cols) * 3];
     let begun = p.world.tick;
+    let stood: Vec<V3> = p.world.kin.iter().map(|k| k.x).collect();
     let mut run = |p: &mut Play, to: f64| {
         let to = (to * hz) as u64;
         while p.world.tick - begun < to {
@@ -103,6 +104,11 @@ fn main() {
             let c = q.com(w).0;
             println!("{t:.2} s  {i} at ({:.2} {:.2} {:.2}) wants ({:.1} {:.1}) crouch {:.1}  {}", c.x, c.y, c.z, q.cmd.vel[0], q.cmd.vel[1], q.cmd.crouch, q.instinct.as_ref().map_or(String::new(), |d| d.tell(q, w)));
         }
+    }
+    for (b, was) in stood.iter().enumerate() {
+        let sim::body::Tag::Prop(i) = p.world.bodies[b].tag else { continue };
+        let far = (p.world.kin[b].x - *was).length();
+        if far > 0.15 { println!("moved {} {far:.2} m", room.props[i as usize].id); }
     }
     let mut o = std::process::Command::new("ffmpeg").args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{}x{}", cw * cols, ch * n / cols), "-i", "-", "-q:v", "3", &a[1]]).stdin(std::process::Stdio::piped()).spawn().unwrap();
     o.stdin.take().unwrap().write_all(&sheet).unwrap();

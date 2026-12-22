@@ -24,7 +24,7 @@ impl Stagger {
     pub fn new(at: &Place, away: V3, left: V3, hurt: f64, wall: Option<(V3, f64)>, now: u64, h: f64, rng: &mut Rng) -> Self {
         // How far it drives them back, how far to the side it struck, for how long, how much the near knee gives, and the turn.
         let (back, aside, long, knee, turn): (f64, f64, f64, f64, f64) = match at.part {
-            Part::Shoulder => (0.8, 0.8, 1.4, 1.0, 0.6),
+            Part::Shoulder => (0.8, 1.2, 1.4, 1.0, 0.9),
             Part::Arm | Part::Hand => (0.6, 0.35, 0.6, 0.35, 0.5),
             Part::Chest => (0.9, 0.35, 0.9, 0.6, 0.25),
             Part::Belly => (0.7, 0.2, 0.6, 0.65, 0.1),
@@ -53,14 +53,14 @@ impl Stagger {
     /// Share of their strength the legs give.
     pub fn legs(&self, tick: u64, h: f64) -> [f64; 2] {
         let t = tick as f64 * h - self.from as f64 * h;
-        let k = if t < 0.0 { 0.0 } else if t < 0.06 { t / 0.06 } else { (1.0 - (t - 0.20) / 0.30).clamp(0.0, 1.0) };
+        let k = if t < 0.0 { 0.0 } else if t < 0.06 { t / 0.06 } else { (1.0 - (t - 0.28) / 0.30).clamp(0.0, 1.0) };
         self.knee.map(|l| 1.0 + (l - 1.0) * k)
     }
 
     /// Where they want to be going, once the feet have caught on, and how much of the turn comes in `dt`.
     pub fn feet(&self, tick: u64, h: f64, dt: f64) -> Option<(V3, f64)> {
         if tick < self.feet || self.over(tick) { return None; }
-        let k = (((tick - self.feet) as f64 * h - 0.25) / 0.35).clamp(0.0, 1.0);
+        let k = (((tick - self.feet) as f64 * h - 0.35) / 0.35).clamp(0.0, 1.0);
         Some((self.first * (1.0 - k) + self.then * k, self.turn * dt / ((self.until - self.feet) as f64 * h)))
     }
 }

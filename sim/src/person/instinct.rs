@@ -662,7 +662,10 @@ impl Instinct {
                 continue;
             }
             // Sitting, one arm holds up what sinks to its side, until it slips.
-            let post = self.posture.prop() == Some(i);
+            // Lying, a sound one lifts the chest off the floor for a while.
+            let sound = self.sore.map_or(true, |s| !(s.0.on_arm() && s.0.limb() == i));
+            let heaves = self.down && sound && self.posture.heaves() > 0.0;
+            let post = self.posture.prop() == Some(i) || heaves;
             if self.arm[i].task == Task::Post {
                 if !post { (self.arm[i].task, self.arm[i].from) = (Task::Free, soon); }
                 continue;
@@ -782,10 +785,14 @@ impl Instinct {
                 (v3(to.x, p.balance.floor + 0.02, to.z), -V3::Y, 1.6, V3::ZERO, 0.3, 0.0)
             }
             Task::Post => {
+                let heave = self.posture.heaves();
                 let across = ck.q * V3::X * s;
                 let slip = self.posture.slipped();
                 let to = sh + v3(across.x, 0.0, across.z).normalize_or_zero() * (0.26 + slip) - flat(ck.q * V3::Z) * 0.08;
-                (v3(to.x, p.balance.floor + 0.015, to.z), -V3::Y, 1.3, V3::ZERO, 0.2, if slip > 0.0 { 0.0 } else { 60.0 })
+                if heave > 0.0 {
+                    let to = sh + flat(ck.q * V3::Z).clamp_length_max(0.8) * 0.28 + v3(across.x, 0.0, across.z) * 0.10;
+                    (v3(to.x, p.balance.floor + 0.01, to.z), -V3::Y, 1.6, V3::ZERO, 0.6, 260.0 * heave)
+                } else { (v3(to.x, p.balance.floor + 0.015, to.z), -V3::Y, 1.3, V3::ZERO, 0.2, if slip > 0.0 { 0.0 } else { 60.0 }) }
             }
             Task::Brace => {
                 let x = self.arm[i].prop.as_mut().unwrap();

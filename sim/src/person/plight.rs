@@ -83,20 +83,23 @@ struct Effort {
 
 /// What someone in pain on the floor does with a moment's strength.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Stir { Curl, Arch, Kick, Roll }
+enum Stir { Curl, Arch, Kick, Roll,
+    /// Gets the chest off the floor on a straightening arm, looks about, and sinks back.
+    Rise,
+}
 
 impl Effort {
     fn first(rng: &mut Rng) -> Self { Effort { at: 0.0, long: rng.range(1.4, 2.4), kind: Stir::Curl, leg: rng.next() as usize % 2, size: 1.0, twist: 0.0 } }
 
-    /// Something else than `last`. `legs` is what strength each leg has left.
-    fn next(last: Stir, legs: [f64; 2], rng: &mut Rng) -> Self {
-        let odds = [(Stir::Curl, 1.0), (Stir::Arch, 0.8), (Stir::Kick, if legs[0].max(legs[1]) > 0.5 { 1.3 } else { 0.0 }), (Stir::Roll, 1.0)].map(|(k, o)| (k, if k == last { 0.0 } else { o }));
+    /// Something else than `last`. `legs` is what strength each leg has left, `arm` whether one will carry, `back` as `lies` has it.
+    fn next(last: Stir, legs: [f64; 2], arm: bool, back: f64, rng: &mut Rng) -> Self {
+        let odds = [(Stir::Rise, if arm && back < 0.5 { 2.2 } else { 0.0 }), (Stir::Curl, 1.0), (Stir::Arch, 0.8), (Stir::Kick, if legs[0].max(legs[1]) > 0.5 { 1.3 } else { 0.0 }), (Stir::Roll, 1.0)].map(|(k, o)| (k, if k == last { 0.0 } else { o }));
         let mut x = rng.f() * odds.iter().map(|o| o.1).sum::<f64>();
         let kind = odds.iter().find(|o| { x -= o.1; x < 0.0 }).map_or(Stir::Curl, |o| o.0);
         // The leg that still works does the pushing.
         let leg = if (legs[0] - legs[1]).abs() > 0.25 { (legs[1] > legs[0]) as usize } else { rng.next() as usize % 2 };
         let twist = if kind == Stir::Roll { (if rng.f() < 0.5 { 1.0 } else { -1.0 }) * rng.range(0.7, 1.2) } else { rng.range(-0.35, 0.35) };
-        Effort { at: 0.0, long: if kind == Stir::Kick { rng.range(0.9, 2.0) } else { rng.range(1.0, 2.4) }, kind, leg, size: rng.range(0.7, 1.35), twist }
+        Effort { at: 0.0, long: match kind { Stir::Kick => rng.range(0.9, 2.0), Stir::Rise => rng.range(2.6, 5.0), _ => rng.range(1.0, 2.4) }, kind, leg, size: rng.range(0.7, 1.35), twist }
     }
 
     /// The pose it goes for, from how the body lies.
@@ -106,6 +109,10 @@ impl Effort {
         let mut b = Bow(curled_up(at, back, left, if self.kind == Stir::Curl { k } else { 0.8 }, (l, hard * k)));
         match self.kind {
             Stir::Curl => {}
+            Stir::Rise => {
+                for (j, x) in TRUNK.into_iter().zip([-5.0f64, -8.0, -9.0]) { b.0[j].x = x.to_radians(); }
+                b.leg_to(l, 48.0, 78.0).leg_to(1 - l, 14.0, 34.0);
+            }
             Stir::Arch => {
                 for (j, x) in TRUNK.into_iter().zip([-9.0, -9.0, -8.0]) { b.0[j].x = (x * k).to_radians(); }
                 b.leg_to(l, 4.0, 14.0).leg_to(1 - l, 16.0, 38.0);
@@ -127,7 +134,7 @@ impl Effort {
 fn lies(p: &Person, w: &World) -> (f64, f64) { let up = w.kin[p.seg[PELVIS] as usize].q.conjugate() * V3::Y; (up.z, up.x) }
 
 /// Whether someone who is down sits rather than lies.
-fn sits(p: &Person, w: &World) -> bool { (w.kin[p.seg[1] as usize].q * V3::Y).y > 0.72 && (w.kin[p.seg[CHEST] as usize].q * V3::Y).y > 0.6 }
+fn sits(p: &Person, w: &World) -> bool { (w.kin[p.seg[1] as usize].q * V3::Y).y > 0.6 && (w.kin[p.seg[CHEST] as usize].q * V3::Y).y > 0.55 }
 
 /// Someone who has come to sit on the floor.
 #[derive(Clone, Copy, Debug)]
@@ -198,6 +205,9 @@ impl Posture {
     /// The arm that keeps someone sitting upright, as long as it does.
     pub fn prop(&self) -> Option<usize> { self.sit.filter(|s| s.since > 0.4 * s.lasts && s.since < s.lasts + SLIPS).map(|s| (s.side < 0.0) as usize) }
 
+    /// How hard someone who lies there is pushing the chest off the floor with an arm, 0 to 1.
+    pub fn heaves(&self) -> f64 { self.effort.filter(|e| e.kind == Stir::Rise).map_or(0.0, |e| (4.0 * e.at).min(1.0) * ((1.0 - e.at) / 0.12).min(1.0)) }
+
     /// How far that arm has slipped away along the floor, m.
     pub fn slipped(&self) -> f64 { self.sit.map_or(0.0, |s| (1.6 * (s.since - s.lasts)).max(0.0)) }
 
@@ -228,7 +238,7 @@ impl Posture {
                 if self.lain <= dt { (self.effort, self.rest) = (Some(Effort::first(rng)), 0.0); }
                 match &mut self.effort {
                     Some(e) => { e.at += dt / e.long; if e.at > 1.0 { self.last = e.kind; self.effort = None; self.rest = rng.range(0.1, 0.9) / life.max(0.12); } }
-                    None => { self.rest -= dt; if self.rest < 0.0 && life > 0.06 { self.effort = Some(Effort::next(self.last, [able(0), able(1)], rng)); } }
+                    None => { self.rest -= dt; if self.rest < 0.0 && life > 0.06 { self.effort = Some(Effort::next(self.last, [able(0), able(1)], p.vigor > 0.45, lies(p, w).0, rng)); } }
                 }
                 let e = self.effort;
                 let hard = e.map_or(0.0, |e| sin(PI * e.at.powf(0.7)).max(0.0));
