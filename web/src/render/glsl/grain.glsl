@@ -9,7 +9,7 @@
 /** Fresh powder of a material: paler than the material, because every grain scatters. */
 vec3 powder(int mat) {
   switch (mat) {
-    case MAT_BRICK: return vec3(0.62, 0.34, 0.24);
+    case MAT_BRICK: return vec3(0.52, 0.235, 0.15);
     case MAT_PLASTER: return vec3(0.76, 0.73, 0.67);
     case MAT_DRYWALL: return vec3(0.80, 0.785, 0.75);
     case MAT_PINE: case MAT_PLY: return vec3(0.68, 0.51, 0.32);

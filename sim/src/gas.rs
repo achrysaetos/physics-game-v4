@@ -542,6 +542,10 @@ impl Gas {
         let mut rng = self.rng;
         let every = (parts.len() / 14).max(1);
         let mean = parts.iter().map(|g| g.vel.length()).sum::<f64>() / parts.len() as f64;
+        // A little dust makes do with few clouds, each standing for several: they are needed where more is to be seen.
+        let hidden = mass * 1e3 * CLASS.iter().map(|c| c.1 * c.2).sum::<f64>();
+        let times = if parts.len() < 60 { 2 } else { 1 };
+        let kept = (hidden / (0.3e-4 * (7 * times * parts.len()) as f64)).clamp(0.1, 1.0);
         for (i, g) in parts.iter().enumerate() {
             let speed = g.vel.length();
             let dir = g.vel / speed.max(1e-6);
@@ -549,13 +553,14 @@ impl Gas {
             let e = Eddy { at: g.pos + dir * size, way: Way { dir, start: speed, reach: reach * rng.range(0.6, 1.3), gone: 0.0 }, spin: (n.cross(dir).normalize_or(V3::Y) * 0.5 + toss(&mut rng) * 0.6) * (0.5 * rng.range(0.4, 1.4)), size, widens: 0.14, push: mass * speed / parts.len() as f64 * every as f64, shed: 0.03, left: 1.6, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.6 };
             if i % every == 0 && self.eddies.len() < EDDIES { let mut e = e; e.ready(); self.eddies.push(e); }
             for (k, &(sink, hides, share)) in CLASS.iter().enumerate() {
-                let some = [3, 2, 2][k];
+                let some = [3, 2, 2][k] * times;
                 for _ in 0..some {
+                    if rng.f() > kept { continue; }
                     let off = v3(rng.normal(), rng.normal(), rng.normal()) * (0.35 * g.size);
                     // Every speed down to almost none, so that a tail joins the puff to the hole.
                     let fast = rng.range(0.05, 1.25) * [0.8, 1.0, 1.25][k];
-                    let r = g.size * rng.range(0.2, 0.45);
-                    let mut c = Cloud::new(g.pos + off + n_out(n, off), dir * (speed * fast) + toss(&mut rng) * (0.12 * speed), Sym::round(r), g.mass * 1e3 * hides * share / some as f64 * rng.range(0.4, 1.6), g.material as u16);
+                    let r = g.size * rng.range(0.25, 0.55);
+                    let mut c = Cloud::new(g.pos + off + n_out(n, off), dir * (speed * fast) + toss(&mut rng) * (0.3 * speed), Sym::round(r), g.mass * 1e3 * hides * share / (some as f64 * kept) * rng.range(0.4, 1.6), g.material as u16);
                     c.spread.along(dir * (r * 3.5 * rng.f()), 1.0);
                     c.sink = sink * rng.range(0.6, 1.5);
                     c.riot = 1.5 * riot(mass * mean);
@@ -728,6 +733,8 @@ impl Gas {
         let quick: Vec<(V3, f64, u64)> = self.eddies.iter().filter(|_| rouse).filter(|e| e.v.length_squared() > 4.0).map(|e| (e.at, e.h2, (0.4 * e.size / (e.v.length() * h)) as u64)).collect();
         let (lo, hi) = quick.iter().fold((V3::splat(1e9), V3::splat(-1e9)), |(a, b), (p, r, _)| (a.min(*p - V3::splat(r.sqrt())), b.max(*p + V3::splat(r.sqrt()))));
         let (room_left, tick) = (MOST.saturating_sub(self.clouds.len()), w.tick);
+        // While there are few, even faint ones may divide: else dust off a dark wall shows as so many petals.
+        let least = 0.1e-4 * (1.0 + 9.0 * full * full);
         let mut split = vec![];
         let mut rng = self.rng;
         let (near, glow) = (&self.near, &mut self.glow);
@@ -767,7 +774,7 @@ impl Gas {
             if bend > 0.6 { f *= 0.6 / bend; }
             c.spread = c.spread.carried(&(M3::IDENTITY + f));
             // Fine mixing, by the eddies too small to follow and by its own way through the air.
-            c.spread.grow(2.0 * dt * (3e-5 + 0.5 * s.mix * s.share + 0.014 * slip * small + if wide > 0.0 { 0.008 * wild * small * libm::cbrt(small / wide).min(1.0) } else { 0.0 }));
+            c.spread.grow(2.0 * dt * (3e-5 + 0.5 * s.mix * s.share + 0.014 * slip * small + if wide > 0.0 { 0.08 * wild * small * libm::cbrt(small / wide).min(1.0) } else { 0.0 }));
             if c.fuel > 0.0 && c.age > c.lights {
                 let burnt = c.fuel * (1.0 - exp(-dt / c.burns));
                 c.fuel -= burnt;
@@ -785,7 +792,7 @@ impl Gas {
             let r = (tr / 3.0).sqrt();
             // Once wider than a hand it goes over, little by little, to the haze that the air itself carries.
             let deep = c.area / (2.0 * PI * c.spread.wide());
-            let over = 1.0 + 6.0 * full * full;
+            let over = 1.0 + 6.0 * full.powi(4);
             if deep < 0.0012 * over || r > 0.22 { w.air.soak(c.at, c.area, 1.5 * r); return false; }
             if r > 0.07 {
                 let part = 1.0 - exp(-dt * 2.0 * over);
@@ -799,7 +806,7 @@ impl Gas {
                 let thin = (0.5 * (tr - var)).max(1e-12);
                 // So does a dense one that has only grown: no eddy leaves smoke smooth.
                 let long = var > 5.0 * thin;
-                if deep > if long { 0.006 } else { 0.02 } && (c.area > 0.5e-4 || c.riot == 0.0) && split.len() < room_left {
+                if deep > if long { 0.006 } else { 0.02 } && (c.area > least || c.riot == 0.0) && split.len() < room_left {
                     let off = if long { axis * (0.72 * var.sqrt()) } else { let a = toss(&mut rng); let b = c.spread.mul(a); b * (0.72 / a.dot(b).sqrt()) };
                     c.spread.along(off, -1.0);
                     c.wide = c.spread.trace();
@@ -958,7 +965,8 @@ pub fn sweep(w: &mut World, m: &Muzzle) {
         if area < 0.4e-4 { continue; }
         let along = (d - r.normal * d.dot(r.normal)).normalize_or_zero();
         let (at, of) = (m.pos + d * r.t + r.normal * 0.004, w.colliders[r.collider as usize].mat);
-        let n = if gust > 0.3 { 4 } else { 2 };
+        // Faint dust makes do with few clouds: they are needed where something is to be seen.
+        let n = (area / 0.7e-4).clamp(1.0, 4.0) as usize;
         w.gas.lift(w.tick, at, r.normal, along * (2.8 * gust.min(4.0).sqrt() * rng.range(0.4, 1.3)), (part / PI).sqrt().min(0.25), area, of, n);
     }
 }

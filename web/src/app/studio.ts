@@ -103,6 +103,12 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
         const gap = Math.max(1, Math.round((times[0]! - t) / game.step));
         for (let k = 8; k > 0; k--) if (tick - k * gap >= 0) { await run(tick - k * gap); draw(); }
       }
+      if (!warm && !type && times.length) {
+        // The first of the kept moments must not hold the flashes of all the time that was skipped.
+        warm = true;
+        const gap = Math.max(1, Math.round((times[0]! - t) / game.step));
+        if (tick > gap) await run(tick - gap);
+      }
       await run(tick);
       const t0 = performance.now();
       let picture: string | null = null;

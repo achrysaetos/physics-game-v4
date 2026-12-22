@@ -128,9 +128,11 @@ impl Air {
 
     pub fn step(&mut self, w: &World) {
         let every = (EVERY / w.rates.h).round() as u64;
-        if self.u.is_empty() || self.asleep || w.tick % every != 0 { return; }
+        if w.tick % every != 0 || self.haze.is_empty() { return; }
         if self.open.is_empty() { self.map(w); }
         let dt = every as f64 * w.rates.h;
+        if w.tick % (8 * every) == 0 { self.thin(8.0 * dt); }
+        if self.u.is_empty() || self.asleep { return; }
         self.bodies(w, dt);
         self.project();
         self.carry(dt);
@@ -183,6 +185,19 @@ impl Air {
             v[i] -= (p[i] - p[i - DY]) * o[i] * o[i - DY];
             w[i] -= (p[i] - p[i - DZ]) * o[i] * o[i - DZ];
         }
+    }
+
+    /// The draughts of a closed room are too slow to follow, but in time they spread the haze through it.
+    fn thin(&mut self, dt: f64) {
+        let k = (0.008 * dt / (CELL * CELL)) as f32;
+        let (o, h) = (&self.open, &self.haze);
+        let mut to = h.clone();
+        for y in 1..N[1] - 1 { for z in 1..N[2] - 1 { for x in 1..N[0] - 1 {
+            let i = at(x, y, z);
+            if o[i] == 0.0 { continue; }
+            for j in [i - 1, i + 1, i - DY, i + DY, i - DZ, i + DZ] { to[i] += k * o[j] * (h[j] - h[i]); }
+        } } }
+        self.haze = to;
     }
 
     /// Everything moves along with the wind at the middle of its cell.
