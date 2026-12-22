@@ -2,6 +2,7 @@
 pub mod anatomy;
 pub mod balance;
 pub mod def;
+pub mod harm;
 pub mod policy;
 pub mod sense;
 
@@ -90,6 +91,7 @@ pub struct Person {
     past: Vec<[V3; JOINTS]>,
     past_i: usize,
     pub external: bool,
+    pub harm: harm::Harm,
 }
 
 pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
@@ -147,7 +149,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
     let sole = [flat(l.0), flat(r.0)];
     let tread = v3(l.1.x * 0.62, 0.0, l.1.z * 0.66);
     let mut p = Person {
-        sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
+        harm: harm::Harm::new(&def, id), sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
         cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
         tone: 1.0, vigor: 1.0, brace: [1.0; 3], brace_lag: [1.0; 3], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
         action: vec![], policy: None, balance: Default::default(), reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false,
@@ -261,6 +263,7 @@ impl Person {
                 self.action = a;
             } else if self.balance.on { self.act_on(&vec![0.0; self.act.len() + 3]); }
         }
+        self.suffer(w);
         if w.tick % ms == 0 { self.activate(w, h * ms as f64); }
     }
 

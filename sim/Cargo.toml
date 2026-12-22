@@ -12,6 +12,8 @@ libm = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 arrayvec = "0.7"
+failure = { path = "crates/failure" }
+gunmech = { path = "crates/gunmech" }
 
 [profile.release]
 opt-level = 3
