@@ -29,6 +29,9 @@ pub struct PersonDef {
     #[serde(default)]
     pub tips: BTreeMap<String, [f64; 3]>,
     pub hulls: BTreeMap<String, Vec<[f64; 3]>>,
+    /// Segments behind a ballistic vest.
+    #[serde(default)]
+    pub armor: Vec<String>,
 }
 
 impl PersonDef {
@@ -175,6 +178,6 @@ impl PersonDef {
             let b = g(&format!("toes_{sd}"));
             tips.insert(format!("toes_{sd}"), [b.x, b.y, b.z + 0.075 * k]);
         }
-        PersonDef { id: id.into(), sex: if male { "m" } else { "f" }.into(), height: h, mass, joints: j, tips, hulls }
+        PersonDef { id: id.into(), sex: if male { "m" } else { "f" }.into(), height: h, mass, joints: j, tips, hulls, armor: vec![] }
     }
 }
