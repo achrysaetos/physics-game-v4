@@ -155,8 +155,8 @@ def scatter(v, n, t, weight, count, rng, gap):
 STYLES = {
     # length on top, at the front, on the sides, at the nape (m); lift (degrees) top and sides; sweep of the front to one side;
     # cards in the undercoat, in the locks and among the loose hairs; card width; how strongly neighbours gather into locks
-    "short": dict(top=.032, front=.037, side=.0125, nape=.006, lift=(25, 20), sweep=.75, count=(1700, 1500, 500), width=.0074, gather=.6),
-    "crop": dict(top=.015, front=.018, side=.008, nape=.005, lift=(40, 20), sweep=.1, count=(2900, 1300, 500), width=.0056, gather=.25),
+    "short": dict(top=.030, front=.036, side=.0125, nape=.006, lift=(13, 13), sweep=.75, count=(1700, 1500, 500), width=.0074, gather=.6),
+    "crop": dict(top=.012, front=.014, side=.007, nape=.005, lift=(26, 16), sweep=.1, count=(2900, 1300, 500), width=.0056, gather=.25),
     "swept": dict(top=.055, front=.068, side=.022, nape=.016, lift=(28, 13), sweep=.9, count=(1300, 1500, 500), width=.0088, gather=.55),
     "back": dict(top=.085, front=.095, side=.080, nape=.060, lift=(10, 7), sweep=0, count=(800, 620, 140), width=.0120, gather=.5, back=True),
     "buzz": dict(top=.0065, front=.0060, side=.0035, nape=.0025, lift=(58, 50), sweep=.1, count=(3000, 0, 700), width=.0042, gather=.1),
@@ -200,7 +200,6 @@ def head_hair(P, sk, st, rng):
     v, n, t = sk["hi"], sk["hi_n"], sk["hi_t"]
     G = K.regions(v, f)
     dens = G["scalp"] * (v[:, 1] > f.J["neck"][1] + .02)
-    dens = dens * off_ears(v, L, f.k)
     if "recede" in st:
         crown = np.exp(-(((v[:, 0]) / .055) ** 2 + ((v[:, 2] - L["axis"][2] - st.get("bald_z", -.01)) / .07) ** 2)) * (n[:, 1] > .5)
         dens = dens * (1 - st["recede"] * crown)
@@ -221,7 +220,8 @@ def head_hair(P, sk, st, rng):
         front = up * smooth(d[:, 2], .015, .075)
         ln = st["side"] * (1 - low) + st["nape"] * low
         ln = ln * (1 - up) + (st["top"] * (1 - front) + st["front"] * front) * up
-        ln = ln * rng.uniform(.72, 1.2, len(p)) * (.45 + .55 * smooth(dens[rim.query(p)[1]], .05, .95))
+        thick = .45 + .55 * smooth(dens[rim.query(p)[1]], .05, .95)
+        ln = ln * rng.uniform(.72, 1.2, len(p)) * thick
         if kind == "dense":
             ln = ln * .82
         g = growth(p, m, d, L, st, up, f.k)
@@ -237,7 +237,7 @@ def head_hair(P, sk, st, rng):
             out.append(combed(p, m, scalp, L["axis"] + np.array([0, .040, -.098]) * f.k, ln, st, kind, rng))
             continue
         rows = 3 if st["top"] > .02 and kind != "dense" else 2
-        out.append(cards(p, m, g, ln, np.full(len(p), st["width"]) * rng.uniform(.75, 1.2, len(p)) * (1.15 if kind == "dense" else 1), lift,
+        out.append(cards(p, m, g, ln, st["width"] * rng.uniform(.75, 1.2, len(p)) * thick * (1.25 if kind == "dense" else 1), lift,
                          rng.choice(KINDS[kind], len(p)), rng, rows=rows, droop=.8, roll=np.where(up > .5, 22, 9) if kind != "wisp" else 45, sink=.0004))
     if "bun" in st:
         out.append(bun(L["axis"] + np.array([0, .040, -.098]) * f.k, st["bun"] * f.k, rng))

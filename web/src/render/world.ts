@@ -8,7 +8,7 @@ import { Carton, cutUp } from './carton';
 import { coarsen, ready, silhouette } from './lod';
 import { u } from './gl';
 import { BONE_NAMES, hullPerson, type FoldDrive, type PersonSpec } from './people';
-import { Cls, instanced, Kind, type Batch, type Surface, type SurfaceFactory } from './surfaces';
+import { Cls, instanced, Kind, type Batch, type Ramp, type Surface, type SurfaceFactory } from './surfaces';
 import type { PropCapsule } from './occluders';
 import type { PoseTable, Spring } from './poses';
 import { loadHang, SKIN_TILE, tiles, type Drapery, type Hang } from './soft/hang';
@@ -204,19 +204,26 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, lenses, folds, leaning, cartons, grid: light?.grid ?? null };
 }
 
+const lowest = (p: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): number => { let y = Infinity; for (let v = 0; v < p.count; v++) y = Math.min(y, p.getY(v)); return y; };
+
 /** m a soft armour vest, which only follows the bones, is drawn in front of the sweater under it, which the simulation moves. */
 const VEST_OVER = 0.008;
+/** m trousers are drawn farther away where a loose shirt hangs over them. Moving the shirt instead would swallow the hand that he lays on it. */
+const SUNK = 0.02;
+/** m the ends of trousers are drawn in front of the boots. */
+const BOOT_OVER = 0.012;
+const NONE: Ramp = [0, -1, 0];
 
 function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], folds: Loaded['folds'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>, drapery: Drapery, hang: Hang | null, creases: THREE.Texture | null): Batch[] {
+  const shirt = hang?.sheets.find((s) => s.over > 0) && meshes(root).find((o) => o.name === 'top');
+  const hem = shirt && lowest((shirt as THREE.Mesh).geometry.getAttribute('position'));
   return meshes(root).flatMap((o) => {
     const m = o as THREE.SkinnedMesh, material = Array.isArray(m.material) ? m.material[0]! : m.material;
     const cls = classify(`${material.name} ${m.name}`), g = m.geometry;
     if (!g.userData.remapped) {
       g.userData.remapped = true;
       const from = g.getAttribute('skinIndex'), weight = g.getAttribute('skinWeight');
-      // Sleeves that the simulation moves end at the wrist and go with the forearm (WRIST in assets/people/build/soft.py).
-      const cloth = m.name !== 'skin' && hang?.sheets.some((s) => s.mesh === m.name);
-      const names = m.skeleton.bones.map((b) => Math.max(BONE_NAMES.indexOf(cloth ? b.name.replace(/^(?:hand|finger)_([lr]).*/, 'farm_$1') : b.name), 0));
+      const names = m.skeleton.bones.map((b) => Math.max(BONE_NAMES.indexOf(b.name), 0));
       const idx = new Float32Array(from.count * 4), w = new Float32Array(from.count * 4);
       for (let v = 0; v < from.count; v++) for (let k = 0; k < 4; k++) {
         idx[v * 4 + k] = names[from.getComponent(v, k)] ?? 0;
@@ -232,8 +239,9 @@ function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, 
     if (hang && sheet && creases) {
       const { over, ...place } = drapery.add(person, hang, sheet);
       surface.soft = { ...place, crease: creases, tiles: tiles(g, cls === Cls.Skin ? SKIN_TILE : undefined) };
-      surface.over = over;
-    } else if (m.name === 'vest') surface.over = VEST_OVER;
+      if (m.name === 'legs') surface.over = [hem === undefined ? NONE : [-SUNK, hem - 0.1, hem], [BOOT_OVER, 0.25, 0.15]];
+      else if (cls === Cls.Cloth) surface.over = [[over, -1, 0], NONE];
+    } else if (m.name === 'vest') surface.over = [[VEST_OVER, -1, 0], NONE];
     const drive = m.userData.drive as FoldDrive | undefined;
     if (drive) {
       const weights: number[] = new Array(16).fill(0);

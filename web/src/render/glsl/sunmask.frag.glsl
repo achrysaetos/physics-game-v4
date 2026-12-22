@@ -27,11 +27,12 @@ void main() {
   vec3 p = worldAt(vUv, depth), n = octDecode(texelFetch(gNormal, px, 0).xy);
   float nl = dot(n, uSunDir);
   bool wraps = cls == CLASS_SKIN || cls == CLASS_HAIR;
-  if (nl <= 0.0 && !(wraps && nl > -0.4)) return;
+  if (nl <= (wraps ? -0.4 : cls == CLASS_CLOTH ? -3.0 * CLOTH_WRAP : 0.0)) return;
   vec3 face = faceNormal(p, depth, n);
   // People are smooth shapes made of flat pieces: near the edge of the light the pieces must not shade each other.
-  bool person = wraps || cls == CLASS_CLOTH; float graze = 1.0 - smoothstep(0.05, 0.35, nl);
-  if (person) p += n * uSunScale.w * 1.5 * graze;
+  bool person = wraps || cls == CLASS_CLOTH; float graze = 1.0 - smoothstep(0.10, 0.60, nl);
+  // A piece lies up to 3 mm inside the curve it stands for, and turns from the light well before the curve does.
+  if (person) p += (n * (uSunScale.w * 1.5 + 0.003) + uSunDir * 0.004) * graze;
   // Light sinks a finger deep into hair, so one strip does not cut the light off the next.
   bool hair = cls == CLASS_HAIR;
   if (hair) p += (n + uSunDir) * 0.013;

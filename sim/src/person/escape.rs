@@ -23,6 +23,7 @@ impl Plan {
     fn shop(w: &World, floor: f64) -> Plan {
         let mut plan = Plan { cell: 0.2, nx: 62, nz: 40, mid: V3::ZERO, ok: vec![1.0; 62 * 40], y: vec![floor; 62 * 40] };
         plan.block(w, |_| true);
+        plan.footing(w, floor);
         plan
     }
 
@@ -57,6 +58,19 @@ impl Plan {
                 else if d.length() < wide { *k = k.max(1.8); }
             } }
         }
+    }
+
+    /// Up on a landing there is only what it is made of to stand on.
+    fn footing(&mut self, w: &World, floor: f64) {
+        let mut held = vec![floor < 0.1; self.ok.len()];
+        for c in &w.colliders {
+            let b = &w.bodies[c.body as usize];
+            if !c.alive || c.ghost || matches!(b.tag, Tag::Segment { .. }) || (c.body != 0 && b.m < 2.5) { continue; }
+            let bb = c.shape.compute_aabb(&w.collider_pose(c));
+            if (bb.maxs.y - floor).abs() < 0.04 { for (i, k) in held.iter_mut().enumerate() { let p = self.centre(i); *k |= p.x > bb.mins.x && p.x < bb.maxs.x && p.z > bb.mins.z && p.z < bb.maxs.z; } }
+        }
+        let nx = self.nx as isize;
+        for (i, k) in self.ok.iter_mut().enumerate() { if ![0, 1, -1, nx, -nx].iter().all(|d| held.get((i as isize + d) as usize) == Some(&true)) { *k = f64::INFINITY; } }
     }
 
     fn crowd(&mut self, others: &[Other]) {

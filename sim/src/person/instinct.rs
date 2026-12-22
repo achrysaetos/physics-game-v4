@@ -71,9 +71,9 @@ enum Task {
 
 /// What fright has made of someone.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Mood { Calm, Run, Hide,
-    /// Rooted to the spot, staring, before anything else comes to mind.
-    Freeze,
+enum Mood { Calm, Run,
+    /// Small and low on the spot, eyes on the danger or a shoulder towards it.
+    Hide,
     /// Back up against the wall and slide down it.
     Wall,
 }
@@ -408,8 +408,9 @@ impl Instinct {
             // Nobody takes two frights the same way.
             self.rng = Rng::new(self.rng.next() ^ b.at.x.to_bits().rotate_left(23) ^ b.at.z.to_bits().rotate_left(41) ^ b.tick);
             self.threat = Some(b.at);
-            self.fear = (self.fear + 0.45 * loud).min(1.0);
-            if self.decide.is_none() { self.decide = Some(from(self.rng.range(0.30, 0.75))); }
+            self.fear = (self.fear + if hit { 0.45 } else { 0.6 } * loud).min(1.0);
+            // Nobody unhurt straightens up again after the start: they stay low, and think next.
+            if self.decide.is_none() { self.decide = Some(from(if self.sore.is_some() { self.rng.range(0.30, 0.75) } else { self.rng.range(0.14, 0.22) })); }
             if self.look.is_none() { self.look = Some((b.at, from(self.rng.range(1.5, 3.0)))); }
         }
     }
@@ -555,15 +556,19 @@ impl Instinct {
                 let able = !self.down && legs > 0.5 && p.harm.awake > 0.7;
                 let after = |s: f64| w.tick + (s / w.rates.h) as u64;
                 let timid = 1.0 - self.bold;
-                let (freeze, drop) = (if self.mood == Mood::Freeze { 0.0 } else { 0.04 + 0.20 * timid }, 0.08 + 0.16 * timid);
+                // Some are rooted to the spot at first, some for good.
+                let (freeze, stay) = (if self.sore.is_some() { 0.04 + 0.20 * timid } else { 0.0 }, 0.08 + 0.16 * timid);
                 let r = self.rng.f();
                 self.mark = (at, w.tick);
                 p.cmd.anchor = [at.x, at.z];
-                if able && r < freeze {
-                    self.mood = Mood::Freeze;
+                if able && self.sore.is_none() && self.mood == Mood::Calm {
+                    self.mood = Mood::Hide;
+                    self.decide = Some(after(self.rng.range(0.1, 0.45)));
+                } else if able && r < freeze {
+                    self.mood = Mood::Hide;
                     self.decide = Some(after(self.rng.range(0.5, 2.0)));
-                } else if able && r < freeze + drop {
-                    // Small, right there. Nobody unhurt lets the knees go for it: that looks like being hit.
+                } else if able && r < freeze + stay {
+                    // Right there. Nobody unhurt lets the knees go for it: that looks like being hit.
                     self.mood = Mood::Hide;
                 } else {
                     let way = if able { escape(w, at, threat, p.balance.floor, self.bold, &self.others, &mut self.rng) } else { None };
@@ -596,11 +601,6 @@ impl Instinct {
                 if (at - self.mark.0).length() > 0.25 { self.mark = (at, w.tick); }
                 if (w.tick - self.mark.1) as f64 * w.rates.h > 1.6 { stop = true; }
                 if stop { self.mood = Mood::Hide; p.cmd.vel = [0.0; 2]; p.cmd.anchor = [at.x, at.z]; }
-            }
-            Mood::Freeze => {
-                if p.cmd.vel != [0.0; 2] { p.cmd.vel = [0.0; 2]; p.cmd.anchor = [at.x, at.z]; }
-                p.cmd.crouch = ease(p.cmd.crouch, 0.05, 1.0);
-                if self.down || self.sore.is_some() || self.decide.is_none() && self.fear < 0.2 { self.mood = Mood::Hide; }
             }
             Mood::Wall => {
                 let [x, z, gap] = p.drives.wall;
@@ -642,17 +642,24 @@ impl Instinct {
                     }
                     self.reel.1 -= dt;
                 }
+                // Nor does fear: one sinks a little, comes up to see, turns a shoulder.
+                let stirs = sore == 0.0 && self.fear > 0.2;
+                if stirs {
+                    self.reel.0 -= dt;
+                    if self.reel.0 < 0.0 { self.reel = (self.rng.range(0.5, 2.2), self.rng.range(-0.14, 0.12), [self.rng.range(-0.35, 0.35), 0.0]); }
+                }
+                let (deeper, aside) = if stirs { (self.reel.1, self.reel.2[0]) } else { (0.0, 0.0) };
                 let goes = if sore > 0.15 && !self.down && self.reel.1 > 0.0 { self.reel.2 } else { [0.0; 2] };
                 if goes == [0.0; 2] && p.cmd.vel != goes { p.cmd.anchor = [at.x, at.z]; }
                 p.cmd.vel = goes;
-                p.cmd.crouch = ease(p.cmd.crouch, if sore > 0.0 { low } else if self.fear > 0.2 { 0.25 + 0.3 * self.fear } else { 0.0 }, 1.5);
+                p.cmd.crouch = ease(p.cmd.crouch, if sore > 0.0 { low } else if self.fear > 0.2 { 0.25 + 0.3 * self.fear + deeper } else { 0.0 }, if deeper == 0.0 { 1.5 } else { 0.9 });
                 // The bold keep an eye on the danger, the others turn from it.
                 if let Some(t) = self.threat.filter(|_| sore == 0.0) {
                     let d = t - at;
                     let turn = yaw_near(atan2(d.x, d.z), p.cmd.heading);
                     // A shoulder towards it is enough: whoever turns about in a crouch does not see what lies behind.
                     let turn = if self.bold > 0.45 { turn } else { turn + if p.cmd.heading < turn { -1.7 } else { 1.7 } };
-                    p.cmd.heading = ease(p.cmd.heading, turn, 2.5);
+                    p.cmd.heading = ease(p.cmd.heading, turn + aside, 2.5);
                 }
                 if self.fear < 0.12 && p.cmd.crouch < 0.02 + low { self.mood = Mood::Calm; }
             }
