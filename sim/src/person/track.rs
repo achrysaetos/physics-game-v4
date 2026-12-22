@@ -122,6 +122,8 @@ pub const UP: f64 = 0.75;
 pub const CRAWL: f64 = 0.45;
 /// How much stronger than in everyday movement someone is who gets off the floor.
 pub const ZEAL: f64 = 1.5;
+/// Seconds of hardly moving after which someone tries to get up over the other side.
+const PATIENCE: f64 = 0.8;
 /// Whether a body counts as on the floor, by its pelvis height over leg length: once down, until well up again.
 pub fn floored(was: bool, high: f64) -> bool { high < if was { UP } else { 0.4 } }
 
@@ -271,6 +273,9 @@ pub struct Life {
     /// How far the skills of the floor have taken over.
     low: f64,
     tumble: super::tumble::Tumble,
+    /// How long the present try at getting up has led nowhere, and whether it is being tried the other way round.
+    vain: f64,
+    other: bool,
 }
 
 /// How fast wishes may change and how far they may go: m/s², rad/s, how far ahead of the hips a new facing may run,
@@ -342,7 +347,7 @@ fn heed(p: &Person, w: &World, vel: [f64; 2]) -> [f64; 2] {
 }
 
 impl Life {
-    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, lain: 0.0, idle: 0.0, slack: 0.0, low: 0.0, tumble: Default::default(), eased: None } }
+    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, lain: 0.0, idle: 0.0, slack: 0.0, low: 0.0, tumble: Default::default(), vain: 0.0, other: false, eased: None } }
 
     /// On the way up from the floor, or crawling.
     pub fn rises(&self) -> bool { self.low > 0.3 }
@@ -405,6 +410,9 @@ impl Life {
         let busy_there = self.down && (wish.crouch == 0.0 || wish.vel != [0.0; 2]);
         self.low = if self.net.floor.is_some() { (self.low + if busy_there { BEAT / 0.2 } else { -BEAT / 0.4 }).clamp(0.0, 1.0) } else { 0.0 };
         p.strain = 1.0 + (ZEAL - 1.0) * self.low;
+        // Whoever sits or lies there and gets no further tries it over the other side.
+        self.vain = if busy_there && high < 0.5 && s.com_v.length() < 0.15 { self.vain + BEAT } else { 0.0 };
+        if self.vain > PATIENCE { (self.vain, self.other) = (0.0, !self.other); }
         let mut decide = |net: &Net, wish: &Wish| {
             asked(wish, *root, *yaw, &mut o[SELF..]);
             net.decide(&o.map(|x| x.clamp(-10.0, 10.0)))
@@ -413,7 +421,12 @@ impl Life {
         if let (Some(floor), true) = (&self.net.floor, self.low > 0.0) {
             // Until it has handed over, the floor's part goes on getting up.
             if !busy_there { wish.on_floor(true, *root, *yaw); wish.down = true; }
-            let b = decide(floor, &wish);
+            let b = if self.other {
+                let (senses, orders) = mirrors(&p.act);
+                asked(&wish, *root, *yaw, &mut o[SELF..]);
+                let b = floor.decide(&senses.iter().map(|&(i, s)| (o[i] * s).clamp(-10.0, 10.0)).collect::<Vec<_>>());
+                orders.iter().map(|&(i, s)| b[i] * s).collect()
+            } else { decide(floor, &wish) };
             for (a, b) in a.iter_mut().zip(b) { *a += (b.clamp(-4.0, 4.0) - *a) * self.low as f32; }
         }
         self.tumble.beat(s.com_v, s.chest * V3::Y, s.pelvis * V3::Z, high, *yaw, BEAT);
