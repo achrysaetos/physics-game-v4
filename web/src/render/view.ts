@@ -28,6 +28,20 @@ export class View {
 
   reset(): void { this.fresh = true; }
 
+  /** Points the uniforms at another camera; `update` puts them back. */
+  borrow(cam: THREE.PerspectiveCamera, size: number): void {
+    const U = this.uniforms, vp = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse), t = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
+    for (const k of ['uViewProj', 'uViewProjNJ', 'uPrevViewProjNJ']) (U[k]!.value as THREE.Matrix4).copy(vp);
+    (U.uInvViewProj!.value as THREE.Matrix4).copy(vp).invert();
+    (U.uView!.value as THREE.Matrix4).copy(cam.matrixWorldInverse);
+    (U.uRes!.value as THREE.Vector4).set(size, size, 1 / size, 1 / size);
+    (U.uProjInfo!.value as THREE.Vector4).set(t * cam.aspect, t, cam.near, cam.far);
+    (U.uCam!.value as THREE.Vector3).copy(cam.position);
+    cam.getWorldDirection(U.uCamFwd!.value as THREE.Vector3);
+    (U.uJitter!.value as THREE.Vector2).set(0, 0);
+    this.fresh = true;
+  }
+
   update(c: CameraState, room: RoomSpec, w: number, h: number, frame: number): void {
     const cam = this.camera, U = this.uniforms;
     const key = JSON.stringify([c, w, h]);

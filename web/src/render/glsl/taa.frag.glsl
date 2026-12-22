@@ -49,6 +49,7 @@ void main() {
   vec2 was = vUv - v;
   bool lost = uReset > 0.5 || any(lessThan(was, vec2(0.0))) || any(greaterThan(was, vec2(1.0)));
   vec4 h = uStill > 0.5 ? texelFetch(uHistory, ivec2(gl_FragCoord.xy), 0) : catmull(was);
+  if (uHistoryScale != 1.0) h.rgb = squash(unsquash(h.rgb) * uHistoryScale);
   if (lost) { oHistory = vec4(fromYcc(now), 1.0); return; }
   float n = h.a;
   vec3 old = toYcc(h.rgb);

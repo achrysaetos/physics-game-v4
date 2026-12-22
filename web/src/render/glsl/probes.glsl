@@ -1,26 +1,32 @@
-// Reflection probes: octahedral maps in a 2D array, one mip per roughness step.
-uniform sampler2DArray uProbes;
-uniform vec4 uProbePos[6];       // xyz, 1 when used
+// Reflection probes: a row a probe, a column a roughness step, each tile an octahedral map.
+uniform sampler2D uProbes;
+uniform vec4 uProbePos[6];
 uniform int uProbeCount;
-uniform float uProbeMips;
 uniform float uProbeScale;
 uniform vec3 uRoomMin, uRoomMax;
+#define PROBE_STEPS 6.0
+#define PROBE_TILE 128.0
+vec3 probeTile(int row, float col, vec3 d) {
+  vec2 e = octEncode(d) * 0.5 + 0.5;
+  vec2 px = vec2(col, float(row)) * PROBE_TILE + 1.0 + e * (PROBE_TILE - 2.0);
+  return textureLod(uProbes, px / vec2(PROBE_TILE * PROBE_STEPS, PROBE_TILE * 6.0), 0.0).rgb;
+}
 vec3 probeRadiance(vec3 p, vec3 r, float rough) {
   if (uProbeCount == 0) return giRadiance(uGi, p, r);
   vec3 inv = 1.0 / (r + vec3(equal(r, vec3(0.0))) * 1e-5);
   vec3 q = clamp(p, uRoomMin + 0.01, uRoomMax - 0.01);
   vec3 far3 = max((uRoomMin - q) * inv, (uRoomMax - q) * inv);
   vec3 hit = q + r * min(far3.x, min(far3.y, far3.z));
-  float lod = sqrt(rough) * 1.0 * (uProbeMips - 1.0);
-  int i0 = 0, i1 = 0; float d0 = 1e9, d1 = 1e9;
+  float col = saturate(rough) * (PROBE_STEPS - 1.0), c0 = floor(col), f = col - c0, c1 = min(c0 + 1.0, PROBE_STEPS - 1.0);
+  float w[6]; float best = 0.0;
+  for (int i = 0; i < uProbeCount; i++) { vec3 e = (p - uProbePos[i].xyz) * vec3(1.0, 0.6, 1.0); w[i] = 1.0 / sq(dot(e, e) + 0.15); best = max(best, w[i]); }
+  vec3 sum = vec3(0.0); float total = 0.0;
   for (int i = 0; i < uProbeCount; i++) {
-    vec3 e = p - uProbePos[i].xyz; float d = dot(e, e);
-    if (d < d0) { d1 = d0; i1 = i0; d0 = d; i0 = i; } else if (d < d1) { d1 = d; i1 = i; }
+    float k = w[i] - best * 0.06; if (k <= 0.0) continue;
+    vec3 d = normalize(mix(hit - uProbePos[i].xyz, r * 4.0, sq(rough)));
+    vec3 c = probeTile(i, c0, d);
+    if (f > 0.01) c = mix(c, probeTile(i, c1, d), f);
+    sum += c * k; total += k;
   }
-  vec3 a = textureLod(uProbes, vec3(octEncode(normalize(hit - uProbePos[i0].xyz)) * 0.5 + 0.5, float(i0)), lod).rgb;
-  if (uProbeCount == 1) return a * uProbeScale;
-  vec3 b = textureLod(uProbes, vec3(octEncode(normalize(hit - uProbePos[i1].xyz)) * 0.5 + 0.5, float(i1)), lod).rgb;
-  float w0 = 1.0 / (d0 + 0.05), w1 = 1.0 / (d1 + 0.05);
-  w1 *= smoothstep(1.0, 0.6, d0 / max(d1, 1e-4)) > 0.0 ? 1.0 : 1.0;
-  return (a * w0 + b * w1) / (w0 + w1) * uProbeScale;
+  return sum / total * uProbeScale;
 }

@@ -25,6 +25,7 @@ import { Flash } from './flash';
 import { Glass } from './glass';
 import { ProbeGi } from './gi';
 import { MarkTable } from './marks';
+import { Reflections } from './reflections';
 import { Overlay } from './overlay';
 import { Shards } from './shards';
 import { Occluders } from './occluders';
@@ -97,7 +98,8 @@ class ShopRenderer implements Renderer {
   private readonly pickPass: Pass;
   private readonly skeletons = new Skeletons();
   private faces: THREE.IUniform<number[]>[] = [];
-  private readonly probesU: Uniforms;
+  private readonly mirrors = new Reflections();
+  private readonly probesU = this.mirrors.uniforms;
   private readonly debug = u(0);
   private readonly out = u(new THREE.Vector2());
   private frame = 0;
@@ -106,6 +108,7 @@ class ShopRenderer implements Renderer {
   private lastEv = 0;
   private prev: { bodies: Float32Array; rounds: Float32Array; shards: Float32Array; guns: Float32Array[] } | null = null;
   private giDirty = true;
+  private mirrorsDirty = true;
 
   constructor(canvas: HTMLCanvasElement, private readonly assetsBase: string) {
     const r = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
@@ -128,12 +131,6 @@ class ShopRenderer implements Renderer {
     this.gi = new ProbeGi(this.lightU, this.flash.uniforms);
     this.lightU.uGi!.value = this.gi.sun.texture;
     this.lightU.uFlashGi!.value = this.gi.flash.texture;
-    this.probesU = {
-      uProbes: u<THREE.Texture | null>(null), uProbePos: u(Array.from({ length: 6 }, () => new THREE.Vector4())), uProbeCount: u(0), uProbeMips: u(1), uProbeScale: u(1),
-      uRoomMin: u(new THREE.Vector3()), uRoomMax: u(new THREE.Vector3()),
-    };
-    const empty = new THREE.DataArrayTexture(new Uint8Array(4), 1, 1, 1); empty.needsUpdate = true;
-    this.probesU.uProbes!.value = empty;
 
     this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, () => u<THREE.Texture | null>(this.blank()));
     this.haze = new Air(this.lightU, this.tex, this.flash.uniforms, this.out);
@@ -234,7 +231,7 @@ class ShopRenderer implements Renderer {
       this.fixed = loaded.batches; this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces;
       this.skeletons.setPeople(loaded.specs);
       this.occluders.setWorld(loaded.specs, loaded.capsules);
-      this.reset = true; this.giDirty = true;
+      this.reset = true; this.giDirty = this.mirrorsDirty = true;
       this.settled();
     });
   }
@@ -247,7 +244,9 @@ class ShopRenderer implements Renderer {
     const s = kelvinRGB(6200), l = 5200 * k;
     (this.glass.own.uSkyE!.value as THREE.Vector3).set(s.r * l, s.g * l, s.b * l);
     this.gi.skyL.value.setRGB(s.r * l, s.g * l, s.b * l).multiplyScalar(0.62);
-    if (ev !== this.lastEv) { this.giDirty = true; this.reset = true; this.lastEv = ev; }
+    this.mirrors.setExposure(k);
+    this.pass.taa.material.uniforms.uHistoryScale!.value = this.lastEv ? 2 ** (this.lastEv - ev) : 1;
+    if (ev !== this.lastEv) { this.giDirty = true; this.lastEv = ev; }
   }
 
   private cuts(options: RenderOptions): void {
@@ -275,6 +274,7 @@ class ShopRenderer implements Renderer {
     this.frame++;
     this.exposure(options.ev ?? 9.5, room);
     if (frame.time < this.lastTime) this.resetHistory();
+    if (this.mirrorsDirty && this.fixed.length) this.photograph(frame);
     this.view.update(camera, room, this.w, this.h, this.frame);
     this.view.uniforms.uTime!.value = frame.time;
     const paused = frame.paused === true, still = this.view.still && paused && !this.reset;
@@ -324,6 +324,31 @@ class ShopRenderer implements Renderer {
     this.remember(frame);
   }
 
+  /** Shoots the reflection probes: the whole uncut room, lit, from a few places. */
+  private photograph(frame: FrameInput): void {
+    const r = this.three, size = 128, kept = Object.fromEntries(Object.entries(this.tex).map(([k, v]) => [k, v.value]));
+    this.mirrorsDirty = false;
+    const g = target(size, size, this.g.textures.map((t) => ({ type: t.type, filter: THREE.NearestFilter })), this.mirrors.depth);
+    const white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); white.needsUpdate = true;
+    const [a, n, m, e, p] = g.textures;
+    Object.assign(this.tex.gAlbedo, { value: a }); Object.assign(this.tex.gNormal, { value: n }); Object.assign(this.tex.gMotion, { value: m });
+    Object.assign(this.tex.gIndirect, { value: e }); Object.assign(this.tex.gParams, { value: p });
+    this.tex.gDepth.value = this.mirrors.depth; this.tex.uAo.value = this.tex.uOcclusion.value = white;
+    this.marks.update(frame.marks); this.uploadPoses(frame); this.glass.update(frame, new THREE.Vector3());
+    for (const c of Object.values(this.factory.cutPlanes)) c.value.set(0, 1, 0, 100);
+    this.glass.own.uWestCut!.value = 100; this.lightU.uFlashOn!.value = 0; this.debug.value = 0;
+    this.sun.render(r, this.fixed); this.glass.renderSun(r);
+    this.gi.solve(r, 'sun', 4); this.giDirty = false;
+    this.mirrors.capture(r, this.view.uniforms.uExposure!.value as number, (camera, rt, face) => {
+      this.view.borrow(camera, size);
+      draw(r, this.scene, camera, g, this.fixed.filter((b) => b.placement.kind !== 'skinned'), (b) => b.gbuffer, true);
+      this.pass.light.run(r, rt, face);
+      this.over(rt, [this.glass.mesh], face);
+    });
+    for (const [k, v] of Object.entries(kept)) this.tex[k as keyof typeof this.tex].value = v ?? null;
+    g.dispose();
+  }
+
   private lens(_: RenderOptions): void {
     const v = this.view;
     // Thin lens on a 24 mm high sensor: blur circle in pixels = this * |1 - focus / z|.
@@ -334,10 +359,10 @@ class ShopRenderer implements Renderer {
   }
 
   /** Draws transparent things on top of a finished picture. */
-  private over(rt: THREE.WebGLRenderTarget, meshes: THREE.Mesh[]): void {
+  private over(rt: THREE.WebGLRenderTarget, meshes: THREE.Mesh[], face = 0): void {
     this.overlay.children = meshes.filter((m) => m.visible);
     if (!this.overlay.children.length) return;
-    this.three.setRenderTarget(rt);
+    this.three.setRenderTarget(rt, face);
     this.three.render(this.overlay, this.view.camera);
   }
 

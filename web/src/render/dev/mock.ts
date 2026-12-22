@@ -129,6 +129,8 @@ export const views: Record<string, CameraState> = {
   shards: orbit([-2.9, 0, 1.35], 30, 32, 6, 9),
   bullet: orbit([-3.8, 1.43, 0.1], 15, 10, 4, 4),
   cases: orbit([-3.7, 0.02, 1.2], -40, 26, 3, 9, 4),
+  tile: orbit([1.7, 1.1, -3.7], 25, 22, 9, 16),
+  door: orbit([5.4, 1.8, -2.9], -60, 14, 9, 14),
   port: orbit([-3.7, 0.1, 1.2], -40, 30, 3, 8),
 };
 

@@ -7,7 +7,8 @@ import plumeFs from './glsl/plume.frag.glsl?raw';
 import embersVs from './glsl/embers.vert.glsl?raw';
 import motesFs from './glsl/motes.frag.glsl?raw';
 
-const FACES = [
+/** Forward and up of each cube face, as WebGL lays them out. */
+export const CUBE_FACES = [
   [1, 0, 0, 0, -1, 0], [-1, 0, 0, 0, -1, 0], [0, 1, 0, 0, 0, 1], [0, -1, 0, 0, 0, -1], [0, 0, 1, 0, -1, 0], [0, 0, -1, 0, -1, 0],
 ] as const;
 /** Light from burning powder: about this many nits for each metre of gas looked through. */
@@ -112,7 +113,7 @@ export class Flash {
   renderShadow(r: THREE.WebGLRenderer, batches: readonly Batch[]): void {
     const p = this.uniforms.uFlashPos!.value as THREE.Vector3, vp = this.casterUniforms.uShadowViewProj!.value as THREE.Matrix4, cam = this.camera;
     r.setClearColor(0xffffff, 1);
-    FACES.forEach((f, i) => {
+    CUBE_FACES.forEach((f, i) => {
       cam.position.copy(p); cam.up.set(f[3], f[4], f[5]);
       cam.lookAt(p.x + f[0], p.y + f[1], p.z + f[2]);
       cam.updateMatrixWorld(true);
