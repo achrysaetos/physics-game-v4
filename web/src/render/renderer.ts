@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { build, Pass, daylightRGB, depthTexture, glsl, target, u, whiteBalance, type Uniforms } from './gl';
 import lightChunk from './glsl/light.glsl?raw';
 import probesChunk from './glsl/probes.glsl?raw';
-import airborneChunk from './glsl/airborne.glsl?raw';
 import postChunk from './glsl/post.glsl?raw';
 import holdChunk from './glsl/hold.glsl?raw';
 import meterFs from './glsl/meter.frag.glsl?raw';
@@ -90,6 +89,8 @@ export interface Timing extends PictureState { whole: number[]; flow: number; pa
 export interface PictureState { /** Index into `TIERS`. */ level: number; width: number; height: number; draws: number; triangles: number; packed: boolean }
 
 const TILE = 24;
+/** As in hold.glsl. */
+const LIGHT_LEVELS = 6;
 /** Where in `PersonView.face` the weight of each blend shape of `FACE` stands. */
 const PULLS = [0, 1, 2, 6, 7, 8, 9, 10] as const;
 /** Anything wider than this many metres from its middle is a wall, a floor or the street. */
@@ -168,7 +169,7 @@ class ShopRenderer implements Renderer {
   private occlusion!: THREE.WebGLRenderTarget; private air!: THREE.WebGLRenderTarget;
 
   private readonly pass: Record<'ao' | 'aoFilter' | 'sunMask' | 'sunFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'copy' | 'dof' | 'near' | 'tiles' | 'motion' | 'down' | 'up' | 'around' | 'meter' | 'tone', Pass>;
-  private readonly tex: Record<'gAlbedo' | 'gNormal' | 'gMotion' | 'gIndirect' | 'gParams' | 'gDepth' | 'uAo' | 'uSun' | 'uRaw' | 'uLit' | 'uSsr' | 'uOcclusion' | 'uAir', THREE.IUniform<THREE.Texture | null>>;
+  private readonly tex: Record<'gAlbedo' | 'gNormal' | 'gMotion' | 'gIndirect' | 'gParams' | 'gDepth' | 'uAo' | 'uSun' | 'uRaw' | 'uLit' | 'uSsr' | 'uOcclusion' | 'uAir' | 'uLight' | 'uAround', THREE.IUniform<THREE.Texture | null>>;
   private readonly flash: Flash;
   private readonly haze: Air;
   private readonly veil: Veil;
@@ -229,10 +230,10 @@ class ShopRenderer implements Renderer {
     this.lightU = {
       ...this.shared,
       uSunDepth: u(this.sun.map), uSunGlass: u<THREE.Texture | null>(null), uSunMatrix: u(this.sun.matrix), uSunScale: u(this.sun.scale), uSunRight: u(this.sun.right), uSunUp: u(this.sun.up), uSunE: u(new THREE.Vector3()), uSkyE: u(new THREE.Vector3()),
-      uFlashOn: u(0), uGi: u<THREE.Texture | null>(null), uFlashGi: u<THREE.Texture | null>(null), ...this.outside?.light,
+      uFlashOn: u(0), uHold: u(1), uGi: u<THREE.Texture | null>(null), uFlashGi: u<THREE.Texture | null>(null), ...this.outside?.light,
     };
     const t = () => u<THREE.Texture | null>(null);
-    this.tex = { gAlbedo: t(), gNormal: t(), gMotion: t(), gIndirect: t(), gParams: t(), gDepth: t(), uAo: t(), uSun: t(), uRaw: t(), uLit: t(), uSsr: t(), uOcclusion: t(), uAir: t() };
+    this.tex = { gAlbedo: t(), gNormal: t(), gMotion: t(), gIndirect: t(), gParams: t(), gDepth: t(), uAo: t(), uSun: t(), uRaw: t(), uLit: t(), uSsr: t(), uOcclusion: t(), uAir: t(), uLight: t(), uAround: t() };
     this.flash = new Flash();
     this.gi = new ProbeGi(this.lightU, this.flash.uniforms);
     this.lightU.uFlashGi!.value = this.gi.flash.texture;
@@ -253,18 +254,18 @@ class ShopRenderer implements Renderer {
       sunFilter: new Pass('sun-filter', glsl(sunFilterFs), { ...all, uRaw2: t(), uStride: u(new THREE.Vector2()) }),
       light: new Pass('lighting', glsl(lightChunk, faceChunk, ...(this.outside ? [skyChunk] : []), lightingFs), { ...all, uBackdrop: u(new THREE.Color(0.010, 0.0086, 0.0074)) }),
       ssr: new Pass('ssr', glsl(ssrFs), all),
-      composite: new Pass('composite', glsl(lightChunk, probesChunk, compositeFs), all),
+      composite: new Pass('composite', glsl(lightChunk, probesChunk, holdChunk, compositeFs), all),
       taa: new Pass('taa', glsl(postChunk, taaFs), { ...all, ...this.haze.lens, uColor: t(), uHistory: t(), uWho: t(), uStill: u(0), uReset: u(1), uHistoryScale: u(1) }),
       copy: new Pass('copy', glsl(copyFs), { uSource: t() }),
       dof: new Pass('dof', glsl(dofFs), { ...all, uSource: t(), uNear: t() }),
       near: new Pass('near-blur', glsl(nearTilesFs), { ...all, uSource: t(), uTile: u(16) }),
       tiles: new Pass('tile-max', glsl(tileFs), { ...all, uSource: t(), uStage: u(0), uShutter: u(0.5), uTile: u(TILE) }),
       motion: new Pass('motion-blur', glsl(motionFs), { ...all, uSource: t(), uTiles: t(), uShutter: u(0.5) }),
-      down: new Pass('bloom-down', glsl(bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
+      down: new Pass('bloom-down', glsl(holdChunk, bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
       up: new Pass('bloom-up', glsl(bloomUpFs), { ...all, uSource: t(), uWeight: u(0.5) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
-      around: new Pass('around', glsl(airborneChunk, aroundFs), { ...all, ...this.tex, ...this.veil.drawn, uSource: t() }),
-      meter: new Pass('meter', glsl(holdChunk, meterFs), { uAround: t(), uWas: t(), uEase: u(1), ...this.outside?.uniforms }),
-      tone: new Pass('tone', glsl(postChunk, holdChunk, airborneChunk, toneFs), { ...all, uMeter: t(), uSeen: t(), uNear: t(), uTiles: t(), uBlurs: u(new THREE.Vector2()), ...this.tex, ...this.veil.drawn, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
+      around: new Pass('around', glsl(holdChunk, aroundFs), { ...all, uCells: u(new THREE.Vector2()) }),
+      meter: new Pass('meter', glsl(holdChunk, meterFs), { ...all, uWas: t(), uEase: u(1), ...this.outside?.uniforms }),
+      tone: new Pass('tone', glsl(postChunk, holdChunk, toneFs), { ...all, uMeter: t(), uSource: t(), uBloom: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
     this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
@@ -288,7 +289,8 @@ class ShopRenderer implements Renderer {
       this.bloom = []; this.around?.dispose();
       for (let i = 0, bw = width, bh = height; i < 6; i++) { bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); this.bloom.push(target(bw, bh, [{}])); }
       this.near?.dispose(); this.near = target(Math.ceil(width / 16), Math.ceil(height / 16), [{ format: THREE.RedFormat }]);
-      this.around = target(this.bloom[3]!.width, this.bloom[3]!.height, [{ format: THREE.RGFormat, filter: THREE.NearestFilter }]);
+      const cells = this.pass.around.material.uniforms.uCells!.value.set(this.bloom[3]!.width, this.bloom[3]!.height) as THREE.Vector2;
+      this.around = target(cells.x * LIGHT_LEVELS, cells.y, [{}]); this.tex.uAround.value = this.around.texture;
       this.out.value.set(width, height);
       this.veil.resize(width, height);
       this.reset = true;
@@ -311,7 +313,7 @@ class ShopRenderer implements Renderer {
     this.aoRaw = target(w2, h2, [{ type: half, filter: near }]);
     this.ao = target(w2, h2, [{ type: half, filter: near }]);
     this.sunMask = [0, 1].map(() => target(w, h, [{ type: THREE.UnsignedByteType, filter: near }])) as [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
-    this.lit = target(w, h, [{}]);
+    this.lit = target(w, h, [{}, { format: THREE.RedFormat, filter: near }]);
     this.ssr = target(w2, h2, [{}]);
     this.hdr = target(w, h, [{}]);
     const tw = Math.ceil(w / TILE), th = Math.ceil(h / TILE);
@@ -321,7 +323,7 @@ class ShopRenderer implements Renderer {
     const [a, n, m, e, p] = this.g.textures;
     this.tex.gAlbedo.value = a!; this.tex.gNormal.value = n!; this.tex.gMotion.value = m!; this.tex.gIndirect.value = e!; this.tex.gParams.value = p!;
     this.tex.gDepth.value = this.depth; this.tex.uRaw.value = this.aoRaw.texture; this.tex.uAo.value = this.ao.texture;
-    this.tex.uLit.value = this.lit.texture; this.tex.uSsr.value = this.ssr.texture; this.tex.uOcclusion.value = this.occlusion.texture; this.tex.uAir.value = this.air.texture;
+    this.tex.uLit.value = this.lit.texture; this.tex.uLight.value = this.lit.textures[1]!; this.tex.uSsr.value = this.ssr.texture; this.tex.uOcclusion.value = this.occlusion.texture; this.tex.uAir.value = this.air.texture;
   }
 
   /** Once a frame while playing: the render scale follows what the last frames cost. */
@@ -564,7 +566,7 @@ class ShopRenderer implements Renderer {
     const paused = frame.paused === true, opening = this.cuts(options, frame, camera), still = this.view.still && paused && !opening && !this.reset;
     if (paused) this.prev = null;
     this.debug.value = options.debug && options.debug !== 'linear' ? DEBUG[options.debug] : 0;
-    this.pass.tone.material.uniforms.uLinear!.value = options.debug === 'linear' ? 1 : 0;
+    this.pass.tone.material.uniforms.uLinear!.value = options.debug === 'linear' ? 1 : 0; this.lightU.uHold!.value = options.debug ? 0 : 1;
     this.marks.update(frame.marks, frame.scars); this.outside?.marks.update(frame.marks, frame.scars);
     for (const c of this.cartons) c.update(frame.folds, frame.world.bodyMeshes);
     this.uploadPoses(frame);
@@ -611,6 +613,8 @@ class ShopRenderer implements Renderer {
     clock.mark('air');
     this.haze.pass.run(r, this.air);
     clock.mark('composite');
+    this.pass.around.run(r, this.around);
+    this.read(r);
     this.pass.composite.run(r, this.hdr);
     clock.mark('glass, dust');
     if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.shards.glass(), ...lenses, this.rafts.mesh, ...this.street, this.glass.mesh, this.haze.grains]);
@@ -691,7 +695,7 @@ class ShopRenderer implements Renderer {
     for (const c of Object.values(this.factory.cutPlanes)) c.value.set(0, 1, 0, 100);
     for (const l of this.leaning) l.plane.value.w = 100;
     this.aside.whole();
-    this.glass.own.uWestCut!.value = 100; this.lightU.uFlashOn!.value = 0; this.debug.value = 0;
+    this.glass.own.uWestCut!.value = 100; this.lightU.uFlashOn!.value = this.lightU.uHold!.value = 0; this.debug.value = 0;
     const things = this.fixed.filter((b) => b.placement.kind !== 'skinned' && !this.outside?.plans.has(b));
     for (const street of this.outside ? [false, true] : [false]) {
       this.outside?.whole(street);
@@ -733,19 +737,16 @@ class ShopRenderer implements Renderer {
     const r = this.three, d = this.pass.down.material.uniforms, up = this.pass.up.material.uniforms, t = this.pass.tone.material.uniforms;
     const [a, b] = this.picture;
     let now = seen, last = a;
-    const blurs = (t.uBlurs!.value as THREE.Vector2).set(0, 0);
-    t.uSeen!.value = seen; t.uNear!.value = this.near.texture; t.uTiles!.value = this.tiles[1].texture;
     const into = (p: Pass) => { last = last === a ? b : a; p.material.uniforms.uSource!.value = now; p.run(r, last); now = last.texture; };
     if (this.debug.value === 0) {
       const lens = this.haze.lens.uLens!.value as number, focus = this.view.focus;
       const most = Math.min(40, lens * Math.max(Math.abs(1 - focus / this.view.near), Math.abs(1 - focus / this.view.far)));
       if (most > 0.8) {
         const n = this.pass.near.material.uniforms;
-        blurs.x = 1; n.uSource!.value = now; this.pass.near.run(r, this.near);
+        n.uSource!.value = now; this.pass.near.run(r, this.near);
         this.pass.dof.material.uniforms.uNear!.value = this.near.texture; into(this.pass.dof);
       }
       if (shutter > 0) {
-        blurs.y = 1;
         const q = this.pass.tiles.material.uniforms, m = this.pass.motion.material.uniforms;
         q.uShutter!.value = m.uShutter!.value = shutter;
         q.uSource!.value = this.tex.gMotion.value; q.uStage!.value = 0; this.pass.tiles.run(r, this.tiles[0]);
@@ -759,18 +760,16 @@ class ShopRenderer implements Renderer {
     this.clock.mark('glow');
     let from = now;
     this.bloom.forEach((k, i) => { d.uSource!.value = from; d.uFirst!.value = i === 0 ? 1 : 0; this.pass.down.run(r, k); from = k.texture; });
-    this.pass.around.material.uniforms.uSource!.value = this.bloom[3]!.texture; this.pass.around.run(r, this.around);
-    this.read(r);
     for (let i = this.bloom.length - 1; i > 0; i--) { up.uSource!.value = this.bloom[i]!.texture; this.pass.up.run(r, this.bloom[i - 1]!); }
     this.clock.mark('film');
-    t.uSource!.value = now; t.uBloom!.value = this.bloom[0]!.texture; t.uAround!.value = this.around.texture;
+    t.uSource!.value = now; t.uBloom!.value = this.bloom[0]!.texture;
     this.pass.tone.run(r, null);
   }
 
   /** Reads the light in the picture, as a camera does, and opens or closes the lens a little for it. */
   private read(r: THREE.WebGLRenderer): void {
     const m = this.pass.meter.material.uniforms, [now, was] = this.meters;
-    m.uAround!.value = this.around.texture; m.uWas!.value = was.texture; m.uEase!.value = this.metered ? 0.06 : 1;
+    m.uWas!.value = was.texture; m.uEase!.value = this.metered ? 0.06 : 1;
     this.pass.meter.run(r, now);
     this.pass.tone.material.uniforms.uMeter!.value = now.texture;
     this.meters = [was, now]; this.metered = this.mode === 'play';

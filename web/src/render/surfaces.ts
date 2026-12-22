@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { glsl, u, type Uniforms } from './gl';
+import holdChunk from './glsl/hold.glsl?raw';
 import marksChunk from './glsl/marks.glsl?raw';
 import surfaceVs from './glsl/surface.vert.glsl?raw';
 import surfaceFs from './glsl/surface.frag.glsl?raw';
@@ -190,7 +191,7 @@ export function clearFilm(geometry: THREE.BufferGeometry, person: number, light:
   const mesh = new THREE.Mesh(geometry, new THREE.RawShaderMaterial({
     name: 'clear', glslVersion: THREE.GLSL3, defines: { SKINNED: '' }, uniforms: { ...light, uPerson: u(person), uKind: u(0), uIndex: u(0) }, side: THREE.DoubleSide,
     depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-    vertexShader: glsl(surfaceVs), fragmentShader: glsl(lightChunk, probesChunk, clearFs),
+    vertexShader: glsl(surfaceVs), fragmentShader: glsl(lightChunk, probesChunk, holdChunk, clearFs),
   }));
   mesh.matrixAutoUpdate = mesh.frustumCulled = false;
   return mesh;
