@@ -170,7 +170,7 @@ impl Grasps {
         let mut ob = LAX;
         for f in 1..5 { ob[f] = l.wrap(f, &over, &all); }
         // The thumb under the front of the frame, well clear of the trigger.
-        ob[THUMB] = l.lay(THUMB, &over, v3(-0.004, -0.0257 - l.flesh[THUMB][2].1, 0.068), &all);
+        ob[THUMB] = l.lay(THUMB, &over, v3(-0.004, -0.0257 - l.flesh[THUMB][2].1, 0.068), &STRAIGHT, &all);
         // Heel of the palm under the base plate.
         let base = UP * -0.1245 + FORE * 0.0125;
         let q = l.facing((V3::X * cos(0.139) + FORE * sin(0.139) + UP * 0.6).normalize(), UP);
@@ -178,8 +178,8 @@ impl Grasps {
         let gun = grip_pair(hands, shape);
         let (r, trigger) = (&hands[1], arr(shape.grips.trigger_pad));
         // Beside the trigger's middle, flesh against its face.
-        let to = trigger + v3(-0.002, 0.0, r.pad(INDEX) - r.flesh[INDEX][2].0.length());
-        let press = std::array::from_fn(|n| r.lay(INDEX, &gun[1].0, to - V3::Z * CLICK * n as f64, &all));
+        let to = trigger + v3(-0.003, 0.0, r.pad(INDEX) - r.flesh[INDEX][2].0.length());
+        let press = std::array::from_fn(|n| r.lay(INDEX, &gun[1].0, to - V3::Z * CLICK * n as f64, &[0.05, 0.8, 0.3, 0.0], &all));
         Grasps { gun, over: (over, ob), mag: (mag, mb), slide: (slide, sb), palm: (palm, FLAT), press, trigger, solid: all }
     }
 }
