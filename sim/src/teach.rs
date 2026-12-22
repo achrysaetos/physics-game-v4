@@ -1,33 +1,37 @@
-//! Teaches the balance controller: PPO with a motion prior on `learn`, everything on this machine's own cores.
-//! What decides how a body moves in the game is the small network this writes. The recorded clips are only examples.
-use crate::batch::{nn::*, simd::*};
+//! Finishes the balance controller in the solver itself: PPO with a motion prior on `learn`, on this machine's own cores.
+//! It starts from the networks `batch::dream` made and keeps them as a teacher for whatever they already do well.
+//! What moves a body in the game is only the weights this writes. The recorded clips are examples of style.
+use crate::batch::{dream, nn::*, simd::*};
 use crate::learn::*;
 use crate::math::Rng;
-use crate::person::mind::{mirrors, ORDERS, OBS, WISH_AT};
+use crate::person::track::{mirrors, OUT, SELF};
 use std::io::{Read, Write};
 use std::time::Instant;
 
 /// Blocks of sixteen bodies that go through a network together.
 const NB: usize = 32;
 const STEPS: usize = 24;
-const GAMMA: f32 = 0.98;
+const GAMMA: f32 = 0.988;
+/// Reward units per beat.
+const PAY: f32 = 0.03;
 const TRACE: f32 = 0.95;
 /// Blocks given to the prior from every practice, and how many practices it remembers.
 const KEPT: usize = 256;
 const MEMORY: usize = 40;
 
 pub struct Plan {
-    pub run: String, pub from: String, pub out: String, pub clips: String, pub keep: String,
+    /// `base` and `teacher` are weights as the game reads them, `from` a checkpoint of this trainer.
+    pub run: String, pub from: String, pub base: String, pub teacher: String, pub out: String, pub clips: String, pub keep: String,
     pub envs: usize, pub threads: usize, pub hz: f64, pub minutes: f64, pub level: Option<[f64; 2]>, pub seed: u64,
-    pub epochs: usize, pub batches: usize, pub kl: f32, pub std: f32, pub least: f32, pub style: f32, pub entropy: f32, pub every: usize, pub lr: f32,
+    pub epochs: usize, pub batches: usize, pub kl: f32, pub std: f32, pub least: f32, pub style: f32, pub entropy: f32, pub every: usize, pub lr: f32, pub even: f32, pub keep_to: f32, pub warm: usize,
     pub knobs: Vec<(String, f64)>,
 }
 
 impl Default for Plan {
     fn default() -> Self {
         Plan {
-            run: String::new(), from: String::new(), out: "/tmp/train".into(), clips: "/tmp/train/clips.bin".into(), keep: "/mnt/project-files/body/a".into(),
-            envs: 2048, threads: 4, hz: 960.0, minutes: 60.0, level: None, seed: 1, epochs: 3, batches: 4, kl: 0.03, std: 0.0, least: 0.05, style: 1.5, entropy: 0.0015, every: 20, lr: 0.0, knobs: vec![],
+            run: String::new(), from: String::new(), base: String::new(), teacher: String::new(), out: "/tmp/train".into(), clips: "/tmp/train/clips.bin".into(), keep: "/mnt/project-files/body/a".into(),
+            envs: 2048, threads: 4, hz: 1000.0, minutes: 60.0, level: None, seed: 1, epochs: 3, batches: 4, kl: 0.03, std: 0.0, least: 0.05, style: 1.0, entropy: 0.0, every: 20, lr: 0.0, even: 0.5, keep_to: 0.05, warm: 15, knobs: vec![],
         }
     }
 }
@@ -59,21 +63,59 @@ fn clips(path: &str) -> (Vec<String>, Vec<f32>, Vec<u32>, Vec<u32>) {
     o
 }
 
+/// The controller's three networks as one: the will and the habits agree on a skill, the body turns it into orders.
+struct Desk { will: Memo, habits: Memo, body: Memo }
+
+impl Desk {
+    fn new(n: &[Net], steps: usize) -> Self { Desk { will: n[0].memo(NB, steps), habits: n[1].memo(NB, steps), body: n[2].memo(NB, steps) } }
+    fn fill(&mut self, n: &[Net], h: usize, q: usize, o: impl Fn(usize) -> F) {
+        let (a, b, c) = (n[0].slot(&mut self.will, h, q), n[1].slot(&mut self.habits, h, q), n[2].slot(&mut self.body, h, q));
+        for j in 0..OBS { let x = o(j); a[j] = n[0].scaled(j, x); if j < SELF { b[j] = n[1].scaled(j, x); c[j] = n[2].scaled(j, x); } }
+    }
+    fn forward(&mut self, n: &[Net], h: usize) {
+        n[0].forward(&mut self.will, h);
+        n[1].forward(&mut self.habits, h);
+        for q in 0..NB {
+            let (a, b, x) = (n[0].out(&self.will, h, q), n[1].out(&self.habits, h, q), n[2].slot(&mut self.body, h, q));
+            for j in 0..dream::Z { x[SELF + j] = n[2].scaled(SELF + j, a[j] + b[j]); }
+        }
+        n[2].forward(&mut self.body, h);
+    }
+    fn backward(&mut self, n: &[Net], h: usize) {
+        n[2].backward(&mut self.body, h);
+        for q in 0..NB {
+            let mut d = [F::ZERO; dream::Z];
+            for j in 0..dream::Z { let g = n[2].in_slope(&self.body, q)[SELF + j]; d[j] = n[2].slope(SELF + j, n[2].slot(&mut self.body, h, q)[SELF + j], g); }
+            n[0].out_slope(&mut self.will, h, q).copy_from_slice(&d);
+            n[1].out_slope(&mut self.habits, h, q).copy_from_slice(&d);
+        }
+        n[0].backward(&mut self.will, h);
+        n[1].backward(&mut self.habits, h);
+    }
+    fn slopes(&mut self, n: &[Net], steps: usize, g: &mut [Grad]) {
+        n[0].slopes(&mut self.will, steps, &mut g[0]);
+        n[1].slopes(&mut self.habits, steps, &mut g[1]);
+        n[2].slopes(&mut self.body, steps, &mut g[2]);
+    }
+}
+
 /// One core's share of the school and all it needs to practise and to learn from it.
 struct Worker {
     pods: Vec<Pod>,
     rng: Rng,
     obs: Vec<Vec<f32>>, pri: Vec<Vec<f32>>,
     // Per step and pod, in blocks.
-    o: Vec<F>, p: Vec<F>, s: Vec<F>, a: Vec<F>, mu: Vec<F>,
+    o: Vec<F>, p: Vec<F>, s: Vec<F>, a: Vec<F>, mu: Vec<F>, old: Vec<F>,
     lp: Vec<F>, r: Vec<F>, v: Vec<F>, nv: Vec<F>, adv: Vec<F>, ret: Vec<F>, d: Vec<F>,
     end: Vec<[u8; L]>, ok: Vec<[u8; L]>,
     cuts: Vec<(usize, usize, Vec<f32>)>,
     ends: Vec<[f32; INFO + 2]>,
-    act: Memo, val: Memo, look: Memo,
+    act: Desk, val: Memo, look: Memo,
     order: Vec<usize>,
     replay: Vec<[f32; STYLE]>, at: usize,
     sums: [f64; 8],
+    /// Distance from the teacher where it counts, and over how many.
+    off: [f64; 2],
     slope: Vec<f32>,
 }
 
@@ -85,26 +127,26 @@ struct Prior { examples: Vec<[f32; STYLE]>, cum: Vec<f32> }
 fn blocks(n: usize) -> Vec<F> { vec![F::ZERO; n] }
 
 impl Worker {
-    fn new(pods: Vec<Pod>, seed: u64, pi: &Net, vf: &Net, disc: &Net, batches: usize) -> Self {
+    fn new(pods: Vec<Pod>, seed: u64, pi: &[Net], vf: &Net, disc: &Net, batches: usize) -> Self {
         let n = pods.len();
         assert!(n % NB == 0 && STEPS * n / batches % NB == 0, "bodies per core must fill whole blocks");
         let b = STEPS * n;
         let steps = b / batches / NB;
         Worker {
             rng: Rng::new(seed), obs: vec![vec![0.0; L * OBS]; n], pri: vec![vec![0.0; L * PRIV]; n],
-            o: blocks(b * OBS), p: blocks(b * PRIV), s: blocks(b * STYLE), a: blocks(b * ORDERS), mu: blocks(b * ORDERS),
+            o: blocks(b * OBS), p: blocks(b * PRIV), s: blocks(b * STYLE), a: blocks(b * OUT), mu: blocks(b * OUT), old: blocks(b * OUT),
             lp: blocks(b), r: blocks(b), v: blocks(b), nv: blocks(b), adv: blocks(b), ret: blocks(b), d: blocks(b), end: vec![[0; L]; b], ok: vec![[0; L]; b],
-            cuts: vec![], ends: vec![], act: pi.memo(NB, steps + (steps / 4).max(1)), val: vf.memo(NB, steps), look: disc.memo(NB, 6),
-            order: (0..b).collect(), replay: vec![], at: 0, sums: [0.0; 8], slope: vec![0.0; ORDERS], pods,
+            cuts: vec![], ends: vec![], act: Desk::new(pi, steps + (steps / 4).max(1)), val: vf.memo(NB, steps), look: disc.memo(NB, 6),
+            order: (0..b).collect(), replay: vec![], at: 0, sums: [0.0; 8], off: [0.0; 2], slope: vec![0.0; OUT], pods,
         }
     }
 
-    /// Twenty-four decisions of every body.
-    fn practise(&mut self, school: &School, pi: &Net, std: &[f32]) {
+    /// Twenty-four beats of every body.
+    fn practise(&mut self, school: &School, pi: &[Net], std: &[f32]) {
         let n = self.pods.len();
         self.cuts.clear();
         self.sums = [0.0; 8];
-        let mut acts = vec![0f32; L * ORDERS];
+        let mut acts = vec![0f32; L * OUT];
         let (mut rew, mut end, mut ok) = ([0f32; L], [0u8; L], [0u8; L]);
         let (mut sty, mut last, mut info) = (vec![0f32; L * STYLE], vec![0f32; L * PRIV], vec![0f32; L * (INFO + 1)]);
         for t in 0..STEPS {
@@ -114,22 +156,21 @@ impl Worker {
                     let o = &mut self.o[i * OBS..(i + 1) * OBS];
                     turn_in(std::array::from_fn(|l| &self.obs[k][l * OBS..(l + 1) * OBS]), o);
                     turn_in(std::array::from_fn(|l| &self.pri[k][l * PRIV..(l + 1) * PRIV]), &mut self.p[i * PRIV..(i + 1) * PRIV]);
-                    let x = pi.slot(&mut self.act, 0, q);
-                    for j in 0..OBS { x[j] = seen(pi, j, o[j]); }
+                    self.act.fill(pi, 0, q, |j| o[j]);
                 }
-                pi.forward(&mut self.act, 0);
+                self.act.forward(pi, 0);
                 for q in 0..NB {
                     let (k, i) = (c * NB + q, t * n + c * NB + q);
-                    let mu = pi.out(&self.act, 0, q);
+                    let mu = pi[2].out(&self.act.body, 0, q);
                     let mut lp = F::ZERO;
-                    for j in 0..ORDERS {
+                    for j in 0..OUT {
                         let mut z = F::ZERO;
                         for l in 0..L { z.set(l, self.rng.normal() as f32); }
                         let a = z.mla(F::of(std[j]), mu[j]);
-                        self.mu[i * ORDERS + j] = mu[j];
-                        self.a[i * ORDERS + j] = a;
+                        self.mu[i * OUT + j] = mu[j];
+                        self.a[i * OUT + j] = a;
                         lp -= z * z * 0.5 + std[j].ln();
-                        for l in 0..L { acts[l * ORDERS + j] = a.get(l); }
+                        for l in 0..L { acts[l * OUT + j] = a.get(l); }
                     }
                     self.lp[i] = lp;
                     self.pods[k].step(school, &acts, &mut self.obs[k], &mut self.pri[k], &mut rew, &mut end, &mut sty, &mut ok, &mut last, &mut info);
@@ -149,15 +190,20 @@ impl Worker {
         }
     }
 
-    /// What the critic and the prior make of it, then how much better each decision was than expected.
-    fn weigh(&mut self, vf: &Net, disc: &Net, rm: f32, rs: f32, style: f32, usual: f32) {
+    /// What the critic, the prior and the teacher make of it, then how much better each decision was than expected.
+    fn weigh(&mut self, vf: &Net, disc: &Net, old: Option<&[Net]>, rm: f32, rs: f32, style: f32, usual: f32) {
         let n = self.pods.len();
         let b = STEPS * n;
         for c in 0..b / NB {
-            for q in 0..NB { let i = c * NB + q; let x = vf.slot(&mut self.val, 0, q); for j in 0..PRIV { x[j] = seen(vf, j, self.p[i * PRIV + j]); } }
+            if let Some(old) = old {
+                for q in 0..NB { let i = c * NB + q; let o = &self.o[i * OBS..(i + 1) * OBS]; self.act.fill(old, 0, q, |j| o[j]); }
+                self.act.forward(old, 0);
+                for q in 0..NB { let i = c * NB + q; self.old[i * OUT..(i + 1) * OUT].copy_from_slice(old[2].out(&self.act.body, 0, q)); }
+            }
+            for q in 0..NB { let i = c * NB + q; let x = vf.slot(&mut self.val, 0, q); for j in 0..PRIV { x[j] = vf.scaled(j, self.p[i * PRIV + j]); } }
             vf.forward(&mut self.val, 0);
             for q in 0..NB { self.v[c * NB + q] = vf.out(&self.val, 0, q)[0].mla(F::of(rs), F::of(rm)); }
-            for q in 0..NB { let i = c * NB + q; let x = disc.slot(&mut self.look, 0, q); for j in 0..STYLE { x[j] = seen(disc, j, self.s[i * STYLE + j]); } }
+            for q in 0..NB { let i = c * NB + q; let x = disc.slot(&mut self.look, 0, q); for j in 0..STYLE { x[j] = disc.scaled(j, self.s[i * STYLE + j]); } }
             disc.forward(&mut self.look, 0);
             for q in 0..NB { self.d[c * NB + q] = disc.out(&self.look, 0, q)[0]; }
         }
@@ -172,7 +218,7 @@ impl Worker {
                 let mut raw = blocks(PRIV);
                 turn_in(std::array::from_fn(|l| c.get(q * L + l).map_or(&blank[..], |x| x.2)), &mut raw);
                 let x = vf.slot(&mut self.val, 0, q);
-                for j in 0..PRIV { x[j] = seen(vf, j, raw[j]); }
+                for j in 0..PRIV { x[j] = vf.scaled(j, raw[j]); }
             }
             vf.forward(&mut self.val, 0);
             for (m, x) in c.iter().enumerate() { self.nv[x.0].set(x.1, vf.out(&self.val, 0, m / L)[0].get(m % L) * rs + rm); }
@@ -191,7 +237,7 @@ impl Worker {
             self.sums[3] += calm.0.count_ones() as f64;
             // Catching a shove is not in the examples, so the prior has less say right after one.
             let s = judged.pick(s, F::of(usual)) * mask(ok, |x| x & 2 > 0).pick(F::of(0.6), F::ONE);
-            let r = (self.r[i] + s * style) * 0.05;
+            let r = (self.r[i] + s * style) * PAY;
             let nv = mask(end, |x| x != 1).keep(self.nv[i]);
             let on = mask(end, |x| x == 0);
             run[k] = r + nv * GAMMA - self.v[i] + on.keep(run[k]) * (GAMMA * TRACE);
@@ -218,7 +264,7 @@ impl Worker {
         let pick = &self.order[batch * size..(batch + 1) * size];
         let mut e2 = 0.0;
         for (h, c) in pick.chunks(NB).enumerate() {
-            for (q, &i) in c.iter().enumerate() { let x = vf.slot(&mut self.val, h, q); for j in 0..PRIV { x[j] = seen(vf, j, self.p[i * PRIV + j]); } }
+            for (q, &i) in c.iter().enumerate() { let x = vf.slot(&mut self.val, h, q); for j in 0..PRIV { x[j] = vf.scaled(j, self.p[i * PRIV + j]); } }
             vf.forward(&mut self.val, h);
             for (q, &i) in c.iter().enumerate() {
                 let e = vf.out(&self.val, h, q)[0] - (self.ret[i] - F::of(rm)) * (1.0 / rs);
@@ -235,26 +281,26 @@ impl Worker {
 
     /// Slopes of the controller's gain over one batch. Returns how far it has already moved.
     #[allow(clippy::too_many_arguments)]
-    fn improve(&mut self, pi: &Net, std: &[f32], std0: &[f32], batch: usize, batches: usize, total: f32, am: f32, asd: f32, m: &Mirror, g: &mut Grad) -> f64 {
+    fn improve(&mut self, pi: &[Net], std: &[f32], std0: &[f32], batch: usize, batches: usize, total: f32, am: f32, asd: f32, m: &Mirror, even: f32, keep_to: f32, g: &mut [Grad]) -> f64 {
         let size = self.order.len() / batches;
         let pick = &self.order[batch * size..(batch + 1) * size];
         let steps = size / NB;
         let twins = (steps / 4).max(1);
         self.slope.fill(0.0);
-        let mut slope = [F::ZERO; ORDERS];
+        let mut slope = [F::ZERO; OUT];
         let mut kl = 0.0;
         for (h, c) in pick.chunks(NB).enumerate() {
-            for (q, &i) in c.iter().enumerate() { let x = pi.slot(&mut self.act, h, q); for j in 0..OBS { x[j] = seen(pi, j, self.o[i * OBS + j]); } }
-            pi.forward(&mut self.act, h);
+            for (q, &i) in c.iter().enumerate() { let o = &self.o[i * OBS..(i + 1) * OBS]; self.act.fill(pi, h, q, |j| o[j]); }
+            self.act.forward(pi, h);
             for (q, &i) in c.iter().enumerate() {
-                let mu: [F; ORDERS] = pi.out(&self.act, h, q).try_into().unwrap();
+                let mu: [F; OUT] = pi[2].out(&self.act.body, h, q).try_into().unwrap();
                 let mut lp = F::ZERO;
-                let mut z = [F::ZERO; ORDERS];
+                let mut z = [F::ZERO; OUT];
                 let mut k = F::ZERO;
-                for j in 0..ORDERS {
-                    z[j] = (self.a[i * ORDERS + j] - mu[j]) * (1.0 / std[j]);
+                for j in 0..OUT {
+                    z[j] = (self.a[i * OUT + j] - mu[j]) * (1.0 / std[j]);
                     lp -= z[j] * z[j] * 0.5 + std[j].ln();
-                    let e = mu[j] - self.mu[i * ORDERS + j];
+                    let e = mu[j] - self.mu[i * OUT + j];
                     k += (e * e + F::of(std0[j] * std0[j])) * (0.5 / (std[j] * std[j])) + ((std[j] / std0[j]).ln() - 0.5);
                 }
                 kl += k.sum() as f64;
@@ -264,28 +310,36 @@ impl Worker {
                 // Only the lower of the plain and the held-back gain counts, and the held-back one is flat.
                 let free = (held * adv).lt(r * adv).not();
                 let w = free.keep(adv * r) * (-1.0 / total);
-                let d = pi.out_slope(&mut self.act, h, q);
-                for j in 0..ORDERS {
+                // Where the teacher knows better, being unlike it costs.
+                let t = mask(&self.ok[i], |x| x & 4 > 0).keep(F::of(keep_to / (0.15 * 0.15)));
+                let d = pi[2].out_slope(&mut self.act.body, h, q);
+                let mut off = F::ZERO;
+                for j in 0..OUT {
+                    let e = mu[j] - self.old[i * OUT + j];
+                    off = e.mla(e, off);
                     let big = (mu[j].abs() - F::of(2.0)).max(F::ZERO) * mu[j].gt(F::ZERO).pick(F::ONE, -F::ONE);
-                    d[j] = w * z[j] * (1.0 / std[j]) + big * (0.2 / total);
+                    d[j] = w * z[j] * (1.0 / std[j]) + big * (0.2 / total) + t * e * (1.0 / total);
                     slope[j] += w * (z[j] * z[j] - F::ONE);
                 }
+                let t = mask(&self.ok[i], |x| x & 4 > 0);
+                self.off[0] += (t.keep(off).sum() / OUT as f32) as f64;
+                self.off[1] += t.0.count_ones() as f64;
             }
         }
-        let count = (twins * NB * L * ORDERS) as f32 * (total / (size * L) as f32);
+        let count = (twins * NB * L * OUT) as f32 * (total / (size * L) as f32);
         for h in 0..twins {
-            for q in 0..NB { let i = pick[h * NB + q]; let x = pi.slot(&mut self.act, steps + h, q); for j in 0..OBS { let (s, k) = m.o[j]; x[j] = seen(pi, j, self.o[i * OBS + s] * k); } }
-            pi.forward(&mut self.act, steps + h);
+            for q in 0..NB { let i = pick[h * NB + q]; let o = &self.o[i * OBS..(i + 1) * OBS]; self.act.fill(pi, steps + h, q, |j| o[m.o[j].0] * m.o[j].1); }
+            self.act.forward(pi, steps + h);
             for q in 0..NB {
-                let mu: [F; ORDERS] = pi.out(&self.act, h, q).try_into().unwrap();
-                let tw: [F; ORDERS] = pi.out(&self.act, steps + h, q).try_into().unwrap();
-                let d = pi.out_slope(&mut self.act, steps + h, q);
-                for j in 0..ORDERS { let (s, k) = m.a[j]; d[j] = (tw[j] - mu[s] * k) * (2.0 / count); }
+                let mu: [F; OUT] = pi[2].out(&self.act.body, h, q).try_into().unwrap();
+                let tw: [F; OUT] = pi[2].out(&self.act.body, steps + h, q).try_into().unwrap();
+                let d = pi[2].out_slope(&mut self.act.body, steps + h, q);
+                for j in 0..OUT { let (s, k) = m.a[j]; d[j] = (tw[j] - mu[s] * k) * (2.0 * even / count); }
             }
         }
-        for h in 0..steps + twins { pi.backward(&mut self.act, h); }
-        pi.slopes(&mut self.act, steps + twins, g);
-        for j in 0..ORDERS { self.slope[j] = slope[j].sum(); }
+        for h in 0..steps + twins { self.act.backward(pi, h); }
+        self.act.slopes(pi, steps + twins, g);
+        for j in 0..OUT { self.slope[j] = slope[j].sum(); }
         kl
     }
 
@@ -301,7 +355,7 @@ impl Worker {
             let mut x = blocks(STYLE);
             turn_in(std::array::from_fn(|l| &rows[l][..]), &mut x);
             let s = disc.slot(&mut self.look, 1, q);
-            for j in 0..STYLE { s[j] = seen(disc, j, x[j]) + rough(&mut self.rng); }
+            for j in 0..STYLE { s[j] = disc.scaled(j, x[j]) + rough(&mut self.rng); }
         }
         let share = (busy / (NB * L) as f32).clamp(0.02, 0.98) as f64;
         for q in 0..NB {
@@ -316,7 +370,7 @@ impl Worker {
             let mut x = blocks(STYLE);
             turn_in(std::array::from_fn(|l| &rows[l][..]), &mut x);
             let s = disc.slot(&mut self.look, 0, q);
-            for j in 0..STYLE { s[j] = seen(disc, j, x[j]) + rough(&mut self.rng); }
+            for j in 0..STYLE { s[j] = disc.scaled(j, x[j]) + rough(&mut self.rng); }
         }
         disc.forward(&mut self.look, 0);
         disc.forward(&mut self.look, 1);
@@ -348,11 +402,9 @@ impl Worker {
     }
 }
 
-/// An input as every network sees it, the game's included.
-#[inline(always)] fn seen(n: &Net, i: usize, x: F) -> F { n.scaled(i, x).clamp(F::of(-5.0), F::of(5.0)) }
 #[inline(always)] fn rough(r: &mut Rng) -> F { let mut z = r.next(); let mut o = F::ZERO; for l in 0..L { z = z.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F); o.set(l, ((z >> 40) as f32 / 8388608.0 - 1.0) * 0.05); } o }
 
-/// Means and spreads of the inputs, gathered by every core at once. Wishes keep their own scale: they are nearly always zero.
+/// Means and spreads of the inputs, gathered by every core at once.
 fn notice(n: &mut Net, ws: &[Worker], of: impl Fn(&Worker) -> &[F] + Sync, wide: usize) {
     let parts: Vec<(Vec<f64>, Vec<f64>, f64)> = std::thread::scope(|s| ws.iter().map(|w| { let x = of(w); s.spawn(move || {
         let (mut a, mut b) = (vec![F::ZERO; wide], vec![F::ZERO; wide]);
@@ -372,61 +424,42 @@ fn notice(n: &mut Net, ws: &[Worker], of: impl Fn(&Worker) -> &[F] + Sync, wide:
         let d = m - z.mean[j];
         z.var[j] = (z.var[j] * z.count + v * c + d * d * z.count * c / t) / t;
         z.mean[j] += d * c / t;
-        if (WISH_AT..OBS).contains(&j) { z.mean[j] = 0.0; z.var[j] = 1.0; }
     }
     z.count = t.min(z.cap);
     z.settle();
 }
 
-/// The small file the game reads: `PGP1`, inputs, layers, means, scales, then each layer's shape, weights and offsets.
-fn export(pi: &Net, path: &str) {
-    let d = pi.dims();
-    let mut o = b"PGP1".to_vec();
-    let int = |o: &mut Vec<u8>, x: usize| o.extend((x as u32).to_le_bytes());
-    int(&mut o, d[0]);
-    int(&mut o, d.len() - 1);
-    for x in &pi.norm.mean { o.extend((*x as f32).to_le_bytes()); }
-    for x in &pi.norm.var { o.extend(((1.0 / (x + 1e-3).sqrt()) as f32).to_le_bytes()); }
-    for i in 0..d.len() - 1 {
-        int(&mut o, d[i + 1]);
-        int(&mut o, d[i]);
-        let (w, b) = pi.layer(i);
-        for x in w.iter().chain(&b) { o.extend(x.to_le_bytes()); }
-    }
-    std::fs::write(format!("{path}.tmp"), o).unwrap();
-    std::fs::rename(format!("{path}.tmp"), path).unwrap();
-}
-
-struct Mind { pi: Net, vf: Net, disc: Net, std: Vec<f32>, sm: Vec<f32>, sv: Vec<f32>, rm: f32, rs: f32, lr: f32, it: u32, total: f64, lvl: f32, usual: f32 }
+struct Mind { pi: dream::Mind, vf: Net, disc: Net, std: Vec<f32>, sm: Vec<f32>, sv: Vec<f32>, rm: f32, rs: f32, lr: f32, it: u32, total: f64, lvl: f32, usual: f32 }
 
 impl Mind {
-    fn new(r: &mut Rng, std: f32) -> Self {
+    fn new(pi: dream::Mind, r: &mut Rng, std: f32) -> Self {
         let cap = 3e7;
         Mind {
-            pi: Net::new(&[OBS, 512, 256, 128, ORDERS], 0.02, cap, r), vf: Net::new(&[PRIV, 512, 256, 128, 1], 1.0, cap, r), disc: Net::new(&[STYLE, 256, 128, 1], 1.0, cap, r),
-            std: vec![std.ln(); ORDERS], sm: vec![0.0; ORDERS], sv: vec![0.0; ORDERS], rm: 0.0, rs: 1.0, lr: 3e-4, it: 0, total: 0.0, lvl: 0.0, usual: 0.3,
+            pi, vf: Net::new(&[PRIV, 512, 256, 128, 1], 1.0, cap, r), disc: Net::new(&[STYLE, 256, 128, 1], 1.0, cap, r),
+            std: vec![std.ln(); OUT], sm: vec![0.0; OUT], sv: vec![0.0; OUT], rm: 0.0, rs: 1.0, lr: 2e-5, it: 0, total: 0.0, lvl: 0.0, usual: 0.3,
         }
     }
     fn save(&self, path: &str) {
         let mut f = std::io::BufWriter::new(std::fs::File::create(format!("{path}.tmp")).unwrap());
         for x in [self.rm, self.rs, self.lr, self.it as f32, (self.total / 1e6) as f32, self.lvl, self.usual, 0.0].iter().chain(&self.std).chain(&self.sm).chain(&self.sv) { f.write_all(&x.to_le_bytes()).unwrap(); }
-        for n in [&self.pi, &self.vf, &self.disc] { n.save(&mut f); }
+        self.pi.save(&mut f);
+        for n in [&self.vf, &self.disc] { n.save(&mut f); }
         f.flush().unwrap();
         std::fs::rename(format!("{path}.tmp"), path).unwrap();
     }
     fn load(path: &str) -> Self {
         let mut f = std::io::BufReader::new(std::fs::File::open(path).unwrap_or_else(|e| panic!("{path}: {e}")));
-        let mut b = vec![0u8; 4 * (8 + 3 * ORDERS)];
+        let mut b = vec![0u8; 4 * (8 + 3 * OUT)];
         f.read_exact(&mut b).unwrap();
         let x = words(&b);
-        let z = |i: usize| x[8 + i * ORDERS..8 + (i + 1) * ORDERS].to_vec();
+        let z = |i: usize| x[8 + i * OUT..8 + (i + 1) * OUT].to_vec();
         let cap = 3e7;
-        Mind { rm: x[0], rs: x[1], lr: x[2], it: x[3] as u32, total: x[4] as f64 * 1e6, lvl: x[5], usual: x[6], std: z(0), sm: z(1), sv: z(2), pi: Net::load(&mut f, cap), vf: Net::load(&mut f, cap), disc: Net::load(&mut f, cap) }
+        Mind { rm: x[0], rs: x[1], lr: x[2], it: x[3] as u32, total: x[4] as f64 * 1e6, lvl: x[5], usual: x[6], std: z(0), sm: z(1), sv: z(2), pi: dream::Mind::load(&mut f), vf: Net::load(&mut f, cap), disc: Net::load(&mut f, cap) }
     }
     /// Adam on the spread of the orders.
     fn spread(&mut self, g: &[f32], least: f32) {
         let t = self.it as f32 + 1.0;
-        for j in 0..ORDERS {
+        for j in 0..OUT {
             self.sm[j] = 0.9 * self.sm[j] + 0.1 * g[j];
             self.sv[j] = 0.999 * self.sv[j] + 0.001 * g[j] * g[j];
             let k = (1.0 / (1.0 - 0.9f32.powf(t * 12.0)), 1.0 / (1.0 - 0.999f32.powf(t * 12.0)));
@@ -435,8 +468,17 @@ impl Mind {
     }
 }
 
+/// Networks as the game reads them.
+fn skills(path: &str) -> dream::Mind {
+    let m = dream::Mind::import(&std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}")));
+    assert!(m.nets[0].dims()[0] == OBS && m.nets[2].dims().last() == Some(&OUT), "{path} is for other senses");
+    m
+}
+
+fn write(path: &str, x: &[u8]) { std::fs::write(format!("{path}.tmp"), x).unwrap(); std::fs::rename(format!("{path}.tmp"), path).unwrap(); }
+
 /// Runs `f` on every worker at once, each with its own slopes.
-fn crew<R: Send>(ws: &mut [Worker], gs: &mut [Grad], f: impl Fn(&mut Worker, &mut Grad) -> R + Sync) -> Vec<R> {
+fn crew<G: Send, R: Send>(ws: &mut [Worker], gs: &mut [G], f: impl Fn(&mut Worker, &mut G) -> R + Sync) -> Vec<R> {
     std::thread::scope(|s| { let f = &f; ws.iter_mut().zip(gs).map(|(w, g)| s.spawn(move || { ready(); f(w, g) })).collect::<Vec<_>>().into_iter().map(|h| h.join().unwrap()).collect() })
 }
 
@@ -447,7 +489,7 @@ pub fn teach(a: Plan) {
     let mats = serde_json::from_str(include_str!("../../spec/materials.json")).unwrap();
     let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let mut school = School::new(a.envs, a.hz, a.seed + clock % 100_000, mats, &raw, &len, &kind);
-    for (k, v) in [("push", 150.0), ("speed", 1.3), ("turn", 1.0), ("crouch", 0.6), ("vary", 1.0), ("still", 0.5), ("clip_start", 0.6), ("effort", 1.0), ("smooth", 1.0), ("slip", 1.0), ("calm", 1.0), ("care", 1.0), ("lead", 2.0)] { school.task.set(k, v); }
+    for (k, v) in [("push", 150.0), ("speed", 1.3), ("turn", 1.0), ("crouch", 0.6), ("vary", 1.0), ("still", 0.5), ("clip_start", 0.6), ("effort", 1.0), ("smooth", 1.0), ("slip", 1.0), ("calm", 1.0), ("care", 1.0)] { school.task.set(k, v); }
     for (k, v) in &a.knobs { school.task.set(k, *v); }
     let (examples, frame, calm) = school.examples();
     let mut ends = vec![];
@@ -467,10 +509,13 @@ pub fn teach(a: Plan) {
     ready();
     let last = format!("{dir}/last.net");
     let src = if std::path::Path::new(&last).exists() { last.clone() } else { a.from.clone() };
-    let mut m = if src.is_empty() { Mind::new(&mut rng, if a.std > 0.0 { a.std } else { 0.3 }) } else { Mind::load(&src) };
+    let mut m = if src.is_empty() { Mind::new(skills(&a.base), &mut rng, if a.std > 0.0 { a.std } else { 0.15 }) } else { Mind::load(&src) };
+    if src.is_empty() { m.pi.nets[0].revive("will"); }
+    let old = if a.teacher.is_empty() { None } else { Some(skills(&a.teacher).nets) };
+    let old = old.as_deref();
     if !src.is_empty() { println!("from {src} {:.0}M", m.total / 1e6); }
     let fresh = src.is_empty();
-    if !fresh && src != last { m.pi.revive("controller"); m.vf.revive("critic"); if a.std > 0.0 { for s in m.std.iter_mut() { *s = s.max(a.std.ln()); } } }
+    if !fresh && src != last { m.vf.revive("critic"); if a.std > 0.0 { for s in m.std.iter_mut() { *s = s.max(a.std.ln()); } } }
     if a.lr > 0.0 { m.lr = a.lr; }
     {
         let z = &mut m.disc.norm;
@@ -489,8 +534,8 @@ pub fn teach(a: Plan) {
     let pods = school.take();
     let per = pods.len() / a.threads;
     let mut pods = pods.into_iter();
-    let mut ws: Vec<Worker> = (0..a.threads).map(|i| Worker::new(pods.by_ref().take(per).collect(), rng.next() + i as u64, &m.pi, &m.vf, &m.disc, a.batches)).collect();
-    let mut gp: Vec<Grad> = ws.iter().map(|_| m.pi.grads()).collect();
+    let mut ws: Vec<Worker> = (0..a.threads).map(|i| Worker::new(pods.by_ref().take(per).collect(), rng.next() + i as u64, &m.pi.nets, &m.vf, &m.disc, a.batches)).collect();
+    let mut gp: Vec<Vec<Grad>> = ws.iter().map(|_| m.pi.nets.iter().map(|n| n.grads()).collect()).collect();
     let mut gv: Vec<Grad> = ws.iter().map(|_| m.vf.grads()).collect();
     let mut gd: Vec<Grad> = ws.iter().map(|_| m.disc.grads()).collect();
     crew(&mut ws, &mut gp, |w, _| for k in 0..w.pods.len() { w.pods[k].start(&school, &mut w.obs[k], &mut w.pri[k]); });
@@ -500,13 +545,16 @@ pub fn teach(a: Plan) {
     let total = (a.envs * STEPS) as f32;
     let mut recent: Vec<[f32; INFO + 2]> = vec![];
     let mut first = fresh;
+    let mut begun = if fresh { 0 } else { a.warm };
     loop {
         let tick = Instant::now();
+        begun += 1;
+        for w in ws.iter_mut() { w.off = [0.0; 2]; }
         let std0: Vec<f32> = m.std.iter().map(|x| x.exp()).collect();
-        crew(&mut ws, &mut gp, |w, _| w.practise(&school, &m.pi, &std0));
+        crew(&mut ws, &mut gp, |w, _| w.practise(&school, &m.pi.nets, &std0));
         let mut laps = vec![tick.elapsed().as_secs_f64()];
-        if first { notice(&mut m.pi, &ws, |w| &w.o, OBS); notice(&mut m.vf, &ws, |w| &w.p, PRIV); first = false; continue; }
-        crew(&mut ws, &mut gp, |w, _| w.weigh(&m.vf, &m.disc, m.rm, m.rs, a.style, m.usual));
+        if first { notice(&mut m.vf, &ws, |w| &w.p, PRIV); first = false; continue; }
+        crew(&mut ws, &mut gp, |w, _| w.weigh(&m.vf, &m.disc, old, m.rm, m.rs, a.style, m.usual));
         laps.push(tick.elapsed().as_secs_f64());
         let z: Vec<f64> = (0..8).map(|i| ws.iter().map(|w| w.sums[i]).sum()).collect();
         if z[1] > 0.0 { m.usual = (z[0] / z[1]) as f32; }
@@ -521,29 +569,29 @@ pub fn teach(a: Plan) {
             for b in 0..a.batches {
                 let (rm, rs) = (m.rm, m.rs);
                 let e: f64 = crew(&mut ws, &mut gv, |w, g| w.judge(&m.vf, b, a.batches, part, rm, rs, g)).iter().sum();
-                m.vf.learn(&gv, 7e-4, 1.0);
+                m.vf.learn(&gv.iter().collect::<Vec<_>>(), 7e-4, 1.0);
                 e2.push(e / part as f64);
-                if stop { continue; }
+                if stop || begun <= a.warm { continue; }
                 let std: Vec<f32> = m.std.iter().map(|x| x.exp()).collect();
-                let kl: f64 = crew(&mut ws, &mut gp, |w, g| w.improve(&m.pi, &std, &std0, b, a.batches, part, am, asd, &mirror, g)).iter().sum::<f64>() / part as f64;
+                let kl: f64 = crew(&mut ws, &mut gp, |w, g| w.improve(&m.pi.nets, &std, &std0, b, a.batches, part, am, asd, &mirror, a.even, if old.is_some() { a.keep_to } else { 0.0 }, g)).iter().sum::<f64>() / part as f64;
                 kls.push(kl as f32);
                 if kl as f32 > 2.5 * a.kl { stop = true; continue; }
-                m.pi.learn(&gp, m.lr, 1.0);
-                let g: Vec<f32> = (0..ORDERS).map(|j| ws.iter().map(|w| w.slope[j]).sum::<f32>() - a.entropy).collect();
+                m.pi.learn(&gp, [m.lr; 2]);
+                let g: Vec<f32> = (0..OUT).map(|j| ws.iter().map(|w| w.slope[j]).sum::<f32>() - a.entropy).collect();
                 m.spread(&g, a.least);
             }
         }
         laps.push(tick.elapsed().as_secs_f64());
+        if kls.is_empty() { kls.push(a.kl); }
         let kl = kls[kls.len().saturating_sub(2)..].iter().sum::<f32>() / kls.len().min(2) as f32;
         m.lr = if kl > 1.6 * a.kl { (m.lr / 1.3).max(1e-5) } else if kl < 0.7 * a.kl { (m.lr * 1.15).min(1.5e-3) } else { m.lr };
         let mut d = [0.0; 2];
         if ws.iter().all(|w| w.replay.len() > 200) { for _ in 0..3 {
             let r = crew(&mut ws, &mut gd, |w, g| w.compare(&m.disc, &prior, &mirror, a.threads, g));
             for i in 0..2 { d[i] = r.iter().map(|x| x[i]).sum::<f64>() / (NB * L * a.threads) as f64; }
-            m.disc.learn(&gd, 1e-4, 1e9);
+            m.disc.learn(&gd.iter().collect::<Vec<_>>(), 1e-4, 1e9);
         } }
         laps.push(tick.elapsed().as_secs_f64());
-        notice(&mut m.pi, &ws, |w| &w.o, OBS);
         notice(&mut m.vf, &ws, |w| &w.p, PRIV);
         m.it += 1;
         m.total += n;
@@ -557,10 +605,10 @@ pub fn teach(a: Plan) {
             let steps = life(COUNT).max(1.0);
             let q = |i: usize| life(i) / steps;
             let of = |i: usize, j: usize| life(i) / life(j).max(1e-9);
-            let line = format!("{} {:.1}M {:.0}min {:.0}k/s {:.2?} of {:.2}s | lvl {:.2} fell {:.2} len {:.1}s | rew {:.2} vel {:.2} head {:.2} h {:.2}({:.2}) up {:.2} slip {:.3} eff {:.2} pow {:.2} rate {:.1} jerk {:.1} bang {:.2} over {:.2} | still {:.2}: calm {:.2} steps {:.2}/s lift {:.3} footv {:.3} | going {:.2}: vel {:.2} along {:.2} | led {:.2} of {:.2} | down {:.2} head {:.1} | style {:.2} calm {:.2} D {:.2}/{:.2} | kl {:.3}/{} lr {:.1e} std {:.3} vl {:.3} V {:.2}+-{:.2}",
-                m.it, m.total / 1e6, t0.elapsed().as_secs_f64() / 60.0, n / secs / 1e3, laps, secs, m.lvl, life(INFO + 1) / many, steps / many / 30.0,
-                q(0), q(1), q(2), q(3), q(18), q(4), q(5), q(6), q(7), q(8), q(9), q(10), q(14), 1.0 - q(GOING), q(15), q(11) * 30.0, q(12), q(13), q(GOING), of(GOING + 1, GOING), of(GOING + 2, GOING), of(16, 17), q(17), q(GOING + 3), of(GOING + 5, GOING + 4),
-                m.usual, z[2] / z[3].max(1.0), d[0], d[1], kl, kls.len(), m.lr, m.std.iter().map(|x| x.exp()).sum::<f32>() / ORDERS as f32, e2.iter().sum::<f64>() / e2.len() as f64, m.rm, m.rs);
+            let line = format!("{} {:.1}M {:.0}min {:.0}k/s {:.2?} of {:.2}s | lvl {:.2} fell {:.2} len {:.1}s | rew {:.2} vel {:.2} head {:.2} h {:.2}({:.2}) up {:.2} slip {:.3} eff {:.2} pow {:.2} rate {:.1} jerk {:.1} bang {:.2} over {:.2} | still {:.2}: calm {:.2} steps {:.2}/s lift {:.3} footv {:.3} | going {:.2}: vel {:.2} along {:.2} | off {:.3} away {:.2} | down {:.2} head {:.1} | style {:.2} calm {:.2} D {:.2}/{:.2} | kl {:.3}/{} lr {:.1e} std {:.3} vl {:.3} V {:.2}+-{:.2}",
+                m.it, m.total / 1e6, t0.elapsed().as_secs_f64() / 60.0, n / secs / 1e3, laps, secs, m.lvl, life(INFO + 1) / many, steps / many / 50.0,
+                q(0), q(1), q(2), q(3), q(18), q(4), q(5), q(6), q(7), q(8), q(9), q(10), q(14), 1.0 - q(GOING), q(15), q(11) * 50.0, q(12), q(13), q(GOING), of(GOING + 1, GOING), of(GOING + 2, GOING), { let o = ws.iter().fold([0.0, 1e-9], |a, w| [a[0] + w.off[0], a[1] + w.off[1]]); (o[0] / o[1]).sqrt() }, q(16), q(GOING + 3), of(GOING + 5, GOING + 4),
+                m.usual, z[2] / z[3].max(1.0), d[0], d[1], kl, kls.len(), m.lr, m.std.iter().map(|x| x.exp()).sum::<f32>() / OUT as f32, e2.iter().sum::<f64>() / e2.len() as f64, m.rm, m.rs);
             println!("{line}");
             writeln!(log, "{line}").unwrap();
         }
@@ -569,10 +617,10 @@ pub fn teach(a: Plan) {
             saved = Instant::now();
             assert!(m.std.iter().all(|x| x.is_finite()), "the spread ran away");
             m.save(&last);
-            export(&m.pi, &format!("{dir}/last.bin"));
+            write(&format!("{dir}/last.bin"), &m.pi.export());
             let mark = (m.total / 25e6) as u32 * 25;
             let path = format!("{dir}/{mark}M.bin");
-            if mark > 0 && !std::path::Path::new(&path).exists() { export(&m.pi, &path); }
+            if mark > 0 && !std::path::Path::new(&path).exists() { write(&path, &m.pi.export()); }
             if (done || kept.elapsed().as_secs() > 900) && std::path::Path::new(&a.keep).parent().is_some_and(|p| p.exists()) {
                 kept = Instant::now();
                 let k = format!("{}/{}", a.keep, a.run);

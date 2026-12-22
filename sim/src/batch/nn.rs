@@ -301,8 +301,9 @@ impl Net {
     pub fn revive(&mut self, name: &str) {
         let l = &mut self.l[0];
         let mut n = 0;
-        for i in 0..l.ni { if self.norm.var[i] < 1e-9 { n += 1; for o in 0..l.no { for a in [&mut l.w, &mut l.m, &mut l.v] { a[o * l.pi + i] = 0.0; } } } }
+        for i in 0..l.ni { if self.norm.var[i] < 1e-9 { n += 1; self.norm.mean[i] = 0.0; self.norm.var[i] = 1.0; for o in 0..l.no { for a in [&mut l.w, &mut l.m, &mut l.v] { a[o * l.pi + i] = 0.0; } } } }
         if n > 0 { println!("{name}: {n} inputs start from nothing"); }
+        self.norm.settle();
         self.pack();
     }
 
@@ -365,6 +366,29 @@ impl Net {
             for r in 0..l.no { o.extend(l.b[r].to_le_bytes()); }
         }
         o
+    }
+
+    /// Reads what `export` wrote; the memory of past slopes starts empty.
+    pub fn import(b: &[u8], cap: f64) -> Self {
+        assert!(b.starts_with(b"PGP1"), "not a network file");
+        let mut at = 4;
+        let mut n = || { at += 4; <[u8; 4]>::try_from(&b[at - 4..at]).expect("network file cut short") };
+        let mut d = vec![u32::from_le_bytes(n()) as usize];
+        let k = u32::from_le_bytes(n()) as usize;
+        let norm: Vec<f32> = (0..2 * d[0]).map(|_| f32::from_le_bytes(n())).collect();
+        let mut w = vec![];
+        for _ in 0..k {
+            let (no, ni) = (u32::from_le_bytes(n()) as usize, u32::from_le_bytes(n()) as usize);
+            d.push(no);
+            w.push((0..no * (ni + 1)).map(|_| f32::from_le_bytes(n())).collect::<Vec<f32>>());
+        }
+        let mut s = Net::new(&d, 0.0, cap, &mut crate::math::Rng::new(0));
+        for i in 0..d[0] { s.norm.mean[i] = norm[i] as f64; s.norm.var[i] = (1.0 / (norm[d[0] + i] as f64).powi(2) - 1e-3).max(0.0); }
+        s.norm.count = cap;
+        for (l, w) in s.l.iter_mut().zip(&w) { for r in 0..l.no { l.w[r * l.pi..][..l.ni].copy_from_slice(&w[r * l.ni..][..l.ni]); l.b[r] = w[l.no * l.ni + r]; } }
+        s.norm.settle();
+        s.pack();
+        s
     }
 
     pub fn load(f: &mut impl Read, cap: f64) -> Self {

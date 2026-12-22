@@ -9,12 +9,14 @@ use crate::person::{track::{self, Snap, *}, *};
 /// Sampled poses the motion prior judges together: this many beats ago.
 pub const AGO: [usize; 4] = [10, 5, 2, 0];
 const KEEP: usize = 11;
+/// Pelvis height over leg length below which there is no saving it.
+const DOWN: f64 = 0.45;
 /// Coordinates of hands and forearm roll are left out: the captures are poor there.
 const STILL: usize = 65;
 pub const STYLE: usize = AGO.len() * STILL + 3;
 /// Where a style row says that it ought to be calm.
 pub const CALM: usize = STYLE - 3;
-pub const OBS: usize = SELF + ASK + MORE;
+pub const OBS: usize = SELF + ASK;
 pub const EXTRA: usize = 48;
 pub const PRIV: usize = OBS + FELT + EXTRA;
 /// Places in the diary of a life: how many beats it had, and what it did while asked to walk or while down.
@@ -527,8 +529,9 @@ impl Env {
         let lag: [f32; ACTS] = std::array::from_fn(|i| b.lag[s.act[i].0].at(s.act[i].1).get(l));
         let cap: [f32; JOINTS] = std::array::from_fn(|j| b.cap[j].get(l));
         track::known(&self.want, &lag, &s.rest_c, &s.scale, &cap, s.height, s.mass, b.vigor.get(l), b.tone.get(l), &mut obs[FELT..SELF]);
-        track::asked(self.ask.vel, self.ask.heading, self.ask.crouch, self.ask.spot, self.busy(), *root, *yaw, &mut obs[SELF..SELF + ASK]);
-        track::besides(self.knows, self.wall.map(|(n, _)| (n, self.gap())), *yaw, &mut obs[SELF + ASK..OBS]);
+        let a = &self.ask;
+        let wall = self.wall.map_or([0.0, 0.0, 9.0], |(n, _)| [n.x, n.z, self.gap()]);
+        track::asked(&Wish { vel: a.vel, heading: a.heading, crouch: a.crouch, anchor: a.spot, busy: self.busy(), wall, down: self.knows, held: if self.script.land { [0.0; 2] } else { self.held } }, *root, *yaw, &mut obs[SELF..]);
         for x in obs.iter_mut() { *x = x.clamp(-10.0, 10.0); }
         pri[..OBS].copy_from_slice(obs);
         pri[OBS..OBS + FELT].copy_from_slice(&self.felt[DELAY].0);
