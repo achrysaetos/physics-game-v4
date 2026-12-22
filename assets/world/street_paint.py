@@ -166,7 +166,7 @@ def s_asphalt():
     i, q, R, k = stones(S, 50, 900, 50, (.0025, .0055)); S.lay(np.array(PALE, f32)[R.integers(0, 6, k)][i] * .8, .8, None, .0003, mask=smooth(-.0005, .0009, q) * t * (R.random(k)[i] < .35))
     def tar(at, wide, seed, gap=0.0):
         """A band of tar poured over a joint: smooth, black, standing up, wearing off."""
-        d = np.abs(at + .009 * S.n((.8, 9), seed, 2.6, 4)); b = smooth(wide, wide - .005, d + .0045 * S.n(.16, seed + 1, 2.2, 4)); b = b * smooth(-1.9 + gap, -1.2 + gap, S.n(.12, seed + 2, 1.4) + .4 * w); S.lay((.022, .0215, .021), .50 + .10 * S.n(.05, seed + 3), S.nor * .3, .0012, mask=b * .95)
+        d = np.abs(at + .009 * S.n((.8, 9), seed, 2.6, 4)); b = smooth(wide, wide - .005, d + .0045 * S.n(.16, seed + 1, 2.2, 4)); b = b * smooth(-1.9 + gap, -1.2 + gap, S.n(.12, seed + 2, 1.4) + .4 * w); S.lay((.022, .0215, .021), .92 + .04 * S.n(.05, seed + 3), S.nor, .0004, mask=b * .95)
     tar(np.where(np.abs(e) < .2, e, 9), .024, 60); d = r - 3.25; tar(d, .019, 64, .5); cr = np.exp(-((d + .009 * S.n((.8, 9), 64, 2.6, 4)) / .0022) ** 2); shade(S, cr, .6); S.hgt -= .002 * cr
     # hair cracks along the tracks, and three that were sealed
     R = np.random.default_rng(70); hair = S.draw(lambda p: [p.line(wander((x0, y0), (x0 + R.normal(0, .16), y0 + l), .05, 65, R), .0022, R.uniform(120, 255)) for x0, y0, l in ((ROAD_X + R.choice((.95, 2.55, 3.95, 5.55)) + R.normal(0, .25), R.uniform(0, 6.5), R.uniform(.4, 1.5)) for _ in range(15))]); S.hgt -= .0025 * hair; shade(S, hair, .65)
