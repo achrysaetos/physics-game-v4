@@ -13,7 +13,7 @@ const LAG: f64 = 0.040;
 const FEEL: usize = 7;
 const SEE: usize = 25;
 /// How far the chest turns away from the target toward the gun hand.
-const BLADE: f64 = 0.20;
+const BLADE: f64 = 0.10;
 
 /// What the person is asked to do. May change on any step.
 #[derive(Clone, Copy, Debug)]
@@ -26,7 +26,7 @@ pub struct Order {
 
 /// One quantity eased toward a goal with limited speed and effort.
 #[derive(Clone, Copy, Debug, Default)]
-struct Ease { x: f64, v: f64 }
+struct Ease { x: f64, v: f64, a: f64 }
 
 impl Ease {
     fn to(&mut self, goal: f64, w: f64, z: f64, amax: f64, dt: f64) {
@@ -35,6 +35,7 @@ impl Ease {
         let vmax = (1.4 * amax * e.abs()).sqrt();
         let want = (w * w * e / (2.0 * z * w)).clamp(-vmax, vmax);
         let a = ((want - self.v) * 2.0 * z * w).clamp(-amax, amax);
+        self.a = a;
         self.v += a * dt;
         self.x += self.v * dt;
     }
@@ -75,19 +76,27 @@ pub struct Shooter {
     pub trim: (f64, f64),
     eyes: (f64, f64),
     breath: f64,
-    drift: [f64; 4],
+    drift: [[f64; 2]; 4],
     since_shot: f64,
+    /// Impulse of a shot, N·s, as learned from the ones before.
+    kick: f64,
+    /// Heading of the hips, as slowly felt.
+    hips: f64,
     reach: f64,
     rng: Rng,
     /// Wanted gun pose, kept for tests and the overlay.
     pub goal: Pose,
 }
 
+pub fn num(k: &str, d: f64) -> f64 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
 fn turn(a: f64) -> f64 { let mut a = a % (2.0 * PI); if a > PI { a -= 2.0 * PI } if a < -PI { a += 2.0 * PI } a }
 fn angles(d: V3) -> (f64, f64) { (atan2(d.x, d.z), atan2(d.y, (d.x * d.x + d.z * d.z).sqrt())) }
 fn facing(yaw: f64, pitch: f64) -> Q { rot_y(yaw) * rot_x(-pitch) }
 
-const ARM_REST: [V3; MAX] = [V3::new(0.10, 0.12, 0.0), V3::new(1.15, -0.25, -0.1), V3::new(0.55, 0.0, 0.2), V3::new(0.0, 0.0, 0.0)];
+const ARM_REST: [V3; MAX] = [V3::new(0.15, 0.10, 0.0), V3::new(1.15, -0.25, -0.1), V3::new(0.55, 0.0, 0.2), V3::new(0.0, 0.0, 0.0)];
+
+/// How much each joint of the arm minds being away from there.
+const ARM_EASE: [f64; MAX] = [4.0, 0.3, 0.4, 2.5];
 
 /// Put a gun into a person's hands, both standing at rest. The person must have been spawned and not yet moved.
 pub fn arm(w: &mut World, person: usize, gun: usize, order: Order) {
@@ -110,8 +119,8 @@ impl Shooter {
             order, gun: None, holds: [None; 2], grip: [0.0; 2], squeeze: [0.0; 2], finger: Finger::default(),
             seat: [(Pose::IDENTITY, LAX); 2], bend: [LAX; 2], shape, chain, neck: Chain::new(p, w, CHEST, &[3, 4]),
             arm: [still(ARM_REST); 2], head: still([V3::ZERO; MAX]),
-            yaw: Ease { x: p.cmd.heading, v: 0.0 }, pitch: Ease::default(), up: Ease { x: order.raise, v: 0.0 },
-            felt: vec![], seen: vec![None; SEE], trim: (0.0, 0.0), eyes: (0.0, 0.0), breath: 0.0, drift: [0.0; 4], since_shot: 9.0,
+            yaw: Ease { x: p.cmd.heading, v: 0.0, a: 0.0 }, pitch: Ease::default(), up: Ease { x: order.raise, v: 0.0, a: 0.0 },
+            felt: vec![], seen: vec![None; SEE], trim: (0.0, 0.0), eyes: (0.0, 0.0), breath: 0.0, drift: [[0.0; 2]; 4], since_shot: 9.0, hips: p.cmd.heading, kick: 4.0,
             reach: long(12) + long(11), rng: Rng::new(p.id as u64 * 104_729 + 5), goal: Pose::IDENTITY,
         }
     }
@@ -133,21 +142,20 @@ impl Shooter {
         let mid = (d.joint(7) + d.joint(11)) * 0.5 - d.joint(CHEST);
         let s = chest.transform_point(mid);
         let eye = d.eyes.first().map_or(d.joint(HEAD).y + 0.04, |e| e[1]);
-        let half = (d.joint(7).x - d.joint(11).x).abs() * 0.5;
         let k = up * up * (3.0 - 2.0 * up);
         let mix = |a: f64, b: f64| a + (b - a) * k;
         // Sights at the height of the eyes once the head has come down to them.
-        let h = mix(-0.17, eye - d.joint(7).y - 0.0185 - 0.045);
+        let h = mix(-0.17, eye - d.joint(7).y - 0.0185 - 0.055);
         let side = -0.012;
-        let long = self.reach * mix(0.72, 0.955);
+        let long = self.reach * mix(0.72, 0.94);
         let q = facing(yaw, pitch - mix(0.75, 0.0));
         let base = facing(yaw, pitch * mix(0.3, 1.0));
         // Neither arm quite straight: the hand with less to spare sets how far out the gun goes.
         let far = [0, 1].map(|i| {
             let hand = (base.conjugate() * q) * self.seat[i].0.translation;
-            let across = if i == 0 { half - side - hand.x } else { -half - side - hand.x };
-            let high = h + hand.y;
-            (long * long - across * across - high * high).max(0.01).sqrt() - hand.z
+            let sh = base.conjugate() * (chest.transform_point(d.joint([7, 11][i]) - d.joint(CHEST)) - s);
+            let (across, high) = (sh.x - side - hand.x, h + hand.y - sh.y);
+            sh.z + (long * long - across * across - high * high).max(0.01).sqrt() - hand.z
         });
         Pose::from_parts(s + base * v3(side, h, far[0].min(far[1])), q)
     }
@@ -168,7 +176,7 @@ impl Shooter {
         for i in 0..2 {
             let g = self.hand_goal(i, &goal);
             let mut c = ARM_REST;
-            let l = self.chain[i].reach(&chest, &mut c, &ARM_REST, 0.3, &g, 60);
+            let l = self.chain[i].reach(&chest, &mut c, &ARM_REST, &ARM_EASE, &g, 60);
             self.arm[i].c = c;
             for n in 0..MAX {
                 let s = self.chain[i].joints[n] + 1;
@@ -180,9 +188,11 @@ impl Shooter {
                 k.x = l.o[n] + l.q[n] * com;
                 k.v = V3::ZERO;
                 k.w = V3::ZERO;
-                let m = &mut p.muscles[s - 1];
-                m.lag = c[n];
             }
+            let now = self.arm[i];
+            let mut a = now;
+            drive(p, w, &self.chain[i], &mut a, &now, &l, &Load { m: 0.45, at: goal.translation, ..Load::default() }, 0.0, 0.004);
+            for &n in &self.chain[i].joints { p.muscles[n].settle(); }
         }
         // The gun sits where the firing hand has it.
         let b = w.guns[gun].body as usize;
@@ -197,6 +207,17 @@ impl Shooter {
         k.w = V3::ZERO;
         for i in [1, 0] { self.grasp(p, w, i); }
         w.sleep_now_dirty();
+    }
+
+    /// Where the arms would go for a given chest, for looking at the stance.
+    pub fn try_stance(&mut self, p: &Person, chest: &Pose) {
+        let goal = self.stance(p, chest, 0.0, 0.0, 1.0);
+        for i in 0..2 {
+            let g = self.hand_goal(i, &goal);
+            let mut c = ARM_REST;
+            let l = self.chain[i].reach(chest, &mut c, &ARM_REST, &ARM_EASE, &g, 200);
+            println!("{} off {:5.1} mm, turned {:4.1} deg; clav {:5.2} uarm {:5.2} farm {:5.2} hand {:5.2}", ["left ", "right"][i], (l.o[3] - g.at).length() * 1e3, qlog(g.q * l.q[3].conjugate()).length().to_degrees(), c[0], c[1], c[2], c[3]);
+        }
     }
 
     /// Start holding the gun with a hand where that hand is now.
@@ -216,7 +237,7 @@ impl Shooter {
         let at = *gun * self.seat[i].0;
         let s = if i == 0 { 1.0 } else { -1.0 };
         let out = gun.rotation * V3::X * s;
-        Goal { point: V3::ZERO, at: at.translation, q: at.rotation, w_at: 100.0, w_q: V3::splat(30.0), elbow: (-V3::Y + out * 0.25) * 1.2 }
+        Goal { point: V3::ZERO, at: at.translation, q: at.rotation, w_at: 100.0, w_q: V3::splat(30.0), elbow: out * 0.6 - V3::Y * 0.3 }
     }
 
     /// Let the wanted direction run toward the ordered point. `dt` 1 or more puts it there at once.
@@ -228,7 +249,7 @@ impl Shooter {
             if d.length() > 0.5 { goal = angles(d); }
         }
         let near = self.yaw.x + turn(goal.0 - self.yaw.x);
-        if dt >= 1.0 { self.yaw = Ease { x: near, v: 0.0 }; self.pitch = Ease { x: goal.1, v: 0.0 }; return; }
+        if dt >= 1.0 { self.yaw = Ease { x: near, v: 0.0, a: 0.0 }; self.pitch = Ease { x: goal.1, v: 0.0, a: 0.0 }; return; }
         self.yaw.to(near, 17.0, 0.9, 55.0, dt);
         self.pitch.to(goal.1.clamp(-1.35, 1.1), 17.0, 0.9, 55.0, dt);
         self.up.to(self.order.raise, 13.0, 0.9, 60.0, dt);
@@ -265,36 +286,47 @@ impl Shooter {
         let ahead = FEEL as f64 * dt;
         let chest = Pose::from_parts(f.o + f.v * ahead, (qexp(f.w * ahead) * f.q).normalize());
         self.since_shot += dt;
-        if let Some(g) = self.gun { if w.guns[g].fired != self.finger.fired { self.finger.fired = w.guns[g].fired; self.since_shot = 0.0; } }
+        if let Some(g) = self.gun { if w.guns[g].fired != self.finger.fired { self.finger.fired = w.guns[g].fired; self.since_shot = 0.0; if let Some(s) = w.guns[g].last { self.kick += 0.3 * (s.at.vel.length() * s.at.bullet_mass + s.at.gas_momentum - self.kick); } } }
 
         self.aim_at(p, &chest, dt);
         self.look_and_correct(p, w, dt);
         // Breathing lifts and tips the shoulders, slow error of the joint senses lets the aim wander.
         self.breath = (self.breath + dt * 0.24) % 1.0;
         let air = sin(2.0 * PI * self.breath);
-        for (i, tau) in [0.7, 0.7, 0.022, 0.022].iter().enumerate() {
-            let n = self.rng.normal();
-            self.drift[i] += -self.drift[i] * dt / tau + n * (2.0 * dt / tau).sqrt();
+        // Each is noise passed through two lags, so it moves smoothly.
+        for (i, tau) in [0.35, 0.35, 0.016, 0.016].iter().enumerate() {
+            let n = self.rng.normal() * (4.0 * dt / tau).sqrt();
+            let d = &mut self.drift[i];
+            d[0] += (n - d[0] * dt / tau).clamp(-3.0, 3.0);
+            d[1] += (d[0] - d[1]) * dt / tau;
         }
-        let sway = (0.0022 * self.drift[0], 0.0022 * self.drift[1] + 0.0022 * air);
+        let sway = (0.0022 * self.drift[0][1], 0.0022 * self.drift[1][1] + 0.0022 * air);
         let (yaw, pitch) = (self.yaw.x + self.trim.0 + sway.0, self.pitch.x + self.trim.1 + sway.1);
         let goal = self.stance(p, &chest, yaw, pitch, self.up.x);
         self.goal = goal;
 
-        self.feet_and_trunk(p, w);
         self.hold_on(p, w, dt);
         let load = self.gun.map(|g| { let b = w.guns[g].body as usize; (w.bodies[b].m, goal.translation + goal.rotation * w.bodies[b].com) });
+        self.feet_and_trunk(p, w, load, dt);
+        let eager = ((self.yaw.v.abs() + self.pitch.v.abs()) / 0.8 + self.up.v.abs() / 0.8).min(1.0);
         let both = self.holds.iter().filter(|h| h.is_some()).count().max(1) as f64;
+        // A practised hand meets the recoil it knows is coming: a push forward just after each shot.
+        let t = self.since_shot / 0.10;
+        let brace = if t < 1.0 { goal.rotation * V3::Z * (self.kick * (1.0 - cos(2.0 * PI * t)) / 0.10) } else { V3::ZERO };
         for i in 0..2 {
             let g = self.hand_goal(i, &goal);
-            let share = if self.holds[i].is_some() { load.map_or((0.0, V3::ZERO, 0.0), |(m, at)| (m / both, at, 0.004 / both)) } else { (0.0, V3::ZERO, 0.0) };
+            let share = match (load, self.holds[i]) { (Some((m, at)), Some(_)) => Load { m: m / both, at, turn: 0.004 / both, force: brace / both }, _ => Load::default() };
             let mut arm = self.arm[i];
-            let l = self.chain[i].reach(&chest, &mut arm.c, &ARM_REST, 0.3, &g, 2);
-            drive(p, w, &self.chain[i], &mut arm, &self.arm[i], &l, share, dt);
+            let l = self.chain[i].reach(&chest, &mut arm.c, &ARM_REST, &ARM_EASE, &g, 2);
+            drive(p, w, &self.chain[i], &mut arm, &self.arm[i], &l, &share, eager, dt);
             self.arm[i] = arm;
-            for (n, k) in [(1, 1.8), (2, 2.0), (3, 3.0), (0, 1.5)] { p.muscles[self.chain[i].joints[n]].stiff = 1.0 + (k - 1.0) * self.squeeze[i]; }
+            for (n, k, r) in [(0, num("K0", 2.0), num("R0", 1.0)), (1, num("K1", 2.2), num("R1", 1.0)), (2, num("K2", 2.5), num("R2", 1.0)), (3, num("K3", 3.0), num("R3", 1.0))] {
+                let m = &mut p.muscles[self.chain[i].joints[n]];
+                m.stiff = V3::splat(1.0 + (k - 1.0) * self.squeeze[i]);
+                m.quick = 1.0 + (r - 1.0) * self.squeeze[i];
+            }
             // Physiological tremor, strongest where the levers are small.
-            let shake = 0.10 * self.drift[2 + i];
+            let shake = 0.10 * self.drift[2 + i][1];
             p.muscles[self.chain[i].joints[3]].push.y += shake;
         }
         self.head_up(p, w, &chest, &goal, dt);
@@ -318,7 +350,7 @@ impl Shooter {
         self.seen.push(now);
         while self.seen.len() > SEE { self.seen.remove(0); }
         if let Some((y, q)) = self.seen[0] {
-            let k = 3.5 * dt;
+            let k = num("TR", 1.2) * dt;
             self.trim.0 = (self.trim.0 + k * y.clamp(-0.1, 0.1)).clamp(-0.12, 0.12);
             self.trim.1 = (self.trim.1 + k * q.clamp(-0.1, 0.1)).clamp(-0.12, 0.12);
         }
@@ -326,15 +358,33 @@ impl Shooter {
     }
 
     /// Turn the feet when the arms and spine would have to twist too far, twist the spine for the rest.
-    fn feet_and_trunk(&mut self, p: &mut Person, w: &World) {
+    fn feet_and_trunk(&mut self, p: &mut Person, w: &World, load: Option<(f64, V3)>, dt: f64) {
         let want = self.yaw.x - BLADE * self.up.x;
         let off = turn(want - p.cmd.heading);
         let moving = p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05;
         if off.abs() > if moving { 0.15 } else { 0.55 } { p.cmd.heading += off; }
+        // Raised arms more than double the body's turning inertia. The hips hold it still, and drive a planned swing.
+        let spin = self.felt[0].w.y - self.yaw.v;
+        let t = (num("CY", 40.0) * -spin + 1.6 * self.yaw.a) * self.up.x;
+        p.muscles[13].push.z = -0.5 * t;
+        p.muscles[17].push.z = 0.5 * t;
         let pel = yaw_of(w.kin[p.seg[0] as usize].q);
-        let twist = turn(want - pel).clamp(-0.65, 0.65);
-        for (j, z, x) in [(0, 0.16, 0.02), (1, 0.24, 0.03), (2, 0.34, 0.03)] {
-            p.muscles[j].bias = v3(self.up.x * x - 0.10 * self.pitch.x * self.up.x, 0.0, twist * z);
+        // Only a real turn of the hips changes the twist asked of the spine, not their sway.
+        let gone = turn(pel - self.hips);
+        self.hips += (gone - gone.clamp(-0.12, 0.12)) * dt / 0.1;
+        let twist = turn(want - self.hips).clamp(-0.65, 0.65);
+        for (j, z, x) in [(0, 0.16, num("LX", 0.03)), (1, 0.24, num("LX", 0.03)), (2, 0.34, num("LX", 0.03))] {
+            // The balance sense knows the weight of the body's own parts, not of what the hands hold.
+            let push = load.map_or(V3::ZERO, |(m, at)| {
+                let jt = &w.joints[p.joint[j] as usize];
+                let ax = w.kin[p.seg[PARENT[j + 1]] as usize].q * jt.fa;
+                ax.conjugate() * (at - w.origin(p.seg[j + 1])).cross(v3(0.0, m * G, 0.0))
+            });
+            let m = &mut p.muscles[j];
+            m.stiff = V3::ONE + v3(num("KX", 2.5) - 1.0, num("KX", 2.5) - 1.0, num("KT", 4.0) - 1.0) * self.up.x;
+            // Bracing stiffens the trunk about its own posture and leaves what balance asks for as it was.
+            m.push = push + v3(0.0, 0.0, num("CT", 1.0) * t) - (m.stiff - V3::ONE) * m.kp * m.want;
+            m.bias = v3(self.up.x * x - 0.10 * self.pitch.x * self.up.x, 0.0, twist * z);
         }
     }
 
@@ -381,9 +431,9 @@ impl Shooter {
         let on = sight - u * (sight - eye).dot(u);
         let g = Goal { point: eye_l, at: on, q: look, w_at: 25.0 * k, w_q: v3(12.0, 12.0, 5.0), elbow: V3::ZERO };
         let mut h = self.head;
-        let l = self.neck.reach(chest, &mut h.c, &[V3::ZERO; MAX], 1.0, &g, 2);
+        let l = self.neck.reach(chest, &mut h.c, &[V3::ZERO; MAX], &[1.0; MAX], &g, 2);
         for i in 0..2 { let from = self.head.c[i]; let s = 6.0 * dt; h.c[i] = from + (h.c[i] - from).clamp(V3::splat(-s), V3::splat(s)); }
-        drive(p, w, &self.neck, &mut h, &self.head, &l, (0.0, V3::ZERO, 0.0), dt);
+        drive(p, w, &self.neck, &mut h, &self.head, &l, &Load::default(), 0.0, dt);
         self.head = h;
     }
 
@@ -408,24 +458,24 @@ impl Shooter {
     }
 }
 
-/// Give a chain's muscles their targets and the torque the planned motion needs.
-fn drive(p: &mut Person, w: &World, ch: &Chain, arm: &mut Arm, was: &Arm, l: &Laid, load: (f64, V3, f64), dt: f64) {
-    let k = dt / 0.012;
+/// Give a chain's muscles their targets and the torque the planned motion needs. `eager` is how much of the planned
+/// acceleration is paid for in advance: all of it on a deliberate swing, none when only following the chest.
+fn drive(p: &mut Person, w: &World, ch: &Chain, arm: &mut Arm, was: &Arm, l: &Laid, load: &Load, eager: f64, dt: f64) {
+    let k = dt / 0.016;
     for i in 0..ch.len() {
         let v = (arm.c[i] - was.c[i]) / dt;
-        arm.v[i] = was.v[i] + (v - was.v[i]) * k.min(1.0);
-        arm.a[i] = was.a[i] + ((arm.v[i] - was.v[i]) / dt - was.a[i]) * k.min(1.0);
-        arm.a[i] = arm.a[i].clamp(V3::splat(-150.0), V3::splat(150.0));
+        arm.v[i] = was.v[i] + (v - was.v[i]) * k;
+        arm.a[i] = was.a[i] + (((arm.v[i] - was.v[i]) / dt).clamp(V3::splat(-120.0), V3::splat(120.0)) - was.a[i]) * k;
     }
-    let tau = ch.torque(p, w, l, &arm.v, &arm.a, load);
+    let tau = ch.torque(p, w, l, &arm.v, &arm.a.map(|a| a * eager), load);
     for i in 0..ch.len() {
         let n = ch.joints[i];
         let j = &w.joints[p.joint[n] as usize];
         let v = arm.v[i];
-        let slow = j.kd + j.damp + j.kp * p.reflex_gain;
+        let slow = j.kd + j.damp + j.kp * p.reflex_gain * p.muscles[n].quick;
         let m = &mut p.muscles[n];
-        m.over = arm.c[i] + v * LAG;
+        m.over = arm.c[i] + v * (LAG * (num("LD", 1.0) + (1.0 - num("LD", 1.0)) * eager));
         m.over_w = V3::ONE;
-        m.push = tau[i] + slow * v;
+        m.push = tau[i] + slow * v * (num("SL", 0.8) + (1.0 - num("SL", 0.8)) * eager);
     }
 }

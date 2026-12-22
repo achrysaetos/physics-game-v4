@@ -35,10 +35,17 @@ fn main() {
     let def: PersonDef = serde_json::from_slice(&std::fs::read(format!("{root}/../spec/people/p01.json")).unwrap()).unwrap();
     let id = person::spawn(&mut w, Arc::new(def), V3::ZERO, 0.0);
     let s = Arc::new(gunmech::Spec::pistol());
-    let mech = gunmech::Pistol::new(s.clone(), 1).with_magazine(gunmech::Magazine::loaded(&s, 16, 1)).with_hammer_cocked();
+    let mech = gunmech::Pistol::new(s.clone(), 1).with_magazine(gunmech::Magazine::loaded(&s, 16, 1)).with_chambered(gunmech::Round::live(0.3)).with_hammer_cocked();
     let g = sim::gun::add(&mut w, mech, v3(0.0, 1.5, 0.5), Q::IDENTITY);
-    let d = drill(&a[1]);
+    let mut d = drill(&a[1]);
+    d.end = env("END", d.end);
     shooter::arm(&mut w, id, g, Order { target: (d.target)(0.0), raise: (d.raise)(0.0), trigger: false });
+    if a[1] == "hold" && a[2] == "stance" {
+        let p = w.people[id].clone();
+        let mut s = p.shooter.clone().unwrap();
+        for lean in [0.0, 0.15] { s.try_stance(&p, &Pose::from_parts(w.origin(p.seg[CHEST]), rot_y(-0.1) * rot_x(lean))); }
+        return;
+    }
     let hz = 1.0 / w.rates.h;
     let film = a[2] != "-";
     let (cw, ch) = (env("W", 960.0) as usize, env("H", 720.0) as usize);
@@ -47,12 +54,15 @@ fn main() {
     let (from, to) = (env("FROM", 0.0), env("TO", d.end));
     let art = film.then(|| Art::load(&format!("{root}/../web/public/assets"), &["p01"]));
     let mut out = film.then(|| std::process::Command::new("ffmpeg").args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{cw}x{ch}"), "-r", &fps.to_string(), "-i", "-", "-pix_fmt", "yuv420p", "-crf", "20", &format!("{}.mp4", a[2])]).stdin(std::process::Stdio::piped()).spawn().unwrap());
-    let csv = if film { format!("{}.csv", a[2]) } else { "/tmp/shoot.csv".into() };
+    let csv = if film { format!("{}.csv", a[2]) } else { std::env::var("CSV").unwrap_or("/tmp/shoot.csv".into()) };
     let mut csv = std::io::BufWriter::new(std::fs::File::create(csv).unwrap());
-    writeln!(csv, "t,yaw,pitch,plan_yaw,plan_pitch,trim_yaw,trim_pitch,slide,finger,gx,gy,gz,goalx,goaly,goalz,slip,chest_pitch,com_x,com_z,wrist_y").unwrap();
+    writeln!(csv, "t,yaw,pitch,plan_yaw,plan_pitch,trim_yaw,trim_pitch,slide,finger,gx,gy,gz,goalx,goaly,goalz,slip,chest_pitch,com_x,com_z,wrist_y,hammer,pad,chest_yaw,pelvis_yaw,com_y").unwrap();
     let deg = 180.0 / PI;
+    let joints = env("JOINTS", 0.0) > 0.0;
+    let (mut mean, mut count) = ([[V3::ZERO; 5]; 13], 0);
     let start = std::time::Instant::now();
     let (mut peak, mut last_shot, mut shots) = (0.0f64, 0.0, 0);
+    let mut aim = [0.0; 2];
     for i in 0..(d.end * hz) as u64 {
         let t = i as f64 / hz;
         if let Some(sh) = w.people[id].shooter.as_mut() { sh.order = Order { target: (d.target)(t), raise: (d.raise)(t), trigger: (d.trigger)(t) }; }
@@ -77,7 +87,12 @@ fn main() {
             out.as_mut().unwrap().stdin.as_mut().unwrap().write_all(f.frame()).unwrap();
         }
         w.step();
-        if w.guns[g].fired > shots { shots = w.guns[g].fired; println!("shot {shots} at {t:.4}, {:.4} after the last; muzzle {:.2} deg up before it", t - last_shot, peak); last_shot = t; peak = 0.0; }
+        if w.guns[g].fired > shots { shots = w.guns[g].fired; println!("shot {shots} at {t:.4}, {:.4} after the last; muzzle {:.2} deg up before it, {:5.2} up {:5.2} left at the shot", t - last_shot, peak, aim[0], aim[1]); last_shot = t; peak = 0.0; }
+        if joints && t > d.end - 1.0 {
+            count += 1;
+            let p = &w.people[id];
+            for n in 0..13 { let (j, m) = (&w.joints[p.joint[n] as usize], &p.muscles[n]); for (o, v) in mean[n].iter_mut().zip([j.c, m.over * m.over_w + m.bias, j.tau, m.push, m.push * m.push]) { *o += v; } }
+        }
         if i % 12 == 0 {
             let p = &w.people[id];
             let sh = p.shooter.as_ref().unwrap();
@@ -85,13 +100,17 @@ fn main() {
             let to = (d.target)(t) - at;
             let yp = |d: V3| (atan2(d.x, d.z) * deg, atan2(d.y, (d.x * d.x + d.z * d.z).sqrt()) * deg);
             let ((y, q), (ty, tq), (gy, gq)) = (yp(dir), yp(to), yp(sh.goal.rotation * V3::Z));
+            aim = [q - tq, y - ty];
             if t - last_shot < 0.5 { peak = peak.max(q - tq); }
             let gp = w.guns[g].pose(&w).translation;
             let slip = sh.holds[1].map_or(0.0, |h| w.holds[h as usize].slip);
             let chest = w.kin[p.seg[CHEST] as usize].q * V3::Y;
             let com = p.com(&w).0;
-            writeln!(csv, "{t:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.4},{:.1},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.2},{:.3},{:.3},{:.3}", y - ty, q - tq, gy - ty, gq - tq, sh.trim.0 * deg, sh.trim.1 * deg, w.guns[g].mech.slide().0, sh.finger.force, gp.x, gp.y, gp.z, sh.goal.translation.x, sh.goal.translation.y, sh.goal.translation.z, slip, atan2(chest.z, chest.y) * deg, com.x, com.z, w.joints[p.joint[12] as usize].c.y * deg).unwrap();
+            writeln!(csv, "{t:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.4},{:.1},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.2},{:.3},{:.3},{:.3},{:.3},{:.4},{:.2},{:.2},{:.3}", y - ty, q - tq, gy - ty, gq - tq, sh.trim.0 * deg, sh.trim.1 * deg, w.guns[g].mech.slide().0, sh.finger.force, gp.x, gp.y, gp.z, sh.goal.translation.x, sh.goal.translation.y, sh.goal.translation.z, slip, atan2(chest.z, chest.y) * deg, com.x, com.z, w.joints[p.joint[12] as usize].c.y * deg, w.guns[g].mech.hammer().0, w.guns[g].mech.trigger_angle() * 0.0215, yaw_of(w.kin[p.seg[CHEST] as usize].q) * deg, yaw_of(w.kin[p.seg[0] as usize].q) * deg, com.y).unwrap();
         }
+    }
+    for (n, m) in mean.iter().enumerate().take(13) {
+        if joints { let m = m.map(|v| v / count as f64); println!("{:8} at {:6.3} asked {:6.3} | torque {:6.1} pushed {:6.1}, uneven by {:5.1}", NAMES[n + 1], m[0], m[1], m[2], m[3], (m[4] - m[3] * m[3]).max(V3::ZERO).powf(0.5)); }
     }
     println!("{:.1} us a step; {} shots; slide locked {}", start.elapsed().as_secs_f64() * 1e6 / (d.end * hz), shots, w.guns[g].mech.slide_locked());
     if let Some(mut o) = out { drop(o.stdin.take()); o.wait().unwrap(); }

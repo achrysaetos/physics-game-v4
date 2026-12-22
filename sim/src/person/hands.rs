@@ -152,7 +152,7 @@ pub fn grip_pair(hands: &[HandShape; 2], shape: &crate::gun::Shape) -> [(Pose, [
     for side in [1, 0] {
         let h = &hands[side];
         // Yaw about the grip, then cant in the plane of the gun; the support hand points further down.
-        let (yaw, cant, off, palm) = if side == 1 { (0.35, 0.0, v3(0.0, 0.0, -0.008), V3::X) } else { (-0.08, 0.42, v3(0.016, 0.0, 0.014), -V3::X) };
+        let (yaw, cant, off, palm) = if side == 1 { (0.25, -0.08, v3(0.0, 0.0, -0.008), V3::X) } else { (0.2, 0.3, v3(0.016, -0.006, 0.005), -V3::X) };
         let turn = qexp(V3::X * cant) * qexp(g * -yaw);
         let q = h.facing(turn * g, turn * palm);
         let pose = Pose::from_parts(grip.at.translation + off - q * h.grip, q);

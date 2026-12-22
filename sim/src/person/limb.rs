@@ -36,6 +36,11 @@ pub struct Goal {
 
 pub const DOFS: usize = 9;
 
+/// Something the last segment carries: mass, centre in world axes, how much of its turning inertia is felt, and a force
+/// it needs besides its weight.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Load { pub m: f64, pub at: V3, pub turn: f64, pub force: V3 }
+
 impl Chain {
     pub fn new(p: &Person, w: &World, root: usize, joints: &[usize]) -> Self {
         let j = |i: usize| &w.joints[p.joint[i] as usize];
@@ -70,7 +75,7 @@ impl Chain {
     }
 
     /// Move `c` toward the goal: damped least squares, starting from where it is. `rest` settles what the goal leaves open.
-    pub fn reach(&self, root: &Pose, c: &mut [V3; MAX], rest: &[V3; MAX], ease: f64, g: &Goal, rounds: usize) -> Laid {
+    pub fn reach(&self, root: &Pose, c: &mut [V3; MAX], rest: &[V3; MAX], ease: &[f64; MAX], g: &Goal, rounds: usize) -> Laid {
         let n = self.dofs.len();
         let end = self.len() - 1;
         for _ in 0..rounds {
@@ -90,13 +95,13 @@ impl Chain {
                 let ax = l.ax[i][d];
                 jv[k] = (ax.cross(p - l.o[i]) * g.w_at, gq.transpose() * ax * g.w_q);
                 b[k] = jv[k].0.dot(ep) + jv[k].1.dot(er);
-                if g.elbow != V3::ZERO && i < 2 { b[k] += ax.cross(l.o[2] - l.o[i]).dot(g.elbow); }
+                if g.elbow != V3::ZERO && i == 1 { b[k] += ax.cross(l.o[2] - l.o[i]).dot(g.elbow); }
             }
             for (k, &(i, d)) in self.dofs.iter().enumerate() {
                 for m in 0..=k { a[k][m] = jv[k].0.dot(jv[m].0) + jv[k].1.dot(jv[m].1); }
                 let (x, lo, hi) = (c[i][d], self.lo[i][d] + 0.06, self.hi[i][d] - 0.06);
-                a[k][k] += ease + 0.02;
-                b[k] += ease * (rest[i][d] - x);
+                a[k][k] += ease[i] + 0.02;
+                b[k] += ease[i] * (rest[i][d] - x);
                 if x > hi { a[k][k] += 3.0e4; b[k] += 3.0e4 * (hi - x); } else if x < lo { a[k][k] += 3.0e4; b[k] += 3.0e4 * (lo - x); }
             }
             // Cholesky in place.
@@ -114,9 +119,8 @@ impl Chain {
         self.lay(root, c)
     }
 
-    /// Joint torques for coordinates moving at `v`, `a` against gravity, with `load` carried by the last segment:
-    /// mass, centre in world axes, and how much of its turning inertia (N·m per rad/s²) is felt.
-    pub fn torque(&self, p: &Person, w: &World, l: &Laid, v: &[V3; MAX], a: &[V3; MAX], load: (f64, V3, f64)) -> [V3; MAX] {
+    /// Joint torques for coordinates moving at `v`, `a` against gravity, with `load` carried by the last segment.
+    pub fn torque(&self, p: &Person, w: &World, l: &Laid, v: &[V3; MAX], a: &[V3; MAX], load: &Load) -> [V3; MAX] {
         let n = self.len();
         let (mut om, mut al, mut acc) = (V3::ZERO, V3::ZERO, v3(0.0, G, 0.0));
         let mut fs = [(V3::ZERO, V3::ZERO, V3::ZERO); MAX];
@@ -135,11 +139,11 @@ impl Chain {
         }
         let mut out = [V3::ZERO; MAX];
         let (mut f, mut t, mut at) = (V3::ZERO, V3::ZERO, V3::ZERO);
-        if load.0 > 0.0 {
-            let r = load.1 - l.o[n - 1];
-            f = (acc + al.cross(r) + om.cross(om.cross(r))) * load.0;
-            t = al * load.2;
-            at = load.1;
+        if load.m > 0.0 {
+            let r = load.at - l.o[n - 1];
+            f = (acc + al.cross(r) + om.cross(om.cross(r))) * load.m + load.force;
+            t = al * load.turn;
+            at = load.at;
         }
         for i in (0..n).rev() {
             let (fi, ti, ci) = fs[i];

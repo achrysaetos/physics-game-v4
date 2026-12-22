@@ -46,7 +46,9 @@ pub struct Muscle {
     pub push: V3,
     push_lag: V3,
     /// Stiffening by pulling with both sides at once, 1 at ordinary tone.
-    pub stiff: f64,
+    pub stiff: V3,
+    /// Stretch reflex relative to ordinary.
+    pub quick: f64,
     /// Share of strength left: 1 healthy, 0 destroyed. Kept per direction so a cut extensor still flexes.
     pub cap_neg: V3,
     pub cap_pos: V3,
@@ -63,6 +65,14 @@ pub struct Command {
     pub crouch: f64,
     /// Ground point to stay over when `vel` is zero.
     pub anchor: [f64; 2],
+}
+
+impl Muscle {
+    /// Skip the activation lag: the muscle has been doing this for a while.
+    pub fn settle(&mut self) {
+        self.lag = self.want + (self.over - self.want) * self.over_w + self.bias;
+        self.push_lag = self.push;
+    }
 }
 
 #[derive(Clone)]
@@ -144,7 +154,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
         let q = size * sex(s);
         muscles.push(Muscle {
             kp: arr(sp.kp) * size, kd: arr(sp.kd) * size, tneg: arr(sp.tneg) * q, tpos: arr(sp.tpos) * q, vmax: sp.vmax, dry: sp.dry * size,
-            want: V3::ZERO, lag: V3::ZERO, over: V3::ZERO, over_w: V3::ZERO, bias: V3::ZERO, push: V3::ZERO, push_lag: V3::ZERO, stiff: 1.0,
+            want: V3::ZERO, lag: V3::ZERO, over: V3::ZERO, over_w: V3::ZERO, bias: V3::ZERO, push: V3::ZERO, push_lag: V3::ZERO, stiff: V3::ONE, quick: 1.0,
             cap_neg: V3::ONE, cap_pos: V3::ONE, tired_neg: V3::ZERO, tired_pos: V3::ZERO,
         });
         for k in 0..3 { if sp.act[k] { act.push((s - 1, k)); } }
@@ -365,7 +375,7 @@ impl Person {
             let s = i + 1;
             let b = if s >= 14 { self.brace_lag[0] } else if s <= 5 { self.brace_lag[1] } else { self.brace_lag[2] };
             let live = self.tone * self.vigor;
-            let reflex = (old[i] * self.reflex_gain * self.tone).clamp(V3::splat(-0.2), V3::splat(0.2));
+            let reflex = (old[i] * self.reflex_gain * m.quick * self.tone).clamp(V3::splat(-0.2), V3::splat(0.2));
             j.target = m.lag - reflex;
             for k in 0..3 {
                 let v = j.cdot[k] / m.vmax;
@@ -375,7 +385,7 @@ impl Person {
                 j.tpos[k] = (m.tpos[k] * live * cp * hill(v)).max(m.dry);
                 j.tneg[k] = (m.tneg[k] * live * cn * hill(-v)).max(m.dry);
                 let share = 0.5 * (cn + cp);
-                let b = b * m.stiff;
+                let b = b * m.stiff[k];
                 j.kp[k] = m.kp[k] * b * self.tone * share;
                 if j.kp[k] > 0.0 { j.target[k] += m.push_lag[k] * self.tone * share / j.kp[k]; }
                 j.kd[k] = m.kd[k] * b.sqrt() * self.tone * share + m.dry * 400.0 * (1.0 - self.tone * share);
