@@ -110,9 +110,10 @@ def raw(path, sk):
     """Segment rotations from rest, before any calibration, and the root path in our size."""
     j, b = load(path)
     end = max(j['accessors'][s['input']]['max'][0] for s in j['animations'][0]['samplers'])
-    at = np.arange(0, end, 1 / FPS)
+    cmu = any(n.get('name') == 'lfemur' for n in j['nodes'])
+    # The first frames of the CMU clips are a calibration pose.
+    at = np.arange(0.07 if cmu else 0, end, 1 / FPS)
     live, rest, idx = world(j, b, at)
-    cmu = 'lfemur' in idx
     trunk, limb = (CMU, CMU_LIMB) if cmu else (STYLE, STYLE_LIMB)
     q = np.zeros((len(at), 22, 4))
     for s, name in enumerate(SEG):
@@ -156,23 +157,37 @@ def reach(sk, s, up, lower, girdle, twist0):
     return x
 
 
-def fit(root, q, arms, sk, shift):
+def relative(sk, s, qp, qs):
+    f = np.broadcast_to(sk.frame[s], qp.shape)
+    return coords(unit(quat_mul(quat_mul(conj(f), quat_mul(conj(qp), qs)), f)))
+
+
+def chain(sk, s, qp, c):
+    f = np.broadcast_to(sk.frame[s], qp.shape)
+    return quat_mul(quat_mul(quat_mul(qp, f), uncoords(c)), conj(f))
+
+
+def fit(root, q, arms, sk, shift, tilt=0.0, limit=True):
     """Joint coordinates inside the joint ranges, children correcting for what their parents could not do."""
     n = len(q)
+    # The capture as it would be if its quiet standing were ours.
+    cal = q.copy()
+    cal[:, 0] = quat_mul(q[:, 0], np.broadcast_to(qexp(np.array([-tilt, 0, 0])), (n, 4)))
+    for s in range(1, 22): cal[:, s] = chain(sk, s, cal[:, sk.parent[s]], relative(sk, s, q[:, sk.parent[s]], q[:, s]) + shift[s - 1])
     out, c = np.zeros((n, 22, 4)), np.zeros((n, 21, 3))
-    out[:, 0] = q[:, 0]
+    out[:, 0] = cal[:, 0]
     for s in range(1, 22):
-        p, f = sk.parent[s], np.broadcast_to(sk.frame[s], (n, 4))
-        k = coords(unit(quat_mul(quat_mul(conj(f), quat_mul(conj(out[:, p]), q[:, s])), f))) + shift[s - 1]
+        p = sk.parent[s]
+        k = relative(sk, s, out[:, p], cal[:, s])
         if s in (7, 11):
             bend = reach(sk, s, *arms[s == 11], out[:, p], NOMINAL['uarm'][2])
             k = bend[:, :3]
         if s in (8, 12): k[:, 0] = bend[:, 3]
         # Hands are poorly captured: keep half of what they do.
         if s in (9, 13): k = NOMINAL['hand'] + 0.5 * (k - NOMINAL['hand'])
-        k = np.clip(k, sk.lo[s] * 0.97, sk.hi[s] * 0.97)
+        if limit: k = np.clip(k, sk.lo[s] * 0.97, sk.hi[s] * 0.97)
         c[:, s - 1] = k
-        out[:, s] = quat_mul(quat_mul(quat_mul(out[:, p], f), uncoords(k)), conj(f))
+        out[:, s] = chain(sk, s, out[:, p], k)
     c = gaussian_filter1d(c, 0.6, axis=0)
     hips = lambda x: (x[:, 14] + x[:, 18]) / 2
     x, qq = sk.pose(root, out[:, 0], c)
@@ -197,16 +212,20 @@ def main(out):
     # The two sources place the joints of the trunk, neck and feet differently inside the body: make quiet standing read upright in both.
     shifts = {}
     for cmu, names in ((True, STILL), (False, ['Neutral_ID'])):
-        m = np.mean([np.median(fit(*clips[k][:2], clips[k][3], sk, zero)[:, 7:].reshape(-1, 21, 3), 0) for k in names], 0)
+        m = np.mean([np.median(fit(*clips[k][:2], clips[k][3], sk, zero, 0.0, False)[:, 7:].reshape(-1, 21, 3), 0) for k in names], 0)
         s = np.zeros((21, 3))
         print('CMU' if cmu else '100STYLE', 'standing coordinates in degrees')
         for i, n in enumerate(SEG[1:]): print(f'{n:8}', np.degrees(m[i]))
         for i in range(5): s[i, 0] = -m[i, 0]
         for k, l in (('thigh', 13), ('shank', 14), ('foot', 15), ('toes', 16), ('clav', 5), ('farm', 7), ('hand', 8)): s[l] = s[l + 4] = NOMINAL[k] - (m[l] + m[l + 4]) / 2
-        shifts[cmu] = s
-        for k in names[:2]: print(k, np.degrees(np.median(fit(*clips[k][:2], clips[k][3], sk, s)[:, 7:].reshape(-1, 21, 3), 0))[[5, 6, 7, 8, 13, 14, 15, 16]])
+        # Forward lean of the pelvis: how far its up axis points along its own forward axis.
+        up = [rot(conj(clips[k][1][:, 0]), np.broadcast_to([0, 1.0, 0], (len(clips[k][1]), 3))) for k in names]
+        tilt = np.mean([np.median(np.arctan2(-u[:, 2], u[:, 1])) for u in up])
+        print('pelvis tilt', np.degrees(tilt))
+        shifts[cmu] = s, tilt
+        for k in names[:2]: print(k, np.degrees(np.median(fit(*clips[k][:2], clips[k][3], sk, s, tilt)[:, 7:].reshape(-1, 21, 3), 0))[[5, 6, 7, 8, 13, 14, 15, 16]])
     data = {}
-    for k, (root, q, cmu, arms) in clips.items(): data[k] = fit(root, q, arms, sk, shifts[cmu])
+    for k, (root, q, cmu, arms) in clips.items(): data[k] = fit(root, q, arms, sk, *shifts[cmu])
     np.savez_compressed(out, **data)
     print(len(data), 'clips', sum(map(len, data.values())) / FPS / 60, 'minutes')
 
