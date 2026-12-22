@@ -188,7 +188,8 @@ def spawns():
 
 
 META = dict(replaces=['pavement', 'kerb', 'road'], sound=dict(lo=[FAR, ROAD, -END], hi=[FX, 10.0, END], faces=['brick', 'brick', 'concrete', None, None, None], relief=.3,
-    also=[dict(lo=[FX, FOOT, PASS[0]], hi=[BX + .10, 10.0, PASS[1]], faces=[None, 'pine', 'brick', None, 'brick', 'brick'])]))
+    also=[dict(lo=[FX, FOOT, PASS[0]], hi=[BX + .10, 10.0, PASS[1]], faces=[None, 'pine', 'brick', None, 'brick', 'brick'])],
+    flanks=[dict(a=meets(FAR, w * HALF), b=along(SIDE_END, w * HALF), out=-w * OVER, top=10.0, mat='brick') for w in (-1, 1)]))      # the houses along the side street, which runs askew
 
 
 def build():

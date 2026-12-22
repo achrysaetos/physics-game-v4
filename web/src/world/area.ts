@@ -6,7 +6,11 @@ export interface AreaCut { id: string; lo: Vec3; hi: Vec3; down: number; with?: 
 /** The air a sound out there hangs in: its box, and what each side is made of (x lo, x hi, ground, top, z lo, z hi), null where it is open. */
 export interface AreaAir { lo: Vec3; hi: Vec3; faces: readonly (string | null)[] }
 /** `also` holds pockets of air beside the first, such as a passage: where two boxes touch at a side that is open in one of them, sound goes through. */
-export interface AreaSound extends AreaAir { relief: number; also?: readonly AreaAir[] }
+export interface AreaSound extends AreaAir {
+  relief: number; also?: readonly AreaAir[];
+  /** Walls that stand askew past a gap in the sides, each from `a` to `b` on the ground (x, z), open towards `out`. */
+  flanks?: readonly { a: [number, number]; b: [number, number]; out: [number, number]; top: number; mat: string }[];
+}
 export interface Spawn { pos: Vec3; yaw: number }
 export interface AreaSpec {
   id: string;

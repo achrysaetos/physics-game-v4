@@ -56,6 +56,10 @@ def play(name, events, ear, fwd=(-1, 0, 0), dur=1.5, **more):
     return wavfile.read(path + ".wav")[1].astype(float)
 
 
+def heard(name):
+    return wavfile.read(os.path.join(OUT, name + ".wav"))[1].astype(float)
+
+
 def db(x):
     return 20 * np.log10(max(float(x), 1e-12))
 
@@ -97,8 +101,9 @@ def slap():
         say(f"{gun} next return under the slap", db(p2 / p1), -20, 3, "dB")
         say(f"{gun} left at half a second, energy in 100 ms re the shot", energy(x, 0.55, 0.65) - energy(x, 0.1, 0.12), -70, -38, "dB")
         say(f"{gun} the town half a second to two after it", energy(x, 0.6, 2.0) - 10 * math.log10(1.4 * 2) + 94, 50, 85, "dB SPL")
-        y = wavfile.read(os.path.join(OUT, f"shot_{gun}.wav"))[1].astype(float)
-        say(f"{gun} as the ear hears it, 0.3 s after the shot over 1.8 s after", energy(y, 0.38, 0.42) - energy(y, 1.88, 1.92), 3, 16, "dB")
+        y = heard(f"shot_{gun}")
+        say(f"{gun} as the ear hears it, 0.3 s after the shot over 1.8 s after", energy(y, 0.38, 0.42) - energy(y, 1.88, 1.92), 3, 22, "dB")
+        say(f"{gun} as the ear hears it, half a second after the shot over the street's quiet", energy(y, 0.55, 0.65) - energy(y, 0.0, 0.1), 3, 20, "dB")
     x = play("shot_in_shop", [shot(0.1, (-4.0, 1.45, 0.1), (1, 0.02, 0))], (-4.4, 1.62, 0.3), (1, 0, 0), dur=2.0)
     y = play("shot_at_front", [shot(0.1, (-8.0, 1.45, 1.0), (-1, 0.02, 0))], (-7.6, 1.62, 1.2), dur=2.0)
     say("street's answer 0.1 to 0.6 s after a shot under the shop's", energy(x, 0.2, 0.7) - energy(y, 0.2, 0.7), 8, 30, "dB")
@@ -115,12 +120,24 @@ def walls():
         say(f"{d:g} m from the wall its echo comes after", (t - t0) * 1e3, due * 1e3 - 0.8, due * 1e3 + 0.8, "ms")
 
 
+def side():
+    """In the side street the houses along it answer, not the ones left behind."""
+    for x, z in ((-20.0, 3.0), (-28.0, 5.0)):
+        a = play(f"side_{-x:g}", [shot(0.1, (x, 1.45, z), (-1, 0.02, 0.16))], (x + 0.4, 1.62, z), dur=1.0)
+        t0, p0 = peak(a, 0.1, 0.11)
+        due = 0.1 + 2 * min(abs(0.156434 * (x + 18.3) + 0.987688 * (z - w)) for w in (-1.993572, 8.333572)) / C
+        t, p = first(a, due - 0.006, due + 0.012), peak(a, due - 0.006, due + 0.012)[1]
+        say(f"{-x - 18.3:.1f} m into the side street the nearer houses after the shot", (t - 0.1) * 1e3, (due - 0.1) * 1e3 - 4, (due - 0.1) * 1e3 + 5, "ms")
+        say("under the shot", db(p / p0), -24, -8, "dB")
+        say("sixty milliseconds on", energy(a, 0.16, 0.2) - energy(a, 0.1, 0.11), -40, -14, "dB")
+
+
 def slow():
-    for s in (0.3, 0.1, 0.02):
-        x = play(f"slow_{s:g}", [shot(0.02, (-8.0, 1.45, -9.0), (-1, 0.02, 0))], (-7.6, 1.62, -8.8), dur=min(0.3 / s, 9.0), scale=[[0, s]])
+    for s in (0.3, 0.1, 0.02, 0.01):
+        x = play(f"slow_{s:g}", [shot(0.02, (-8.0, 1.45, -9.0), (-1, 0.02, 0))], (-7.6, 1.62, -8.8), dur=min(0.3 / s, 10.0), scale=[[0, s]])
         due = (-8.0 - FAR + -7.6 - FAR) / C
         a, b = (0.02 + due - 0.012) / s, (0.02 + due + 0.012) / s
-        say(f"at {s:g} speed the slap in simulated time", (first(x, a, b) * s - 0.02) * 1e3, due * 1e3 - 6, due * 1e3 + 6, "ms")
+        say(f"at {s:g} speed the slap in simulated time", (peak(x, a, b)[0] * s - 0.02) * 1e3, due * 1e3 - 6, due * 1e3 + 6, "ms")
 
 
 def crack():
@@ -145,6 +162,8 @@ def front():
             e = [energy(g, 0.1, 1.0, (lo, hi)) for g in got]
             say(f"{name} {lo}-{hi} Hz gains with one pane gone", e[1] - e[0], *one, "dB")
             say(f"{name} {lo}-{hi} Hz gains with all gone", e[2] - e[0], *all_, "dB")
+        play("step_by", step(0.1, (ear[0], 0.0, ear[2] + 0.55)), ear, dur=0.5)
+        say(f"{name} as the ear hears it, behind whole glass over a step beside it", db(np.abs(heard(f"{name}_whole")).max() / np.abs(heard("step_by")).max()), 3, 20, "dB")
     play("pane_breaks", [shot(0.1, (-2, 1.45, 1.0), (1, 0, 0.1)), pane(1.5, 5), shot(4.0, (-2, 1.45, 1.0), (1, 0, 0.1))], (-9.3, 1.62, 0.45), (1, 0, 0), dur=5.5)
 
 
@@ -193,7 +212,7 @@ def bed():
     level = {}
     for n, ear in (("street", (-9.5, 1.62, 1.0)), ("passage", (0, 2.1, 5.2)), ("shop", (-1.5, 1.62, 1.0))):
         play(f"bed_{n}", [], ear, dur=20)
-        level[n] = energy(wavfile.read(os.path.join(OUT, f"bed_{n}.wav"))[1].astype(float), 1, 20) - 10 * math.log10(19 * 2)
+        level[n] = energy(heard(f"bed_{n}"), 1, 20) - 10 * math.log10(19 * 2)
     say("bed in the street", level["street"], -56, -46, "dBFS")
     say("shop's tone under it", level["shop"] - level["street"], -14, -5, "dB")
     say("passage under it", level["passage"] - level["street"], -7, -1, "dB")
@@ -222,7 +241,7 @@ def picture(names, file, t1=0.7):
     im.save(os.path.join(OUT, file))
 
 
-ALL = {f.__name__: f for f in (slap, walls, slow, crack, front, walk, small, hits, bed)}
+ALL = {f.__name__: f for f in (slap, walls, side, slow, crack, front, walk, small, hits, bed)}
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)

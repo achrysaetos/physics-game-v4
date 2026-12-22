@@ -21,14 +21,17 @@ export function earPosition(camera: CameraState, size: Vec3 | null, air: readonl
   return [hold(ear[0], -size[0] / 2, size[0] / 2), hold(ear[1], 0, size[1]), hold(ear[2], -size[2] / 2, size[2] / 2)];
 }
 
-/** Holds the ears off the closed sides of the box that `by` is in. In a doorway two boxes share them, so nothing jumps. */
+/**
+ * Holds the ears off the closed sides of the box that `by` is in. In a doorway two boxes share them, so nothing jumps.
+ * Where `by` leaves every box through a gap in a side, as into the side street, the ears go with it.
+ */
 function among(boxes: readonly AreaAir[], ear: Vec3, by: Vec3): [number, number, number] {
   const off = boxes.map((b) => beyond(b, by)), least = Math.min(...off), pad = 0.25;
   const share = off.map((d) => { const u = Math.min(1, Math.max(0, (0.6 - d) / 1.2)); return u * u * (3 - 2 * u); });
   if (!share.some((s) => s > 0)) share[off.indexOf(least)] = 1;
-  const sum = share.reduce((a, b) => a + b);
+  const sum = share.reduce((a, b) => a + b), gone = 5 * Math.max(0, least - 0.2);
   return [0, 1, 2].map((k) => boxes.reduce((p, { lo, hi, faces }, i) => {
-    const down = faces[2 * k] === null ? -Infinity : lo[k]! + pad, up = faces[2 * k + 1] === null ? Infinity : hi[k]! - pad;
+    const down = faces[2 * k] === null ? -Infinity : lo[k]! + pad - (by[k]! < lo[k]! ? gone : 0), up = faces[2 * k + 1] === null ? Infinity : hi[k]! - pad + (by[k]! > hi[k]! ? gone : 0);
     return p + (share[i]! / sum) * Math.min(up, Math.max(down, ear[k]!));
   }, 0)) as [number, number, number];
 }

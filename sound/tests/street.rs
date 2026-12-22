@@ -103,7 +103,7 @@ fn a_place_without_air_only_counts() {
 }
 
 #[test]
-fn a_new_shot_does_not_ride_on_the_lift_of_the_old_tail() {
+fn an_old_shot_does_not_change_how_a_new_one_is_heard() {
     let heard = |first: bool| {
         let mut e = street();
         (e.raw, e.tone_on) = (false, false);
@@ -130,4 +130,48 @@ fn a_rewind_in_the_street_leaves_nothing_of_the_shot() {
     e.reset();
     let x = play(&mut e, &[], [-7.6, 1.6, -9.1], [-1.0, 0.0, 0.0], 3.0);
     assert!(x.iter().all(|v| *v < 1e-5), "{:?}", peak(&x, 0.0, 2990.0));
+}
+
+#[test]
+fn a_shot_is_not_answered_by_one_from_a_turn_of_the_ring_ago() {
+    let heard = |first: bool| {
+        let mut e = street();
+        let turn = (1u32 << 20) as f32 / SR;
+        let mut a = pistol(&e, [-5.0, 1.45, 0.1], [1.0, 0.0, 0.0]);
+        let mut list = vec![];
+        if first {
+            list.push(a);
+        }
+        a[1] = SHOT + turn + 0.02;
+        list.push(a);
+        let x = play(&mut e, &list, [5.0, 1.6, 0.3], [1.0, 0.0, 0.0], turn + 0.5);
+        x[((turn + 0.03) * SR) as usize..].iter().map(|v| v * v).sum::<f32>()
+    };
+    let (alone, after) = (heard(false), heard(true));
+    assert!((after / alone - 1.0).abs() < 0.02, "{alone} {after}");
+}
+
+#[test]
+fn the_houses_along_the_side_street_answer_too() {
+    let mut e = street();
+    let s = pistol(&e, [-24.0, 1.45, 4.0], [-1.0, 0.0, 0.16]);
+    let x = play(&mut e, &[s], [-23.6, 1.6, 4.0], [-1.0, 0.0, 0.0], 0.3).split_off((SHOT * SR) as usize);
+    let (first, direct) = peak(&x, 0.0, 10.0);
+    // 5.0 m to the houses in the north, 5.2 m to those in the south.
+    let (echo, level) = peak(&x, 22.0, 45.0);
+    assert!((echo - first - 29.0).abs() < 3.0 && level > 0.06 * direct, "{} ms, {}", echo - first, level / direct);
+}
+
+#[test]
+fn a_shot_does_not_make_the_echo_of_a_case_louder() {
+    let echo = |shot: bool| {
+        let mut e = street();
+        (e.raw, e.tone_on) = (false, false);
+        let case = ev(&e, 1.0, 2.0, 501.0, "brass", "concrete", [-8.0, 0.0, -8.5], [0.0, 1.0, 0.0], [0.012, 3.0, 0.004, 0.002]);
+        let list = if shot { vec![pistol(&e, [-8.0, 1.45, -9.0], [-1.0, 0.0, 0.0]), case] } else { vec![case] };
+        let x = play(&mut e, &list, [-7.6, 1.6, -8.8], [-1.0, 0.0, 0.0], 2.4);
+        x[(2.06 * SR) as usize..(2.2 * SR) as usize].iter().map(|v| v * v).sum::<f32>()
+    };
+    let (alone, after) = (echo(false), echo(true));
+    assert!(after < 2.0 * alone, "{alone} {after}");
 }

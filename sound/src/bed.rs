@@ -56,6 +56,16 @@ impl Bed {
         }
     }
 
+    /// A shot: they break off, and it is a while before one of them dares again.
+    pub fn hush(&mut self) {
+        for bird in &mut self.birds {
+            bird.notes.retain(|n| n.0 < bird.at);
+            if bird.next < bird.at + 20.0 {
+                bird.next = bird.at + self.rng.range(20.0, 60.0);
+            }
+        }
+    }
+
     /// Fills `out` with the bed at both ears, and `air` with the birds alone, for the street to answer.
     pub fn run(&mut self, b: &Block, me: &Listener, out: &mut [[f32; MAX_BLOCK]; 2], air: &mut [f32; MAX_BLOCK]) {
         let (dt, span) = (b.dt as f32, b.dt as f32 * b.n as f32);

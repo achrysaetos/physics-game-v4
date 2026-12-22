@@ -10,12 +10,17 @@ use crate::bed::Bed;
 use crate::ground::{Ground, GROUNDS};
 use crate::json::Json;
 use crate::materials::{absorb_at, air_db_per_m};
+use crate::voices::GAMMA;
 
 mod carrier;
+mod flank;
 use carrier::{Carrier, Tail, Tap};
+use flank::Flank;
 
 /// Longest path counted outdoors, s: a dozen crossings of a 12 m street.
 const FAR: f64 = 0.45;
+/// A sound may be this late to the ear as heard, s: 34 m of air, past the ends of a street. Slowed down, it comes no later.
+const LATE: f32 = 0.1;
 /// Side of a cell of a front, m.
 const STEP: f32 = 0.5;
 /// A front counts where something stands this near its plane, m. Shop windows lie back and cornices stand out.
@@ -39,9 +44,6 @@ const TOWN: [(f32, f32, bool); 12] = [
 ];
 /// Ring that waits for it: 11 s heard.
 const TOWN_RING: usize = 1 << 19;
-/// The loudness law of the engine, which it applies once, where a sound starts. Outdoors the answer runs on far under the
-/// shot and long after it, so the ear hears each moment of it by its own level: this power of how far it has fallen.
-const RECOVERY: f32 = 0.565;
 
 struct Cover {
     at: f32,
@@ -79,6 +81,8 @@ struct Pocket {
     cover: [Option<Cover>; 6],
     relief: f32,
     patches: Vec<Patch>,
+    /// Walls past a gap in its sides that do not stand square to it.
+    flanks: Vec<Flank>,
     /// Mean loss of its upright faces, holes and all, and its width and height.
     wall: [f32; 7],
     wide: f32,
@@ -156,10 +160,10 @@ pub struct Outside {
     bed: Bed,
     through: Bus,
     town: Town,
-    /// Loudest the tail has been of late, its level now, and the lift that follows from them.
-    ease: [f32; 3],
     /// 1 with the ear in the shop, 0 outside, gliding.
     pub indoors: f32,
+    /// Sound pressure as it is, without the loudness law.
+    pub raw: bool,
 }
 
 /// What the carriers have added up this block.
@@ -266,7 +270,7 @@ impl Outside {
         }
         tail.wait = 0.008;
         let carriers = (0..emitters).map(|i| Carrier::new(i < muzzles)).collect();
-        Outside { areas: vec![], pockets: vec![], doors: vec![], carriers, tail, inside: Tail::new(), fed: Fed::new(), from_shop: Bus::default(), from_street: Bus::default(), bed: Bed::new(seed), through: Bus::default(), town: Town { ring: vec![[0.0; 4]; TOWN_RING], says: vec![], scale: 0.0, until: f64::MIN, since: 0.0 }, ease: [0.0, 0.0, 1.0], indoors: 1.0 }
+        Outside { areas: vec![], pockets: vec![], doors: vec![], carriers, tail, inside: Tail::new(), fed: Fed::new(), from_shop: Bus::default(), from_street: Bus::default(), bed: Bed::new(seed), through: Bus::default(), town: Town { ring: vec![[0.0; 4]; TOWN_RING], says: vec![], scale: 0.0, until: f64::MIN, since: 0.0 }, indoors: 1.0, raw: false }
     }
 
     /// Reads an area's package. Areas are numbered in the order they are opened, and one given again takes its place.
@@ -352,10 +356,12 @@ impl Outside {
             cover[i] = Some(Cover { at, along, from, n, cells });
         }
         wall.iter_mut().for_each(|w| *w = if count > 0.0 { *w / count } else { 1.0 });
+        let flanks: Vec<Flank> = j.get("flanks").arr().iter().filter_map(|f| Flank::read(f, m)).collect();
+        flanks.iter().enumerate().for_each(|(i, f)| patches.extend(f.patches(i as u64)));
         let (x, z) = (shut[0] && shut[1], shut[4] && shut[5]);
         let size = sub(hi, lo);
         let wide = if x && !z { size[0] } else if z && !x { size[2] } else { size[0].min(size[2]) };
-        Some(Pocket { lo, hi, shut, cover, relief, patches, wall, wide, high: size[1], court: x && z, area })
+        Some(Pocket { lo, hi, shut, cover, relief, patches, flanks, wall, wide, high: size[1], court: x && z, area })
     }
 
     /// Finds where the spaces open into each other.
@@ -483,7 +489,6 @@ impl Outside {
     pub fn mend(&mut self, w: u64) {
         self.areas.iter_mut().for_each(|a| a.room.broken.fill(false));
         (self.town.until, self.town.since) = (f64::MIN, w as f64);
-        self.ease = [0.0, 0.0, 1.0];
         self.tail.forget(w);
         self.inside.forget(w);
         self.carriers.iter_mut().for_each(|c| c.live = false);
@@ -611,18 +616,25 @@ impl Outside {
         (turned * level, (loss / spread).sqrt(), 0.85 * 13.8 / loss)
     }
 
+    /// The loudness law is applied where a sound starts. Outdoors what comes back is far fainter than that and well apart from it,
+    /// so the ear hears it by its own level: this much louder, half of what the law says since a shot has just deafened it.
+    fn regained(&self, space: usize) -> f32 {
+        if self.raw || space == 0 { 1.0 } else { self.canyon(space, CENTRES[1]).0.clamp(0.01, 1.0).powf(-0.25 * (1.0 - GAMMA)) }
+    }
+
     /// Passes on to the town what the muzzles send up this block, and adds to `fed` what it answers.
     fn answer(&mut self, b: &Block, map: &TimeMap, scale: f32, sent: &[[f32; 4]; MAX_BLOCK], fed: &mut [f32; MAX_BLOCK]) {
         if (self.town.scale / scale - 1.0).abs() > 0.03 && !self.pockets.is_empty() {
             let level = CENTRES.map(|c| self.canyon(1, c / scale).0);
             self.town.scale = scale;
             self.town.says = TOWN.iter().enumerate().map(|(i, &(far, db, over))| {
-                let g = std::array::from_fn(|q| {
+                let g: [f32; 4] = std::array::from_fn(|q| {
                     let f = CENTRES[q] / scale;
                     let climb = if over { (12.0 + 3.5 * (f / 170.0).log2()).max(6.0) } else { 0.0 };
                     10f32.powf((db - climb - air_db_per_m(f) * far) / 20.0) / level[q].sqrt() * if i % 3 == 1 { -1.0 } else { 1.0 }
                 });
-                ((far / C) as f64, g)
+                let law = if self.raw { 1.0 } else { g.iter().fold(0.0f32, |a, g| a.max(g.abs())).powf(GAMMA - 1.0) };
+                ((far / C) as f64, g.map(|g| g * law))
             }).collect();
         }
         let t = &mut self.town;
@@ -632,6 +644,7 @@ impl Outside {
         }
         if sent[..b.n].iter().flatten().any(|x| x.abs() > 1e-7) {
             t.until = b.end() + 2.6;
+            self.bed.hush();
         }
         if b.t > t.until {
             return;
@@ -652,7 +665,12 @@ impl Outside {
     /// at the coincidence of the glass, round the frames and under the door.
     fn passes(&self, shop: &Room, d: &Door, f: &[f32; 4]) -> [f32; 4] {
         match d.pane {
-            Some((i, mass)) if !shop.broken[i] => f.map(|f| (290.0 / (mass * f)).hypot(0.025).min(1.0)),
+            Some((i, mass)) if !shop.broken[i] => {
+                let t = f.map(|f| (290.0 / (mass * f)).hypot(0.025).min(1.0));
+                // The loudness law, applied at the source, has to count the glass as part of it, or a shot behind a pane is fainter than a step before it.
+                let law = if self.raw { 1.0 } else { (t.iter().map(|t| t * t).sum::<f32>() / 4.0).sqrt().powf(GAMMA - 1.0) };
+                t.map(|t| (t * law).min(1.0))
+            }
             _ => [1.0; 4],
         }
     }
@@ -804,7 +822,10 @@ impl Outside {
                 while hits.len() < 24 && if up { j as f32 * size < q } else { j as f32 * size > q } {
                     let bounce = if k[x] > 0 { (1..=k[x]).contains(&j) } else { (k[x] + 1..=0).contains(&j) };
                     found += bounce as i32;
-                    hits.push(((j as f32 * size - p) / (q - p), x, j, bounce));
+                    // Far out on either side there are no more of its faces.
+                    if (k[x].min(0)..=k[x].max(0) + 1).contains(&j) {
+                        hits.push(((j as f32 * size - p) / (q - p), x, j, bounce));
+                    }
                     j += if up { 1 } else { -1 };
                 }
             }
@@ -870,7 +891,7 @@ impl Outside {
         let there = self.side(s.room, e.pos, here);
         let me = self.within(s.room, here, s.me.pos, 0.05);
         let src = self.within(s.room, there, e.pos, 0.01);
-        let early = if here > 0 && here == there { self.patches_of(here, src, me, &f) } else { vec![] };
+        let early = if here > 0 && here == there { self.patches_of(s.room, here, src, me, &f) } else { vec![] };
         self.sends(e, s, &f, (here, me), (there, src), &early[..early.len().min(PATCHES)]);
         e.scatter = scatter(&early, len(sub(src, me)), e.pos);
         (e.within, e.home) = (there == 0, here == 0);
@@ -903,6 +924,7 @@ impl Outside {
         let round = if extra > 0.0 { v.f.map(|f| 1.0 / (3.0 + 40.0 * 0.5 * f / C).sqrt()) } else { [1.0; 4] };
         let last = unit(sub(ear, me), s.me.fwd);
 
+        let regained = if here == there { self.regained(here) } else { 1.0 };
         let mut out: Vec<Tap> = Vec::with_capacity(100);
         let mut shift = 0.0f32;
         let mut straight = 1.0f32;
@@ -910,12 +932,15 @@ impl Outside {
             let r = (path + extra).max(0.12);
             if out.is_empty() {
                 straight = r;
-                shift = (r / C - 0.04 * s.scale).max(0.0);
+                shift = (r / C - LATE * s.scale).max(0.0);
             }
             let delay = (r / C - shift).max(0.0) as f64;
             for b in 0..4 {
                 g[b] *= (-v.air[b] * r).exp() / r * round[b];
             }
+            // What comes within some milliseconds of the sound itself is one with it.
+            let apart = ((r - straight) / C / 0.03).min(1.0);
+            g = g.map(|g| g * regained.powf(apart));
             let (mut lobe, mut plain) = (0, 1.0);
             if let Some(a) = muzzle {
                 for b in 0..4 {
@@ -959,6 +984,13 @@ impl Outside {
                 let dir = unit(to, s.me.fwd);
                 for (share, more) in layers(here, k, dir) {
                     push(r + more, dir, flip(mul(dir, -1.0), k), g.map(|g| g * share), &mut out);
+                }
+            }
+            for w in self.askew(&v, &h, src, me, if muzzle.is_some() { 4 } else { 2 }) {
+                let mut r = Rng::new(mix(w.walls.iter().fold(5, |h, i| h * 9 + *i as u64)));
+                for (share, deep) in LAYERS {
+                    let more = 2.0 * deep * self.pockets[here - 1].relief * w.lean * (w.walls.len() as f32).sqrt() * r.range(0.75, 1.3);
+                    push(w.path + more, w.from, w.leave, w.g.map(|g| g * share), &mut out);
                 }
             }
             for (i, r, g) in early.into_iter().take(PATCHES) {
@@ -1019,7 +1051,7 @@ impl Outside {
     }
 
     /// What reveals, sills and doorways send from `src` to `me`, by Lambert's law: patch, path and energy in the four bands.
-    fn patches_of(&self, space: usize, src: V3, me: V3, f: &[f32; 4]) -> Vec<(usize, f32, [f32; 4])> {
+    fn patches_of(&self, shop: &Room, space: usize, src: V3, me: V3, f: &[f32; 4]) -> Vec<(usize, f32, [f32; 4])> {
         let p = &self.pockets[space - 1];
         let share = f.map(|f| absorb_at(&SCATTER, f).min(0.6));
         let mut out: Vec<(usize, f32, [f32; 4])> = p.patches.iter().enumerate().filter_map(|(i, q)| {
@@ -1027,7 +1059,7 @@ impl Outside {
             let (r1, r2) = (len(a).max(2.0), len(b).max(2.0));
             let (c1, c2) = (dot(a, q.n) / r1, dot(b, q.n) / r2);
             let e = q.area * c1 * c2 / (std::f32::consts::PI * r1 * r1 * r2 * r2);
-            (c1 > 0.0 && c2 > 0.0).then(|| (i, r1 + r2, share.map(|s| s * e)))
+            (c1 > 0.0 && c2 > 0.0 && self.sees(shop, space, src, q.at) && self.sees(shop, space, q.at, me)).then(|| (i, r1 + r2, share.map(|s| s * e)))
         }).collect();
         out.sort_by(|a, b| b.2[1].total_cmp(&a.2[1]));
         out
@@ -1043,6 +1075,7 @@ impl Outside {
         let lobes = f.map(|f| e.bore.map_or([1.0, 0.0, 0.0], |a| all_round(a.gun, f)));
         let shared = |g: [f32; 4]| std::array::from_fn(|q| std::array::from_fn(|b| g[b] * lobes[b][q]));
         let gone = len(sub(src, ear));
+        let regained = self.regained(near);
         let part = |d: &Door, p: V3| {
             let (area, r, cos) = facing(d, p);
             let x = area * cos / (2.0 * std::f32::consts::PI * r * r);
@@ -1068,7 +1101,7 @@ impl Outside {
             };
             let had: f32 = early.iter().map(|p| p.2[b]).sum();
             let want = (whole - had).max(0.4 * whole);
-            (want * 13.8 * self.tail.total() / self.canyon(1, f[b]).2).sqrt()
+            regained * (want * 13.8 * self.tail.total() / self.canyon(1, f[b]).2).sqrt()
         });
         e.send_out = shared(out);
         if here == 0 && there == 0 {
@@ -1086,7 +1119,7 @@ impl Outside {
 
     /// All that is heard by ways outdoors, both tails and the bed, each through whatever lies between it and the ear.
     #[allow(clippy::too_many_arguments)]
-    pub fn render(&mut self, b: &Block, map: &TimeMap, s: &Now, k: &[f32; 3], raw: bool, tone: bool, out: &mut [[f32; MAX_BLOCK]; 2]) {
+    pub fn render(&mut self, b: &Block, map: &TimeMap, s: &Now, k: &[f32; 3], tone: bool, out: &mut [[f32; MAX_BLOCK]; 2]) {
         let (shop, me, scale, sr) = (s.room, &s.me, s.scale, s.sr);
         let fed = std::mem::replace(&mut self.fed, Fed::new());
         for e in 0..2 {
@@ -1126,7 +1159,7 @@ impl Outside {
         self.from_shop.add(from_shop, glide, k, &x, b.n, out);
         let mut fed = fed.street;
         self.answer(b, map, scale, sent, &mut fed);
-        if tone && !raw {
+        if tone && !self.raw {
             let (mut x, mut air) = ([[0.0f32; MAX_BLOCK]; 2], [0.0f32; MAX_BLOCK]);
             self.bed.run(b, me, &mut x, &mut air);
             self.through.add(from_bed, glide, k, &x, b.n, out);
@@ -1135,23 +1168,10 @@ impl Outside {
         }
         let mut tail = std::mem::replace(&mut self.tail, Tail::hollow());
         let mut x = [[0.0f32; MAX_BLOCK]; 2];
-        tail.run(b, map, &|f| self.canyon(1, f).2, scale, k, &fed, sr, &mut x);
+        // Heard moment by moment by its own level it dies away more slowly.
+        let slow = if self.raw { 1.0 } else { 1.0 / GAMMA };
+        tail.run(b, map, &|f| self.canyon(1, f).2 * slow, scale, k, &fed, sr, &mut x);
         self.tail = tail;
-        if !raw {
-            let now = (x.iter().flat_map(|x| &x[..b.n]).map(|v| v * v).sum::<f32>() / (2 * b.n) as f32).sqrt();
-            let span = b.n as f32 / sr;
-            let [most, level, lift] = &mut self.ease;
-            *level = now.max(*level * (-span / 0.03).exp());
-            *most = level.max(*most * (-span / 3.0).exp());
-            let goal = (*most / level.max(1e-9)).powf(RECOVERY).clamp(1.0, 30.0);
-            // A new sound finds the ear shut at once; it opens again by and by.
-            let from = lift.min(goal);
-            *lift = from + (goal - from) * (1.0 - (-span / 0.05).exp());
-            for i in 0..b.n {
-                let g = from + (*lift - from) * i as f32 / b.n as f32;
-                x.iter_mut().for_each(|x| x[i] *= g);
-            }
-        }
         self.from_street.add(from_street, glide, k, &x, b.n, out);
     }
 }

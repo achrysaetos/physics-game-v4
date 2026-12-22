@@ -559,6 +559,7 @@ impl Engine {
 
     fn hear(&mut self, b: &Block, l: &mut [f32], r: &mut [f32]) {
         let k = band_poles(self.sr);
+        self.outside.iter_mut().for_each(|o| o.raw = self.raw);
         // Twice round the corner, so that a listener reported 30 or 60 times a second moves evenly.
         let near_by = 1.0 - (-(b.n as f32) / self.sr / 0.018).exp();
         self.ears[0] = self.ears[0].toward(&self.me, near_by);
@@ -625,7 +626,7 @@ impl Engine {
             // The shop's own echo is left behind with it.
             let was = o.indoors;
             let mut beyond = [[0.0f32; MAX_BLOCK]; 2];
-            o.render(b, &self.map, &now, &k, self.raw, self.tone_on, &mut beyond);
+            o.render(b, &self.map, &now, &k, self.tone_on, &mut beyond);
             for (own, x) in out.iter_mut().zip(&beyond) {
                 own[..b.n].iter_mut().zip(x).enumerate().for_each(|(i, (y, x))| *y = *y * (was + (o.indoors - was) * i as f32 / b.n as f32) + x);
             }

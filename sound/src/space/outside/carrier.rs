@@ -166,7 +166,7 @@ impl Carrier {
         for ring in &mut self.rings {
             for i in 0..b.n {
                 if at(i) < MAX_BLOCK {
-                    ring[RING + at(i)] = ring[at(i)];
+                    ring[size + at(i)] = ring[at(i)];
                 }
             }
         }
@@ -294,7 +294,8 @@ impl Carrier {
             // Apart in time, so that lobes that carry the same wave add as energy.
             let s = map.span(b, d + 0.0021 * q as f64);
             let send = &send[q];
-            for i in 0..b.n {
+            // Older frames are left from a turn of the ring ago.
+            for i in before(self.born as f64, s.i0, s.step, b.n)..b.n {
                 let k = (s.i0 + s.step * i as f64) as usize & (self.size() - 1);
                 let v = &ring[k];
                 out[i] += v[0] * send[0] + v[1] * send[1] + v[2] * send[2] + v[3] * send[3];
@@ -308,7 +309,7 @@ impl Carrier {
         if self.muzzle() {
             for (l, ring) in self.rings.iter().enumerate() {
                 let s = map.span(b, first + wait + 0.0021 * l as f64);
-                for (i, o) in sent[..b.n].iter_mut().enumerate() {
+                for (i, o) in sent[..b.n].iter_mut().enumerate().skip(before(self.born as f64, s.i0, s.step, b.n)) {
                     let v = &ring[(s.i0 + s.step * i as f64) as usize & (self.size() - 1)];
                     (0..4).for_each(|q| o[q] += v[q] * self.send_out[l][q]);
                 }
