@@ -1,9 +1,12 @@
 //! A gun held by a simple hand, for tests, strips and tuning without the full world.
 //! `Rig::step` is also the reference for how a rigid-body world drives a gun.
 
-use crate::core::{Inputs, Output, DT};
+use crate::cart::Round;
+use crate::core::{Inputs, Loose, Output, DT};
 use crate::guns::Mechanism;
+use crate::shotgun::ShotgunSpec;
 use glam::{DMat3, DQuat, DVec3};
+use std::sync::Arc;
 
 /// Hand flesh between grip and hand, and an arm behind the hand.
 #[derive(Clone, Copy, Debug)]
@@ -134,5 +137,127 @@ impl<G: Mechanism> Rig<G> {
             let out = self.step();
             see(self, &out, i as f64 * DT);
         }
+    }
+}
+
+/// The hand on a fore-end, and the arm that drives it toward a wanted place on the gun with limited force.
+#[derive(Clone, Copy, Debug)]
+pub struct Pump {
+    /// Hand and the part of the forearm that goes with it, kg.
+    pub mass: f64,
+    /// Most the arm pushes or pulls, N.
+    pub most: f64,
+    /// Where on the gun's `worked` part the hand sits, gun axes with that part forward.
+    pub grab: DVec3,
+    /// Wanted place of the part: 0 forward, negative rearward. `None` lets the arm hang loose.
+    pub want: Option<f64>,
+    /// Hand along the bore in the world, and its speed.
+    hand: Option<(f64, f64)>,
+}
+
+impl Pump {
+    pub fn new(grab: DVec3, most: f64) -> Pump {
+        Pump { mass: 1.3, most, grab, want: Some(0.0), hand: None }
+    }
+
+    /// Move for one base step, and set the hand's pull on the gun for the next.
+    pub fn step<G: Mechanism>(&mut self, rig: &mut Rig<G>) {
+        let (q, v) = rig.gun.worked();
+        let fwd = rig.rot * DVec3::Z;
+        let (at, speed) = ((rig.pos + rig.rot * self.grab).dot(fwd), (rig.lin + rig.ang.cross(rig.rot * self.grab)).dot(fwd));
+        let (z, vz) = self.hand.get_or_insert((at + q, speed + v));
+        // The palm gives a little before the fore-end follows.
+        let pull = (*z - at - q) * 4.0e4 + (*vz - speed - v) * 120.0;
+        let arm = self.want.map_or(-20.0 * (*vz - speed), |w| (3000.0 * (at + w - *z) - 45.0 * (*vz - speed)).clamp(-self.most, self.most));
+        *vz += (arm - pull) / self.mass * DT;
+        *z += *vz * DT;
+        rig.touch.slide = Some((DVec3::Z * pull, self.grab + DVec3::Z * q));
+    }
+}
+
+/// One pump of the arm, in seconds and metres.
+#[derive(Clone, Copy, Debug)]
+pub struct Stroke {
+    /// When the arm starts to pull.
+    pub start: f64,
+    pub back: f64,
+    pub dwell: f64,
+    pub forward: f64,
+    /// How far back the hand aims. Past the end of the travel it bears on the stop.
+    pub depth: f64,
+}
+
+impl Stroke {
+    /// A shooter who has done it before.
+    pub const PRACTISED: Stroke = Stroke { start: 0.11, back: 0.12, dwell: 0.03, forward: 0.13, depth: 0.106 };
+
+    pub fn seconds(&self) -> f64 {
+        self.start + self.back + self.dwell + self.forward
+    }
+
+    /// Where the hand wants the fore-end at `t`.
+    pub fn want(&self, t: f64) -> f64 {
+        let ease = |u: f64| {
+            let u = u.clamp(0.0, 1.0);
+            u * u * (3.0 - 2.0 * u)
+        };
+        let home = 0.012;
+        let t = t - self.start;
+        if t < self.back + self.dwell {
+            home - (home + self.depth) * ease(t / self.back)
+        } else {
+            -self.depth + (home + self.depth) * ease((t - self.back - self.dwell) / self.forward)
+        }
+    }
+}
+
+/// A hand that feeds a shell through the loading port: nose up under the lifter, level into the tube, home.
+#[derive(Clone, Debug)]
+pub struct Thumb {
+    /// How fast it pushes, m/s, and the most force, N.
+    pub speed: f64,
+    pub most: f64,
+    spec: Arc<ShotgunSpec>,
+}
+
+impl Thumb {
+    const STEEP: f64 = 0.32;
+
+    pub fn new(spec: Arc<ShotgunSpec>, speed: f64, most: f64) -> Thumb {
+        Thumb { speed, most, spec }
+    }
+
+    /// Where the nose of the shell goes when it is this far along the gun, and how steep the shell stands.
+    fn path(&self, z: f64) -> (f64, f64) {
+        let (t, ck) = (&self.spec.tube, &self.spec.cartridge);
+        let inside = z - t.mouth_z;
+        let play = 0.8 * 2.0 * (t.r - ck.body_r);
+        let steep = if inside > 0.0 { (play / inside).min(Thumb::STEEP) } else { Thumb::STEEP };
+        let entry = t.y - t.r + ck.body_r / libm::cos(steep) + 0.0004;
+        let rise = ((z + 0.020) / 0.004).clamp(0.0, 1.0);
+        let level = entry + inside.max(0.0) * libm::tan(steep);
+        (level - (1.0 - rise) * 0.0215, steep)
+    }
+
+    /// Head and rotation of a shell at the mouth of the port.
+    pub fn start(&self) -> (DVec3, DQuat) {
+        let (y, steep) = self.path(-0.020);
+        let rot = DQuat::from_rotation_x(-steep);
+        (DVec3::new(0.0, y, -0.020) - rot * DVec3::Z * self.spec.cartridge.length, rot)
+    }
+
+    /// Force and nose-up torque on the shell in the port.
+    pub fn push(&self, c: &Loose<Round>) -> (DVec3, f64) {
+        let ck = &self.spec.cartridge;
+        let fwd = c.rot * DVec3::Z;
+        let nose = c.pos + fwd * ck.length;
+        let (y, steep) = self.path(nose.z);
+        let low = (y - (ck.length - ck.com_live) * libm::sin(steep)) - (c.pos.y + fwd.y * ck.com_live);
+        let tilt = 8.0 * (steep - libm::asin(fwd.y)) + 0.02 * c.ang.x;
+        let up = 4000.0 * low - 12.0 * c.vel.y;
+        // It waits for the nose to rise in front of the tube.
+        let ahead = if nose.z > -0.016 && nose.y < y - 0.0015 { 0.0 } else { self.speed };
+        let push = 400.0 * (ahead - c.vel.z);
+        (DVec3::new(0.0, up.clamp(-30.0, 30.0), push.clamp(-10.0, self.most)), tilt.clamp(-0.6, 0.6))
     }
 }

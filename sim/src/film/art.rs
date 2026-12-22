@@ -234,7 +234,7 @@ impl Film {
     pub fn arms(&mut self, w: &World, art: &Art) {
         for g in &w.guns { self.gun(w, g, art); }
         for m in &w.mags { self.magazine(w, m, art); }
-        for r in &w.rounds { let (x, q) = r.head(w); self.round(x, q, r.spent, art); }
+        for r in w.rounds.iter().filter(|r| w.bodies[r.body as usize].alive) { let (x, q) = r.head(w); self.round(x, q, r.spent, art); }
     }
 
     /// A line that is always on top, `wide` pixels across.

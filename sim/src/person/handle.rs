@@ -4,7 +4,7 @@ use crate::gun::gunmech::Mechanism;
 use super::hands::*;
 use super::shooter::*;
 use super::*;
-use crate::gun::{Gun, Touch};
+use crate::gun::{self, Gun, Touch};
 use parry3d_f64::query::Ray;
 
 /// What a person can be asked to do with the gun.
@@ -191,7 +191,8 @@ impl Shooter {
         let gun = &w.guns[g].mech;
         let stuck = !gun.locked_open() && !(gun.in_battery() && gun.chambered().is_some_and(|r| !r.spent)) && gun.magazine_count() > 0;
         let act = if act == Act::Ready { if stuck { Act::Clear } else { Act::Reload } } else { act };
-        if act == Act::Reload && self.pouch.is_empty() { return; }
+        // The drills are for guns that take a magazine.
+        if act != Act::Drop && gun.well().is_none() || act == Act::Reload && self.pouch.is_empty() { return; }
         let row: &[Step] = match act {
             Act::Reload => &[Fetch, Bring, Seat, Latch, Regrip],
             Act::Rack => &[Reach, Pull, LetGo, Regrip],
@@ -222,18 +223,42 @@ impl Shooter {
 
     fn instead(&mut self, row: &[Step]) { self.set_out(row); self.hands[0].settle(); }
 
+    /// The belt that far round from the buckle, in the axes of the pelvis: its upper edge, the way out, and how far out the hip is.
+    fn belt(&self, p: &Person, w: &World, round: f64) -> (f64, V3, f64) {
+        let hull = &w.colliders[w.bodies[p.seg[0] as usize].colliders[0] as usize].shape;
+        let top = p.def.hulls[NAMES[0]].iter().map(|h| h[1]).fold(f64::MIN, f64::max) - p.def.joint(0).y;
+        let dir = rot_y(round) * V3::Z;
+        let from = v3(0.0, top - 0.07, 0.0) + dir * 0.5;
+        (top, dir, hull.cast_local_ray(&Ray::new(from, -dir), 0.5, true).map_or(0.14, |t| 0.5 - t))
+    }
+
+    /// Put live rounds for a gun without a magazine in loops on the belt, where magazines would be.
+    pub fn stock_loops(&mut self, p: &Person, w: &mut World, gun: usize, count: usize) {
+        let pel = p.seg[0];
+        for n in 0..count {
+            let (top, dir, skin) = self.belt(p, w, 0.45 + 0.17 * n as f64);
+            // Heads up, clear of the hip and of each other.
+            let q = Q::from_mat3(&M3::from_cols(dir.cross(V3::Y), dir, -V3::Y)).normalize();
+            let local = Pose::from_parts(v3(0.0, top + 0.012, 0.0) + dir * (skin + 0.018), q);
+            let there = body_pose(w, pel) * local;
+            let i = gun::add_loose(w, gun, gun::gunmech::Round::live(0.0), there.translation, there.rotation);
+            let b = w.rounds[i].body;
+            let rel = body_pose(w, pel).inv_mul(&Pose::from_parts(w.kin[b as usize].x, w.kin[b as usize].q));
+            let mut t = Hold::new(pel, b, rel.translation - w.bodies[pel as usize].com, V3::ZERO, rel.rotation);
+            (t.k, t.c, t.ka, t.ca, t.f_max, t.t_max) = (4.0e3, 6.0, 1.0, 0.002, 12.0, 0.2);
+            w.holds.push(t);
+            for s in [0, 1, 14, 18] { w.keep_apart(p.seg[s], b); }
+            self.loops.push((i, w.holds.len() as u32 - 1));
+        }
+        w.sleep_now_dirty();
+    }
+
     /// Put loaded magazines on the belt over the hip of the support hand.
     pub fn stock(&mut self, p: &Person, w: &mut World, mags: &[usize]) {
         let pel = p.seg[0];
-        let c = w.bodies[pel as usize].colliders[0] as usize;
-        let hull = w.colliders[c].shape.clone();
-        let top = p.def.hulls[NAMES[0]].iter().map(|h| h[1]).fold(f64::MIN, f64::max) - p.def.joint(0).y;
         let at = body_pose(w, pel);
         for (n, &mag) in mags.iter().enumerate() {
-            let round = 0.62 + 0.36 * n as f64;
-            let dir = rot_y(round) * V3::Z;
-            let from = v3(0.0, top - 0.07, 0.0) + dir * 0.5;
-            let skin = hull.cast_local_ray(&Ray::new(from, -dir), 0.5, true).map_or(0.14, |t| 0.5 - t);
+            let (top, dir, skin) = self.belt(p, w, 0.62 + 0.36 * n as f64);
             // Bullets forward, base up, a finger's breadth of cloth and leather between it and the hip.
             let (u, x) = (-V3::Y, -dir);
             let f = x.cross(u);
@@ -370,15 +395,14 @@ impl Shooter {
         let able = p.tone * p.harm.grip(w.tick, w.rates.h)[0];
         if able < 0.2 { self.jobs.retain(|j| matches!(j, Step::Drop | Step::Rise)); }
         if self.jobs.is_empty() && !self.sprawls && self.hands[1].on == On::Gun && self.hands[0].on == On::Nothing && able > 0.4 && !p.instinct.as_ref().is_some_and(|d| d.at_work(0)) { self.jobs.push_back(Step::Regrip); self.job_t = 0.0; }
-        let well = w.guns[g].mech.well().expect("a gun with a magazine").clone();
-        let m = &well;
-        let mouth = m.well_length + 0.013;
+        let well = w.guns[g].mech.well().map_or((V3::ZERO, -V3::Y, 0.0), |m| (m.origin, m.axis, m.well_length));
+        let mouth = well.2 + 0.013;
         if self.hands[1].on == On::Gun && self.jobs.front() != Some(&Step::Rise) { self.hands[1].to = self.grasps.gun[1].1; }
         self.job_t += dt;
         let t = self.job_t;
         let hand = body_pose(w, p.seg[HAND_L]);
-        let in_well = |deep: f64| Pose::from_parts(m.origin + m.axis * deep, Q::IDENTITY);
-        let well = gun.transform_point(m.origin + m.axis * mouth);
+        let in_well = |deep: f64| Pose::from_parts(well.0 + well.1 * deep, Q::IDENTITY);
+        let well = gun.transform_point(well.0 + well.1 * mouth);
         match self.jobs.front().copied() {
             None => {}
             Some(Step::Fetch) => {
