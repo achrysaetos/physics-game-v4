@@ -2,7 +2,7 @@
 use super::*;
 use super::harm::Harm;
 
-/// Lids, jaw, grimace, brows drawn together, brows up, squint, nose and upper lip up, mouth corners back.
+/// Lids, jaw, grimace (never used: it is the other pulls at once, and on top of them it crushes the face), brows drawn together, brows up, squint, nose and upper lip up, mouth corners back.
 pub const PULLS: usize = 8;
 type Pulls = [f64; PULLS];
 const EVERY: f64 = 0.01;

@@ -1,4 +1,4 @@
-# Moving clothes
+# Moving clothes, flesh and hands
 
 A garment is drawn from a fine mesh skinned to the bones. Here a coarse cage of the same garment is simulated, 2 cm between nodes, and the fine mesh follows the cage. The cage is part of `World`, so a rewind brings back the same cloth and a replay shows it again.
 
@@ -8,9 +8,9 @@ It lives in the simulation and not in a shader for three reasons. Going back mus
 
 - **Rest shape.** The skinned mesh with its fold targets is where the cloth hangs when nothing moves. Every node is a point mass that is free to leave that place.
 - **Between steps** a node goes along with its skinned place and moves against it at its own speed. So cloth never sinks into a limb that is speeding up, and there is no jump when the next step comes, however slow the film runs.
-- **Forces.** Gravity beyond what the rest shape already carries, drag of the air on the face of the cloth, springs that make neighbours move alike (tension and bending, at a tenth of what a flat sheet would have), and a pull back to the skinned place where the garment is tight.
+- **Forces.** Gravity beyond what the rest shape already carries (the tension that carries it lets go as the body falls away under it, so a hem falls with the man), drag of the air on the face of the cloth, springs that make neighbours move alike (tension and bending, at a tenth of what a flat sheet would have), and a pull back to the skinned place where the garment is tight.
 - **Length.** One pass over all edges a step. No edge may get longer than its cloth. An edge pushed together below 95 % gives way, and the rest of that shortening is drawn as creases.
-- **Contact.** First with the patch of body behind the node, as a cylinder. Cloth that has slid or lifted off its patch by more than 18 mm is also kept out of the hulls of the segments nearby, and all cloth out of the boxes around it. Things held at the pelvis, such as spare magazines, press the cloth inward.
+- **Contact.** First with the patch of body behind the node, as a cylinder. Cloth that has slid or lifted off its patch by more than 18 mm is also kept out of the hulls of the segments nearby, and all cloth out of the boxes around it. A top that hangs over the trousers is kept outside of the nearest part of them (`Hems`, `Trousers`), wherever it has slid to and however far a thigh swings. Things held at the pelvis, such as spare magazines, press the cloth inward.
 - **Creases.** The cage says how much the cloth is pushed together at every node, and which way. The fragment shader draws creases from `tex/crease.webp`, which `assets/people/build/crease.py` computes as the buckling of a sheet that is pushed together.
 
 ## When it steps
@@ -34,9 +34,16 @@ On a 2.3 GHz Xeon, in the browser, for everybody together. `BARE=1 node tools/sp
 
 Most of the time goes into reading memory, so what a step needs of a node is kept in one small record (`Thread`), and edges are sorted into fours that share no node (`Knot`), eight fours apart from the next that touches the same one.
 
+## Flesh and hands
+
+- **Belly and thighs** each swing on their bone as one lump (`PLUMP` in `mod.rs`). The cloth over them goes along.
+- **Cheeks and forearms** are nodes of their own (`flesh.rs`) that a knock rouses and that are at rest again about a tenth of a second later.
+- **Hands** meet the real metal of the gun, magazine and round, read from its distance field. Skin is pressed flat where it lies on steel, wells up beside it and creases over a bent joint (`hide.rs`). The renderer only asks for it when the camera is near enough (`fine`).
+- `assets/people/build/give.py` writes `people/soft/<id>.flesh`. Run it after `soft.py`.
+
 ## Files
 
-`assets/people/build/soft.py` writes both files for each person from the finished GLB. **Run it again whenever a GLB is rebuilt**, or the renderer finds another number of vertices and draws that garment stiff:
+`assets/people/build/soft.py` writes the first two files for each person from the finished GLB. **Run it again whenever a GLB is rebuilt**, or the renderer finds another number of vertices and draws that garment stiff:
 
 ```sh
 cd assets/people/build
@@ -44,17 +51,16 @@ node unpack.mjs ../../../web/public/assets/people/p01.glb /tmp/people/soft/p01
 /opt/bl/bin/python soft.py p01
 ```
 
-Both start with `SOFT`, the length of the header as a 32-bit number, and a JSON header. `places` in the header gives the byte offset and the number of values of every array after it.
+All start with `SOFT`, the length of the header as a 32-bit number, and a JSON header. `places` in the header gives the byte offset and the number of values of every array after it.
 
-- `people/soft/<id>.cage` is what the simulation reads (`cage.rs`). For sheet `k`: rest places, normals, bones and weights of the nodes, the bones that hold each (`by`, without the hand for a cuff), the body behind it (`back*`, `radius`, `room`, `axis`), stiffness (`grip`, `loss`), edges (`pair`, `length`, `chord`, `pull`), triangles and fold offsets. Nodes come in order: `free` ones move, those up to `held` are skin that free ones pull on, the rest only carry the drawn mesh.
+- `people/soft/<id>.cage` is what the simulation reads (`cage.rs`). For sheet `k`: rest places, normals, bones and weights of the nodes, the bones that hold each (`by`), the body behind it (`back*`, `radius`, `room`, `axis`), stiffness (`grip`, `loss`), edges (`pair`, `length`, `chord`, `pull`), triangles and fold offsets. Nodes come in order: `free` ones move, those up to `held` are skin that free ones pull on, the rest only carry the drawn mesh.
 - `people/soft/<id>.hang` is what the renderer reads (`web/src/render/soft/hang.ts`): eight nodes and eight weights for every drawn vertex.
 
 The view `SOFT` has for each person the number of nodes and then four words a node: offset in rest space, crease, turn, crease, as eight 16-bit fractions.
 
 ## Still fake
 
-- Hands and flesh do not move yet (parts 1 and 3 of `docs/briefs/soft.md`).
-- The front of a shirt can fold inside out at the belly of someone lying bent, which shows as small dark patches. So can the hollow of the knee.
+- The inside of a shirt can come out at the belly of someone lying bent, and in the hollow of the knee. The renderer lets an inside give way to any outside close behind it, which hides most of it; now and then a small dark crack is left.
 - No skin is modelled under a shirt that rides up.
 - Clothes of two people do not touch each other.
 - Boots sometimes show through the hem of trousers when the ankle bends, and a wrist through its cuff.
