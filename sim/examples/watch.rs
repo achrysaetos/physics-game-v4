@@ -22,7 +22,7 @@ fn main() {
     for n in names {
         let w: Vec<f32> = clips.iter().map(|c| (c.name == *n) as u32 as f32).collect();
         let mut g = Gym::new(16, 1, 1000.0, 5, &clips, &w, &mats);
-        g.task = Task { push, vary: 0.0, hurt: 0.0, load: 0.0, effort: 1.0, hop: 0.0, arms: 0.0, jolt: 0.0, fell: 0.0, fade: 0.0, wall: 0.0 };
+        g.task = Task { push, vary: 0.0, hurt: 0.0, load: 0.0, effort: 1.0, hop: 0.0, arms: 0.0, aim: 0.0, jolt: 0.0, fell: 0.0, fade: 0.0, wall: 0.0 };
         g.lesson = mind.lesson();
         let judge = Judge::new(&g, |_| 1.0, &mut Rng::new(1));
         let mut d = Worker::new(1, 2, 1, 2, &world, &mind, &judge);

@@ -163,6 +163,7 @@ impl Life {
         // What a busy hand holds is not a touch.
         for (i, h) in [HAND_L, HAND_R].into_iter().enumerate() { if arms[i] { p.load[h] = 0.0; } }
         let busy = arms[0] || arms[1];
+        let held = p.shooter.as_ref().map_or(p.drives.carried, |s| s.carried(w));
         let s = self.snap(p, w);
         let mut o = [0f32; SELF + ASK];
         let yaw = feel(&s, &mut o);
@@ -174,15 +175,16 @@ impl Life {
         o[..FELT].copy_from_slice(felt);
         let of = |f: &dyn Fn(usize, usize) -> f64| -> [f32; ACTS] { std::array::from_fn(|i| f(p.act[i].0, p.act[i].1) as f32) };
         // What the muscles are being told, whoever is telling them.
-        let want = of(&|j, k| { let m = &p.muscles[j]; m.want[k] + (m.over[k] - m.want[k]) * m.over_w[k] + m.bias[k] + m.jolt[k] });
-        let lag = of(&|j, k| p.muscles[j].lag[k]);
+        let pull = |m: &super::Muscle, x: V3, k: usize| if m.over_w[k] > 0.5 && m.kp[k] > 0.0 { (x[k] / m.kp[k]).clamp(-0.6, 0.6) } else { 0.0 };
+        let want = of(&|j, k| { let m = &p.muscles[j]; m.want[k] + (m.over[k] - m.want[k]) * m.over_w[k] + m.bias[k] + m.jolt[k] + pull(m, m.push, k) });
+        let lag = of(&|j, k| { let m = &p.muscles[j]; m.lag[k] + pull(m, m.push_lag, k) });
         let f = |v: &[f64]| -> [f32; ACTS] { std::array::from_fn(|i| v[i] as f32) };
         let strength: [f32; JOINTS] = std::array::from_fn(|j| ((p.muscles[j].cap_neg + p.muscles[j].cap_pos).element_sum() / 6.0) as f32);
         known(&want, &lag, &f(&p.rest_c), &f(&p.scale), &strength, p.def.height as f32, p.def.mass as f32, p.vigor as f32, p.tone as f32, &mut o[FELT..SELF]);
         let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { p.cmd.vel } else { [0.0; 2] };
         let high = (s.o[0].y - s.floor) / p.leg;
         self.down = if self.down { high < 0.75 } else { high < 0.4 };
-        asked(&Wish { vel, heading: p.cmd.heading, crouch: p.cmd.crouch, anchor: p.cmd.anchor, busy, wall: p.drives.wall, down: self.down, held: p.drives.carried }, *root, *yaw, &mut o[SELF..]);
+        asked(&Wish { vel, heading: p.cmd.heading, crouch: p.cmd.crouch, anchor: p.cmd.anchor, busy, wall: p.drives.wall, down: self.down, held }, *root, *yaw, &mut o[SELF..]);
         for x in &mut o { *x = x.clamp(-10.0, 10.0); }
         let a = self.net.decide(&o);
         for (i, &(j, k)) in p.act.iter().enumerate() {

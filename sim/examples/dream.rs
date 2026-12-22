@@ -10,7 +10,7 @@ fn main() { run::main() }
 mod run {
     use sim::batch::{clips, dream::*, follow::*, nn::*};
     use sim::math::Rng;
-    use sim::person::track::OUT;
+    use sim::person::track::{ACTS, OUT};
     use std::io::Write;
     use std::time::Instant;
 
@@ -46,6 +46,8 @@ mod run {
         let mats: Vec<sim::body::Material> = serde_json::from_str(include_str!("../../spec/materials.json")).unwrap();
         let threads = 4;
         let mut g = Gym::new(envs, threads, 1000.0, if from.is_empty() { 1 } else { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() }, &clip, &w, &mats);
+        let aims: String = a.get("--aims", "/tmp/work/aims.bin".into());
+        g.aims = std::fs::read(aims).unwrap().chunks_exact(4 * ACTS).map(|r| std::array::from_fn(|i| f32::from_le_bytes(r[4 * i..4 * i + 4].try_into().unwrap()))).collect();
         let cl = Clips::of(&g);
         let mut rng = Rng::new(7);
         let read = |from: &str| {
@@ -74,7 +76,7 @@ mod run {
         let dir = format!("/tmp/train/{run}");
         std::fs::create_dir_all(&dir).unwrap();
         let floor = if mind.kind == Kind::Will { 0.5 } else { 0.0 };
-        let task = |g: &mut Gym, l: f64| g.task = Task { push: 100.0 * l, vary: 0.3 + 0.7 * l, hurt: 0.15 * l, load: 0.25 * l, effort: 0.3 + 0.7 * l, hop: 0.12, arms: 0.35 * l.max(floor), jolt: 0.25 * l.max(floor), fell: if floor > 0.0 { 0.3 } else { 0.0 }, fade: 0.6 * floor, wall: 0.6 * floor };
+        let task = |g: &mut Gym, l: f64| g.task = Task { push: 100.0 * l, vary: 0.3 + 0.7 * l, hurt: 0.15 * l, load: 0.25 * l, effort: 0.3 + 0.7 * l, hop: 0.12, arms: if floor > 0.0 { 0.55 } else { 0.35 * l }, aim: 0.75, jolt: 0.25 * l.max(floor), fell: if floor > 0.0 { 0.3 } else { 0.0 }, fade: 0.6 * floor, wall: 0.6 * floor };
         task(&mut g, lvl);
         let blocks = batch / 16 / threads;
         let mut judge = Judge::new(&g, |n| pick(&PLAIN, n), &mut rng);
