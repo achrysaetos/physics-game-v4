@@ -695,9 +695,10 @@ class ShopRenderer implements Renderer {
 
   private uploadPoses(f: FrameInput): void {
     const w = f.world, p = this.poses, prev = this.prev, bodyKey = (i: number) => `body:${w.bodyMeshes[f.bodies[i * STRIDE.bodies]!]}`;
-    const broke = this.shards.update(f), hurt = this.scars.update(f, this.fixed.filter((b) => b.gbuffer && b.placement.kind === 'static'), (b) => p.batchesOf(bodyKey(b)));
+    const room = this.fixed.filter((b) => b.gbuffer && b.placement.kind === 'static'), hosts = (b: number) => (b < 0 ? room : p.batchesOf(bodyKey(b)));
+    const broke = this.shards.update(f, hosts), hurt = this.scars.update(f, hosts);
     if (broke || hurt) this.batches = [...this.fixed, ...this.shards.batches(), ...this.scars.batches()];
-    this.marks.update(f.marks, f.scars ?? [], (s, i) => this.scars.seat(s, i));
+    this.marks.update(f.marks, f.scars ?? [], (s, i) => this.scars.drawn(s, i));
     p.begin(this.view.camera.position);
     p.add(f.bodies.length / STRIDE.bodies, bodyKey, f.bodies, prev?.bodies ?? null, STRIDE.bodies, 1, (i) => this.marks.run(i));
     const eye = this.view.camera.position, round = (i: number) => {

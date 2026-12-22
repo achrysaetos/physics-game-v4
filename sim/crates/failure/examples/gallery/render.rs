@@ -421,7 +421,7 @@ fn look(mat: Material, layer: Layer, p: DVec3) -> Look {
             _ => matt(c(0.85, 0.84, 0.81)),
         },
         Layer::PaperTorn => matt(if mat == Cardboard { c(0.62, 0.47, 0.30) } else { c(0.60, 0.54, 0.45) } * (1.0 + 0.14 * grit(p, 0.0005, 31))),
-        Layer::BareMetal => {
+        Layer::BareMetal | Layer::Dent => {
             let a = match mat {
                 Aluminium => c(0.86, 0.87, 0.89),
                 Brass => c(0.90, 0.70, 0.35),

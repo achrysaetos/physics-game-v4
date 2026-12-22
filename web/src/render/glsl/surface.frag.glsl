@@ -204,7 +204,7 @@ void main() {
   if (vLayer != LAYER_FACE) {
     vec4 back = vec4(-vTurn.xyz, vTurn.w);
     vec3 bump = layerSurface(s, fetchCore(vExtra.x), vLayer, vLocal, vSky.w, qrot(back, ng), qrot(back, vec3(0.0, 1.0, 0.0)));
-    s.n = normalize(ng + qrot(vTurn, bump));
+    s.n = normalize((vLayer == LAYER_DENT ? s.n : ng) + qrot(vTurn, bump));
   }
   float open_ = length(vSky.xyz);
   s.ao *= open_;

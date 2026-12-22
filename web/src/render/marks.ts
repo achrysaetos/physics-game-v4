@@ -54,8 +54,8 @@ export class MarkTable {
   /** offset * 64 + count for a loose body, 0 when it has no marks. */
   run(body: number): number { return this.bodyRuns.get(body) ?? 0; }
 
-  /** `seat` says how far the drawn face stands off the plane of a scar's cut. */
-  update(given: Float32Array, scars: readonly ScarView[], seat: (s: ScarView, cut: number) => number): void {
+  /** `drawn` gives the frame of a scar's cut as it sits on the drawn face. */
+  update(given: Float32Array, scars: readonly ScarView[], drawn: (s: ScarView, cut: number) => Float32Array): void {
     if (given.length === this.last.length && given.every((v, i) => v === this.last[i]) && scars.length === this.lastScars.length && scars.every((v, i) => v === this.lastScars[i])) return;
     this.last = given.slice(); this.lastScars = scars.slice();
     const S = STRIDE.marks, fixed: number[] = [], entries: Entry[] = [];
@@ -66,12 +66,12 @@ export class MarkTable {
     }
     for (const s of scars) s.cuts.forEach((k, i) => {
       if (!k.outline.length) return;
-      const F = k.frame, off = seat(s, i), p = k.outline, round = polar(p), at = [F[0]! + F[9]! * off, F[1]! + F[10]! * off, F[2]! + F[11]! * off] as const;
+      const F = drawn(s, i), p = k.outline, round = polar(p), at = [F[0]!, F[1]!, F[2]!] as const;
       let size = 0;
       for (let j = 0; j < p.length; j += 2) size = Math.max(size, Math.hypot(p[j]!, p[j + 1]!));
       // Powder leaves by the way in. What the bullet threw out at the back is the room's to keep.
       const powder = s.core.powder * (i === 0 ? 1 : 0.4), first = fixed.length / 4;
-      entries.push({ body: s.body, at, reach: size + (powder > 0.02 ? Math.min(POWDER, 5 * size) : 0), texels: [...at, CUT, F[9]!, F[10]!, F[11]!, size, F[3]!, F[4]!, F[5]!, round ? -round.length : p.length / 2, first, s.core.strata[0]! + Math.min(powder, 0.99) * 0.99, k.deep, s.core.ragged] });
+      entries.push({ body: s.body, at, reach: size + (powder > 0.02 ? Math.min(POWDER, 5 * size) : 0), texels: [...at, CUT + Math.min(s.core.radius, 0.99), F[9]!, F[10]!, F[11]!, size, F[3]!, F[4]!, F[5]!, round ? -round.length : p.length / 2, first, s.core.strata[0]! + Math.min(powder, 0.99) * 0.99, k.deep, s.core.ragged] });
       fixed.push(...(round ?? p)); while (fixed.length % 4) fixed.push(0);
       for (const v of [...at, size, first]) holes = (Math.imul(holes, 31) + Math.round(v * 1e5)) | 0;
     });

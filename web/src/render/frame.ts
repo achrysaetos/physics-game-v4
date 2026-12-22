@@ -36,7 +36,7 @@ export const GRAIN = { dust: 0, crumb: 1, splinter: 2, spark: 3, fibre: 4, mist:
 /** What a vertex of broken material shows: the failure crate's `Layer`. */
 export const LAYER = {
   face: 0, broken: 1, crushed: 2, paperTorn: 3, bareMetal: 4, copperSmear: 5, leadSmear: 6,
-  splitWood: 7, glassEdge: 8, thread: 9, behind: 10, crack: 11,
+  splitWood: 7, glassEdge: 8, thread: 9, behind: 10, crack: 11, dent: 12,
 } as const;
 
 export const EVENT = {
@@ -172,7 +172,10 @@ export interface Raft {
   strikeU: number; strikeV: number;
   seed: number;
 }
-export type ShardDef = { material: number } & (DamageMesh | { raft: Raft });
+/** Where a piece broke off: the prop or -1 for the room, the frame of the hit in its space, and the piece's own axes in that frame. */
+export interface Origin { body: number; face: Float32Array; lay: Float32Array }
+/** A mesh with `from` still wears the face of what it broke off, on its `LAYER.face`. */
+export type ShardDef = { material: number } & ((DamageMesh & { from?: Origin }) | { raft: Raft });
 
 /** Things that rarely change. Append-only while a world lives; a new object means a new world. */
 export interface WorldDefs {

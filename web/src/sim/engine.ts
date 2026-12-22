@@ -249,7 +249,7 @@ function readScar(f: Float32Array): ScarView {
 
 function readShape(f: Float32Array): ShardDef {
   const r = new Reader(f), material = r.one();
-  if (!r.one()) return { material, ...r.mesh() };
+  if (!r.one()) { const mesh = r.mesh(); return r.one() ? { material, ...mesh, from: { body: r.one(), face: r.many(12), lay: r.many(12) } } : { material, ...mesh }; }
   const [centreU, centreV, thick, pitch, strikeU, strikeV, seed] = r.many(7) as unknown as [number, number, number, number, number, number, number];
   return { material, raft: { centreU, centreV, thick, pitch, strikeU, strikeV, seed, outline: r.many(r.one() * 2) } };
 }

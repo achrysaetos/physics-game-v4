@@ -40,6 +40,8 @@ export function rehearsal(world: WorldDefs, specs: readonly (PersonSpec | null)[
   };
   room.filter((b) => b.placement.kind === 'static').forEach((b) => wound(b, -1));
   world.room.props.forEach((_, i) => bodyBatches(i).forEach((b) => wound(b, i)));
+  // A chip off each of those faces.
+  for (const s of scars) shardDefs.push({ material: s.material, positions: square(0), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), layer: [0, 0, 1, 1], index: s.index, from: { body: s.body, face: s.frame, lay: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]) } });
 
   const people = specs.map((spec, i) => {
     const bones = new Float32Array(22 * 7), x = -2 + (i % 5), z = -1 + Math.floor(i / 5);

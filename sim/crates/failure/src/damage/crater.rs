@@ -16,7 +16,7 @@ pub struct Spall {
     pub drift: DVec2,
     /// Direction the crater is drawn out in, length is the stretch minus one.
     pub stretch: DVec2,
-    /// Large scoops round the middle one. Half as many thin flakes come off the rim.
+    /// Large scoops round the middle one. As many thin flakes come off the rim.
     pub scoops: u8,
     /// Height of aggregate and grain standing out of the broken face.
     pub bumps: f64,
@@ -28,28 +28,49 @@ pub struct Spall {
     pub under: Layer,
 }
 
-/// One flake: a shallow round scar that is deepest off its middle.
+/// One flake: a shallow scar, round where the crack ran free and straight where it met another.
 struct Scoop {
     c: DVec2,
     r: f64,
     deep: f64,
     lean: DVec2,
+    /// Straight sides: which way each looks and how far out it lies, in radii.
+    sides: [(DVec2, f64); 4],
 }
 
 impl Scoop {
     fn at(rng: &mut Rng, c: DVec2, r: f64, deep: f64) -> Scoop {
-        Scoop { c, r, deep, lean: rng.unit2() * rng.range(0.0, 0.7) }
+        let lean = rng.unit2() * rng.range(0.0, 0.7);
+        let turn = rng.f();
+        let sides = std::array::from_fn(|i| {
+            let t = m::TAU * (i as f64 + turn + rng.range(-0.35, 0.35)) / 4.0;
+            (DVec2::new(m::cos(t), m::sin(t)), rng.range(0.55, 1.05))
+        });
+        Scoop { c, r, deep, lean, sides }
     }
     fn z(&self, p: DVec2) -> f64 {
         let q = (p - self.c) / self.r;
-        let s = q.length_squared();
+        let s = self.sides.iter().map(|(n, k)| (n.dot(q) / k).max(0.0)).fold(0.0, f64::max);
+        let s = (s * s).max(q.length_squared());
         if s >= 1.0 { 0.0 } else { -self.deep * (1.0 - s) * (1.0 + self.lean.dot(q)) }
     }
-    /// How far along `e` from the origin the scoop reaches, in units of `e`.
+    /// How far along `e` from the origin the scoop reaches, in units of `e`. Zero when the ray misses it.
     fn rim(&self, e: DVec2) -> f64 {
         let (a, b) = (e.length_squared(), e.dot(self.c));
         let disc = b * b - a * (self.c.length_squared() - self.r * self.r);
-        if disc <= 0.0 { 0.0 } else { (b + m::sqrt(disc)) / a }
+        if disc <= 0.0 {
+            return 0.0;
+        }
+        let (mut near, mut far) = ((b - m::sqrt(disc)) / a, (b + m::sqrt(disc)) / a);
+        for (n, k) in &self.sides {
+            let (speed, room) = (n.dot(e), k * self.r + n.dot(self.c));
+            if speed > 1e-9 {
+                far = far.min(room / speed);
+            } else if speed < -1e-9 {
+                near = near.max(room / speed);
+            }
+        }
+        if far > near.max(0.0) { far } else { 0.0 }
     }
 }
 
@@ -73,8 +94,8 @@ impl Bed {
             }
         };
         let k = s.scoops as usize;
-        round(k, (0.26, 0.58), (0.30, 0.56), (0.35, 0.85));
-        round(k.div_ceil(2), (0.62, 0.86), (0.16, 0.34), (0.08, 0.28));
+        round(k, (0.20, 0.55), (0.40, 0.72), (0.35, 0.85));
+        round(k, (0.55, 0.80), (0.20, 0.42), (0.08, 0.30));
         Bed { scoops, along: s.stretch.normalize_or(DVec2::X), stretch: s.stretch.length() }
     }
     fn relax(&self, p: DVec2) -> DVec2 {
@@ -110,13 +131,18 @@ impl Spall {
         let (edge, tip) = (RimNoise::new(rng, 0.7), RimNoise::new(rng, 0.9));
         let e: Vec<DVec2> = (0..n).map(|i| spoke(i, n)).collect();
         let turn = |i: usize| m::TAU * i as f64 / n as f64;
-        let crumble = |p: DVec2, by: f64| by * (0.6 * noise2(seed ^ 21, p / 3.4e-3) + 0.4 * noise2(seed ^ 22, p / 1.7e-3));
-        let ragged = 0.9e-3_f64.min(0.09 * self.radius);
+        let crumble = |p: DVec2, by: f64| by * (0.75 * noise2(seed ^ 21, p / 5.2e-3) + 0.5 * noise2(seed ^ 22, p / 2.1e-3));
+        let ragged = 1.3e-3_f64.min(0.09 * self.radius);
         let rim: Vec<f64> = (0..n)
             .map(|i| {
                 let r = bed.rim(e[i]) * (1.0 + 0.045 * edge.at(turn(i)));
                 r + crumble(e[i] * r, ragged)
             })
+            .collect();
+        // Between two flakes the edge does not run back in as deep as they would leave it.
+        let span = (n / 9).max(1);
+        let rim: Vec<f64> = (0..n)
+            .map(|i| (0..=2 * span).map(|j| rim[(i + n + j - span) % n] * (1.0 - 0.34 * (j as f64 / span as f64 - 1.0).abs())).fold(0.0, f64::max))
             .collect();
         let mean = rim.iter().sum::<f64>() / n as f64;
         let k = n as u32;
@@ -124,13 +150,13 @@ impl Spall {
         let mut cut: Vec<DVec2> = (0..n).map(|i| e[i] * rim[i]).collect();
         let mut floor = 0.0;
         if let Some(sk) = self.skim {
-            let around = Spall { radius: sk.x, scoops: 5, skim: None, ..*self };
+            let around = Spall { radius: sk.x, scoops: 7, skim: None, ..*self };
             let coat = Bed::new(&around, rng);
             let far: Vec<f64> = (0..n)
                 .map(|i| {
                     let r = coat.rim(e[i]);
                     // Here and there the coat holds right up to the crater.
-                    (r + crumble(e[i] * r, 0.8e-3)).max(rim[i] + 0.4e-3)
+                    (r + crumble(e[i] * r, 1.1e-3)).max(rim[i] + 0.4e-3)
                 })
                 .collect();
             floor = sk.y;
@@ -156,8 +182,9 @@ impl Spall {
         let pit_r: Vec<f64> = (0..n).map(|i| (self.pit.x * (1.0 + 0.17 * tip.at(turn(i))).max(0.5)).min(0.8 * rim[i])).collect();
         let sunk = self.pit.y > 0.0 && hole.is_none();
         let height = |p: DVec2, f: f64, q: f64| -> f64 {
-            let bend = DVec2::new(noise2(seed ^ 4, p / 6.5e-3), noise2(seed ^ 5, p / 6.5e-3)) * 1.6e-3_f64.min(0.07 * self.radius);
-            let grit = noise2(seed ^ 1, p / 4.5e-3) + 0.6 * noise2(seed ^ 2, p / 2.1e-3);
+            let t = DVec2::new(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y);
+            let bend = DVec2::new(noise2(seed ^ 4, t / 6.5e-3), noise2(seed ^ 5, t / 6.5e-3)) * 1.6e-3_f64.min(0.07 * self.radius);
+            let grit = noise2(seed ^ 1, t / 4.5e-3) + 0.6 * noise2(seed ^ 2, p / 2.1e-3);
             let bowl = bed.height(p + bend).min(-0.35 * self.depth * (1.0 - f * f));
             let pit = if sunk { self.pit.y * (1.0 - m::smooth(0.45, 1.2, q)) } else { 0.0 };
             (bowl + self.bumps * grit * (6.0 * (1.0 - f)).min(1.0)).min(-self.lip) - pit - floor
@@ -188,7 +215,7 @@ impl Spall {
                 rings.push(
                     (0..n)
                         .map(|i| {
-                            let p = e[i] * pit_r[i] * q;
+                            let p = e[i] * pit_r[i] * q * (1.0 + 0.10 * (1.0 - (2.0 * q - 1.0).abs()) * noise2(seed ^ 6, e[i] * 3.0 + DVec2::splat(q * 5.0)));
                             let z = height(p, p.length() / rim[i], q);
                             (p + self.drift * self.pit.y * (1.0 - m::smooth(0.45, 1.2, q))).extend(z)
                         })

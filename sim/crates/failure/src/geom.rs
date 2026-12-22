@@ -297,6 +297,8 @@ pub enum Layer {
     Behind = 10,
     /// A crack drawn as a thin dark sliver.
     Crack = 11,
+    /// Metal bent by the bullet, painted or not: the renderer works out what is left of the paint and where the bullet splashed.
+    Dent = 12,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -431,6 +433,18 @@ impl Mesh {
             let v = [lean[0] * 0.785 / SECTORS as f32, lean[1] * 0.785 / SECTORS as f32, 0.5 * open + 1e-4];
             let k = open / (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
             *sky = v.map(|x| x * k);
+        }
+    }
+    /// Leaves only the sky that shows through a round opening `wide` across half, centred at `o` over the face.
+    pub fn shade(&mut self, o: (f64, f64, f64), wide: f64) {
+        for (p, sky) in self.pos.iter().zip(&mut self.sky) {
+            let (x, y, z) = (o.0 - p[0] as f64, o.1 - p[1] as f64, (o.2 - p[2] as f64).max(2e-4));
+            let far = x * x + y * y + z * z;
+            // Seen at a slant from the side, a hole in a sheet closes up.
+            let open = (wide * wide * z / (m::sqrt(far) * (far + wide * wide))).min(1.0);
+            let had = m::sqrt(sky.iter().map(|v| (v * v) as f64).sum::<f64>()).max(1e-6);
+            let k = (open * had).max(0.02) / m::sqrt(far);
+            *sky = [(x * k) as f32, (y * k) as f32, (z * k) as f32];
         }
     }
     /// Area-weighted normals over shared vertices. Call once when done.

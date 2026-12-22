@@ -224,12 +224,18 @@ pub fn scar(o: &mut Vec<f32>, s: &Mark3) {
     mesh(o, &s.geometry.mesh);
 }
 
-/// material, then 0 and a mesh, or 1 and a raft: centre, thickness, die pitch, strike, seed, outline.
+/// material, then 0 and a mesh, or 1 and a raft: centre, thickness, die pitch, strike, seed, outline. A mesh is followed by
+/// 0, or by 1, the prop it broke off or -1, the frame of the hit there, and the piece in that frame.
 pub fn def(o: &mut Vec<f32>, d: &crate::damage::Def) {
     o.clear();
     o.push(d.mat as f32);
     match &d.look {
-        Look::Mesh(m) => { o.push(0.0); mesh(o, m); }
+        Look::Mesh(m) => {
+            o.push(0.0);
+            mesh(o, m);
+            o.push(d.from.is_some() as u32 as f32);
+            if let Some(f) = &d.from { o.push(f.prop as f32); frame(o, &f.face); frame(o, &f.lay); }
+        }
         Look::Raft(s) => {
             o.push(1.0);
             put(o, &[s.centre.x, s.centre.y, s.thick, s.dice.pitch, s.dice.origin.x, s.dice.origin.y, (s.dice.seed & 0xffff) as f64]);

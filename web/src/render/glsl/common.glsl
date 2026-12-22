@@ -29,6 +29,8 @@ float vnoise(vec3 p) {
                     mix(hash13(i + vec3(0,1,1)), hash13(i + vec3(1,1,1)), f.x), f.y), f.z);
   return a;
 }
+/** A turn onto no axis in particular, so that a flat face never cuts a noise along its grid. */
+const mat3 ASKEW = mat3(0.0, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64);
 float fbm(vec3 p) {
   float s = 0.0, a = 0.5;
   for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.03 + 17.1; a *= 0.5; }

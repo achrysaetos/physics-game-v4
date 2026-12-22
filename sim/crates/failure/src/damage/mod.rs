@@ -6,6 +6,7 @@ mod metal;
 mod paper;
 mod soft;
 mod spall;
+mod tile;
 mod timber;
 
 use crate::geom::{poly_contains, Convex, Frame, Layer, Mesh};
@@ -19,7 +20,8 @@ pub use metal::{Dish, Petals};
 pub use paper::{Blown, Punched};
 pub use soft::{Lip, Threads};
 pub use crater::Spall;
-pub use spall::{Cone, TileBreak};
+pub use spall::Cone;
+pub use tile::TileBreak;
 pub use timber::{Splintered, Tuck};
 
 /// Points round a closed outline, for every face but a crater, which takes as many as its size needs.
@@ -119,11 +121,11 @@ impl Face {
         let mut rng = Rng::new(seed as u64);
         match self {
             Face::Spall(f) => f.build(seed, &mut rng, n, hole, out),
-            Face::Tile(f) => f.build(seed, &mut rng, hole, out),
+            Face::Tile(f) => f.build(seed, hole, out),
             Face::Cone(f) => f.build(seed, &mut rng, hole, out),
             Face::Punched(f) => f.build(&mut rng, hole, out),
             Face::Blown(f) => f.build(seed, &mut rng, hole, out),
-            Face::Dish(f) => f.build(seed, &mut rng, hole, out),
+            Face::Dish(f) => f.build(hole, out),
             Face::Petals(f) => f.build(&mut rng, hole, out),
             Face::Tuck(f) => f.build(&mut rng, hole, out),
             Face::Splintered(f) => f.build(&mut rng, hole, out),
@@ -135,7 +137,7 @@ impl Face {
     fn mouth(&self) -> f64 {
         match self {
             Face::Spall(f) => f.depth,
-            Face::Tile(f) => f.spall.depth,
+            Face::Tile(f) => f.thick,
             Face::Cone(f) => f.depth,
             Face::Punched(f) => f.dimple + 0.4e-3,
             Face::Blown(f) => f.depth,
@@ -281,9 +283,18 @@ impl Scar {
         let front = self.front.build(self.seed, n, rings.as_ref().map(|r| &r.0[..]), &mut g.mesh);
         for c in &self.cracks {
             // It starts at the lip of the crater, wherever that came out.
-            let from = c.path.iter().rposition(|p| poly_contains(&front, *p)).unwrap_or(0);
-            if from + 2 <= c.path.len() {
-                crack_ribbon(&c.path[from..], c.width, c.fade, &mut g.mesh);
+            let from = c.path.iter().rposition(|p| poly_contains(&front, *p));
+            let mut path = c.path[from.unwrap_or(0)..].to_vec();
+            if let (Some(_), true) = (from, path.len() > 1) {
+                let (mut a, mut b) = (0.0, 1.0);
+                for _ in 0..8 {
+                    let t = 0.5 * (a + b);
+                    if poly_contains(&front, path[0].lerp(path[1], t)) { a = t } else { b = t }
+                }
+                path[0] = path[0].lerp(path[1], b);
+            }
+            if path.len() > 1 {
+                crack_ribbon(&path, c.width, c.fade, &mut g.mesh);
             }
         }
         if let Some((first, mid, last, layer)) = &rings {

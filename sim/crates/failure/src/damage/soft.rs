@@ -174,7 +174,7 @@ impl Job<'_, '_> {
             self.back(Face::Lip(rim), r * 4.0);
             if let Some(fan) = self.exit_fan(16.0, r, (0.0, 0.5)) {
                 self.crumbs(fan, GrainKind::Crumb, mat, 14, (0.4e-3, 1.8e-3), 0.0);
-                self.chips(fan, mat, 0.25e-6, 3, 0.4);
+                self.chips(fan, mat, 0.25e-6, 3, 0.4, 0.0);
             }
         }
     }

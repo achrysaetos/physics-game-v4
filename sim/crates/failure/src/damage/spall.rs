@@ -1,118 +1,10 @@
-//! Brittle solids: concrete, brick, plaster, glazed tile and the punched hole in glass.
-use super::{ADHESIVE, ang, BASE_COAT, wander, Crack, Face, GrainKind, Job, Piece, Spall, N};
-use crate::geom::{poly_area, Convex, Layer, Mesh};
+//! Brittle solids: concrete, brick, plaster and the punched hole in glass.
+use super::{ang, wander, Crack, Face, GrainKind, Job, Spall, ADHESIVE, BASE_COAT, N};
+use crate::geom::{Layer, Mesh};
 use crate::material::Material;
 use crate::rng::{noise2, RimNoise, Rng};
 use crate::m;
 use glam::{DVec2, DVec3};
-
-/// Glazed tile: a chip in the glaze, cracks to the edges, and whole wedges off the wall.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TileBreak {
-    pub spall: Spall,
-    /// Corners of the tile in face coordinates, counter-clockwise.
-    pub corners: [DVec2; 4],
-    /// Crack directions, sorted angles.
-    pub cracks: Vec<f64>,
-    /// Bit i set: the wedge between crack i and crack i + 1 has fallen off.
-    pub gone: u32,
-    pub thick: f64,
-}
-
-fn dir(a: f64) -> DVec2 {
-    DVec2::new(m::cos(a), m::sin(a))
-}
-
-impl TileBreak {
-    fn edge(&self, e: DVec2) -> f64 {
-        let mut best = f64::INFINITY;
-        for i in 0..4 {
-            let (a, b) = (self.corners[i], self.corners[(i + 1) % 4]);
-            let n = -(b - a).perp();
-            let (nd, ne) = (n.dot(a), n.dot(e));
-            if ne > 1e-12 {
-                best = best.min(nd / ne);
-            }
-        }
-        best.max(1e-4)
-    }
-    /// Outline of wedge `i` from the chip to the edge of the tile, counter-clockwise.
-    pub fn wedge(&self, i: usize) -> Vec<DVec2> {
-        let a = self.cracks[i];
-        let b = self.cracks[(i + 1) % self.cracks.len()];
-        let span = (b - a).rem_euclid(m::TAU);
-        let inner = self.spall.radius * 0.75;
-        let mut out = vec![dir(b) * inner.min(self.edge(dir(b))), dir(a) * inner.min(self.edge(dir(a))), dir(a) * self.edge(dir(a))];
-        let mut mid: Vec<(f64, DVec2)> = self
-            .corners
-            .iter()
-            .map(|c| ((m::atan2(c.y, c.x) - a).rem_euclid(m::TAU), *c))
-            .filter(|c| c.0 > 1e-6 && c.0 < span - 1e-6)
-            .collect();
-        mid.sort_by(|x, y| x.0.total_cmp(&y.0));
-        out.extend(mid.iter().map(|c| c.1));
-        out.push(dir(b) * self.edge(dir(b)));
-        out
-    }
-
-    pub(super) fn build(&self, seed: u32, rng: &mut Rng, hole: Option<&[DVec3]>, out: &mut Mesh) -> Vec<DVec2> {
-        let chip = self.spall.build(seed, rng, N, hole, out);
-        if self.gone == 0 {
-            return chip;
-        }
-        let k = self.cracks.len();
-        let bed = -self.thick + 0.5e-3;
-        let mut cut: Vec<DVec2> = Vec::new();
-        for i in 0..k {
-            let (a, b) = (self.cracks[i], self.cracks[(i + 1) % k]);
-            let span = (b - a).rem_euclid(m::TAU);
-            if self.gone & (1 << i) == 0 {
-                cut.extend(chip.iter().filter(|p| {
-                    let t = (m::atan2(p.y, p.x) - a).rem_euclid(m::TAU);
-                    t < span && p.length() < self.edge(p.normalize())
-                }));
-                continue;
-            }
-            let w = self.wedge(i);
-            cut.extend(&w[2..]);
-            // Mortar bed with the comb marks of the trowel.
-            let c = DVec2::ZERO;
-            let teeth = 44;
-            for t in 0..teeth {
-                let at = |j: usize| {
-                    let e = dir(a + span * j as f64 / teeth as f64);
-                    e * self.edge(e)
-                };
-                let (p, q) = (at(t), at(t + 1));
-                let mut last: Option<(u32, u32)> = None;
-                for s in 0..=32 {
-                    let f = s as f64 / 32.0;
-                    let z = |p: DVec2| bed + 0.45e-3 * m::smooth(-0.6, 0.8, m::sin(p.y * m::TAU / 12e-3)) + 0.2e-3 * noise2(seed ^ 9, p / 9e-3);
-                    let (u, v) = (c.lerp(p, f), c.lerp(q, f));
-                    let ids = (out.vert(u.extend(z(u)), Layer::Behind, 1.0), out.vert(v.extend(z(v)), Layer::Behind, 1.0));
-                    if let Some(l) = last {
-                        out.tri.push([l.0, ids.0, ids.1]);
-                        out.tri.push([l.0, ids.1, l.1]);
-                    }
-                    last = Some(ids);
-                }
-            }
-            for j in 1..w.len() {
-                // No wall is left standing between two wedges that both fell.
-                let beside = if j == 1 { Some((i + k - 1) % k) } else if j + 1 == w.len() { Some((i + 1) % k) } else { None };
-                if beside.is_some_and(|b| self.gone & (1 << b) != 0) {
-                    continue;
-                }
-                let (p, q) = (w[j], w[(j + 1) % w.len()]);
-                let v = [p.extend(0.0), q.extend(0.0), q.extend(bed), p.extend(bed)].map(|x| out.vert(x, Layer::Broken, 1.0));
-                out.tri.push([v[0], v[2], v[1]]);
-                out.tri.push([v[0], v[3], v[2]]);
-            }
-        }
-        cut.sort_by(|p, q| m::atan2(p.y, p.x).total_cmp(&m::atan2(q.y, q.x)));
-        cut
-    }
-}
 
 /// Punched hole in glass: small on the struck side, a polished flared shell on the far side.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -154,7 +46,7 @@ impl Cone {
 
 impl Job<'_, '_> {
     /// What shows inside, from the face down. Plaster is a fine coat over a coarse one.
-    fn strata(&mut self, skim: Option<f64>) {
+    pub(super) fn strata(&mut self, skim: Option<f64>) {
         let h = self.cx.hit;
         let below = |m: Material| if m == Material::Plaster { if h.material == Material::Tile { ADHESIVE } else { BASE_COAT } } else { m as u8 };
         let mut out: Vec<(u8, f64)> = Vec::with_capacity(4);
@@ -226,12 +118,12 @@ impl Job<'_, '_> {
             *slot = e.filter(|e| e.dist < outer * 1.5);
         }
         if mat == Material::Plaster || (mat == Material::Brick && self.cx.lost > 700.0) {
-            let count = (self.rng.range(1.0, 5.0) * m::smooth(20.0, 200.0, e)) as usize;
+            let count = (self.rng.range(1.0, 4.0) * m::smooth(20.0, 200.0, e)) as usize;
             for _ in 0..count {
                 let a = self.rng.unit2();
-                let len = outer * self.rng.range(1.0, 3.2);
+                let len = outer * self.rng.range(0.9, 2.6);
                 let path = wander(a * outer * 0.5, a, len, 0.22, self.rng);
-                let width = self.rng.range(0.25e-3, 0.6e-3);
+                let width = self.rng.range(0.15e-3, 0.45e-3);
                 self.made.scar.cracks.push(Crack { path, width, fade: 1.0 });
             }
         }
@@ -242,7 +134,18 @@ impl Job<'_, '_> {
         }
 
         let fan = self.back_fan(26.0, radius * 0.6, (0.45, 1.3));
-        self.chips(fan, mat, volume, chips, 0.42);
+        // Every coat the bowl reaches gives its share, and only the first has the face on it.
+        let mut from = 0.0;
+        let mut of = mat;
+        for bond in self.cx.hit.bonds.into_iter().chain([None]) {
+            let to = bond.map_or(depth, |b| b.depth.min(depth));
+            let share = (1.0 - from / depth).powi(2) - (1.0 - to / depth).powi(2);
+            if share > 0.02 {
+                self.chips(fan, of, volume * share, 1 + (chips as f64 * share) as usize, 0.42, if from == 0.0 { 0.6 } else { 0.0 });
+            }
+            let Some(b) = bond else { break };
+            (from, of) = (to, b.material);
+        }
         let density = mat.props().density;
         self.crumbs(fan, GrainKind::Crumb, mat, 26, (0.4e-3, 2.2e-3), 0.0);
         // Crushed stone squirts out along the walls of the crater first, in a hollow cone; the rest is pushed out slowly after it.
@@ -265,7 +168,7 @@ impl Job<'_, '_> {
             let v = back.volume();
             self.back(Face::Spall(back), back_radius * 1.5);
             if let Some(fan) = self.exit_fan(38.0, back_radius * 0.6, (0.0, 0.6)) {
-                self.chips(fan, mat, v, chips + 3, 0.40);
+                self.chips(fan, mat, v, chips + 3, 0.40, 0.0);
                 self.crumbs(fan, GrainKind::Crumb, mat, 30, (0.4e-3, 2.6e-3), 0.0);
                 self.dust(fan.at(24.0), mat, v * density * 0.05, 26, 0.018, 0.6);
             }
@@ -280,97 +183,6 @@ impl Job<'_, '_> {
             };
             self.back(Face::Spall(shallow), back_radius * 1.4);
         }
-    }
-
-    pub(super) fn tile(&mut self) {
-        let cell = self.cell();
-        let f = self.cx.frame;
-        let h = cell.size * 0.5;
-        let corner = |x: f64, y: f64| f.to_local(cell.centre + cell.u * x + cell.v * y).truncate();
-        let mut corners = [corner(-h.x, -h.y), corner(h.x, -h.y), corner(h.x, h.y), corner(-h.x, h.y)];
-        if poly_area(&corners) < 0.0 {
-            corners.reverse();
-        }
-        let e = self.cx.lost * if self.cx.skipped { 0.5 } else { 1.0 };
-        let cal = self.cx.before.calibre;
-        let radius = (2.9e-3 * m::cbrt(e) * self.rng.spread(0.22)).max(cal * 0.9);
-        let depth = self.cx.thick * if self.through() { 0.45 } else { self.rng.range(0.55, 0.95) };
-        let spall = Spall {
-            radius,
-            depth,
-            pit: DVec2::new(cal * 0.7, 0.0),
-            drift: DVec2::ZERO,
-            stretch: self.tangent.normalize_or_zero() * (self.stretch() - 1.0),
-            scoops: self.rng.int(5, 8) as u8,
-            bumps: 0.12e-3,
-            lip: 0.2e-3,
-            skim: None,
-            under: Layer::Broken,
-        };
-        let force = m::smooth(40.0, 900.0, e);
-        let count = (3.0 + 5.0 * force + self.rng.range(-0.5, 1.5)) as usize;
-        let turn = self.rng.f() * m::TAU;
-        let mut cracks: Vec<f64> = (0..count)
-            .map(|i| (turn + m::TAU * (i as f64 + self.rng.range(-0.28, 0.28)) / count as f64).rem_euclid(m::TAU))
-            .collect();
-        cracks.sort_by(f64::total_cmp);
-        let mut tile = TileBreak { spall, corners, cracks, gone: 0, thick: self.cx.thick };
-        for i in 0..count {
-            let w = tile.wedge(i);
-            let area = poly_area(&w);
-            let span = (tile.cracks[(i + 1) % count] - tile.cracks[i]).rem_euclid(m::TAU);
-            // Small wedges hold on to little adhesive.
-            let p = (0.12 + 0.62 * force) * (1.0 - m::smooth(0.12, 0.5, area / (cell.size.x * cell.size.y)) * 0.7);
-            if span < 2.6 && area > 1e-4 && self.rng.chance(p) {
-                tile.gone |= 1 << i;
-                let c = w.iter().copied().sum::<DVec2>() / w.len() as f64;
-                let mut shape = Convex::prism(&w.iter().map(|p| *p - c).collect::<Vec<_>>(), 0.5 * self.cx.thick);
-                let (v, shift) = shape.recentre();
-                let out = self.rng.range(0.4, 2.2);
-                let density = Material::Tile.props().density;
-                self.made.pieces.push(Piece {
-                    material: Material::Tile,
-                    shape,
-                    pos: f.to_world((c + shift.truncate()).extend(0.5e-3 - 0.5 * self.cx.thick + shift.z)),
-                    rot: f.rot(),
-                    vel: f.dir_to_world((c.normalize_or_zero() * out * 0.35).extend(out)),
-                    ang: self.rng.unit3() * self.rng.range(0.5, 5.0),
-                    mass: v * density,
-                });
-            }
-        }
-        for (i, &a) in tile.cracks.iter().enumerate() {
-            let far = tile.edge(dir(a));
-            let from = radius * 0.7;
-            if far <= from {
-                continue;
-            }
-            let steps = 9;
-            let bow = self.rng.range(-1.0, 1.0) * 1.5e-3;
-            let path = (0..=steps)
-                .map(|s| {
-                    let t = s as f64 / steps as f64;
-                    let side = bow * m::sin(t * m::PI) + 0.35e-3 * self.rng.gauss() * (s > 0 && s < steps) as u32 as f64;
-                    dir(a) * m::mix(from, far, t) + dir(a).perp() * side
-                })
-                .collect();
-            let prev = (i + count - 1) % count;
-            let open = tile.gone & (1 << i | 1 << prev) != 0;
-            if !open {
-                let width = self.rng.range(0.25e-3, 0.55e-3);
-                self.made.scar.cracks.push(Crack { path, width, fade: 0.25 });
-            }
-        }
-        let volume = spall.volume();
-        self.front(Face::Tile(tile), cell.size.length());
-        if self.through() {
-            let br = radius * self.rng.range(1.1, 1.5);
-            self.back(Face::Spall(Spall { radius: br, stretch: DVec2::ZERO, ..spall }), br * 1.4);
-        }
-        let fan = self.back_fan(24.0, radius * 0.6, (0.1, 1.2));
-        self.chips(fan, Material::Tile, volume, 9, 0.30);
-        self.crumbs(fan, GrainKind::Crumb, Material::Tile, 34, (0.3e-3, 1.8e-3), 0.0);
-        self.dust(self.back_fan(70.0, radius * 0.4, (0.5, 1.2)), Material::Tile, volume * 2300.0 * 0.1, 18, 0.010, 0.4);
     }
 
     pub(super) fn glass(&mut self) {
@@ -395,7 +207,7 @@ impl Job<'_, '_> {
         self.back(Face::Cone(Cone { radius: wide, depth: self.cx.thick * 0.80, ripple: 0.12e-3 }), wide);
         if let Some(fan) = self.exit_fan(45.0, wide * 0.7, (0.0, 0.55)) {
             let v = m::PI * self.cx.thick * 0.35 * (wide * wide - hole * hole);
-            self.chips(fan, mat, v, 6, 0.35);
+            self.chips(fan, mat, v, 6, 0.35, 0.0);
             self.crumbs(fan, GrainKind::Crumb, mat, 60, (0.2e-3, 1.8e-3), 0.0);
             self.dust(fan, mat, 0.25e-3, 16, 0.014, 0.45);
         }

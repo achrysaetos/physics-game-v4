@@ -4,7 +4,10 @@ import type { Batch } from './surfaces';
 /** What the drawn surface is like at one point: how far it stands off the hit's plane, its normal, and everything its texture hangs on. */
 export interface Spot { z: number; n: [number, number, number]; uv: [number, number]; uv1: [number, number]; tint: [number, number, number, number] }
 
+type Weights = [number, number, number];
 const BINS = 12;
+/** How far behind the simulation's plain solid the thing drawn may lie, m. */
+const DEEP = 0.07;
 const boxes = new WeakMap<THREE.BufferGeometry, THREE.Box3>();
 const I = new THREE.Matrix4();
 
@@ -42,13 +45,15 @@ export class Skin {
         }
         const [x0, x1, x2] = X as [number, number, number], [y0, y1, y2] = Y as [number, number, number], [z0, z1, z2] = Z as [number, number, number];
         if (Math.max(x0, x1, x2) < -size || Math.min(x0, x1, x2) > size || Math.max(y0, y1, y2) < -size || Math.min(y0, y1, y2) > size) continue;
-        if (Math.max(z0, z1, z2) < -0.05 || Math.min(z0, z1, z2) > 0.03) continue;
+        if (Math.max(z0, z1, z2) < -DEEP || Math.min(z0, z1, z2) > 0.03) continue;
         const nz = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0), long = Math.hypot((y1 - y0) * (z2 - z0) - (y2 - y0) * (z1 - z0), (z1 - z0) * (x2 - x0) - (z2 - z0) * (x1 - x0), nz);
         if (!(nz > 0.2 * long)) continue;
         const z = skin.keep(X, Y, Z, V);
-        if (z !== null) score = Math.min(score, Math.abs(z) + (z > 0.025 ? 1 : 0) + (b.surface.mat === mat ? 0 : 0.004));
+        // Another material a hair in front is a sheet that hides what was hit: the wool in a door is not painted steel.
+        const other = b.surface.mat !== mat, hides = other && b.placement.kind === 'static' && z !== null && z > 4e-4;
+        if (z !== null && !hides) score = Math.min(score, Math.abs(z) + (z > 0.025 ? 1 : 0) + (other ? 0.004 : 0));
       }
-      if (score < least && score < 0.034) { least = score; best = skin; }
+      if (score < least && score < DEEP) { least = score; best = skin; }
     }
     return best;
   }
@@ -62,33 +67,56 @@ export class Skin {
     return Math.min(...w) >= -1e-6 ? w[0] * Z[0]! + w[1] * Z[1]! + w[2] * Z[2]! : null;
   }
 
-  private weights(t: number, x: number, y: number): [number, number, number] {
+  private weights(t: number, x: number, y: number): Weights {
     const c = this.corners, o = t * 9, ax = c[o]!, ay = c[o + 1]!, bx = c[o + 3]!, by = c[o + 4]!, cx = c[o + 6]!, cy = c[o + 7]!;
     const det = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay), v = ((x - ax) * (cy - ay) - (cx - ax) * (y - ay)) / det, w = ((bx - ax) * (y - ay) - (x - ax) * (by - ay)) / det;
     return [1 - v - w, v, w];
   }
 
-  /** The surface at a point of the hit's plane. Past its last triangle the texture runs on and the light stays that of the edge. */
-  at(x: number, y: number): Spot {
+  /**
+   * Picks the one patch of baked light that covers most of these points (u, v pairs). A break across an edge of the room
+   * is a surface of its own: lit half from one patch and half from another it would show a seam where the edge used to be.
+   */
+  settle(rim: ArrayLike<number>): void {
+    const a = this.batch.mesh.geometry.getAttribute('uv1'), n = this.verts.length / 3;
+    if (!a || n < 2) return;
+    const root = Int32Array.from({ length: n }, (_, i) => i), top = (i: number) => { while (root[i] !== i) i = root[i] = root[root[i]!]!; return i; }, first = new Map<string, number>();
+    this.verts.forEach((v, i) => { const t = Math.floor(i / 3), key = `${a.getX(v).toFixed(5)} ${a.getY(v).toFixed(5)}`, o = first.get(key); if (o === undefined) first.set(key, t); else root[top(t)] = top(o); });
+    const votes = new Map<number, number>();
+    for (let i = 0; i < rim.length; i += 2) { const c = top(this.locate(rim[i]!, rim[i + 1]!).tri); votes.set(c, (votes.get(c) ?? 0) + 1); }
+    if (votes.size < 2) return;
+    const main = [...votes].reduce((x, y) => (y[1] > x[1] ? y : x))[0];
+    this.lit = root.map((_, i) => (top(i) === main ? 1 : 0));
+  }
+  private lit: Int32Array | null = null;
+
+  /** The topmost triangle over a point, or else the nearest: its weights there, and the same held inside it. */
+  private locate(x: number, y: number, only: Int32Array | null = null): { tri: number; w: Weights; held: Weights } {
     const c = this.corners, bin = (v: number) => Math.min(BINS - 1, Math.max(0, Math.floor((v / this.reach + 1) * 0.5 * BINS)));
-    let tri = -1, w: [number, number, number] = [1, 0, 0], high = -Infinity;
+    let tri = -1, w: Weights = [1, 0, 0], high = -Infinity;
     for (const t of this.bins[bin(x) + bin(y) * BINS]!) {
+      if (only && !only[t]) continue;
       const k = this.weights(t, x, y);
       if (Math.min(k[0], k[1], k[2]) < -1e-5) continue;
       const z = k[0] * c[t * 9 + 2]! + k[1] * c[t * 9 + 5]! + k[2] * c[t * 9 + 8]!;
       if (z > high) { high = z; tri = t; w = k; }
     }
-    let held = w;
-    if (tri < 0) {
-      let off = Infinity;
-      for (let t = 0; t < this.verts.length / 3; t++) {
-        const k = this.weights(t, x, y), h = k.map((v) => Math.max(v, 0)) as [number, number, number], s = h[0] + h[1] + h[2]; h[0] /= s; h[1] /= s; h[2] /= s;
-        const d = Math.hypot(h[0] * c[t * 9]! + h[1] * c[t * 9 + 3]! + h[2] * c[t * 9 + 6]! - x, h[0] * c[t * 9 + 1]! + h[1] * c[t * 9 + 4]! + h[2] * c[t * 9 + 7]! - y);
-        if (d < off) { off = d; tri = t; w = k; held = h; }
-      }
+    if (tri >= 0) return { tri, w, held: w };
+    let off = Infinity, held = w;
+    for (let t = 0; t < this.verts.length / 3; t++) {
+      if (only && !only[t]) continue;
+      const k = this.weights(t, x, y), h = k.map((v) => Math.max(v, 0)) as Weights, s = h[0] + h[1] + h[2]; h[0] /= s; h[1] /= s; h[2] /= s;
+      const d = Math.hypot(h[0] * c[t * 9]! + h[1] * c[t * 9 + 3]! + h[2] * c[t * 9 + 6]! - x, h[0] * c[t * 9 + 1]! + h[1] * c[t * 9 + 4]! + h[2] * c[t * 9 + 7]! - y);
+      if (d < off) { off = d; tri = t; w = k; held = h; }
     }
-    const g = this.batch.mesh.geometry, V = [this.verts[tri * 3]!, this.verts[tri * 3 + 1]!, this.verts[tri * 3 + 2]!] as const;
-    const mix = (name: string, size: number, by: readonly [number, number, number]): number[] => {
+    return { tri, w, held };
+  }
+
+  /** The surface at a point of the hit's plane. Past its last triangle the texture runs on and the light stays that of the edge. */
+  at(x: number, y: number): Spot {
+    const c = this.corners, { tri, w, held } = this.locate(x, y), lamp = this.lit && !this.lit[tri] ? this.locate(x, y, this.lit) : { tri, held };
+    const g = this.batch.mesh.geometry, corner = (t: number) => [this.verts[t * 3]!, this.verts[t * 3 + 1]!, this.verts[t * 3 + 2]!] as const;
+    const mix = (name: string, size: number, by: Weights, V = corner(tri)): number[] => {
       const a = g.getAttribute(name); if (!a) return new Array<number>(size).fill(name === 'color' ? 1 : 0);
       return Array.from({ length: size }, (_, i) => (i < a.itemSize ? by[0] * a.getComponent(V[0], i) + by[1] * a.getComponent(V[1], i) + by[2] * a.getComponent(V[2], i) : 1));
     };
@@ -96,7 +124,7 @@ export class Skin {
     if (n.z < 0.2) n.set(0, 0, 1);
     return {
       z: held[0] * c[tri * 9 + 2]! + held[1] * c[tri * 9 + 5]! + held[2] * c[tri * 9 + 8]!, n: [n.x, n.y, n.z],
-      uv: mix('uv', 2, w) as Spot['uv'], uv1: mix('uv1', 2, held) as Spot['uv1'], tint: mix('color', 4, held) as Spot['tint'],
+      uv: mix('uv', 2, w) as Spot['uv'], uv1: mix('uv1', 2, lamp.held, corner(lamp.tri)) as Spot['uv1'], tint: mix('color', 4, held) as Spot['tint'],
     };
   }
 }

@@ -316,7 +316,7 @@ impl Job<'_, '_> {
         self.back(Face::Blown(blown), wide * 2.0);
         if let Some(fan) = self.exit_fan(0.11 * speed + 3.0, wide * 0.6, (0.0, 0.5)) {
             let volume = 0.45 * m::PI * wide * wide * blown.depth;
-            self.chips(fan.at(0.05 * speed + 2.0), mat, volume * 0.55, 7, 0.6);
+            self.chips(fan.at(0.05 * speed + 2.0), mat, volume * 0.55, 7, 0.6, 0.0);
             self.crumbs(fan, GrainKind::Crumb, mat, 46, (0.4e-3, 2.6e-3), 0.0);
             // The plug goes with the bullet; the gypsum that breaks off around it only spills out behind.
             let fines = volume * 700.0 * 0.15;
