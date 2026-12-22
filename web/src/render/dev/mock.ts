@@ -4,6 +4,7 @@ import { SEGMENTS, type CameraState, type FrameInput, type OverlayItems, type Pe
 import { bends, type PersonSpec } from '../people';
 import poses from '../../../../assets/people/poses.json';
 import { gunDefs } from './guns';
+import type { Area } from '../../world/area';
 
 const room = roomJson as unknown as RoomSpec;
 const spawns = roomJson.spawns;
@@ -58,6 +59,12 @@ export const world: WorldDefs = {
   }),
 };
 
+/** Opens places beside the shop: `world=street` in the page's address. The people then stand out there. */
+export function openMock(areas: readonly Area[]): void {
+  Object.assign(world, { areas, bodyMeshes: [room, ...areas].flatMap((r) => r.props.map((p) => p.mesh)) });
+}
+const outThere = () => (scene.has('indoors') ? undefined : world.areas?.findLast((a) => a.spawns)?.spawns);
+
 export const scene = new Set<string>();
 /** Puts one person from `assets/people/poses.json` in a chosen spot: `pose=slump&at=-3.4,1.2,-90` (x, z, yaw in degrees), `face=` in place of the pose's own look. */
 export const model: { pose: string | null; at: [number, number, number]; face: number[] | null } = { pose: null, at: [4.8, 0.1, -90], face: null };
@@ -75,20 +82,23 @@ export const fixture: { scars: ScarView[]; glass: Float32Array; gun: { index: nu
 
 /** A made-up but steady world: the room at rest, people swaying, a shot now and then. */
 export function mockFrame(time: number, dt: number): FrameInput {
-  const bodies = new Float32Array(room.props.length * 8);
-  room.props.forEach((p, i) => bodies.set([i, ...p.pos, ...p.quat], i * 8));
+  const props = [room, ...(world.areas ?? [])].flatMap((r) => r.props), bodies = new Float32Array(props.length * 8), street = outThere();
+  props.forEach((p, i) => bodies.set([i, ...p.pos, ...p.quat], i * 8));
   const people: PersonView[] = [];
   const add = (bones: Float32Array, curl = 0.35, face: number[] = [0.12, 0, 0, 0, 0, 0]) => people.push({ bones, fingers: bends(new Array<number>(10).fill(curl)), face: new Float32Array(face) });
   const sway = Math.sin(time * 1.3) * 0.012, down = ax(0, 0, 1, -0.62), downR = ax(0, 0, 1, 0.62);
   // Aiming: both arms swung forward and in from the rest pose.
-  add(pose(spawns.shooter.pos, spawns.shooter.yaw, { 1: ax(1, 0, 0, 0.05), 7: mul(ax(0, 1, 0, -1.25), ax(0, 0, 1, 0.72)), 8: ax(0, 1, 0, -0.35), 11: mul(ax(0, 1, 0, 1.25), ax(0, 0, 1, -0.72)), 12: ax(0, 1, 0, 0.35) }, rest(CAST[0]!)), 0.8);
-  add(pose(spawns.people[0]!.pos, spawns.people[0]!.yaw, { 1: ax(1, 0, 0, 0.03 + sway), 7: down, 11: downR }, rest(CAST[1]!)));
+  const me = street?.shooter ?? spawns.shooter;
+  add(pose(me.pos, me.yaw, { 1: ax(1, 0, 0, 0.05), 7: mul(ax(0, 1, 0, -1.25), ax(0, 0, 1, 0.72)), 8: ax(0, 1, 0, -0.35), 11: mul(ax(0, 1, 0, 1.25), ax(0, 0, 1, -0.72)), 12: ax(0, 1, 0, 0.35) }, rest(CAST[0]!)), 0.8);
+  const you = street?.people[0] ?? spawns.people[0]!;
+  add(pose(you.pos, you.yaw, { 1: ax(1, 0, 0, 0.03 + sway), 7: down, 11: downR }, rest(CAST[1]!)));
   add(pose([2.9, 0, -0.4], 1.9, { 0: ax(1, 0, 0, 0.1), 7: down, 11: downR, 14: ax(1, 0, 0, -0.25), 18: ax(1, 0, 0, 0.2) }, rest(CAST[2]!)));
   if (scene.has('run')) people[1] = { ...people[1]!, bones: pose([4.8 - (time % 3) * 1.6, 0, 0.1], -Math.PI / 2, { 7: ax(1, 0, 0, Math.sin(time * 9)), 11: ax(1, 0, 0, -Math.sin(time * 9)), 14: ax(1, 0, 0, -Math.sin(time * 9) * 0.6), 18: ax(1, 0, 0, Math.sin(time * 9) * 0.6) }, rest(CAST[1]!)) };
   // Lying on his back.
   add(pose([0.4, 0, 0.2], 0.7, { 7: down, 14: ax(0, 0, 1, 0.15), 15: ax(1, 0, 0, 0.5) }, rest(CAST[3]!), 0.86, ax(1, 0, 0, -Math.PI / 2)));
   for (let i = 4; i < CAST.length; i++) add(pose([-3.4 + (i - 4) * 1.35, 0, 1.3 + hash(i) * 1.2], hash(i + 20) * 6.28, { 7: ax(0, 0, 1, -0.2 - hash(i + 30) * 0.5), 11: ax(0, 0, 1, 0.1 + hash(i + 40) * 0.6), 14: ax(0, 0, 1, 0.2 * hash(i + 50)), 15: ax(1, 0, 0, 0.9 * hash(i + 60)) }, rest(CAST[i]!), 0.86, ax(1, 0, 0, -Math.PI / 2)));
 
+  if (street) for (let i = 2; i < people.length; i++) { const s = street.people[(i - 1) % street.people.length]!; people[i] = { ...people[i]!, bones: pose(s.pos, s.yaw, { 7: down, 11: downR, 14: ax(1, 0, 0, -0.2), 18: ax(1, 0, 0, 0.15) }, rest(CAST[i]!)) }; }
   if (model.pose) people.forEach((_, i) => { people[i] = i === 1 ? posed(CAST[1]!) : { ...people[i]!, bones: pose([0, -40, 0], 0, {}, rest(CAST[i]!)) }; });
 
   const rounds: number[] = [];
@@ -125,7 +135,7 @@ export function mockFrame(time: number, dt: number): FrameInput {
   if (scene.has('bullet')) bullets.push(-3.75, 1.43, 0.1, 360, 0, 0, 0.009, 0);
   const held = fixture.gun, away = (i: number) => new Float32Array((1 + gunDefs[i]!.parts.length) * 7).fill(-50);
   if (held) rounds.push(...held.rounds);
-  const panes = new Float32Array(room.panes.length * 8);
+  const panes = new Float32Array([room, ...(world.areas ?? [])].reduce((n, r) => n + r.panes.length, 0) * 8);
   if (scene.has('ruin')) panes.set([2], (room.panes.length - 1) * 8);
   if (scene.has('craze')) { panes.set([1, 0.23, 0.285, 9, 0.01], (room.panes.length - 1) * 8); panes.set([1, 0.1, 0.2, 0.61, 0.01], 0); }
   return {

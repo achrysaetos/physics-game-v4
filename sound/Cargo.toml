@@ -17,6 +17,9 @@ name = "bench"
 [[bin]]
 name = "room_ir"
 
+[[bin]]
+name = "room_bench"
+
 [profile.release]
 opt-level = 3
 lto = true
