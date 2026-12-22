@@ -49,6 +49,7 @@ node tools/play.mjs out                           # the real app, played with mo
 node tools/session.mjs sessions/point.mjs out     # the same on a clock of its own: a film as a fast machine would show it, and checks of aim, view and time
 node tools/rewind.mjs                             # looks back over ten seconds in every way and compares, and plays with the time keys
 node tools/crane.mjs                              # zooms, turns and walks from every side and checks the camera, in 3 s
+node tools/aside.mjs                              # shoots people among the furniture and checks what gets out of the way of whom, in a minute
 node tools/speed.mjs                              # what the simulation costs per picture
 ```
 

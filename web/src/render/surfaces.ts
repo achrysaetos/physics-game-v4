@@ -135,6 +135,7 @@ export class SurfaceFactory {
     if (placement.kind === 'skinned') { defines.SKINNED = ''; if (s.morph) defines.MORPH = ''; if (s.folds) defines.FOLDS = ''; if (s.soft) defines.SOFT = ''; if (s.over) defines.OVER = ''; }
     const vertexOnly = { ...defines };
     if (placement.kind === 'slotted' || placement.kind === 'instanced' && placement.object === Kind.Prop) defines.WALLED = '';
+    else if (placement.kind === 'instanced') defines.LOOSE = '';
     if (s.normalMap && has('uv')) defines.NORMALMAP = '';
     if (s.orm) { defines.ORM = ''; if (s.ormAo) defines.ORM_AO = ''; }
     if (s.lightMap && has('uv1')) defines.LIGHTMAP = '';
