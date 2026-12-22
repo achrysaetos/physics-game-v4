@@ -671,6 +671,14 @@ impl Hold {
         o
     }
 
+    /// How fast the chest turns and nods.
+    fn rates(&self, t: &mut Tape, m: &Body) -> (X, X) {
+        let sum = |t: &mut Tape, x: X, at: [usize; 3]| at.into_iter().fold(x, |x, i| t.add(x, m.cd.at(i, 1)));
+        let spin = sum(t, m.w.at(1, 1), self.spin);
+        let r = t.turn(m.w, m.h, -1.0);
+        (spin, sum(t, r.at(0, 1), self.tip))
+    }
+
     fn take(&self, t: &mut Tape, m: &Body, h: usize, want: X) -> X {
         let w = t.mul(want, self.on[h]);
         let w = t.add(w, self.base[h]);
@@ -686,10 +694,7 @@ impl Hold {
         let (a, b) = (t.mul(way.at(0, 1), fz), t.mul(way.at(1, 1), fx));
         let s = t.sub(a, b);
         let s = t.div(s, n);
-        let sum = |t: &mut Tape, x: X, at: [usize; 3]| at.into_iter().fold(x, |x, i| t.add(x, m.cd.at(i, 1)));
-        let spin = sum(t, m.w.at(1, 1), self.spin);
-        let r = t.turn(m.w, m.h, -1.0);
-        let tip = sum(t, r.at(0, 1), self.tip);
+        let (spin, tip) = self.rates(t, m);
         let y = bend(t, s);
         let a = t.scale(spin, -LEAD);
         let y = t.add(y, a);
@@ -725,41 +730,43 @@ fn twitches(t: &mut Tape, cl: &Clips, r: &mut Rng, span: usize, rate: f64) -> Ve
 }
 
 /// Parts of falling short of what was asked, and their weights.
-pub const ASKED: [(&str, f32); 24] = [("speed", 1.0), ("spin", 0.4), ("face", 0.2), ("high", 1.0), ("lean", 0.8), ("tip", 0.8), ("feet", 0.5), ("look", 0.4), ("base", 0.4), ("calm", 0.25), ("sole", 1.0), ("pose", 0.8), ("slip", 1.5), ("hit", 0.1), ("effort", 0.06), ("power", 0.06), ("brace", 0.08), ("rate", 0.3), ("back", 0.2),
+pub const ASKED: [(&str, f32); 25] = [("speed", 1.0), ("spin", 0.4), ("face", 0.5), ("high", 1.0), ("lean", 0.8), ("tip", 0.8), ("feet", 0.5), ("look", 0.4), ("base", 0.4), ("calm", 0.25), ("sole", 1.0), ("pose", 0.8), ("hold", 0.15), ("slip", 2.5), ("hit", 0.1), ("effort", 0.06), ("power", 0.06), ("brace", 0.08), ("rate", 0.3), ("back", 0.2),
     ("head", 1.5), ("trunk", 0.5), ("knock", 0.5), ("hands", 0.4), ("rest", 0.6)];
 /// How many of those are about standing.
-const UPRIGHT: usize = 12;
+const UPRIGHT: usize = 13;
 
 /// How far each axis may be from the neutral stance before a person who stands about looks odd, rad, and how much that shows:
-/// for trunk and legs, then for what a pistol takes over.
-fn stance(cl: &Clips) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
-    let mut o = (vec![0.0; A], vec![0.0; A], vec![0.0; A]);
+/// in the spine, the legs, neck and twist of the spine, and the arms.
+fn stance(cl: &Clips) -> (Vec<f32>, [Vec<f32>; 4]) {
+    let (mut loose, mut w) = (vec![0.0; A], [(); 4].map(|_| vec![0f32; A]));
     for (j, axes) in cl.place.iter().enumerate() { for (x, i) in axes.iter().enumerate() { if let Some(i) = *i {
         let n = NAMES[j + 1].trim_end_matches("_l").trim_end_matches("_r");
-        let (free, trunk, rest) = match (n, x) {
-            ("abdomen" | "thorax" | "chest", 2) => (3.0, 0.0, 1.0), ("abdomen" | "thorax" | "chest", _) => (3.0, 1.0, 0.0),
-            ("neck" | "head", 2) => (8.0, 0.0, 0.7), ("neck" | "head", _) => (4.0, 0.0, 1.0),
-            ("thigh", 2) => (8.0, 0.5, 0.0), ("thigh", _) => (4.0, 0.7, 0.0), ("shank", _) => (4.0, 1.0, 0.0), ("foot", _) => (5.0, 0.3, 0.0),
-            ("clav", _) => (4.0, 0.0, 0.7), ("uarm", 2) => (15.0, 0.0, 0.5), ("uarm", _) => (7.0, 0.0, 1.2), ("farm", 0) => (7.0, 0.0, 1.2), ("farm", _) => (20.0, 0.0, 0.4), ("hand", _) => (12.0, 0.0, 0.5),
-            _ => (90.0, 0.0, 0.0),
+        let (free, part, much) = match (n, x) {
+            ("abdomen" | "thorax" | "chest", 2) => (4.0, 2, 1.0), ("abdomen" | "thorax" | "chest", _) => (3.0, 0, 1.0),
+            ("neck" | "head", 2) => (8.0, 2, 0.7), ("neck" | "head", _) => (4.0, 2, 1.0),
+            ("thigh", 2) => (8.0, 1, 0.5), ("thigh", _) => (4.0, 1, 0.7), ("shank", _) => (4.0, 1, 1.0), ("foot", _) => (5.0, 1, 0.3),
+            ("clav", _) => (4.0, 3, 0.7), ("uarm", 2) => (15.0, 3, 0.5), ("uarm", _) => (7.0, 3, 1.2), ("farm", 0) => (7.0, 3, 1.2), ("farm", _) => (20.0, 3, 0.4), ("hand", _) => (12.0, 3, 0.5),
+            _ => (90.0, 1, 0.0),
         };
-        (o.0[i], o.1[i], o.2[i]) = (free / 57.3, trunk, rest);
+        loose[i] = free / 57.3;
+        w[part][i] = much;
     } } }
-    let n: f32 = o.1.iter().chain(&o.2).sum();
-    for x in o.1.iter_mut().chain(&mut o.2) { *x /= n; }
-    o
+    let n: f32 = w.iter().flatten().sum();
+    for x in w.iter_mut().flatten() { *x /= n; }
+    (loose, w)
 }
 
 /// What sixteen bodies are asked to do, changing at most once in a dream.
-struct Task { plain: Vec<X>, wall: X, near: X, gap: X, down: X, held: X, low: Vec<bool>, vel: Vec<X>, face: Vec<X>, crouch: Vec<X>, spot: Vec<X>, still: Vec<X>, moving: Vec<X>, tall: Vec<X>, slack: Vec<X>, bow: Vec<X>, busy: X, free: X, spin: [usize; 3], loose: Vec<f32>, trunk: X, rest: X, tallest: Vec<X> }
+struct Task { plain: Vec<X>, wall: X, near: X, gap: X, down: X, held: X, low: Vec<bool>, vel: Vec<X>, face: Vec<X>, crouch: Vec<X>, spot: Vec<X>, still: Vec<X>, moving: Vec<X>, tall: Vec<X>, slack: Vec<X>, bow: Vec<X>, busy: X, free: X, spin: [usize; 3], loose: Vec<f32>, spine: X, legs: X, neck: X, arms: X, high: Vec<X>, gun: X }
 
 impl Task {
     fn of(t: &mut Tape, cl: &Clips, r: &mut Rng, rows: &[&[f32]; L], span: usize) -> Self {
         let mut a: [[f32; 6]; L] = std::array::from_fn(|l| rows[l][WISH..WISH + 6].try_into().unwrap());
         let when: [usize; L] = std::array::from_fn(|_| if r.f() < 0.3 { (r.next() % span as u64) as usize } else { span });
         let f = |k: usize| { let mut o = F::ZERO; for l in 0..L { o.set(l, rows[l][k]); } o };
-        let (loose, trunk, rest) = stance(cl);
-        let mut k = Task { loose, trunk: t.vals(&trunk), rest: t.vals(&rest), tallest: vec![], spin: [0, 1, 2].map(|j| cl.place[j][2].unwrap()), plain: vec![], wall: t.put(&[f(WALL), F::ZERO, f(WALL + 1)]), near: t.all(NEAR as f32, 1), gap: t.put(&[f(WALL + 2)]), down: t.put(&[f(DOWN)]), held: t.put(&[f(STILL.start + 26), f(STILL.start + 27)]), low: (0..L).map(|l| rows[l][DOWN] > 0.5).collect(), vel: vec![], face: vec![], crouch: vec![], spot: vec![], still: vec![], moving: vec![], tall: vec![], slack: vec![], bow: vec![], busy: t.put(&[f(BUSY).min(F::ONE)]), free: t.put(&[{ let mut b = F::ZERO; for l in 0..L { b.set(l, (rows[l][BUSY] < 1.5) as u32 as f32); } b }]) };
+        let (loose, w) = stance(cl);
+        let [spine, legs, neck, arms] = w.map(|w| t.vals(&w));
+        let mut k = Task { loose, spine, legs, neck, arms, high: vec![], gun: t.put(&[{ let mut b = F::ZERO; for l in 0..L { b.set(l, (rows[l][BUSY] > 1.5) as u32 as f32); } b }]), spin: [0, 1, 2].map(|j| cl.place[j][2].unwrap()), plain: vec![], wall: t.put(&[f(WALL), F::ZERO, f(WALL + 1)]), near: t.all(NEAR as f32, 1), gap: t.put(&[f(WALL + 2)]), down: t.put(&[f(DOWN)]), held: t.put(&[f(STILL.start + 26), f(STILL.start + 27)]), low: (0..L).map(|l| rows[l][DOWN] > 0.5).collect(), vel: vec![], face: vec![], crouch: vec![], spot: vec![], still: vec![], moving: vec![], tall: vec![], slack: vec![], bow: vec![], busy: t.put(&[f(BUSY).min(F::ONE)]), free: t.put(&[{ let mut b = F::ZERO; for l in 0..L { b.set(l, (rows[l][BUSY] < 1.5) as u32 as f32); } b }]) };
         for h in 0..span {
             if h == 0 || when.contains(&h) {
                 for l in 0..L { if when[l] == h {
@@ -780,14 +787,14 @@ impl Task {
                 k.still.push(t.put(&[g(&|l| halt(l) as u32 as f32)]));
                 k.moving.push(t.put(&[g(&|l| !halt(l) as u32 as f32)]));
                 k.plain.push(t.put(&[g(&|l| (plight(rows[l]) == 0 && a[l][3] == 0.0 && rows[l][BUSY] < 0.5) as u32 as f32)]));
-                k.tallest.push(t.put(&[g(&|l| (halt(l) && a[l][3] == 0.0) as u32 as f32)]));
+                k.high.push(t.put(&[g(&|l| (a[l][3] == 0.0) as u32 as f32)]));
                 // Knees are all but straight in standing and bend with every step.
                 k.tall.push(t.put(&[g(&|l| rows[l][LEG] * if halt(l) { HIP as f32 } else { HIP as f32 - 0.015 } * (1.0 - CROUCH as f32 * a[l][3]))]));
                 let pace = |l: usize| (a[l][0] * a[l][0] + a[l][1] * a[l][1]).sqrt();
                 k.slack.push(t.put(&[g(&|l| if halt(l) { 1.0 / 0.008 } else { 1.0 / (0.02 + 0.01 * pace(l)) })]));
                 k.bow.push(t.put(&[g(&|l| 0.35 * a[l][3] + 0.03 * pace(l))]));
             } else {
-                for v in [&mut k.vel, &mut k.face, &mut k.crouch, &mut k.spot, &mut k.still, &mut k.moving, &mut k.tall, &mut k.slack, &mut k.bow, &mut k.plain, &mut k.tallest] { let x = v[h - 1]; v.push(x); }
+                for v in [&mut k.vel, &mut k.face, &mut k.crouch, &mut k.spot, &mut k.still, &mut k.moving, &mut k.tall, &mut k.slack, &mut k.bow, &mut k.plain, &mut k.high] { let x = v[h - 1]; v.push(x); }
             }
         }
         k
@@ -837,13 +844,21 @@ impl Task {
         let d = t.sub(cv, v);
         let d = t.row(&[d.at(0, 1), zero, d.at(2, 1)]);
         p.push(far(t, d, 0.25));
-        // Turn at a natural pace towards the wanted heading.
-        let (sy, cy, s0, c0) = (self.face[h].at(0, 1), self.face[h].at(1, 1), m.h.at(0, 1), m.h.at(1, 1));
-        let (x, y) = (t.mul(sy, c0), t.mul(cy, s0));
-        let s = t.sub(x, y);
-        let w = t.scale(s, 2.5);
-        let w = t.clip(w, &[-2.2], &[2.2]);
-        let w = t.sub(m.w.at(1, 1), w);
+        // Turn at a natural pace towards the wanted heading. Only who faces it, near the spot, has come to rest.
+        let (mut pace, mut rest) = (F::ZERO, F::ZERO);
+        {
+            let (f, o, p, s) = (t.get(self.face[h]), t.get(m.h), t.get(m.p), t.get(self.spot[h]));
+            let still = t.get(self.still[h])[0];
+            for l in 0..L {
+                let g = |x: F| x.get(l);
+                let off = (g(f[0]) * g(o[1]) - g(f[1]) * g(o[0])).atan2(g(f[1]) * g(o[1]) + g(f[0]) * g(o[0]));
+                pace.set(l, (2.5 * off).clamp(-2.2, 2.2));
+                let far = (g(s[0]) - g(p[0])).hypot(g(s[2]) - g(p[2]));
+                rest.set(l, g(still) * (1.6 - 4.0 * off.abs()).clamp(0.0, 1.0) * (2.2 - 5.0 * far).clamp(0.0, 1.0));
+            }
+        }
+        let (pace, at_rest) = (t.put(&[pace]), t.put(&[rest]));
+        let w = t.sub(m.w.at(1, 1), pace);
         p.push(t.soft(w, 1.0 / 0.6));
         let d = t.sub(self.face[h], m.h);
         let d = t.row(&[d, zero]);
@@ -867,7 +882,7 @@ impl Task {
         let ahead = hold.tip.into_iter().fold(c.at(2, 1), |x, i| t.sub(x, hold.base[h].at(i, 1)));
         let l = t.row(&[c.at(0, 1), zero, ahead]);
         let l = t.len3(l);
-        let l = band(t, l, 0.08);
+        let l = band(t, l, 0.05);
         let l = t.sub(l, self.bow[h]);
         let l = t.clip(l, &[0.0], &[2.0]);
         p.push(t.soft(l, 1.0 / 0.12));
@@ -885,11 +900,13 @@ impl Task {
         let r = t.each(r, self.still[h]);
         let r = t.len3(r);
         let r = band(t, r, 0.03);
-        p.push(t.soft(r, 1.0 / 0.06));
+        let r = t.soft(r, 1.0 / 0.06);
+        let k = t.line(at_rest, 0.6, 0.4);
+        p.push(t.mul(r, k));
         // Feet of a standing body have no reason to travel, and get there in one quick step rather than in many small ones.
         let mut q = zero;
         for i in [0, 3, 6, 9] { let s = t.row(&[m.skid.at(3 * i, 1), zero, m.skid.at(3 * i + 2, 1)]); let s = t.len3(s); let k = t.line(s, 1.0, 0.25); let s = t.div(s, k); q = t.add(q, s); }
-        let q = t.mul(q, self.still[h]);
+        let q = t.mul(q, at_rest);
         let q = t.scale(q, 0.25);
         p.push(q);
         // The face is upright unless someone else has the neck.
@@ -905,18 +922,18 @@ impl Task {
         let wide = band(t, wide, 0.09);
         let d = t.row(&[long, zero, wide]);
         let d = far(t, d, 0.1);
-        p.push(t.mul(d, self.still[h]));
+        p.push(t.mul(d, at_rest));
         // Hips and spine come to rest.
         let z = t.row(&self.spin.map(|i| m.cd.at(i, 1)));
         let (w, z) = (t.len3(m.w), t.len3(z));
         let w = t.add(w, z);
         let w = t.soft(w, 1.0 / 0.2);
-        p.push(t.mul(w, self.still[h]));
+        p.push(t.mul(w, at_rest));
         // Both soles are down.
         let mut up = zero;
         for i in 0..12 { let y = t.line(m.dots.at(3 * i + 1, 1), 1.0, -0.012); let y = t.clip(y, &[0.0], &[0.12]); up = t.add(up, y); }
         let up = t.scale(up, 1.0 / (12.0 * 0.03));
-        p.push(t.mul(up, self.still[h]));
+        p.push(t.mul(up, at_rest));
         // Who stands about has a neutral stance and hanging arms.
         let d = t.sub(m.c, ax.rest);
         let d = t.sub(d, hold.base[h]);
@@ -924,11 +941,22 @@ impl Task {
         let b = t.clip(d, &lo, &self.loose);
         let d = t.sub(d, b);
         let d = t.soft(d, 1.0 / 0.12);
-        let (x, y) = (t.mul(d, self.trunk), t.mul(d, self.rest));
-        let (x, y) = (t.sum(x), t.sum(y));
-        let y = t.mul(y, self.plain[h]);
-        let x = t.add(x, y);
-        p.push(t.mul(x, self.tallest[h]));
+        let [spine, legs, neck, arms] = [self.spine, self.legs, self.neck, self.arms].map(|w| { let x = t.mul(d, w); t.sum(x) });
+        // Trunk and head are carried the same way in walking; legs and arms then have other work.
+        let neck = t.mul(neck, self.plain[h]);
+        let arms = t.mul(arms, self.plain[h]);
+        let x = t.add(spine, neck);
+        let x = t.mul(x, self.high[h]);
+        let y = t.add(legs, arms);
+        let y = t.mul(y, at_rest);
+        let y = t.mul(y, self.high[h]);
+        p.push(t.add(x, y));
+        // The chest is a steady rest for a pistol, walking or not.
+        let (spin, tip) = hold.rates(t, m);
+        let spin = t.sub(spin, hold.way[h].at(3, 1));
+        let (spin, tip) = (t.soft(spin, 1.0 / 0.3), t.soft(tip, 1.0 / 0.3));
+        let x = t.add(spin, tip);
+        p.push(t.mul(x, self.gun));
         p.push(t.clip(cost.at(0, 1), &[0.0], &[9.0]));
         let y = t.line(cost.at(1, 1), 1.0, -2.0);
         p.push(t.clip(y, &[0.0], &[5.0]));
@@ -989,7 +1017,7 @@ impl Task {
         let a = t.clip(a, &[0.0], &[6.0]);
         p.push(t.mul(a, lost));
         for i in 0..UPRIGHT { p[i] = t.mul(p[i], hope); }
-        p[18] = t.mul(p[18], hope);
+        p[19] = t.mul(p[19], hope);
         let mut all = t.all(0.0, 1);
         for (i, x) in p.iter().enumerate() { let y = t.clip(*x, &[-1.0], &[20.0]); let y = t.scale(y, ASKED[i].1); all = t.add(all, y); }
         parts.extend(p);

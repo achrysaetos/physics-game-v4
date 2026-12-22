@@ -810,7 +810,7 @@ impl Gym {
         let mut tracks: Vec<Track> = vec![];
         let mut bins = vec![];
         for (c, &w) in clips.iter().zip(weight) {
-            if w <= 0.0 || c.rows.len() < 60 { continue; }
+            if w == 0.0 || c.rows.len() < 60 { continue; }
             for m in [None, Some(mirrored(c))] {
                 let c = m.as_ref().unwrap_or(c);
                 let bin0 = bins.len();
@@ -892,7 +892,10 @@ impl Gym {
         let mut a = 0.0;
         self.cum = self.bins.iter().zip(&self.fail).map(|(&(t, i), f)| {
             let tr = &self.tracks[t as usize];
-            if (i as usize + 1) * BIN + 28 < tr.f.len() || i == 0 { a += tr.weight * (0.15 + f); }
+            let at = i as usize * BIN;
+            // A clip with a weight below nothing only gives the moments when someone is all but up from the floor.
+            let rises = || { let (x, y) = (&tr.f[at], &tr.f[(at + BIN).min(tr.f.len() - 1)]); let leg = self.shapes[0].leg; (0.62..0.88).contains(&(x.root[1] / leg)) && y.root[1] - x.root[1] > 0.002 * BIN as f32 };
+            if (at + BIN + 28 < tr.f.len() || i == 0) && (tr.weight >= 0.0 || rises()) { a += tr.weight.abs() * (0.15 + f); }
             a
         }).collect();
     }
