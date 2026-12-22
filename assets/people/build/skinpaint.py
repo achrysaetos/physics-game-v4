@@ -40,7 +40,13 @@ def regions(p, form):
     line = np.interp(az, [0, 16, 30, 44, 58, 68, 76, 88, 100, 125, 150, 180],
                      [2.18, 2.16, 2.26, 2.12, 1.72, 1.50, .98, 1.17, .84, .20, -.42, -.52])
     nape = smooth(az, 105, 150)
-    scalp = smooth(up - line + n * .07 + .05 * A.noise(p, 330, 6, 2), -.07 - .10 * nape, .13 + .30 * nape)
+    scalp = smooth(up - line + n * .07 + .05 * A.noise(p, 330, 6, 2), -.07 - .04 * nape, .13 + .16 * nape)
+    # an ear stands out from the skull beside it, and no hair grows there
+    skull = (up > 1.45) & (up < 1.75)
+    at = np.arange(72, 125, 4)
+    wide = [np.quantile(abs(p[..., 0])[skull & (abs(az - a) < 3)], .9) if (skull & (abs(az - a) < 3)).any() else 1 for a in at]
+    ear = smooth(abs(p[..., 0]) - np.interp(az, at, wide), .0010, .0035) * smooth(az, 74, 80) * (1 - smooth(up, 1.5, 1.6))
+    scalp *= 1 - ear
     return dict(az=az, up=up, beard=beard, scalp=scalp, line=line)
 
 
@@ -52,7 +58,7 @@ def lip_mask(skin):
     return m
 
 
-def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=0.35, age=0.4, size=Fl.RES, freckle=0.0, scalp_dark=1.0, brow=1.0, seed=1):
+def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=0.35, age=0.4, size=Fl.RES, freckle=0.0, scalp_dark=1.0, brow=1.0, vein=1.0, seed=1):
     """Returns base colour (sRGB), tangent-space-ready height in metres, roughness, and the raster it was painted on."""
     t = skin["hi_t"]
     attrs = np.concatenate([skin["hi"][t], skin["hi_n"][t], skin["hi_mh"]], -1)
@@ -115,14 +121,14 @@ def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=
                 # skin folds across the back of a finger joint, and flexion creases on the palm side
                 if j:
                     k = np.zeros_like(r)
-                    for off in np.array([-2.2, -1.2, -.3, .6, 1.5, 2.5]) * 1e-3 * (1 if j == 1 else .7):
+                    for off in np.array([-3.1, -2.2, -1.2, -.3, .6, 1.5, 2.5, 3.4]) * 1e-3 * (1 if j == 1 else .7):
                         wob = A.noise(p, 260, 31, 2) * .0006
-                        k -= np.exp(-((along - off + wob) / .00028) ** 2)
-                    curl += k * np.exp(-(r / .0085) ** 4) * back * near * 1.0
+                        k -= np.exp(-((along - off + wob) / .00034) ** 2) * (.65 + .7 * A.noise(p, 190, 34 + int(off * 1e4), 2))
+                    curl += k * np.exp(-(r / .0085) ** 4) * back * near * 1.1
                     k = -np.exp(-((along - .0004) / .0005) ** 2) - .6 * np.exp(-((along + .0014) / .0004) ** 2)
                     curl += k * np.exp(-(r / .012) ** 4) * (1 - back) * near * .8
     red += .45 * np.clip(knuck, 0, 1) + .40 * np.clip(ends, 0, 1)
-    red = np.clip(red + .16 * blotch, -.4, 1.2)
+    red = np.clip(red + (.16 + .10 * hand) * blotch, -.4, 1.2)
     col *= np.exp(np.stack([-.03 * red, -.30 * red, -.24 * red], -1))
     melanin = A.noise(p, 28, seed + 3, 4) + .6 * np.clip(A.noise(p, 420, seed + 9, 2) - .55, 0, 1) * 3 * (.4 + freckle * 3)
     col *= np.exp(-np.stack([.05 * melanin, .085 * melanin, .13 * melanin], -1))
@@ -137,27 +143,35 @@ def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=
     vessel = np.exp(-(A.noise(p, 300, seed + 91, 3) / .05) ** 2) * np.clip(red - .25, 0, .6) * head
     col *= np.exp(-vessel[..., None] * np.array([.05, .45, .35]))
     # veins and tendons on the back of the hand
-    veins, tendons = np.zeros(p.shape[:2]), np.zeros(p.shape[:2])
-    c = A.noise(np.stack([p[..., 0], p[..., 1] * .45, p[..., 2]], -1), 60, 77, 3)
+    veins, tendons, knobs = (np.zeros(p.shape[:2]) for _ in range(3))
     for s in "lr":
         near = hand & ((p[..., 0] > 0) == (s == "l"))
-        back = smooth(-(n @ hand_normal(form, s)), .3, .8)
-        veins += np.exp(-(c / .055) ** 2) * back * near * smooth(np.linalg.norm(p - J[f"hand_{s}"], axis=-1), .0, .02) * (1 - smooth(np.linalg.norm(p - J[f"hand_{s}"], axis=-1), .075, .095))
+        palm, q = hand_normal(form, s), form.fingers[s]
+        back = smooth(-(n @ palm), .3, .8)
+        veins += vein_net(p, J[f"hand_{s}"], q, palm, seed + (s == "l")) * back * near
         for name in ("index", "middle", "ring", "little"):
-            if name in form.fingers[s]:
-                a_, b_ = J[f"hand_{s}"], form.fingers[s][name][0]
-                t_ = np.clip(((p - a_) @ (b_ - a_)) / ((b_ - a_) @ (b_ - a_)), 0, 1)
-                tendons += np.exp(-(np.linalg.norm(p - a_ - t_[..., None] * (b_ - a_), axis=-1) ** 2 - near_depth(p, a_, b_, t_, hand_normal(form, s)) ** 2).clip(0) / .0019**2) * back * near * smooth(t_, .30, .55) * (1 - smooth(t_, .93, 1.0))
-    col *= np.exp(-np.stack([.10 * veins, .03 * veins, .01 * veins], -1))
+            a_, b_ = J[f"hand_{s}"], q[name][0]
+            t_ = np.clip(((p - a_) @ (b_ - a_)) / ((b_ - a_) @ (b_ - a_)), 0, 1)
+            aside = (np.linalg.norm(p - a_ - t_[..., None] * (b_ - a_), axis=-1) ** 2 - near_depth(p, a_, b_, t_, palm) ** 2).clip(0)
+            tendons += np.exp(-aside / .0021**2) * back * near * smooth(t_, .22, .55) * (1 - .55 * smooth(t_, .90, 1.0))
+            off = p - b_
+            off = off - (off @ palm)[..., None] * palm
+            along = off @ A.unit(q[name][1] - b_)
+            r = np.linalg.norm(off, axis=-1)
+            knobs += np.exp(-(r / .0075) ** 2) * back * near
+            # loose skin over the knuckle lies in short uneven folds
+            for o in np.arange(-5, 6.1, 1.25) * 1e-3:
+                curl -= .55 * np.exp(-((along - o + .0010 * A.noise(p, 190, 36, 3)) / .00036) ** 2) * np.clip(.35 + 1.3 * A.noise(p, 230, 60 + int(o * 1e4), 2), 0, 1) * np.exp(-(r / .0090) ** 4) * back * near
+    col *= np.exp(-np.stack([.17 * veins, .055 * veins, .02 * veins], -1) * vein)
     # pores and the fine net of skin lines
     cell = A.cells(p, 1 / .00085, seed + 40)
     pore = np.clip(1 - cell[..., 0] / .42, 0, 1) ** 1.5
     zone = head * (np.exp(-(((abs(p[..., 0]) - .018) / .03) ** 2 + ((p[..., 1] - L["eye"][1] + .035) / .028) ** 2)) * .9 + .35)
     net = A.cells(p * [1, 1, 1] + A.noise(p, 500, 8, 1)[..., None] * .0002, 1 / .0011, seed + 50)
     crease = np.exp(-((net[..., 1] - net[..., 0]) / .10) ** 2)
-    height = -28e-6 * pore * zone - 11e-6 * crease * (1 + .9 * hand) + 5e-6 * A.noise(p, 2600, 3, 2)
+    height = -28e-6 * pore * zone - 11e-6 * crease * (1 + 2.4 * hand) + 5e-6 * A.noise(p, 2600, 3, 2)
     height += np.clip(fine, -.35, .2) * (1.1e-4 + 1.8e-4 * age) * (1 - G["scalp"]) * (1 - .7 * G["beard"])
-    height += 2.4e-4 * np.clip(curl, -1.4, 0) + 3.2e-4 * nd.gaussian_filter(veins, 2) + 7e-4 * nd.gaussian_filter(tendons, 2)
+    height += 2.6e-4 * np.clip(curl, -1.4, 0) + 5.2e-4 * vein * nd.gaussian_filter(veins, 1.5) + 9e-4 * nd.gaussian_filter(tendons, 2) + 1.1e-3 * nd.gaussian_filter(knobs, 2)
     # wrinkles that come with age: forehead, crow's feet
     wave = np.zeros(p.shape[:2])
     for j, (at, amp, x0, half) in enumerate(((1.50, .7, .004, .042), (1.66, 1.0, -.003, .050), (1.83, .8, .002, .046), (1.97, .45, -.008, .034))):
@@ -198,9 +212,10 @@ def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=
     sc = G["scalp"] * scalp_dark
     roots = follicles(1 / .0011, .40, seed + 70, sc) * sc
     comb = 1 + .35 * A.noise(p * [1, .35, 1], 900, seed + 71, 2)
-    root = np.clip(hr * .75 * comb[..., None] + .03 * col, 0, .5)
-    col = col * (1 - .94 * sc[..., None]) + root * .94 * sc[..., None]
-    col = col * (1 - .7 * roots[..., None]) + hr * roots[..., None] * .7
+    # darker than the hair itself, which keeps most of the light from it
+    root = np.clip(hr * .35 * comb[..., None] + .006 * col, 0, .5)
+    col = col * (1 - .99 * sc[..., None]) + root * .99 * sc[..., None]
+    col = col * (1 - .5 * roots[..., None]) + hr * roots[..., None] * .5
     # shade of the brow's roots
     for sg, e in ((1, form.eyes[0]), (-1, form.eyes[1])):
         x_, k_ = p[..., 0] * sg - abs(e[0]), form.k
@@ -221,9 +236,11 @@ def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=
     # the mouth and sockets are only seen in shade
     col = col * (1 - .55 * mouth[..., None])
     rough = .56 - .13 * zone * smooth(G["up"], .2, 1.4) + .05 * A.noise(p, 300, 24, 2) + .06 * hand + .10 * dust / .35 - .20 * ll - .27 * nl - .30 * mouth
-    rough += .10 * b + .15 * G["scalp"] - .16 * np.clip(lids, 0, 1)
+    rough += .10 * b - .16 * np.clip(lids, 0, 1)
+    # what shows between the hairs is more hair, without the gloss of skin
+    rough += (1 - rough) * np.clip(sc, 0, 1)
     ao = 1 - .5 * mouth
-    return dict(color=A.srgb(col), height=height, rough=np.clip(rough, .22, .85), ao=ao, crease=np.max(list(faces.lines(p, form, seed).values()), 0) * head, mask=mask, pos=p, n=n, G=G)
+    return dict(color=A.srgb(col), height=height, rough=np.clip(rough, .22, 1), ao=ao, crease=np.max(list(faces.lines(p, form, seed).values()), 0) * head, mask=mask, pos=p, n=n, G=G)
 
 
 def plates(p, form, hand, nails, seed):
@@ -261,6 +278,40 @@ def plates(p, form, hand, nails, seed):
             shade = np.where((m > 0)[..., None], tint * (1 + .035 * ridge[..., None]), shade)
             relief += box * (m * (1.1e-4 + 6e-6 * ridge) - 2.4e-4 * fold + 1.5e-4 * np.exp(-((d + .0011) / .0006) ** 2) * (1 - smooth(t, .80, .95)) - 1.2e-4 * np.exp(-((t - high) * (u1 - u0) / .0002) ** 2) * m)
     return nl, rim, relief, shade
+
+
+def vein_net(p, wrist, fingers, palm, seed):
+    """Veins on the back of a hand, 0 to 1: one rises from between each pair of knuckles into an arch, and the arch drains to
+    both sides of the wrist. Every hand has its own."""
+    rng = np.random.default_rng(seed + 400)
+    mid = (fingers["middle"][0] + fingers["ring"][0]) / 2
+    side = A.unit(np.cross(palm, mid - wrist))
+    side *= np.sign((fingers["little"][0] - fingers["index"][0]) @ side)
+    half = abs((fingers["little"][0] - fingers["index"][0]) @ side) / 2
+    def at(u, w):
+        return wrist + u * (mid - wrist) + w * half * (.62 + .38 * u) * side
+    j = lambda: rng.uniform(-.06, .06)
+    arch = [(.60 + j(), -.98), (.66 + j(), -.62 + j()), (.58 + j(), -.20 + j()), (.62 + j(), .30 + j()), (.54 + j(), .82 + j())]
+    lines = [(arch, .85)]
+    lines += [([(1.06, w), (.90 + j(), w * .97 + j()), arch[i]], .7) for w, i in ((-.66, 1), (.0 + j(), 2), (.66, 3 if rng.random() < .5 else 4))]
+    lines += [([arch[0], (.38 + j(), -.95), (.12, -.80 + j()), (-.25, -.62)], 1.0),
+              ([arch[2 if rng.random() < .5 else 1], (.36 + j(), -.38 + j()), (.12, -.80)], .7),
+              ([arch[4], (.30 + j(), .72 + j()), (.02, .78), (-.25, .70)], .9),
+              ([arch[3], (.42 + j(), .12 + j()), (.22 + j(), .30 + j()), (.0, .74)], .6)]
+    wave = p + .0022 * np.stack([A.noise(p, 70, seed + 410 + i, 2) for i in range(3)], -1)
+    flat = np.stack([(wave - wrist) @ side, (wave - wrist) @ np.cross(side, palm)], -1)
+    out = np.zeros(p.shape[:-1])
+    for pts, size in lines:
+        q = np.array([[(at(*x) - wrist) @ side, (at(*x) - wrist) @ np.cross(side, palm)] for x in pts])
+        # rounded corners
+        for _ in range(2):
+            q = np.concatenate([q[:1], np.stack([.75 * q[:-1] + .25 * q[1:], .25 * q[:-1] + .75 * q[1:]], 1).reshape(-1, 2), q[-1:]])
+        d = np.full(p.shape[:-1], 9.0)
+        for a, b in zip(q[:-1], q[1:]):
+            t = (((flat - a) @ (b - a)) / max((b - a) @ (b - a), 1e-12)).clip(0, 1)
+            d = np.minimum(d, np.linalg.norm(flat - a - t[..., None] * (b - a), axis=-1))
+        out = np.maximum(out, size * np.exp(-(d / (.00125 * (.7 + .4 * size))) ** 2))
+    return out * (.75 + .5 * A.noise(p, 60, seed + 420, 2))
 
 
 def near_depth(p, a, b, t, normal):

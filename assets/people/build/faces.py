@@ -8,9 +8,12 @@ from tailor import smooth
 CREASE = .0013          # deepest crease, metres
 
 
-def both(**units):
-    """Left and right alike."""
-    return {f"faceunits/{k}{s}": w for k, w in units.items() for s in ("Left", "Right")}
+def both(middle={}, **units):
+    """Units of both halves of the face: one strength for the two, or (left, right); `middle` are those without a side."""
+    out = {f"faceunits/{k}": w for k, w in middle.items()}
+    for k, w in units.items():
+        out[f"faceunits/{k}Left"], out[f"faceunits/{k}Right"] = w if isinstance(w, tuple) else (w, w)
+    return out
 
 
 UNITS = {
@@ -34,6 +37,53 @@ OPENS = {
     "mouth_stretch": dict(corner=1.0, cheek=.55),
 }
 
+# No two people show pain alike, nor on both sides of the face alike. What is not named here is as above.
+OWN = {
+    # bares clenched teeth, more on the left
+    "p01": dict(
+        brow_knit=both(browDown=(1.5, 1.2), noseSneer=.12),
+        snarl=both(noseSneer=(1.5, .95), mouthUpperUp=(1.6, 1.05), cheekSquint=(.5, .3)),
+        mouth_stretch=both(mouthStretch=(1.75, 1.3), mouthLowerDown=(1.15, .75), mouthFrown=.3)),
+    # the inner ends of the brows go up, the corners of the mouth down
+    "p02": dict(
+        grimace=both({"browInnerUp": .45}, eyeSquint=.95, browDown=.35, noseSneer=.5, mouthStretch=.8, mouthUpperUp=.45, mouthLowerDown=.65, cheekSquint=.9),
+        brow_knit=both({"browInnerUp": 1.2}, browDown=(.45, .60)),
+        snarl=both(noseSneer=.5, mouthUpperUp=(.75, .55), cheekSquint=.5),
+        mouth_stretch=both(mouthFrown=(1.3, 1.1), mouthStretch=.9, mouthLowerDown=(.5, .65))),
+    # presses the lips shut and holds the breath
+    "p03": dict(
+        grimace=both({"mouthRollLower": .3}, eyeSquint=1.1, browDown=(1.3, 1.5), noseSneer=.9, mouthPress=.7, mouthStretch=.5, cheekSquint=1.1),
+        snarl=both({"mouthRollUpper": .45}, noseSneer=(1.0, 1.2), mouthPress=.8, cheekSquint=.6),
+        mouth_stretch=both({"mouthRollLower": .5, "mouthShrugLower": .5}, mouthPress=1.0, mouthDimple=(1.1, .8), mouthStretch=.8)),
+    # all on the right: one eye shuts, one side of the lip goes up
+    "p04": dict(
+        brow_knit=both(browDown=(1.0, 1.55), noseSneer=(0, .3)),
+        squint=both(eyeSquint=(.8, 1.3), cheekSquint=(.65, 1.35), eyeBlink=(0, .22)),
+        snarl=both(noseSneer=(.5, 1.5), mouthUpperUp=(.45, 1.5), cheekSquint=(.2, .7)),
+        mouth_stretch=both({"mouthRight": .35}, mouthStretch=(.8, 1.75), mouthLowerDown=(.5, .95), mouthFrown=.2)),
+    # the whole face folds up, chin and all
+    "p05": dict(
+        squint=both(eyeSquint=1.3, cheekSquint=(1.45, 1.3), eyeBlink=.15),
+        snarl=both(noseSneer=1.5, mouthUpperUp=(.95, 1.2), cheekSquint=.8),
+        mouth_stretch=both({"mouthShrugLower": .7}, mouthFrown=(1.25, .9), mouthStretch=1.0, mouthLowerDown=.45)),
+    # sets the jaw and lets little out
+    "shooter": dict(
+        brow_knit=both(browDown=(1.35, 1.6), noseSneer=.1),
+        snarl=both(noseSneer=(.7, 1.0), mouthUpperUp=(.35, .65), cheekSquint=.4),
+        mouth_stretch=both({"jawForward": .4}, mouthStretch=1.1, mouthPress=.7, mouthDimple=(.8, .5))),
+}
+OWN_OPENS = {
+    "p02": dict(brow_knit=dict(forehead=.75, glabella=.7), snarl=dict(nose=.5, cheek=.8)),
+    "p03": dict(snarl=dict(nose=.9, cheek=.6, bridge=.5), mouth_stretch=dict(corner=1.0, cheek=.8)),
+    "p05": dict(brow_knit=dict(glabella=1.0, bridge=.9, forehead=.3)),
+    "shooter": dict(snarl=dict(nose=.6, cheek=.7, bridge=.4)),
+}
+
+
+def units(name, form):
+    """What shape `name` is made of on this person's face."""
+    return OWN.get(form.F["id"], {}).get(name, UNITS[name])
+
 
 def marks(form):
     """Places on this face the drawing hangs from."""
@@ -50,7 +100,8 @@ def pull(name, v, form):
     side = np.sign(v[:, 0]) * smooth(x, .001, .009)
     d = np.zeros_like(v)
     if name in ("brow_knit", "grimace"):
-        d[:, 0], d[:, 1], d[:, 2] = -.0042 * inner * side, -.0016 * inner, .0012 * inner
+        up = units(name, form).get("faceunits/browInnerUp", 0) > 0
+        d[:, 0], d[:, 1], d[:, 2] = -.0042 * inner * side, (.0006 if up else -.0016) * inner, .0012 * inner
     if name == "brow_raise":
         d[:, 0], d[:, 1] = -.0028 * inner * side, .0022 * inner
     return d * m["unit"]
@@ -58,7 +109,7 @@ def pull(name, v, form):
 
 def shaped(name, v, S, used, form):
     """Skin vertices `v` (subdivided by `S` from body vertices `used`) with one shape on at full strength."""
-    to = v + S @ (B.offsets(UNITS[name], len(form.F["v"]))[:B.N_BODY][used] * form.k)
+    to = v + S @ (B.offsets(units(name, form), len(form.F["v"]))[:B.N_BODY][used] * form.k)
     return E.clear_lids(to + pull(name, v, form), v, form.F["balls"])
 
 
@@ -128,6 +179,6 @@ def opening(name, p, form):
     """How far shape `name` opens the creases at each vertex."""
     g = where(p, form)
     out = np.zeros(len(p))
-    for k, w in OPENS.get(name, {}).items():
+    for k, w in OWN_OPENS.get(form.F["id"], {}).get(name, OPENS.get(name, {})).items():
         out = np.maximum(out, w * g[k])
     return out
