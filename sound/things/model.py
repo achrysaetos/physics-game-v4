@@ -21,14 +21,12 @@ MATERIALS = {
     "abs": _iso(1050, 2.3e9, 0.38, 0.018),
     "acetate": _iso(1250, 2.0e9, 0.38, 0.03),
     "polypropylene": _iso(905, 1.4e9, 0.42, 0.06),
-    "polyethylene": _iso(950, 0.9e9, 0.44, 0.07),
     "rubber": _iso(1150, 0.02e9, 0.48, 0.15),
     "tile": _iso(2300, 45e9, 0.2, 4e-3),
     "stoneware": _iso(2300, 55e9, 0.22, 2.5e-3),
     "gypsum": _iso(700, 2.4e9, 0.25, 0.025),
     "plaster": _iso(1300, 5e9, 0.2, 0.018),
     "cardboard": _iso(690, 1.0e9, 0.2, 0.07),
-    "propellant": _iso(900, 0.05e9, 0.4, 0.3),
 }
 
 
