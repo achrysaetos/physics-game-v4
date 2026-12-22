@@ -51,10 +51,20 @@ class Prop(Art):
 def scan(name):
     d = np.load(f'{CACHE}/{name}.npz'); p = Prop()
     for k in d['keys']:
-        LOOKS[f'p_{k}'] = L(f'p_{k}', SCAN_MAT.get(name, 'steel'), 'core_steel', alpha=str(k) in ALPHA); P = d[f'{k}/P']; p.b.add(None, f'p_{k}', P, d[f'{k}/N'], d[f'{k}/UV'], d[f'{k}/T'], P[:, [0, 2]], 0, (.62, .72, .74) if name == 'cement_bag' else 1.0)
+        LOOKS[f'p_{k}'] = L(f'p_{k}', SCAN_MAT.get(name, 'steel'), 'core_steel', alpha=str(k) in ALPHA, rough=.68 if name == 'rubble_bag' else 1.0); P = d[f'{k}/P']; p.b.add(None, f'p_{k}', P, d[f'{k}/N'], d[f'{k}/UV'], d[f'{k}/T'], P[:, [0, 2]], 0, (.62, .72, .74) if name == 'cement_bag' else 1.0)
+    if name in EXTRA: EXTRA[name](p)
     return p.b
 
 
+def cords(p):
+    """The cords that keep a stepladder from opening further, knotted through its sides."""
+    t = np.linspace(0, 1, 16)
+    for sz, sag in ((-1, .030), (1, .042)):
+        p.sweep(None, 'cloth', np.stack([-.303 + .597 * t, .42 + .012 * t - sag * 4 * t * (1 - t), sz * (.2235 - .012 * t)], 1), .0036, n=7, tint=(.86, .78, .62))
+        for x, y, z in ((-.303, .42, .2265), (.294, .432, .2125)): p.turn(None, 'cloth', [(0, .0075), (.0055, .005), (.0078, 0), (.0055, -.005), (0, -.0075)], (x, y, sz * z), n=8, tint=(.80, .72, .56))
+
+
+EXTRA = {'stepladder': cords}
 MADE = {}
 
 
@@ -277,7 +287,7 @@ def paint_tin():
 
 @made
 def masking_tape():
-    p = Prop(); t = (.70, .57, .33); p.turn(None, 'plastic', [(.0385, .0006), (.0515, .0004), (.052, .001), (.052, .024), (.0515, .0246), (.0385, .0244)], (0, 0, 0), n=48, tint=t, smooth_deg=50); p.turn(None, 'cardboard', [(.0385, .0246), (.0382, .0248), (.0372, .0248), (.0370, .0244), (.0370, .0006), (.0372, .0002), (.0385, .0002)], (0, 0, 0), n=48, tint=1.2); p.box(None, 'plastic', (.022, .0238, .0004), (.0410, .0125, .0342), LY.quat('y', 62), bevel=0, tint=t); return p.b
+    p = Prop(); t = (.70, .57, .33); p.turn(None, 'plastic', [(.0385, .0006), (.0515, .0004), (.052, .001), (.052, .024), (.0515, .0246), (.0385, .0244)], (0, 0, 0), n=48, tint=t, smooth_deg=50); p.turn(None, 'cardboard', [(.0385, .0246), (.0382, .0248), (.0372, .0248), (.0370, .0244), (.0370, .0006), (.0372, .0002), (.0385, .0002)], (0, 0, 0), n=48, inner=True, tint=1.2); p.box(None, 'plastic', (.022, .0238, .0004), (.0410, .0125, .0342), LY.quat('y', 62), bevel=0, tint=t); return p.b
 
 
 @made
@@ -298,7 +308,7 @@ def pencil():
 @made
 def coffee_cup():
     p = Prop(); w = (.70, .69, .64); p.turn(None, 'ceramic', [(0, .003), (.027, .003), (.030, 0), (.034, .0015), (.0385, .010), (.0405, .030), (.0408, .070), (.0408, .0925), (.0400, .0948), (.0385, .0935), (.0372, .070), (.0366, .020), (.030, .009), (0, .008)], (0, 0, 0), n=44, tint=w, smooth_deg=60); k = np.linspace(-1.15, 1.15, 16); p.loft('ceramic', [(.0395 + .030 * math.cos(a), .049 + .0285 * math.sin(a), 0) for a in k], .0125, .0085, 2.4, 14, w, up=(0, 0, 1), caps=False)
-    p.turn(None, 'ceramic', [(0, .058), (.034, .058), (.0372, .0590)], (0, 0, 0), n=40, tint=(.055, .028, .013))
+    p.turn(None, 'ceramic', [(0, .058), (.034, .058), (.0372, .0590)], (0, 0, 0), n=40, inner=True, tint=(.055, .028, .013))
     def bend(u, v): th = math.pi * 1.0 + (.5 - u) * 2.0; return np.stack([.0411 * np.cos(th), .082 - .050 * v, .0411 * np.sin(th)], 1), np.stack([np.cos(th), 0 * th, np.sin(th)], 1)
     p.label('cup', (0, 0, 0), (.08, 0, 0), (0, -.05, 0), bend=bend, seg=16); return p.b
 
@@ -328,7 +338,7 @@ def draped_counter():
     me = bpy.data.meshes.new('d'); me.from_pydata(P.tolist(), [], T.tolist()); uv = me.uv_layers.new(name='u'); uv.data.foreach_set('uv', UV[T.ravel()].ravel()); o = bpy.data.objects.new('d', me); bpy.context.scene.collection.objects.link(o); q = o.modifiers.new('d', 'DECIMATE'); q.ratio = .42; o = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
     P = np.empty(len(o.vertices) * 3); o.vertices.foreach_get('co', P); P = P.reshape(-1, 3); T = np.empty(len(o.polygons) * 3, int); o.polygons.foreach_get('vertices', T); T = T.reshape(-1, 3); w = np.empty(len(T) * 6); o.uv_layers[0].data.foreach_get('uv', w); UV = np.zeros((len(P), 2)); UV[T.ravel()] = w.reshape(-1, 2); N = welded(P, T)
     if N[:, 1].mean() < 0: N, T = -N, T[:, ::-1]
-    p = Prop(); p.b.add(None, 'cloth_sheet', P, N, UV, T, UV * [3.2, 2.4], 0)
+    p = Prop(); p.b.add(None, 'cloth_sheet', P, N, UV, T, UV * [2.46, 1.94], 0)
     # the counter itself, which shows where the sheet hangs short
     p.box(None, 'frame_painted', (1.24, .79, .47), (0, .475, 0), bevel=.002); p.box(None, 'plastic', (1.18, .08, .42), (0, .04, 0), bevel=0, tint=(.10, .09, .08)); p.box(None, 'timber', (1.28, .026, .53), (0, .884, 0), bevel=.004, grain=0, tint=(.52, .40, .30))
     for sz in (-1, 1):
@@ -337,11 +347,11 @@ def draped_counter():
 
 
 def drape(f, nx=136, ny=102):
-    bpy.ops.wm.read_factory_settings(use_empty=True); s = bpy.context.scene; u, v = np.meshgrid(np.linspace(0, 1, nx), np.linspace(0, 1, ny), indexing='ij'); r = np.random.default_rng(2); X = np.stack([(u - .5) * 3.2 + .06, (v - .5) * 2.4 - .05, 1.02 + .03 * np.sin(u * 9 + 1) * np.sin(v * 8) + .05 * u], -1).reshape(-1, 3)
-    c, k = math.cos(.10), math.sin(.10); X[:, :2] = X[:, :2] @ np.array([[c, k], [-k, c]]); i = (np.arange(nx - 1)[:, None] * ny + np.arange(ny - 1)).ravel(); q = np.stack([i, i + ny, i + ny + 1, i + 1], 1); me = bpy.data.meshes.new('c'); me.from_pydata(X.tolist(), [], q.tolist()); o = bpy.data.objects.new('c', me); s.collection.objects.link(o)
+    bpy.ops.wm.read_factory_settings(use_empty=True); s = bpy.context.scene; u, v = np.meshgrid(np.linspace(0, 1, nx), np.linspace(0, 1, ny), indexing='ij'); r = np.random.default_rng(2); X = np.stack([-.83 + u * 2.46, -1.26 + v * 1.94, 1.02 + .03 * np.sin(u * 9 + 1) * np.sin(v * 8) + .05 * u], -1).reshape(-1, 3)      # it starts clear of both walls
+    c, k = math.cos(.045), math.sin(.045); X[:, :2] = X[:, :2] @ np.array([[c, k], [-k, c]]); i = (np.arange(nx - 1)[:, None] * ny + np.arange(ny - 1)).ravel(); q = np.stack([i, i + ny, i + ny + 1, i + 1], 1); me = bpy.data.meshes.new('c'); me.from_pydata(X.tolist(), [], q.tolist()); o = bpy.data.objects.new('c', me); s.collection.objects.link(o)
     def coll(loc, dim, fr):
         bpy.ops.mesh.primitive_cube_add(size=1, location=loc); b = bpy.context.object; b.scale = dim; bpy.ops.object.transform_apply(scale=True); m = b.modifiers.new('b', 'BEVEL'); m.width = .012; m.segments = 2; b.modifiers.new('x', 'COLLISION'); b.collision.thickness_outer = .004; b.collision.cloth_friction = fr
-    coll((0, 0, .455), (1.30, .56, .91), 22); coll((0, 0, -.25), (6, 6, .5), 30); coll((-.35, .02, .955), (.34, .30, .10), 20); coll((-1.13, 0, 1), (.4, 5, 2), 4); coll((0, .97, 1), (5, .4, 2), 4); m = o.modifiers.new('cl', 'CLOTH'); t = m.settings; t.quality = 8; t.mass = .22; t.tension_stiffness = 22; t.compression_stiffness = 22; t.shear_stiffness = 6; t.bending_stiffness = .35; t.air_damping = 1.2; m.collision_settings.use_self_collision = True; m.collision_settings.self_distance_min = .004; m.collision_settings.distance_min = .004; m.collision_settings.collision_quality = 3; n = 95; m.point_cache.frame_end = n; s.frame_end = n
+    coll((0, 0, .455), (1.30, .56, .91), 22); coll((0, 0, -.25), (6, 6, .5), 30); coll((-.35, .02, .955), (.34, .30, .10), 20); coll((-1.13, 0, 1), (.4, 5, 2), 4); coll((0, .97, 1), (5, .4, 2), 4); m = o.modifiers.new('cl', 'CLOTH'); t = m.settings; t.quality = 8; t.mass = .22; t.tension_stiffness = 22; t.compression_stiffness = 22; t.shear_stiffness = 6; t.bending_stiffness = .16; t.air_damping = 1.2; m.collision_settings.use_self_collision = True; m.collision_settings.self_distance_min = .004; m.collision_settings.distance_min = .004; m.collision_settings.collision_quality = 3; n = 95; m.point_cache.frame_end = n; s.frame_end = n
     for fr in range(1, n + 1): s.frame_set(fr)
     ev = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh(); P = np.empty(len(ev.vertices) * 3); ev.vertices.foreach_get('co', P); P = P.reshape(-1, 3); P = np.stack([P[:, 0], P[:, 2], -P[:, 1]], 1); print('drape', P.min(0), P.max(0)); np.savez(f, P=P, UV=np.stack([u.ravel(), v.ravel()], 1), T=np.concatenate([q[:, :3], q[:, [0, 2, 3]]]))
 

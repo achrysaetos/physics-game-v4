@@ -3,6 +3,7 @@ caches the mesh in /tmp/room/build/scans, and writes collision shapes measured o
 import json, math, os, sys
 import bpy
 import numpy as np
+from scipy import ndimage as ndi
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 import layout as LY
 
@@ -57,12 +58,29 @@ def textures(mat, name, size):
     sv(o, 'o', 80); return alpha
 
 
+def british(im):
+    """The coloured band off the foot, a blue powder panel over the instructions, fire classes as square signs."""
+    face = lambda n: ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', n); a = np.asarray(im).copy(); r = np.random.default_rng(8); strip = a[300:1024, :30].astype(int); warm = (strip[..., 0] > 150) & (strip[..., 1] > 70) & (strip[..., 2] < 90)
+    red = np.asarray(im.crop((60, 860, 90, 960)).resize((30, 724), Image.BICUBIC).filter(ImageFilter.GaussianBlur(3))).astype(float); g = strip[..., :1] / 215.0; a[300:1024, :30] = np.where(ndi.binary_dilation(warm, iterations=3)[..., None], np.clip(red * np.clip(g, .75, 1.1), 0, 255), strip).astype(np.uint8); im = Image.fromarray(a); d = ImageDraw.Draw(im)
+    d.rectangle((192, 508, 438, 588), fill=(222, 220, 212)); d.rectangle((196, 512, 434, 584), fill=(26, 44, 122)); d.text((315, 535), 'ABC POWDER', font=face(29), fill=(232, 232, 226), anchor='mm'); d.text((315, 565), 'FIRE EXTINGUISHER', font=face(17), fill=(232, 232, 226), anchor='mm')
+    for _ in range(60): x, y, q = r.uniform(192, 438), r.uniform(508, 588), r.uniform(.5, 1.6); d.ellipse((x - q, y - q, x + q, y + q), fill=(120, 40, 34))
+    for k in range(3):
+        x = 361 + 24 * k; d.rectangle((x - 1, 614, x + 20, 638), fill=(226, 225, 219)); d.rectangle((x, 616, x + 18, 636), fill=(188, 34, 28)); d.polygon([(x + 4, 632), (x + 5, 625), (x + 8, 628), (x + 9, 619), (x + 13, 626), (x + 14, 632)], fill=(236, 234, 226))
+    return im
+
+
+def blue_bar(im):
+    """What is left of the crowbar's paint turns from the floor's own grey to a tool maker's blue."""
+    a = np.asarray(im).astype(float); t = np.clip((a[..., 1] - a[..., 0]) / 10 + .1, 0, 1)[..., None]; l = a.mean(-1, keepdims=True) / 88; return Image.fromarray(np.clip(a * (1 - t) + l * np.array([38, 82, 150.]) * 1.15 * t, 0, 255).astype(np.uint8))
+
+
 def dress(key):
     """Changes to a scan's pictures, once, after textures(): English print on the extinguisher, softer grain on the ladder, which low sun made look like bark."""
     f = lambda s: f'{TEX}/p_{key}_{s}.webp'; r = np.random.default_rng(5); face = lambda n, b=True: ImageFont.truetype(f'/usr/share/fonts/truetype/dejavu/DejaVuSans{"-Bold" if b else ""}.ttf', n)
     def worn(im, at, layer, keep=.93, cell=5):
         """Lays print on a picture and wears it with specks of `cell` texels."""
         w, h = layer.size; n = np.asarray(Image.fromarray((r.random((h // cell + 2, w // cell + 2)) * 255).astype(np.uint8)).resize((w, h), Image.BICUBIC), float) / 255; a = np.asarray(layer).copy(); a[..., 3] = (a[..., 3] * np.clip((keep - n) * 9, .12, 1)).astype(np.uint8); im.paste(Image.fromarray(a), at, Image.fromarray(a))
+    if key == 'crowbar': blue_bar(Image.open(f('d')).convert('RGB')).save(f('d'), quality=82, method=5)
     if key == 'stepladder':
         n = np.asarray(Image.open(f('n')).convert('RGB').filter(ImageFilter.GaussianBlur(.7)), float) / 127.5 - 1; n[..., :2] *= .38; n[..., 2] = np.sqrt(np.clip(1 - (n[..., :2] ** 2).sum(-1), 0, 1)); Image.fromarray(((n + 1) * 127.5 + .5).astype(np.uint8)).save(f('n'), quality=84, method=5)
     if key == 'extinguisher0':
@@ -74,7 +92,7 @@ def dress(key):
         for k in range(8): d.rectangle((6, 18 + k * 9, 6 + r.integers(48, 68), 21 + k * 9), fill=(70, 70, 74, 255))
         for k, c in enumerate('ABC'): d.ellipse((164 + k * 24, 18, 184 + k * 24, 38), outline=(176, 30, 26, 255), width=2); d.text((174 + k * 24, 28), c, font=face(13), fill=(40, 40, 44, 255), anchor='mm')
         for k in range(4): d.rectangle((164, 50 + k * 10, 164 + r.integers(44, 68), 53 + k * 10), fill=(70, 70, 74, 255))
-        worn(im, (x0, y0), L, 1.05, 7); im.save(f('d'), quality=82, method=5)
+        worn(im, (x0, y0), L, 1.05, 7); british(im).save(f('d'), quality=82, method=5)
     if key == 'extinguisher2':
         im = Image.open(f('d')).convert('RGBA').resize((512, 512), Image.LANCZOS); al = im.getchannel('A'); im = im.convert('RGB'); red, ink, pen = (178, 52, 46), (66, 64, 66), (38, 44, 88); L = Image.new('RGBA', (214, 296)); d = ImageDraw.Draw(L); paper = im.crop((280, 210, 494, 440)).resize((214, 296)); im.paste(paper, (20, 22))
         d.rectangle((3, 3, 210, 292), outline=red, width=5); d.rectangle((3, 3, 210, 40), fill=red); d.text((107, 15), 'FIRE EXTINGUISHER', font=face(15), fill=(236, 232, 224), anchor='mm'); d.text((107, 31), 'SERVICE RECORD', font=face(12), fill=(236, 232, 224), anchor='mm')

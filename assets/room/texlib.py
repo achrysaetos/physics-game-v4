@@ -187,6 +187,30 @@ def font(size, bold=True):
     return ImageFont.load_default(size)
 
 
+# capitals as a hand makes them: strokes on a grid 4 wide and 6 tall, y down
+STROKES = {k: [[(int(p[0]), int(p[1])) for p in t.split(',')] for t in v.split()] for k, v in {
+    'A': '06,20,46 14,34', 'B': '00,06 00,30,41,32,03 03,33,44,35,06', 'C': '41,20,02,04,26,45', 'D': '00,06 00,20,42,44,26,06', 'E': '40,00,06,46 03,33', 'F': '40,00,06 03,33', 'G': '41,20,02,04,26,44,24', 'H': '00,06 40,46 03,43',
+    'I': '20,26', 'J': '40,44,26,05', 'K': '00,06 40,03,46', 'L': '00,06,46', 'M': '06,00,23,40,46', 'N': '06,00,46,40', 'O': '20,02,04,26,44,42,20', 'P': '06,00,30,41,32,03', 'Q': '20,02,04,26,44,42,20 24,46', 'R': '06,00,30,41,32,03 23,46',
+    'S': '41,20,01,13,34,45,26,05', 'T': '00,40 20,26', 'U': '00,04,26,44,40', 'V': '00,26,40', 'W': '00,16,22,36,40', 'X': '00,46 40,06', 'Y': '00,23 40,23,26', 'Z': '00,40,06,46',
+    '0': '20,02,04,26,44,42,20', '1': '11,20,26', '2': '01,20,41,42,06,46', '3': '01,20,41,23,44,26,05', '4': '30,04,44 32,36', '5': '40,10,03,33,44,35,06', '6': '30,03,05,26,45,34,04', '7': '00,40,16', '8': '20,01,12,34,45,26,05,14,32,41,20', '9': '42,23,02,11,30,41,36',
+    '/': '40,06', '.': '16,26', '-': '03,33', '+': '03,43 21,25', 'x': '02,36 32,06', 'c': '32,03,05,36', '>': '03,53 31,53,35'}.items()}
+
+
+def scrawl(d, xy, t, h, wd, seed, fill=255, slope=-.04):
+    """Writes t in capitals h pixels tall the way a joiner does with a flat pencil: uneven, leaning, closing no corner neatly. xy is the top left."""
+    r = np.random.default_rng(seed); x, y = xy; u = h / 6
+    for ch in t:
+        if ch == ' ': x += 3.2 * u; continue
+        k, up, w = r.normal(1, .07), r.normal(0, .35) * u, r.normal(.98, .10); lean = .14 + r.normal(0, .05)
+        for st in STROKES[ch]:
+            p = np.array(st, float) + r.normal(0, .17, (len(st), 2)); p[0] += r.normal(0, .12, 2); p[-1] += (p[-1] - p[-2]) * r.uniform(-.03, .10); i = np.linspace(0, len(p) - 1, 9 * len(p)); j = np.minimum(i.astype(int), len(p) - 2); f = i - j
+            q = p[j] * (1 - f)[:, None] + p[j + 1] * f[:, None]
+            if len(p) > 4: q[1:-1] = (q[:-2] + 2 * q[1:-1] + q[2:]) / 4; q[2:-2] = (q[:-4] + q[1:-3] + 2 * q[2:-2] + q[3:-1] + q[4:]) / 6
+            q = np.stack([x + (q[:, 0] * w + (6 - q[:, 1]) * lean) * u * k, y + up + q[:, 1] * u * k + (x - xy[0]) * slope], 1); v = fill * r.uniform(.72, 1)
+            for a, b in zip(q[:-1], q[1:]): d.line([tuple(a), tuple(b)], fill=int(v * r.uniform(.8, 1)), width=max(1, int(wd * r.uniform(.8, 1.15) + .5)))
+        x += (2.4 if ch in 'I1.' else 5.4) * u * w * k + r.normal(.2, .25) * u
+
+
 def wander(x0, y0, x1, y1, amp, n, rng):
     """A hand-drawn line between two points."""
     t = np.linspace(0, 1, n); d = np.array([x1 - x0, y1 - y0]); ln = np.hypot(*d) + 1e-9; nrm = np.array([-d[1], d[0]]) / ln
