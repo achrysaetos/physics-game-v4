@@ -12,8 +12,10 @@ flat in vec4 vExtra;
 #ifdef HAS_COLOR
 in vec4 vColor;
 #endif
-#ifdef INNER
-in float vInner;
+#ifdef LAYERED
+flat in int vLayer;
+flat in vec4 vTurn;
+in float vAmount;
 #endif
 
 layout(location = 0) out vec4 oAlbedo;   // sqrt(base colour), class
@@ -114,10 +116,18 @@ void main() {
   #endif
 #endif
 #ifdef PROCEDURAL
+  #ifdef LAYERED
+  proceduralSurface(s, vPos, ng, vPos);
+  #else
   proceduralSurface(s, vLocal, vNormalLocal, vPos);
+  #endif
 #endif
-#ifdef INNER
-  if (vInner > 0.5) { s.albedo = innerAlbedo(vLocal, 0.3); s.rough = 0.95; s.metal = 0.0; }
+#ifdef LAYERED
+  if (vAmount < 0.999 && vAmount < ign(gl_FragCoord.xy, uFrame)) discard;
+  if (vLayer != LAYER_FACE) {
+    vec3 bump = layerSurface(s, vLayer, vLocal);
+    s.n = normalize(ng + qrot(vTurn, bump));
+  }
 #endif
 
 #ifdef MARKS_WORLD
@@ -125,7 +135,6 @@ void main() {
 #endif
 #ifdef MARKS_BODY
   if (vExtra.x > 0.0) {
-    int code = int(vExtra.x);
     // Marks on a body are stored in its own frame.
     Surf l = s; l.n = normalize(vNormalLocal);
     mat3 toWorld = mat3(normalize(cross(vec3(0.0, 1.0, 0.0), ng) + vec3(1e-5)), vec3(0.0), ng);
@@ -135,7 +144,7 @@ void main() {
     mat3 L = mat3(lx, ly, cross(lx, ly)), W = mat3(wx, wy, cross(wx, wy));
     mat3 R = W * inverse(L);
     vec3 eyeL = normalize(transpose(R) * toEye);
-    if (!applyMarks(uint(code & 63) | (uint(code >> 6) << 8u), l, vLocal, eyeL)) discard;
+    if (!applyMarks(bodyMarkRun(vExtra.x), l, vLocal, eyeL)) discard;
     if (any(greaterThan(abs(l.n - ln), vec3(1e-4)))) l.n = normalize(R * l.n); else l.n = s.n;
     s = l;
   }

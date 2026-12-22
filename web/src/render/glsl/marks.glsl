@@ -5,7 +5,9 @@ uniform sampler2D uMarks;
 uniform highp usampler2D uMarkGrid;   // offset << 8 | count
 uniform vec4 uMarkGridInfo;           // nx, ny, nz, cells per metre
 uniform vec3 uMarkGridMin;
+#ifndef MARK_SHADING
 uniform int uMatId;
+#endif
 
 #define MK_HOLE 0
 #define MK_EXIT 1
@@ -16,16 +18,8 @@ uniform int uMatId;
 #define MK_BLOOD 6
 #define MK_SMEAR 7
 #define MK_SPLINTER 8
+#define MK_CUT 9
 
-#define MAT_CONCRETE 0
-#define MAT_BRICK 1
-#define MAT_PLASTER 2
-#define MAT_DRYWALL 3
-#define MAT_PINE 4
-#define MAT_PLY 5
-#define MAT_STEEL 6
-#define MAT_ALU 7
-#define MAT_TILE 8
 
 struct Mark { vec3 pos, n, t; float size, depth, seed; int kind; };
 
@@ -39,6 +33,22 @@ uint worldMarkRun(vec3 p) {
   ivec3 n = ivec3(uMarkGridInfo.xyz), c = ivec3(floor((p - uMarkGridMin) * uMarkGridInfo.w));
   if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, n))) return 0u;
   return texelFetch(uMarkGrid, ivec2(c.x + c.z * n.x, c.y), 0).r;
+}
+uint bodyMarkRun(float code) { int c = int(code); return uint(c & 63) | (uint(c >> 6) << 8u); }
+/** Even-odd test against the outline the scar was built from, so the edge meets its mesh exactly. */
+bool inCut(Mark m, vec2 q) {
+  float r = length(q);
+  if (r > m.size) return false;
+  q += q * (1.2e-4 / max(r, 1e-6));   // the face keeps a hair over the scar's rim, so no light leaks along the seam
+  int n = int(m.depth), base = int(m.seed); bool inside = false;
+  vec4 t = markTexel(base + (n - 1) / 2); vec2 a = ((n - 1) & 1) == 1 ? t.zw : t.xy;
+  for (int i = 0; i < n; i++) {
+    if ((i & 1) == 0) t = markTexel(base + i / 2);
+    vec2 b = (i & 1) == 1 ? t.zw : t.xy;
+    if ((a.y > q.y) != (b.y > q.y) && q.x < (b.x - a.x) * (q.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+    a = b;
+  }
+  return inside;
 }
 vec3 markLocal(Mark m, vec3 p) {
   vec3 d = p - m.pos;
@@ -63,8 +73,9 @@ bool inHole(uint run, vec3 p, vec3 n) {
   int count = int(run & 255u), first = int(run >> 8u);
   for (int i = 0; i < count; i++) {
     Mark m = fetchMark(first + i);
-    if (!isHole(m)) continue;
     vec3 q = markLocal(m, p);
+    if (m.kind == MK_CUT) { if (abs(q.z) < 0.010 && dot(n, m.n) > 0.5 && inCut(m, q.xy)) return true; continue; }
+    if (!isHole(m)) continue;
     if (abs(q.z) > 0.012 || abs(dot(n, m.n)) < 0.3) continue;
     float r = length(q.xy);
     if (r < m.size * 1.9 && r < holeRadius(m, q.xy / max(r, 1e-6))) return true;
@@ -73,23 +84,7 @@ bool inHole(uint run, vec3 p, vec3 n) {
 }
 
 #ifdef MARK_SHADING
-struct Surf {
-  vec3 p, n;        // world
-  vec3 albedo;
-  float rough, metal, ao, coat;
-};
-
-vec3 innerAlbedo(vec3 q, float seed) {
-  float n = vnoise(q * 700.0 + seed * 50.0);
-  if (uMatId == MAT_CONCRETE) return mix(vec3(0.34, 0.325, 0.30), vec3(0.52, 0.50, 0.47), smoothstep(0.35, 0.75, vnoise(q * 160.0 + seed * 7.0))) * (0.85 + 0.3 * n);
-  if (uMatId == MAT_BRICK) return mix(vec3(0.42, 0.16, 0.09), vec3(0.55, 0.26, 0.16), n);
-  if (uMatId == MAT_PLASTER || uMatId == MAT_DRYWALL) return vec3(0.74, 0.725, 0.69) * (0.88 + 0.16 * n);
-  if (uMatId == MAT_PINE || uMatId == MAT_PLY) return mix(vec3(0.62, 0.43, 0.24), vec3(0.74, 0.56, 0.35), n);
-  if (uMatId == MAT_TILE) return vec3(0.66, 0.60, 0.53) * (0.8 + 0.3 * n);
-  if (uMatId == MAT_STEEL) return vec3(0.52, 0.51, 0.50);
-  if (uMatId == MAT_ALU) return vec3(0.80, 0.80, 0.80);
-  return vec3(0.45);
-}
+vec3 innerAlbedo(vec3 q, float seed) { return brokenAlbedo(q + seed * 0.07); }
 float craterHeight(Mark m, vec2 q) {
   float r = length(q); vec2 dir = q / max(r, 1e-6);
   float R = m.size * ragged(dir, m.seed, 1.7, 0.28), x = r / R;
@@ -110,6 +105,7 @@ bool applyMarks(uint run, inout Surf s, vec3 p, vec3 view) {
   for (int i = 0; i < count; i++) {
     Mark m = fetchMark(first + i);
     vec3 q = markLocal(m, p);
+    if (m.kind == MK_CUT) { if (abs(q.z) < 0.010 && dot(s.n, m.n) > 0.35 && inCut(m, q.xy)) return false; continue; }
     float reach = m.size * (isHole(m) ? 4.5 : (m.kind == MK_SMEAR || m.kind == MK_SCUFF || m.kind == MK_SPLINTER) ? 4.0 : 1.6) + 0.002;
     float r = length(q.xy);
     if (r > reach || abs(q.z) > max(0.012, m.depth) || dot(s.n, m.n) < 0.25) continue;

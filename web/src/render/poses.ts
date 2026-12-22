@@ -14,6 +14,7 @@ export class PoseTable {
   private counts = new Map<string, number>();
 
   register(key: string, batches: Batch[]): void { this.groups.set(key, [...(this.groups.get(key) ?? []), ...batches]); }
+  batchesOf(key: string): readonly Batch[] { return this.groups.get(key) ?? []; }
   has(key: string): boolean { return this.groups.has(key); }
   batches(): Batch[] { return [...this.groups.values()].flat(); }
 

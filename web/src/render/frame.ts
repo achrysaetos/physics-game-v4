@@ -36,7 +36,17 @@ export const MARK = {
  */
 export const PERSON_MARK_BASE = 100000;
 
-export const GRAIN = { dust: 0, smoke: 1, spall: 2, splinter: 3, gypsum: 4, glass: 5, blood: 6, spark: 7 } as const;
+/**
+ * `grains[].kind` is one of these + 16 * the row of spec/materials.json it came from. The first six are
+ * the failure crate's `GrainKind`. `size` is a radius in metres, `heat` 0 cold to 1 glowing.
+ */
+export const GRAIN = { dust: 0, crumb: 1, splinter: 2, spark: 3, fibre: 4, mist: 5, smoke: 6 } as const;
+
+/** What a vertex of broken material shows: the failure crate's `Layer`. */
+export const LAYER = {
+  face: 0, broken: 1, crushed: 2, paperTorn: 3, bareMetal: 4, copperSmear: 5, leadSmear: 6,
+  splitWood: 7, glassEdge: 8, thread: 9, behind: 10, crack: 11,
+} as const;
 
 export const EVENT = {
   impact: 1, slide: 2, roll: 3, muzzle: 4, gunPart: 5, bulletHit: 6, bulletPass: 7,
@@ -82,6 +92,11 @@ export interface FrameInput {
   bullets: Float32Array;
   shards: Float32Array;
   marks: Float32Array;
+  /**
+   * Real holes, craters and dents, oldest first. Each entry is compared by identity, so keep the same
+   * object for the same scar; dropping entries off the end (a rewind) is cheap.
+   */
+  scars?: readonly ScarView[];
   grains: Float32Array;
   light: Float32Array;
   events: Float32Array;
@@ -90,14 +105,33 @@ export interface FrameInput {
   panes: Float32Array;
 }
 
-export interface ShardDef {
-  /** Index in spec/materials.json. */
-  material: number;
-  /** Local triangles, flat: positions and (optionally) normals; faces cut through the inside have `inner` = 1. */
+/** The failure crate's `Mesh`. */
+export interface DamageMesh {
   positions: Float32Array;
   normals?: Float32Array;
-  inner?: Float32Array;
-  index: Uint32Array | Uint16Array;
+  /** Per vertex, a `LAYER`. Left out, every vertex shows the material's own face. */
+  layer?: ArrayLike<number>;
+  /** Per vertex, how much of a smear or crack is there, 0..1. */
+  amount?: ArrayLike<number>;
+  index: ArrayLike<number>;
+}
+
+/** The failure crate's `Scar::geometry()`. Vertices are in the entry frame: x along u, y along v, z out of the face. */
+export interface ScarView extends DamageMesh {
+  /** Row of spec/materials.json. */
+  material: number;
+  /** -1 for the room, else an index into `bodies`; `frame` is then in that body's own space. */
+  body: number;
+  /** Entry frame: origin, u, v, n. */
+  frame: Float32Array;
+  /** Outline to take out of the entry face, u, v pairs. */
+  cut: Float32Array;
+  /** The far face, when it was hurt. */
+  back?: { frame: Float32Array; cut: Float32Array };
+}
+
+export interface ShardDef extends DamageMesh {
+  material: number;
 }
 
 /** Things that rarely change. Append-only while a world lives; a new object means a new world. */

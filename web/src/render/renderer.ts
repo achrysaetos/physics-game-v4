@@ -29,6 +29,7 @@ import { MarkTable } from './marks';
 import { Meter } from './meter';
 import { Reflections } from './reflections';
 import { Overlay } from './overlay';
+import { Scars } from './scars';
 import { Shards } from './shards';
 import { Occluders } from './occluders';
 import { Skeletons } from './people';
@@ -97,6 +98,7 @@ class ShopRenderer implements Renderer {
   private readonly glass: Glass;
   private readonly occluders: Occluders;
   private readonly shards: Shards;
+  private readonly scars: Scars;
   private readonly physics: Overlay;
   private readonly pickRt = target(2, 1, [{ type: THREE.FloatType, filter: THREE.NearestFilter }]);
   private readonly pickPass: Pass;
@@ -112,7 +114,7 @@ class ShopRenderer implements Renderer {
   private reset = true;
   private lastTime = NaN;
   private lastEv = 0;
-  private prev: { bodies: Float32Array; rounds: Float32Array; shards: Float32Array; guns: Float32Array[] } | null = null;
+  private prev: { bodies: Float32Array; rounds: Float32Array; shards: Float32Array; scars: Float32Array; guns: Float32Array[] } | null = null;
   private giDirty = true;
   private mirrorsDirty = true;
 
@@ -161,6 +163,7 @@ class ShopRenderer implements Renderer {
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
     this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
+    this.scars = new Scars(this.factory);
     this.physics = new Overlay(this.view.uniforms, this.tex, this.out);
     this.pickPass = new Pass('pick', glsl(pickFs), { ...this.view.uniforms, ...this.tex, uAt: u(new THREE.Vector2()) });
     this.resize(canvas.width || 1280, canvas.height || 800);
@@ -228,7 +231,7 @@ class ShopRenderer implements Renderer {
     this.glass.setRoom(room);
     this.pending = loadWorld(world, this.assetsBase, this.factory, this.poses).then((loaded) => {
       if (this.world !== world) return;
-      this.fixed = loaded.batches; this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces;
+      this.fixed = loaded.batches; this.scars.clear(); this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces;
       this.skeletons.setPeople(loaded.specs);
       this.blood.setPeople(loaded.specs, loaded.blood);
       this.occluders.setWorld(loaded.specs, loaded.capsules);
@@ -283,7 +286,7 @@ class ShopRenderer implements Renderer {
     this.debug.value = options.debug ? DEBUG[options.debug] : 0;
     this.cuts(options);
 
-    this.marks.update(frame.marks);
+    this.marks.update(frame.marks, frame.scars);
     this.uploadPoses(frame);
     this.skeletons.update(frame.people, paused);
     this.occluders.update(frame);
@@ -337,7 +340,7 @@ class ShopRenderer implements Renderer {
     Object.assign(this.tex.gAlbedo, { value: a }); Object.assign(this.tex.gNormal, { value: n }); Object.assign(this.tex.gMotion, { value: m });
     Object.assign(this.tex.gIndirect, { value: e }); Object.assign(this.tex.gParams, { value: p });
     this.tex.gDepth.value = this.mirrors.depth; this.tex.uAo.value = this.tex.uOcclusion.value = white;
-    this.marks.update(frame.marks); this.uploadPoses(frame); this.glass.update(frame, new THREE.Vector3());
+    this.marks.update(frame.marks, frame.scars); this.uploadPoses(frame); this.glass.update(frame, new THREE.Vector3());
     for (const c of Object.values(this.factory.cutPlanes)) c.value.set(0, 1, 0, 100);
     this.glass.own.uWestCut!.value = 100; this.lightU.uFlashOn!.value = 0; this.debug.value = 0;
     this.sun.render(r, this.fixed); this.glass.renderSun(r);
@@ -401,12 +404,15 @@ class ShopRenderer implements Renderer {
   }
 
   private uploadPoses(f: FrameInput): void {
-    const w = f.world, p = this.poses, prev = this.prev;
-    if (this.shards.update(f)) this.batches = [...this.fixed, ...this.shards.batches()];
+    const w = f.world, p = this.poses, prev = this.prev, bodyKey = (i: number) => `body:${w.bodyMeshes[f.bodies[i * STRIDE.bodies]!]}`;
+    const broke = this.shards.update(f), hurt = this.scars.update(f, this.fixed.filter((b) => b.placement.kind === 'static'), (b) => p.batchesOf(bodyKey(b)));
+    if (broke || hurt) this.batches = [...this.fixed, ...this.shards.batches(), ...this.scars.batches()];
     p.begin();
-    p.add(f.bodies.length / STRIDE.bodies, (i) => `body:${w.bodyMeshes[f.bodies[i * STRIDE.bodies]!]}`, f.bodies, prev?.bodies ?? null, STRIDE.bodies, 1, (i) => this.marks.run(i));
+    p.add(f.bodies.length / STRIDE.bodies, bodyKey, f.bodies, prev?.bodies ?? null, STRIDE.bodies, 1, (i) => this.marks.run(i));
     p.add(f.rounds.length / STRIDE.rounds, (i) => `round:${f.rounds[i * STRIDE.rounds]}`, f.rounds, prev?.rounds ?? null, STRIDE.rounds, 1, (i) => f.rounds[i * STRIDE.rounds + 8]!);
     this.shards.setBase(p.add(f.shards.length / STRIDE.shards, () => Shards.KEY, f.shards, prev?.shards ?? null, STRIDE.shards, 1, () => 0));
+    const scars = this.scars.poses, before = prev?.scars.length === scars.length ? prev.scars : null;
+    this.scars.setBase(p.add(scars.length / 7, () => Scars.KEY, scars, before, 7, 0, () => 0, (i) => Math.max(f.scars![i]!.body, 0)));
     this.bullets(f);
     f.guns.forEach((g, i) => p.add(g.length / 7, (k) => `gun:${w.guns[i]!.id}:${k}`, g, prev?.guns[i] ?? null, 7, 0, () => 0, (k) => i * 64 + k));
     p.end();
@@ -424,7 +430,7 @@ class ShopRenderer implements Renderer {
     this.poses.add(n, (i) => (seen(i) ? `bullet:${B[i * S + 7]! > 0.3 ? 'spent' : 'whole'}:${Math.round(B[i * S + 6]! * 1e4)}` : ''), pose, was, 7, 0, () => 0);
   }
   private remember(f: FrameInput): void {
-    this.prev = { bodies: f.bodies.slice(), rounds: f.rounds.slice(), shards: f.shards.slice(), guns: f.guns.map((g) => g.slice()) };
+    this.prev = { bodies: f.bodies.slice(), rounds: f.rounds.slice(), shards: f.shards.slice(), scars: this.scars.poses.slice(), guns: f.guns.map((g) => g.slice()) };
   }
 
   capture(frame: FrameInput, camera: CameraState, options: RenderOptions & { samples?: number } = {}): void {

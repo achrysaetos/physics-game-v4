@@ -5,6 +5,7 @@ import surfaceVs from './glsl/surface.vert.glsl?raw';
 import surfaceFs from './glsl/surface.frag.glsl?raw';
 import shadowFs from './glsl/shadow.frag.glsl?raw';
 import blockoutChunk from './glsl/blockout.glsl?raw';
+import layersChunk from './glsl/layers.glsl?raw';
 import type { CutGroup } from './frame';
 
 export const enum Cls { Std, Skin, Hair, Cloth, Eye, Coat, Aniso }
@@ -50,6 +51,7 @@ export type Placement =
 /** One draw: a mesh and the material it wears in each pass. */
 export interface Batch {
   mesh: THREE.Mesh;
+  surface: Surface;
   gbuffer: THREE.RawShaderMaterial;
   sun: THREE.RawShaderMaterial | null;
   cube: THREE.RawShaderMaterial | null;
@@ -71,7 +73,7 @@ export class SurfaceFactory {
     const has = (n: string) => geometry.hasAttribute(n);
     if (has('uv')) defines.HAS_UV = '';
     if (has('color')) defines.HAS_COLOR = '';
-    if (has('inner')) defines.INNER = '';
+    if (has('aLayer')) defines.LAYERED = '';
     if (s.map) defines.MAP = '';
     if (s.alpha) defines.ALPHA = '';
     if (s.twoSided) defines.TWO_SIDED = '';
@@ -107,7 +109,7 @@ export class SurfaceFactory {
       name, glslVersion: THREE.GLSL3, defines: d, uniforms: { ...uniforms, ...extra }, side: sd, blending: THREE.NoBlending,
       vertexShader: glsl(surfaceVs), fragmentShader: fs,
     });
-    const gbuffer = make('gbuffer', glsl('#define MARK_SHADING', marksChunk, s.procedural ? blockoutChunk : '', surfaceFs), defines, {}, side);
+    const gbuffer = make('gbuffer', glsl('#define MARK_SHADING', layersChunk, marksChunk, s.procedural ? blockoutChunk : '', surfaceFs), defines, {}, side);
     const shadowSide = s.twoSided ? THREE.DoubleSide : THREE.FrontSide;
     const sun = castsShadow ? make('sun', glsl(marksChunk, shadowFs), { ...vertexOnly, SHADOW: '' }, this.sunU, shadowSide) : null;
     const cube = castsShadow ? make('cube', glsl(marksChunk, shadowFs), { ...vertexOnly, SHADOW: '', CUBE: '' }, this.cubeU, shadowSide) : null;
@@ -115,7 +117,7 @@ export class SurfaceFactory {
     const mesh = new THREE.Mesh(geometry, gbuffer);
     mesh.matrixAutoUpdate = false;
     if (placement.kind !== 'static') mesh.frustumCulled = false;
-    return { mesh, gbuffer, sun, cube, placement, cut: s.cut ?? null, base, hidden: false };
+    return { mesh, surface: s, gbuffer, sun, cube, placement, cut: s.cut ?? null, base, hidden: false };
   }
 }
 

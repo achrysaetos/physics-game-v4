@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { DataTex, u, type Uniforms } from './gl';
-import { MARK, PERSON_MARK_BASE, STRIDE } from './frame';
+import { MARK, PERSON_MARK_BASE, STRIDE, type ScarView } from './frame';
 
 const PER_METRE = 4;
 const MIN = [-6.5, -0.25, -4.25] as const;
 const N = [52, 15, 34] as const;
 const MAX_PER_CELL = 255;
+/** The outline of a scar, taken out of the flat face it was made in. Never in `marks` itself. */
+const CUT = 9;
 
 /** Uploads permanent damage: a world grid for the room, one run per loose body. */
 export class MarkTable {
@@ -13,6 +15,7 @@ export class MarkTable {
   private readonly grid = new Uint32Array(N[0] * N[2] * N[1]);
   private readonly gridTex = new THREE.DataTexture(this.grid, N[0] * N[2], N[1], THREE.RedIntegerFormat, THREE.UnsignedIntType);
   private last = new Float32Array(0);
+  private lastScars: readonly ScarView[] = [];
   private bodyRuns = new Map<number, number>();
   /** Goes up whenever something that lets light through changes. */
   holesVersion = 0;
@@ -31,18 +34,28 @@ export class MarkTable {
   /** offset * 64 + count for a loose body, 0 when it has no marks. */
   run(body: number): number { return this.bodyRuns.get(body) ?? 0; }
 
-  update(marks: Float32Array): void {
-    if (marks.length === this.last.length && marks.every((v, i) => v === this.last[i])) return;
-    this.last = marks.slice();
-    const S = STRIDE.marks, count = marks.length / S;
+  update(given: Float32Array, scars: readonly ScarView[] = []): void {
+    if (given.length === this.last.length && given.every((v, i) => v === this.last[i]) && scars.length === this.lastScars.length && scars.every((v, i) => v === this.lastScars[i])) return;
+    this.last = given.slice(); this.lastScars = scars.slice();
+    const S = STRIDE.marks, points: number[] = [], cuts: number[] = [];
+    for (const s of scars) for (const face of [s, ...(s.back ? [s.back] : [])]) {
+      if (!face.cut.length) continue;
+      let reach = 0;
+      for (let i = 0; i < face.cut.length; i += 2) reach = Math.max(reach, Math.hypot(face.cut[i]!, face.cut[i + 1]!));
+      cuts.push(CUT, s.body, ...face.frame.slice(0, 3), ...face.frame.slice(9, 12), ...face.frame.slice(3, 6), reach, face.cut.length / 2, points.length / 4);
+      points.push(...face.cut); while (points.length % 4) points.push(0);
+    }
+    while (points.length % 16) points.push(0);
+    const marks = new Float32Array(given.length + cuts.length), count = marks.length / S;
+    marks.set(given); marks.set(cuts, given.length);
     const cells = new Map<number, number[]>(), bodies = new Map<number, number[]>();
     let holes = 0;
     for (let i = 0; i < count; i++) {
       const o = i * S, kind = marks[o]!, body = marks[o + 1]!;
-      if (kind === MARK.hole || kind === MARK.exitHole) holes++;
+      if (kind === MARK.hole || kind === MARK.exitHole || kind === CUT) holes++;
       if (body >= PERSON_MARK_BASE) continue;
       if (body >= 0) { push(bodies, body, i); continue; }
-      const size = marks[o + 11]!, reach = size * (kind === MARK.crater || kind === MARK.dent || kind === MARK.chip || kind === MARK.blood ? 1.6 : 4.5) + 0.004;
+      const size = marks[o + 11]!, reach = size * (kind === CUT ? 1 : kind === MARK.crater || kind === MARK.dent || kind === MARK.chip || kind === MARK.blood ? 1.6 : 4.5) + 0.004;
       const lo = [0, 0, 0], hi = [0, 0, 0];
       for (let a = 0; a < 3; a++) {
         lo[a] = Math.max(0, Math.floor((marks[o + 2 + a]! - reach - MIN[a]!) * PER_METRE));
@@ -53,10 +66,11 @@ export class MarkTable {
     }
     this.grid.fill(0);
     this.bodyRuns.clear();
-    let at = 0;
+    let at = points.length / 16;
     const total = [...cells.values(), ...bodies.values()].reduce((n, l) => n + Math.min(l.length, MAX_PER_CELL), 0);
-    if (this.tex.ensure(total * 4)) this.uniforms.uMarks!.value = this.tex.texture;
+    if (this.tex.ensure((total + at) * 4)) this.uniforms.uMarks!.value = this.tex.texture;
     const d = this.tex.data;
+    d.set(points);
     const write = (list: number[], max: number): number => {
       const start = at;
       for (const i of list.slice(-max)) {

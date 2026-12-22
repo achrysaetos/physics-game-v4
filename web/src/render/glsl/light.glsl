@@ -71,12 +71,15 @@ float sunSoft(vec3 p, vec3 n, vec2 px, int taps) {
   }
   if (count < 0.5) return sunGlass(c);
   float radius = max(sum / count * SUN_TAN, uSunScale.w * 1.1);
-  float lit = 0.0;
+  float lit = 0.0, through = 0.0, open = 0.0;
   float bias = (0.002 + 0.0016 * (abs(slope.x) + abs(slope.y))) / uSunScale.z;
   for (int i = 0; i < taps; i++) {
     vec2 o = vogel(i, taps, phi + 2.4) * radius, at = c.xy + o * uSunScale.xy;
     vec2 inside = step(vec2(0.0), at) * step(at, vec2(1.0));
-    lit += step(c.z - bias + min(dot(slope, o), 0.0) / uSunScale.z, textureLod(uSunDepth, at, 0.0).r) * inside.x * inside.y;
+    float seen = step(c.z - bias + min(dot(slope, o), 0.0) / uSunScale.z, textureLod(uSunDepth, at, 0.0).r) * inside.x * inside.y;
+    lit += seen;
+    // The glass only counts where the light really came through it, not behind a window bar.
+    if ((i & 1) == 0 && seen > 0.0) { through += sunGlass(vec3(at, c.z)); open += 1.0; }
   }
-  return lit / float(taps) * sunGlass(c);
+  return lit / float(taps) * (open > 0.0 ? through / open : sunGlass(c));
 }

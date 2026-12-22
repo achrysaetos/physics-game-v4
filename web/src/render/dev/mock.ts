@@ -1,6 +1,6 @@
 import materials from '../../../../spec/materials.json';
 import roomJson from '../../../../spec/room.json';
-import { SEGMENTS, type CameraState, type FrameInput, type OverlayItems, type PersonView, type RoomSpec, type WorldDefs } from '../frame';
+import { SEGMENTS, type CameraState, type FrameInput, type OverlayItems, type PersonView, type RoomSpec, type ScarView, type WorldDefs } from '../frame';
 import type { PersonSpec } from '../people';
 
 const room = roomJson as unknown as RoomSpec;
@@ -44,15 +44,17 @@ export const world: WorldDefs = {
   guns: [{ id: 'pistol', parts: [] }],
   shardDefs: Array.from({ length: 260 }, (_, i) => {
     // A broken plate: an irregular outline, extruded.
-    const glass = i < 200, r = glass ? 0.006 + 0.005 * hash(i) : 0.01 + 0.03 * hash(i), t = glass ? 0.005 : 0.0062, n = 4 + (i % 3), p: number[] = [], nor: number[] = [], inner: number[] = [], index: number[] = [];
+    const glass = i < 200, r = glass ? 0.006 + 0.005 * hash(i) : 0.01 + 0.03 * hash(i), t = glass ? 0.005 : 0.0062, n = 4 + (i % 3), p: number[] = [], nor: number[] = [], layer: number[] = [], index: number[] = [];
     const ring = Array.from({ length: n }, (_, k) => { const a = ((k + 0.7 * hash(i * 7 + k)) / n) * 6.283, q = r * (0.7 + 0.5 * hash(i * 3 + k)); return [Math.cos(a) * q, Math.sin(a) * q] as const; });
-    for (const s of [1, -1]) { const b = p.length / 3; ring.forEach(([x, y]) => { p.push(x, y, s * t); nor.push(0, 0, s); inner.push(0); }); for (let k = 1; k + 1 < n; k++) index.push(b, s > 0 ? b + k : b + k + 1, s > 0 ? b + k + 1 : b + k); }
-    ring.forEach(([x, y], k) => { const [u, v] = ring[(k + 1) % n]!, b = p.length / 3, l = Math.hypot(u - x, v - y); p.push(x, y, t, x, y, -t, u, v, -t, u, v, t); for (let q = 0; q < 4; q++) { nor.push((v - y) / l, -(u - x) / l, 0); inner.push(1); } index.push(b, b + 1, b + 2, b, b + 2, b + 3); });
-    return { material: glass ? 9 : 3, positions: new Float32Array(p), normals: new Float32Array(nor), inner: new Float32Array(inner), index: new Uint32Array(index) };
+    for (const s of [1, -1]) { const b = p.length / 3; ring.forEach(([x, y]) => { p.push(x, y, s * t); nor.push(0, 0, s); layer.push(0); }); for (let k = 1; k + 1 < n; k++) index.push(b, s > 0 ? b + k : b + k + 1, s > 0 ? b + k + 1 : b + k); }
+    ring.forEach(([x, y], k) => { const [u, v] = ring[(k + 1) % n]!, b = p.length / 3, l = Math.hypot(u - x, v - y); p.push(x, y, t, x, y, -t, u, v, -t, u, v, t); for (let q = 0; q < 4; q++) { nor.push((v - y) / l, -(u - x) / l, 0); layer.push(glass ? 8 : 1); } index.push(b, b + 1, b + 2, b, b + 2, b + 3); });
+    return { material: glass ? 9 : 3, positions: new Float32Array(p), normals: new Float32Array(nor), layer, index: new Uint32Array(index) };
   }),
 };
 
 export const scene = new Set<string>();
+/** Real scars and glass from `tools/damage`, when the page has loaded them. */
+export const fixture: { scars: ScarView[]; glass: Float32Array } = { scars: [], glass: new Float32Array(0) };
 
 /** A made-up but steady world: the room at rest, people swaying, a shot now and then. */
 export function mockFrame(time: number, dt: number): FrameInput {
@@ -102,11 +104,12 @@ export function mockFrame(time: number, dt: number): FrameInput {
   }
   if (scene.has('bullet')) bullets.push(-3.75, 1.43, 0.1, 360, 0, 0, 0.009, 0);
   const panes = new Float32Array(room.panes.length * 8);
+  if (scene.has('ruin')) panes.set([2], (room.panes.length - 1) * 8);
   if (scene.has('craze')) { panes.set([1, 0.25, 0.3, 0.37, 0.01], (room.panes.length - 1) * 8); panes.set([1, 0.1, 0.2, 0.61, 0.01], 0); }
   return {
-    time, dt, world, bodies, people, guns: [], rounds: new Float32Array(rounds), bullets: new Float32Array(bullets), shards: new Float32Array(shards),
+    time, dt, world, bodies, people, guns: [], rounds: new Float32Array(rounds), bullets: new Float32Array(bullets), shards: scene.has('ruin') ? fixture.glass : new Float32Array(shards),
     marks: new Float32Array(marks), grains: new Float32Array(grains), light: new Float32Array(light), events: new Float32Array(events), air: null,
-    panes,
+    panes, scars: fixture.scars,
   };
 }
 
@@ -125,6 +128,15 @@ export const views: Record<string, CameraState> = {
   body: orbit([0.4, 0.1, 0.5], 40, 35, 9, 14),
   face: orbit([4.72, 1.6, 0.1], -70, 6, 5, 5.5),
   hole: orbit([1.55, 1.3, 2.1], -70, 12, 4, 9),
+  exit: orbit([1.56, 1.43, 1.65], 110, 10, 2.4, 9),
+  entry: orbit([1.54, 1.43, 1.65], -70, 10, 2.4, 9),
+  crater: orbit([-1.4, 1.2, -0.9], -70, 12, 2.4, 7),
+  plasterhit: orbit([6, 1.25, 1.0], -70, 12, 2.4, 7),
+  brickhit: orbit([-2.5, 1.31, -3.76], 20, 12, 2.4, 7),
+  tilehit: orbit([1.2, 0.87, -3.74], 20, 12, 2.4, 7),
+  woodhit: orbit([1.648, 1.2, 1.423], 70, 12, 2.4, 7),
+  steelhit: orbit([6, 1.66, -3.0], -70, 12, 2.4, 9),
+  floorhit: orbit([3.0, 0, 0.6], -20, 30, 2.4, 7),
   floor: orbit([0, 0, 0.9], 10, 38, 6, 12),
   glass: orbit([-3, 1.4, 2.4], 60, 16, 9, 16),
   shards: orbit([-2.9, 0, 1.35], 30, 32, 6, 9),

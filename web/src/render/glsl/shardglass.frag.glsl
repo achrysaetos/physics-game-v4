@@ -3,6 +3,9 @@ in vec3 vLocal;
 in vec3 vNormal;
 in vec4 vClip;
 flat in vec4 vExtra;
+flat in int vLayer;
+flat in vec4 vTurn;
+in float vAmount;
 layout(location = 0) out vec4 o;
 uniform sampler2D gDepth;
 void main() {

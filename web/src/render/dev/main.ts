@@ -1,5 +1,5 @@
-import { createRenderer, type CameraState, type DebugView, type FrameInput, type RenderOptions } from '../index';
-import { mockFrame, mockOverlay, scene, views } from './mock';
+import { createRenderer, type CameraState, type DebugView, type FrameInput, type RenderOptions, type ScarView, type ShardDef } from '../index';
+import { fixture, mockFrame, mockOverlay, scene, views, world } from './mock';
 
 declare global { interface Window { __shots?: { name: string; png: string }[] } }
 
@@ -13,6 +13,20 @@ renderer.resize(w, h, num('scale', 1));
 
 const options: RenderOptions = { ev: num('ev', 9.5), ...(q.has('debug') ? { debug: q.get('debug') as DebugView } : {}) };
 const camera = (name: string): CameraState => views[name] ?? views.wide!;
+
+/** Reads what `tools/damage` wrote: every array in the JSON is [byte offset, length] in the .bin beside it. */
+async function load<T>(name: string): Promise<T[]> {
+  const at = `/@fs/tmp/render/fixture/${name}`, [list, bin] = await Promise.all([fetch(`${at}.json`).then((r) => r.json()), fetch(`${at}.bin`).then((r) => r.arrayBuffer())]);
+  const read = (v: unknown, k: string): unknown => (Array.isArray(v) && k !== 'pose' ? new (k === 'index' ? Uint32Array : Float32Array)(bin, v[0], v[1])
+    : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([key, x]) => [key, read(x, key)])) : v);
+  return (list as unknown[]).map((x) => read(x, '') as T);
+}
+if (scene.has('scars')) fixture.scars = await load<ScarView>('scars');
+if (scene.has('ruin')) {
+  const defs = await load<ShardDef & { pose: number[] }>('glass'), first = world.shardDefs.length;
+  (world.shardDefs as ShardDef[]).push(...defs);
+  fixture.glass = new Float32Array(defs.flatMap((d, i) => [first + i, ...d.pose]));
+}
 
 if (q.has('live')) {
   let t = 0;

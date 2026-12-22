@@ -70,6 +70,31 @@ float shIrradiance(vec4 c, vec3 n) {
   return r0 * (a + (1.0 - a) * (p + 1.0) * pow(max(q, 0.0), p));
 }
 
+// Rows of spec/materials.json.
+#define MAT_CONCRETE 0
+#define MAT_BRICK 1
+#define MAT_PLASTER 2
+#define MAT_DRYWALL 3
+#define MAT_PINE 4
+#define MAT_PLY 5
+#define MAT_STEEL 6
+#define MAT_ALU 7
+#define MAT_TILE 8
+#define MAT_GLASS_T 9
+#define MAT_GLASS_A 10
+#define MAT_BRASS 11
+#define MAT_LEAD 12
+#define MAT_COPPER 13
+#define MAT_POLYMER 14
+#define MAT_RUBBER 15
+#define MAT_CARD 16
+#define MAT_CLOTH 17
+#define MAT_SKIN 18
+#define MAT_SOLE 19
+#define MAT_LEATHER 20
+#define MAT_WOOL 21
+#define MAT_KEVLAR 22
+
 // Surface classes in the G-buffer.
 #define CLASS_STD 0
 #define CLASS_SKIN 1

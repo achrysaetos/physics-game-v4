@@ -10,9 +10,11 @@ in vec2 uv1;
 in vec4 color;
 out vec4 vColor;
 #endif
-#ifdef INNER
-in float inner;
-out float vInner;
+#ifdef LAYERED
+in vec2 aLayer;              // LAYER, coverage
+flat out int vLayer;
+flat out vec4 vTurn;         // local to world
+out float vAmount;
 #endif
 uniform mat4 modelMatrix;
 
@@ -42,11 +44,13 @@ uniform int uMorphRows;
 uniform int uKind;           // object kind for picking
 uniform int uIndex;
 
+#if !defined(SHADOW) || defined(MARKS_BODY)
+out vec3 vLocal;
+out vec3 vNormalLocal;
+#endif
 #ifndef SHADOW
 out vec3 vPos;
-out vec3 vLocal;
 out vec3 vNormal;
-out vec3 vNormalLocal;
 out vec2 vUv;
 out vec2 vUv1;
 out vec4 vClip;
@@ -77,6 +81,13 @@ void main() {
   vec4 a = poseTexel(i), q = poseTexel(i + 1), c = poseTexel(i + 2), d = poseTexel(i + 3);
   id.y = int(a.w); extra.x = c.w;
   world = qrot(q, p) + a.xyz; wn = qrot(q, n); prev = qrot(d, p) + c.xyz;
+  #ifdef LAYERED
+  vLayer = int(aLayer.x + 0.5); vAmount = aLayer.y; vTurn = q;
+  #ifndef SHADOW
+  // Cracks and smears lie a hair above the face. Far away that hair is finer than the depth buffer.
+  vec3 lift = (uCam - world) * 3e-5; world += lift; prev += lift;
+  #endif
+  #endif
 #elif defined(SKINNED)
   #ifdef MORPH
   for (int k = 0; k < 8; k++) if (uMorphWeight[k] != 0.0)
@@ -101,9 +112,6 @@ void main() {
 #ifdef HAS_COLOR
   vColor = color;
 #endif
-#ifdef INNER
-  vInner = inner;
-#endif
 #ifdef HAS_UV
   vUv = uv;
 #else
@@ -112,10 +120,12 @@ void main() {
   vExtra = extra;
   vPos = world;
   vNormal = wn;
+#if !defined(SHADOW) || defined(MARKS_BODY)
+  vLocal = p; vNormalLocal = n;
+#endif
 #ifdef SHADOW
   gl_Position = uShadowViewProj * vec4(world, 1.0);
 #else
-  vLocal = p; vNormalLocal = n;
   #ifdef LIGHTMAP
   vUv1 = uv1;
   #else
