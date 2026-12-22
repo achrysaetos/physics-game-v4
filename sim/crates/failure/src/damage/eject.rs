@@ -148,6 +148,20 @@ impl Job<'_, '_> {
         }
     }
 
+    /// The coarse part of what breaks out, 1 to 4.5 mm across, `mass` of it in at most `most` grains. Four times as many
+    /// are half as big, as in any rubble.
+    pub(super) fn grit(&mut self, fan: Fan, material: Material, mass: f64, most: usize) {
+        let mut left = mass;
+        for _ in 0..most {
+            if left <= 0.0 {
+                break;
+            }
+            let s = (1.0e-3 / m::sqrt(self.rng.f().max(1e-3))).min(4.5e-3);
+            self.crumbs(fan, GrainKind::Crumb, material, 1, (s, s), 0.0);
+            left -= self.made.grains.last().map_or(left, |g| g.mass);
+        }
+    }
+
     /// Back out of the entry, tilted away from the shooter's side on a slanting hit.
     pub(super) fn back_fan(&self, speed: f64, radius: f64, open: (f64, f64)) -> Fan {
         let t = self.tangent;

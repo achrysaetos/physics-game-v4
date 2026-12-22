@@ -782,7 +782,7 @@ impl World {
                     let mut p = self.people[person as usize].clone();
                     p.set_tone(self, 0.0);
                     p.set_brain(None);
-                    (p.shooter, p.instinct, p.steady) = (None, None, None);
+                    (p.shooter, p.instinct) = (None, None);
                     let all = p.seg.to_vec();
                     self.people[person as usize] = p;
                     all

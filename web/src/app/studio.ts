@@ -111,6 +111,12 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
         const gap = Math.max(1, Math.round((times[0]! - t) / game.step));
         for (let k = 8; k > 0; k--) if (tick - k * gap >= 0) { await run(tick - k * gap); draw(); }
       }
+      if (!warm && !type && times.length) {
+        // The first of the kept moments must not hold the flashes of all the time that was skipped.
+        warm = true;
+        const gap = Math.max(1, Math.round((times[0]! - t) / game.step));
+        if (tick > gap) await run(tick - gap);
+      }
       await run(tick);
       const eye = camera((now.tick - begun) * game.step);
       ears.push([...earPosition(eye, game.room.size, airOf(game.areas)), ...[0, 1, 2].map((j) => eye.target[j]! - eye.position[j]!)]);
