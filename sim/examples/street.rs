@@ -3,6 +3,7 @@
 //! `list`: ids of everything in the joined room.  `map`: the ground people can walk on, and the breeze.  `speed [in|out] [SECONDS]`: ms a picture for the game's cast of five in the shop or in the street, standing, then under fire.
 //! `flee [RUNS] [SECONDS]`: the street's own cast shot past from where the shooter stands, and where each of them gets to.
 //! `what X,Y,Z,X,Y,Z`: everything whose box meets that box.
+//! `fetch`: a pistol let go of on the level, at the kerb and on the slope, and whether he gets it back into his hands.
 //! `break [TARGET|all] [SECONDS]`: a shot at brick, tile, shutter, glass, steel, road, kerb and lamp, what came off, and how it lies on the ground below.
 //! `falls [PLACE|all] [RUNS]`: people struck down in the road, at a shopfront, over the kerb, a bollard, the skip and in the passage: limp and shoved, then alive and shot.
 //! `walk [COURSE|all] [player|p01..] [RUNS] [ASIDE]`: walks over the kerbs, the road and the passage at three speeds, looking ASIDE degrees from the way they go, and where they fell.
@@ -63,6 +64,7 @@ fn main() {
                 println!("{:.1} s x {:.2} ground {g:.3} floor felt {:+.3} hips {:.3} feet {:.2} {:.2} tilt {:.2} {}", w.time(), h.x, q.balance.floor - g, h.y - g, f[0].x - h.x, f[1].x - h.x, (w.kin[q.seg[3] as usize].q * V3::Y).x, q.instinct.as_ref().map_or(String::new(), |d| d.tell(q, &w).split('|').last().unwrap().to_string()));
             }
         }
+        "fetch" => fetch(&ids),
         "break" => shatter(&ids, a.get(3).map_or("all", |x| x.as_str()), a.get(4).map_or(6.0, |x| x.parse().unwrap())),
         "falls" => falls(&ids, a.get(3).map_or("all", |x| x.as_str()), a.get(4).map_or(6, |x| x.parse().unwrap())),
         x => panic!("no check {x}"),
@@ -358,5 +360,49 @@ fn shatter(ids: &[&str], what: &str, secs: f64) {
         for s in w.specks.live().filter(|s| s.resting() && s.on == 0) { sn += 1; if let Some(g) = w.under(s.pos + V3::Y * 0.05, 3.0) { soff = (soff.0.min(s.pos.y - g), soff.1.max(s.pos.y - g)); } }
         areas.sort_by(|a, b| b.total_cmp(a));
         println!("{name:13} hit {:?} at {:.2?}: {} pieces, {} lying {:.1} to {:.1} mm over the ground, {} moving, {lost} gone, {through} of them through the ground; {} specks lying {:.1} to {:.1} mm, {} moving; glass {mass:.1} kg, heaviest {big:.2} kg, largest {:.2?} m2; {first:.1} ms a picture", hit.map(|h| h.0), hit.map(|h| h.1.to_array()), w.debris.chips.len(), n, off.0 * 1e3, off.1 * 1e3, w.debris.moving(), sn, soff.0 * 1e3, soff.1 * 1e3, w.specks.moving(), &areas[..areas.len().min(5)]);
+    }
+}
+
+fn fetch(ids: &[&str]) {
+    use sim::play::input;
+    let mut world = if let Some(x) = ids.first().and_then(|i| i.strip_prefix("flat")) { level(x) } else { stage::place(ids) };
+    world.step();
+    // Ahead and aside of him, turned, on which side: a set that is got about as often as not on a level floor.
+    const LAID: [[f64; 4]; 8] = [[0.0, 0.5, 0.0, 1.0], [0.0, 0.5, 0.0, -1.0], [-0.3, 0.6, 0.8, 1.0], [-0.3, 0.6, 0.8, -1.0], [0.5, 0.5, 2.0, -1.0], [0.3, 0.6, 0.4, -1.0], [-0.2, 0.7, 0.3, 1.0], [0.2, 0.5, -0.5, -1.0]];
+    for (name, at, yaw) in [("level", [-7.6, 9.0], 0.0), ("level", [-4.6, 0.1], 0.5), ("kerb from the road", [-9.55, 10.0], 0.5), ("kerb from the footway", [-8.8, 10.0], -0.5), ("up the slope", [0.0, 5.2], 0.5), ("down the slope", [0.0, 5.2], -0.5), ("across the slope", [0.0, 4.6], 0.0)] {
+        let yaw = yaw * PI;
+        let Some(y) = world.under(v3(at[0], 2.0, at[1]), 4.0) else { continue };
+        let (at, q) = (v3(at[0], y, at[1]), rot_y(yaw));
+        let mut row = String::new();
+        let mut got = 0;
+        for l in LAID.iter().take(std::env::var("N").map_or(8, |v| v.parse().unwrap())) {
+            let mut w = world.clone();
+            let p = stage::enter(&mut w, &[stage::Part::player(at, yaw)])[0];
+            let mut g = Play::new(w);
+            let to = at + q * v3(0.0, 0.25, 5.0);
+            let raise = std::env::var("RAISE").map_or(1.0, |v| v.parse().unwrap());
+            if std::env::var("NOHELP").is_ok() { g.world.people[p].steady = None; }
+            g.input(Input { kind: input::AIM, a: [p as f64, to.x, to.y, to.z, raise, 0.0, 0.0, 0.0] });
+            g.run(3000);
+            g.input(Input { kind: input::DROP, a: [p as f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] });
+            g.run(3000);
+            stage::lay(&mut g.world, 0, at + q * v3(l[0], 0.0, l[1]), yaw + l[2], l[3]);
+            g.run(3600);
+            let lay = g.world.origin(g.world.guns[0].body);
+            g.input(Input { kind: input::FETCH, a: [p as f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] });
+            let (mut t, mut step) = (0.0, None);
+            while g.world.people[p].shooter.as_ref().is_some_and(|s| s.gun.is_none()) && t < 11.0 {
+                g.run(600);
+                t += 0.1;
+                let now = g.world.people[p].shooter.as_ref().and_then(|s| s.jobs.front().copied());
+                if now != step && std::env::var("SHOW").is_ok() { let c = g.world.people[p].com(&g.world); println!("  {t:.1} {now:?} at {:.2} {:.2} {:.2}, cmd {:?}", c.0.x - at.x, c.0.y - at.y, c.0.z - at.z, g.world.people[p].cmd); }
+                step = now;
+            }
+            g.run(6000);
+            let up = g.world.origin(g.world.guns[0].body).y - lay.y > 0.4;
+            got += up as usize;
+            row += &if up { format!(" {t:.1}") } else { " no".into() };
+        }
+        println!("{name} yaw {yaw:.1}: got {got} of {}, after s:{row}", LAID.len());
     }
 }

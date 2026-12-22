@@ -47,6 +47,16 @@ pub fn enter(w: &mut World, parts: &[Part]) -> Vec<usize> {
     }).collect()
 }
 
+/// Lay gun `g` down on whatever is under `at`, on its left side (1) or its right (-1).
+pub fn lay(w: &mut World, g: usize, at: V3, yaw: f64, side: f64) {
+    let (b, y) = (w.guns[g].body, w.under(at + V3::Y, 2.0).unwrap_or(at.y));
+    let q = rot_y(yaw) * qexp(V3::Z * (0.5 * PI * side));
+    let com = w.bodies[b as usize].com;
+    w.wake(b);
+    let k = &mut w.kin[b as usize];
+    (k.q, k.rot, k.x, k.v, k.w) = (q, M3::from_quat(q), v3(at.x, y + 0.03, at.z) + q * com, V3::ZERO, V3::ZERO);
+}
+
 pub fn run(w: &mut World, secs: f64) { for _ in 0..(secs / w.rates.h).round() as u64 { w.step(); } }
 
 /// How a walk went: where and when they fell if they did, whether they got there, and how long it took.

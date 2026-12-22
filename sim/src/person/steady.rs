@@ -33,7 +33,9 @@ impl Steady {
         let mid = (feet[0] + feet[1]) * 0.5;
         let up = w.kin[p.seg[CHEST] as usize].q * V3::Y;
         let legs = p.stand[0].min(p.stand[1]) * p.tone * p.vigor;
-        let sound = legs > 0.8 && up.y > cos(LOST) && c.y - mid.y > 0.4 * p.leg && p.load[FOOT_L] + p.load[FOOT_R] > 0.05;
+        // It takes a stoop for a fall and pushes him over. In the shop alone it still does.
+        let stoops = w.out.is_some() && p.shooter.as_ref().is_some_and(|s| s.stoop.is_some());
+        let sound = !stoops && legs > 0.8 && up.y > cos(LOST) && c.y - mid.y > 0.4 * p.leg && p.load[FOOT_L] + p.load[FOOT_R] > 0.05;
         self.grip = (self.grip + if sound { dt / 0.3 } else { -dt / 0.15 }).clamp(0.0, 1.0);
         let m = p.weight / G;
         let pace = (G / (c.y - mid.y).max(0.3)).sqrt();

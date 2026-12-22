@@ -149,6 +149,8 @@ impl Pair {
         let face = match (&a.verts, a.half, &b.verts, b.half) {
             (Some(v), _, _, Some(h)) => hull_on_face(v, &pa, h, &pb, margin).map(|f| (f, false)),
             (_, Some(h), Some(v), _) => hull_on_face(v, &pb, h, &pa, margin).map(|f| (f, true)),
+            (Some(v), _, Some(_), _) if b.slab => hull_on_slab(v, &pa, b, &pb, margin).map(|f| (f, false)),
+            (Some(_), _, Some(v), _) if a.slab => hull_on_slab(v, &pb, a, &pa, margin).map(|f| (f, true)),
             _ => None,
         };
         if let Some(((nf, off, list), box_is_a)) = face {
@@ -477,8 +479,28 @@ impl Pair {
 #[inline]
 pub fn body_pose(k: &Kin) -> Pose { Pose::from_parts(k.x, k.q) }
 
+type Seat = (V3, f64, ArrayVec<(usize, f64), 8>);
+
+/// The same for the one face of a slab that the whole hull is over.
+fn hull_on_slab(verts: &[V3], hp: &Pose, slab: &Collider, sp: &Pose, margin: f64) -> Option<Seat> {
+    let l = sp.inv_mul(hp);
+    let mut top = None;
+    for &(n, off) in slab.planes.as_ref()?.iter() {
+        let (n_h, off_h) = (l.rotation.conjugate() * n, off - n.dot(l.translation));
+        if verts.iter().any(|v| n_h.dot(*v) > off_h) {
+            if top.is_some() { return None; }
+            top = Some((n, off, n_h, off_h));
+        }
+    }
+    let (n, off, n_h, off_h) = top?;
+    let mut low: ArrayVec<(usize, f64), 8> = ArrayVec::new();
+    for (i, v) in verts.iter().enumerate() { lowest(&mut low, i, n_h.dot(*v) - off_h, margin); }
+    let nf = sp.rotation * n;
+    Some((nf, sp.translation.dot(nf) + off, low))
+}
+
 /// Hull resting against the inside of a large flat face: the face normal, its offset and up to 8 low vertices.
-fn hull_on_face(verts: &[V3], hp: &Pose, half: V3, bp: &Pose, margin: f64) -> Option<(V3, f64, ArrayVec<(usize, f64), 8>)> {
+fn hull_on_face(verts: &[V3], hp: &Pose, half: V3, bp: &Pose, margin: f64) -> Option<Seat> {
     let l = bp.inv_mul(hp);
     let r = M3::from_quat(l.rotation);
     let (mut lo, mut hi) = (V3::INFINITY, V3::NEG_INFINITY);
@@ -494,19 +516,20 @@ fn hull_on_face(verts: &[V3], hp: &Pose, half: V3, bp: &Pose, margin: f64) -> Op
             // The body must be mostly outside this face, or another face is the right one.
             if mid < half[i] || low < -half[i] { continue; }
             let mut out: ArrayVec<(usize, f64), 8> = ArrayVec::new();
-            for (n, q) in p.iter().enumerate() {
-                let d = s * q[i] - half[i];
-                if d < margin {
-                    if !out.is_full() { out.push((n, d)); continue; }
-                    let (w, far) = out.iter().enumerate().max_by(|x, y| x.1 .1.total_cmp(&y.1 .1)).map(|(w, x)| (w, x.1)).unwrap();
-                    if d < far { out[w] = (n, d); }
-                }
-            }
+            for (n, q) in p.iter().enumerate() { lowest(&mut out, n, s * q[i] - half[i], margin); }
             let nf = bp.rotation * ([V3::X, V3::Y, V3::Z][i] * s);
             return Some((nf, bp.translation.dot(nf) + half[i], out));
         }
     }
     None
+}
+
+/// Keep the eight lowest of the points nearer than the margin.
+fn lowest(out: &mut ArrayVec<(usize, f64), 8>, n: usize, d: f64, margin: f64) {
+    if d >= margin { return; }
+    if !out.is_full() { out.push((n, d)); return; }
+    let (w, far) = out.iter().enumerate().max_by(|x, y| x.1 .1.total_cmp(&y.1 .1)).map(|(w, x)| (w, x.1)).unwrap();
+    if d < far { out[w] = (n, d); }
 }
 
 fn find_flat(r: &Round, rp: &Pose, half: V3, bp: &Pose, box_is_a: bool, margin: f64) -> Option<Flat> {

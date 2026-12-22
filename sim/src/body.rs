@@ -79,6 +79,8 @@ pub struct Collider {
     pub fibre: V3,
     /// Outward face planes of a hull, normal and offset, in the shape's own axes.
     pub planes: Option<std::sync::Arc<Vec<(V3, f64)>>>,
+    /// Ground that is not a level box: a tilted slab of road, a kerb, the passage. Hulls rest on its faces as on a box's.
+    pub slab: bool,
     /// How much harder than its material alone: bone close under the skin.
     pub firm: f64,
     /// Something else answers for it when a bullet comes.
