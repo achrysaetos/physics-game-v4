@@ -1,0 +1,129 @@
+//! C interface for the AudioWorklet. One engine per instance, plain numbers only.
+
+use crate::engine::{Engine, EVENT};
+use crate::objects::Known;
+use crate::score::part_class;
+
+pub struct Handle {
+    engine: Engine,
+    scratch: Vec<f32>,
+    text: Vec<u8>,
+    left: Vec<f32>,
+    right: Vec<f32>,
+}
+
+fn at<'a>(h: *mut Handle) -> &'a mut Handle {
+    // SAFETY: the host passes back the pointer `sound_new` returned and calls from one thread.
+    unsafe { &mut *h }
+}
+
+#[no_mangle]
+pub extern "C" fn sound_new(seed: u32, sample_rate: f32) -> *mut Handle {
+    Box::into_raw(Box::new(Handle {
+        engine: Engine::new(seed as u64, sample_rate.clamp(16_000.0, 192_000.0)),
+        scratch: Vec::new(),
+        text: Vec::new(),
+        left: vec![0.0; 4096],
+        right: vec![0.0; 4096],
+    }))
+}
+#[no_mangle]
+pub extern "C" fn sound_free(h: *mut Handle) {
+    // SAFETY: as in `at`; the host drops its pointer after this call.
+    drop(unsafe { Box::from_raw(h) });
+}
+/// Room for `n` bytes of text; write there, then call the function that reads it.
+#[no_mangle]
+pub extern "C" fn sound_text(h: *mut Handle, n: usize) -> *mut u8 {
+    let h = at(h);
+    h.text.resize(n, 0);
+    h.text.as_mut_ptr()
+}
+/// Room for `n` events of 16 floats.
+#[no_mangle]
+pub extern "C" fn sound_events(h: *mut Handle, n: usize) -> *mut f32 {
+    let h = at(h);
+    h.scratch.resize(n * EVENT, 0.0);
+    h.scratch.as_mut_ptr()
+}
+/// Reads the text buffer as `spec/room.json`. Returns 0 on success.
+#[no_mangle]
+pub extern "C" fn sound_set_room(h: *mut Handle) -> i32 {
+    let h = at(h);
+    match std::str::from_utf8(&h.text).map_err(|e| e.to_string()).and_then(|t| h.engine.set_room(t)) {
+        Ok(()) => 0,
+        Err(_) => 1,
+    }
+}
+#[no_mangle]
+pub extern "C" fn sound_set_people(h: *mut Handle, n: f32) {
+    at(h).engine.set_people(n.clamp(0.0, 40.0));
+}
+#[no_mangle]
+pub extern "C" fn sound_set_pane(h: *mut Handle, i: u32, broken: u32) {
+    at(h).engine.set_pane(i as usize, broken != 0);
+}
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn sound_set_listener(h: *mut Handle, px: f32, py: f32, pz: f32, fx: f32, fy: f32, fz: f32, ux: f32, uy: f32, uz: f32) {
+    at(h).engine.set_listener([px, py, pz], [fx, fy, fz], [ux, uy, uz]);
+}
+/// Tells the engine what a body is. Without it, mass and material decide.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn sound_set_body(h: *mut Handle, id: i32, mat: u32, mass: f32, hx: f32, hy: f32, hz: f32, hollow: u32) {
+    at(h).engine.known.insert(id, Known { mat: mat as usize, mass, half: [hx, hy, hz], hollow: hollow != 0 });
+}
+#[no_mangle]
+pub extern "C" fn sound_set_person(h: *mut Handle, id: i32, height: f32, mass: f32, female: u32) {
+    at(h).engine.persons.insert(id, (height, mass, female != 0));
+}
+/// Names contact `contact` of gun `gun` (-1 for all guns) from the text buffer.
+#[no_mangle]
+pub extern "C" fn sound_set_gun_sound(h: *mut Handle, gun: i32, contact: i32) {
+    let h = at(h);
+    let class = part_class(std::str::from_utf8(&h.text).unwrap_or(""));
+    h.engine.gun_sounds.insert((gun, contact), class);
+}
+/// Queues `n` events from the event buffer, polled over simulated [t0, t1].
+#[no_mangle]
+pub extern "C" fn sound_push(h: *mut Handle, n: usize, t0: f64, t1: f64) {
+    let h = at(h);
+    let n = (n * EVENT).min(h.scratch.len());
+    h.engine.push(&h.scratch[..n], t0, t1);
+}
+#[no_mangle]
+pub extern "C" fn sound_set_time_scale(h: *mut Handle, s: f32) {
+    at(h).engine.set_time_scale(s);
+}
+#[no_mangle]
+pub extern "C" fn sound_set_volume(h: *mut Handle, v: f32) {
+    at(h).engine.set_volume(v);
+}
+#[no_mangle]
+pub extern "C" fn sound_reset(h: *mut Handle) {
+    at(h).engine.reset();
+}
+/// Renders up to 4096 stereo frames into the left and right buffers.
+#[no_mangle]
+pub extern "C" fn sound_render(h: *mut Handle, n: usize) {
+    let h = at(h);
+    let n = n.min(h.left.len());
+    h.engine.render(&mut h.left[..n], &mut h.right[..n]);
+}
+#[no_mangle]
+pub extern "C" fn sound_left(h: *mut Handle) -> *const f32 {
+    at(h).left.as_ptr()
+}
+#[no_mangle]
+pub extern "C" fn sound_right(h: *mut Handle) -> *const f32 {
+    at(h).right.as_ptr()
+}
+#[no_mangle]
+pub extern "C" fn sound_voices(h: *mut Handle) -> u32 {
+    at(h).engine.stats.voices as u32
+}
+#[no_mangle]
+pub extern "C" fn sound_dropped(h: *mut Handle) -> u32 {
+    at(h).engine.stats.dropped as u32
+}

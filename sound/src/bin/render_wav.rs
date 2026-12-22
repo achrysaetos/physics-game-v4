@@ -1,0 +1,137 @@
+//! render_wav events.json out.wav
+//!
+//! { "duration": 3, "rate": 48000, "seed": 1, "scale": 1 | [[t_heard, scale], ...],
+//!   "room": null | "path.json" | {...}, "listener": {"pos":[],"fwd":[],"up":[]},
+//!   "raw": false, "tone": true, "people": 2, "panes_broken": [],
+//!   "gun_sounds": ["trigger", ...], "bodies": [{"id":1,"mat":"steel","mass":1,"half":[],"hollow":false}],
+//!   "events": [[kind, t, idA, idB, matA, matB, px,py,pz, nx,ny,nz, p0,p1,p2,p3], ...] }
+//!
+//! Materials may be given by name. `raw` writes pascal at the ears with no ear model.
+
+use sound::engine::{Engine, EVENT};
+use sound::json::Json;
+use sound::objects::Known;
+use sound::score::part_class;
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() != 3 {
+        eprintln!("usage: render_wav events.json out.wav");
+        std::process::exit(2);
+    }
+    if let Err(e) = run(&args[1], &args[2]) {
+        eprintln!("render_wav: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn run(from: &str, to: &str) -> Result<(), String> {
+    let doc = Json::parse(&std::fs::read_to_string(from).map_err(|e| format!("{from}: {e}"))?)?;
+    let sr = doc.get("rate").f32_or(48_000.0);
+    let mut e = Engine::new(doc.get("seed").f32_or(1.0) as u64, sr);
+    match doc.get("room") {
+        Json::Null => {}
+        Json::Str(path) => e.set_room(&std::fs::read_to_string(path).map_err(|x| format!("{path}: {x}"))?)?,
+        inline => e.set_room(&write(inline))?,
+    }
+    e.raw = doc.get("raw").is_true();
+    e.tone_on = *doc.get("tone") != Json::Bool(false);
+    e.set_people(doc.get("people").f32_or(2.0));
+    let l = doc.get("listener");
+    if let Some(p) = l.get("pos").vec3() {
+        e.set_listener(p, l.get("fwd").vec3().unwrap_or([1.0, 0.0, 0.0]), l.get("up").vec3().unwrap_or([0.0, 1.0, 0.0]));
+    }
+    for (i, n) in doc.get("gun_sounds").arr().iter().enumerate() {
+        e.gun_sounds.insert((-1, i as i32), part_class(n.str()));
+    }
+    for i in doc.get("panes_broken").floats() {
+        e.set_pane(i as usize, true);
+    }
+    for b in doc.get("bodies").arr() {
+        let known = Known {
+            mat: e.mats.id(b.get("mat").str()),
+            mass: b.get("mass").f32_or(0.1),
+            half: b.get("half").vec3().unwrap_or([0.05; 3]),
+            hollow: b.get("hollow").is_true(),
+        };
+        e.known.insert(b.get("id").f32_or(0.0) as i32, known);
+    }
+    for (i, r) in doc.get("events").arr().iter().enumerate() {
+        let row = r.arr();
+        if row.len() != EVENT {
+            return Err(format!("event {i} has {} fields, expected {EVENT}", row.len()));
+        }
+        let mut ev = [0.0f32; EVENT];
+        for (k, v) in row.iter().enumerate() {
+            ev[k] = match v {
+                Json::Num(n) => *n as f32,
+                Json::Str(s) => e.mats.id(s) as f32,
+                _ => return Err(format!("event {i} field {k} is not a number or material")),
+            };
+        }
+        e.schedule(row[1].num().unwrap_or(0.0), ev);
+    }
+    let mut plan: Vec<(f32, f32)> = match doc.get("scale") {
+        Json::Num(s) => vec![(0.0, *s as f32)],
+        other => other.arr().iter().filter_map(|p| p.floats().try_into().ok()).map(|p: [f32; 2]| (p[0], p[1])).collect(),
+    };
+    plan.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if let Some(first) = plan.first().filter(|p| p.0 <= 0.0) {
+        e.snap_time_scale(first.1);
+    }
+    let n = (doc.get("duration").f32_or(3.0) * sr) as usize;
+    let (mut l, mut r) = (vec![0.0f32; n], vec![0.0f32; n]);
+    let mut at = 0;
+    while at < n {
+        for p in &plan {
+            if p.0 * sr <= at as f32 {
+                e.set_time_scale(p.1);
+            }
+        }
+        let end = (at + 128).min(n);
+        e.render(&mut l[at..end], &mut r[at..end]);
+        at = end;
+    }
+    std::fs::write(to, wav(&l, &r, sr as u32)).map_err(|x| format!("{to}: {x}"))?;
+    if e.stats.dropped > 0 {
+        eprintln!("{} events or voices dropped", e.stats.dropped);
+    }
+    Ok(())
+}
+
+fn wav(l: &[f32], r: &[f32], sr: u32) -> Vec<u8> {
+    let bytes = (l.len() * 8) as u32;
+    let mut o = Vec::with_capacity(bytes as usize + 64);
+    o.extend(b"RIFF");
+    o.extend((bytes + 50).to_le_bytes());
+    o.extend(b"WAVEfmt ");
+    o.extend(18u32.to_le_bytes());
+    o.extend(3u16.to_le_bytes());
+    o.extend(2u16.to_le_bytes());
+    o.extend(sr.to_le_bytes());
+    o.extend((sr * 8).to_le_bytes());
+    o.extend(8u16.to_le_bytes());
+    o.extend(32u16.to_le_bytes());
+    o.extend(0u16.to_le_bytes());
+    o.extend(b"fact");
+    o.extend(4u32.to_le_bytes());
+    o.extend((l.len() as u32).to_le_bytes());
+    o.extend(b"data");
+    o.extend(bytes.to_le_bytes());
+    for (a, b) in l.iter().zip(r) {
+        o.extend(a.to_le_bytes());
+        o.extend(b.to_le_bytes());
+    }
+    o
+}
+
+fn write(j: &Json) -> String {
+    match j {
+        Json::Null => "null".into(),
+        Json::Bool(b) => b.to_string(),
+        Json::Num(n) => n.to_string(),
+        Json::Str(s) => format!("{s:?}"),
+        Json::Arr(a) => format!("[{}]", a.iter().map(write).collect::<Vec<_>>().join(",")),
+        Json::Obj(o) => format!("{{{}}}", o.iter().map(|(k, v)| format!("{k:?}:{}", write(v))).collect::<Vec<_>>().join(",")),
+    }
+}

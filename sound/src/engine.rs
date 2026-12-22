@@ -1,0 +1,483 @@
+//! Owns every sounding thing and turns events plus time into stereo.
+
+use crate::dsp::*;
+use crate::ear::Ear;
+use crate::materials::Materials;
+use crate::objects::Known;
+use crate::room::*;
+use crate::space::*;
+use crate::voices::*;
+use std::collections::BTreeMap;
+
+pub const EVENT: usize = 16;
+pub type Event = [f32; EVENT];
+/// The first emitters are kept for muzzle blasts, which have a direction and deeper reflections.
+const MUZZLES: usize = 3;
+const EMITTERS: usize = 13;
+const MAX_BODIES: usize = 48;
+const MAX_SHOCKS: usize = 96;
+const MAX_BURSTS: usize = 40;
+const MAX_SHOWERS: usize = 14;
+const MAX_QUEUE: usize = 6000;
+
+/// Loudness law: a source of `p` pascal at one metre is drawn at K p^GAMMA of full scale, so
+/// a breath and a rifle fit one output while each waveform stays linear.
+const GAMMA: f32 = 0.435;
+const K: f32 = 0.172;
+
+pub struct Engine {
+    pub mats: Materials,
+    pub room: Room,
+    pub me: Listener,
+    pub sr: f32,
+    pub seed: u64,
+    scale: f32,
+    scale_goal: f32,
+    /// Audio time in simulated seconds. Event times are shifted onto it.
+    pub now: f64,
+    map: TimeMap,
+    pub emitters: Vec<Emitter>,
+    pub pools: Vec<Pool>,
+    tail: Tail,
+    ear: Ear,
+    pub shocks: Vec<Shock>,
+    pub bursts: Vec<Burst>,
+    pub bodies: Vec<Body>,
+    pub showers: Vec<Shower>,
+    pub whines: Vec<Whine>,
+    pub scuffs: Vec<Scuff>,
+    pub breaths: Vec<Breath>,
+    tone: Tone,
+    queue: Vec<(f64, Event)>,
+    pub known: BTreeMap<i32, Known>,
+    pub persons: BTreeMap<i32, (f32, f32, bool)>,
+    pub gun_sounds: BTreeMap<(i32, i32), usize>,
+    /// Physical output in pascal at the ears: no loudness law, no ear, no room tone.
+    pub raw: bool,
+    pub tone_on: bool,
+    panes_stamp: u32,
+    turn: usize,
+    offset: f64,
+    synced: bool,
+    volume: f32,
+    volume_now: f32,
+    mute: f32,
+    pub crack_from_muzzle: Vec<(f64, V3)>,
+    pub stats: Stats,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct Stats {
+    pub taps: usize,
+    pub voices: usize,
+    pub dropped: usize,
+}
+
+/// Street through the shop glass, a mains hum somewhere, air.
+struct Tone {
+    rng: Rng,
+    lp: [f32; 8],
+    svf: [Svf; 4],
+    phase: f32,
+    car: (f32, f32, f32),
+    sway: f32,
+}
+
+impl Engine {
+    pub fn new(seed: u64, sr: f32) -> Engine {
+        let mats = Materials::embedded();
+        let room = Room::from_json(Room::default_json(), &mats).expect("built-in room parses");
+        let dt = 1.0 / sr as f64;
+        let mut tail = Tail::new();
+        tail.size_to(&room);
+        Engine {
+            mats,
+            room,
+            me: Listener::new([-2.0, 1.7, 2.0], [1.0, -0.2, -0.4], [0.0, 1.0, 0.0]),
+            sr,
+            seed,
+            scale: 1.0,
+            scale_goal: 1.0,
+            now: 0.0,
+            map: TimeMap::new(dt, REACH + 0.1),
+            emitters: (0..EMITTERS).map(|_| Emitter::new()).collect(),
+            pools: (0..EMITTERS).map(|_| Pool::new()).collect(),
+            tail,
+            ear: Ear::new(sr),
+            shocks: Vec::with_capacity(MAX_SHOCKS),
+            bursts: Vec::with_capacity(MAX_BURSTS),
+            bodies: Vec::with_capacity(MAX_BODIES),
+            showers: Vec::with_capacity(MAX_SHOWERS),
+            whines: Vec::with_capacity(6),
+            scuffs: Vec::with_capacity(12),
+            breaths: Vec::with_capacity(8),
+            tone: Tone { rng: Rng::new(seed ^ 77), lp: [0.0; 8], svf: [Svf::default(); 4], phase: 0.0, car: (0.0, 6.0, 0.0), sway: 0.0 },
+            queue: Vec::with_capacity(1024),
+            known: BTreeMap::new(),
+            persons: BTreeMap::new(),
+            gun_sounds: BTreeMap::new(),
+            raw: false,
+            tone_on: true,
+            panes_stamp: 0,
+            turn: 0,
+            offset: 0.0,
+            synced: false,
+            volume: 1.0,
+            volume_now: 1.0,
+            mute: 1.0,
+            crack_from_muzzle: Vec::new(),
+            stats: Stats::default(),
+        }
+    }
+
+    pub fn set_room(&mut self, json: &str) -> Result<(), String> {
+        let people = self.room.people;
+        self.room = Room::from_json(json, &self.mats)?;
+        self.room.people = people;
+        self.tail.size_to(&self.room);
+        self.panes_stamp += 1;
+        for e in &mut self.emitters {
+            e.placed = false;
+        }
+        Ok(())
+    }
+    pub fn set_people(&mut self, n: f32) {
+        self.room.people = n;
+        self.tail.size_to(&self.room);
+        self.panes_stamp += 1;
+    }
+    pub fn set_pane(&mut self, i: usize, broken: bool) {
+        if let Some(b) = self.room.broken.get_mut(i) {
+            if *b != broken {
+                *b = broken;
+                self.panes_stamp += 1;
+            }
+        }
+    }
+    pub fn set_listener(&mut self, pos: V3, fwd: V3, up: V3) {
+        if pos.iter().chain(&fwd).chain(&up).all(|x| x.is_finite()) {
+            self.me = Listener::new(pos, fwd, up);
+        }
+    }
+    pub fn set_time_scale(&mut self, s: f32) {
+        self.scale_goal = if s.is_finite() { s.clamp(0.0, 4.0) } else { 1.0 };
+    }
+    pub fn snap_time_scale(&mut self, s: f32) {
+        self.set_time_scale(s);
+        self.scale = self.scale_goal.max(0.001);
+    }
+    pub fn set_volume(&mut self, v: f32) {
+        self.volume = v.clamp(0.0, 2.0);
+    }
+    pub fn ear_shift(&self) -> f32 {
+        self.ear.shift()
+    }
+
+    /// Queues events polled over simulated `[t0, t1]`. The engine keeps its own clock behind
+    /// the simulation by the smallest lag that recent polls have needed.
+    pub fn push(&mut self, events: &[f32], t0: f64, t1: f64) {
+        let lead = 0.004 * self.scale as f64;
+        let need = self.now + lead - t0;
+        let jump = (need - self.offset).abs() > 0.35 * self.scale.max(0.02) as f64 + (t1 - t0).abs();
+        if !self.synced || jump || need > self.offset {
+            self.offset = need;
+            self.synced = true;
+        } else {
+            self.offset -= 0.01 * (self.offset - need);
+        }
+        for r in events.chunks_exact(EVENT) {
+            if r.iter().any(|x| !x.is_finite()) || self.queue.len() >= MAX_QUEUE {
+                self.stats.dropped += 1;
+                continue;
+            }
+            let mut ev: Event = r.try_into().unwrap();
+            ev[1] = (t0 + r[1] as f64) as f32;
+            self.queue.push((t0 + r[1] as f64 + self.offset, ev));
+        }
+    }
+    /// Queues events against the engine's own clock, for offline rendering.
+    pub fn schedule(&mut self, t: f64, ev: Event) {
+        self.queue.push((t, ev));
+    }
+
+    /// Drops everything in flight after a rewind or a room reset.
+    pub fn reset(&mut self) {
+        self.queue.clear();
+        self.shocks.clear();
+        self.bursts.clear();
+        self.bodies.clear();
+        self.showers.clear();
+        self.whines.clear();
+        self.scuffs.clear();
+        self.breaths.clear();
+        self.crack_from_muzzle.clear();
+        for (e, p) in self.emitters.iter_mut().zip(&mut self.pools) {
+            e.live = false;
+            *p = Pool::new();
+        }
+        self.tail.clear();
+        self.ear.clear();
+        self.synced = false;
+        self.room.broken.iter_mut().for_each(|b| *b = false);
+        self.panes_stamp += 1;
+        self.mute = 0.0;
+    }
+
+    pub fn loud(&self, pa: f32) -> f32 {
+        if self.raw { 1.0 } else { K * pa.max(1e-5).powf(GAMMA - 1.0) }
+    }
+
+    pub fn dt(&self) -> f64 {
+        self.scale as f64 / self.sr as f64
+    }
+
+    /// The emitter a sound at `pos` should use, waking or sharing one as needed.
+    pub fn emitter(&mut self, pos: V3, axis: Option<V3>) -> usize {
+        let pos = if pos.iter().all(|x| x.is_finite()) { self.room.clamp_inside(pos, 0.01) } else { self.me.pos };
+        let range = if axis.is_some() { 0..MUZZLES } else { MUZZLES..EMITTERS };
+        let near = len(sub(pos, self.me.pos)).max(0.3);
+        let mut best = (f32::MAX, range.start);
+        let mut idle = None;
+        for i in range.clone() {
+            let e = &self.emitters[i];
+            if !e.live {
+                idle = idle.or(Some(i));
+                continue;
+            }
+            let mut err = len(sub(e.pos, pos)) / near;
+            if let (Some(a), Some(b)) = (axis, e.axis) {
+                err += 0.5 * (1.0 - dot(a, b));
+            }
+            if err < best.0 {
+                best = (err, i);
+            }
+        }
+        if best.0 < if axis.is_some() { 0.02 } else { 0.10 } {
+            return best.1;
+        }
+        if let Some(i) = idle {
+            self.emitters[i].wake(pos, axis, &self.map, self.now);
+            return i;
+        }
+        if axis.is_some() {
+            let i = range.min_by(|a, b| self.emitters[*a].last_loud.total_cmp(&self.emitters[*b].last_loud)).unwrap();
+            self.emitters[i].pos = pos;
+            self.emitters[i].axis = axis;
+            return i;
+        }
+        best.1
+    }
+
+    pub fn add_shock(&mut self, s: Shock) {
+        if self.shocks.len() < MAX_SHOCKS {
+            self.shocks.push(s);
+        } else {
+            self.stats.dropped += 1;
+        }
+    }
+    pub fn add_burst(&mut self, s: Burst) {
+        if self.bursts.len() >= MAX_BURSTS {
+            let t = self.now;
+            let weight = |b: &Burst| b.rms * (-((t - b.t0).max(0.0) as f32) / b.fall).exp();
+            let (i, w) = self.bursts.iter().enumerate().map(|(i, b)| (i, weight(b))).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+            self.stats.dropped += 1;
+            if w > s.rms {
+                return;
+            }
+            self.bursts.swap_remove(i);
+        }
+        self.bursts.push(s);
+    }
+    pub fn add_shower(&mut self, s: Shower) {
+        if self.showers.len() >= MAX_SHOWERS {
+            self.stats.dropped += 1;
+            self.showers.remove(0);
+        }
+        self.showers.push(s);
+    }
+    /// Finds the ringing body for `key` or makes one, evicting the quietest when full.
+    pub fn body(&mut self, key: u64, pos: V3, make: impl FnOnce(&Engine, &mut Rng) -> (Vec<Mode>, f32)) -> usize {
+        let e = self.emitter(pos, None);
+        if let Some(i) = self.bodies.iter().position(|b| b.key == key) {
+            self.bodies[i].e = e;
+            self.bodies[i].pos = pos;
+            return i;
+        }
+        let seed = mix(self.seed ^ mix(key));
+        let mut rng = Rng::new(seed);
+        let (modes, hold) = make(self, &mut rng);
+        if self.bodies.len() >= MAX_BODIES {
+            let i = (0..self.bodies.len()).min_by(|a, b| self.bodies[*a].level.total_cmp(&self.bodies[*b].level)).unwrap();
+            self.bodies.swap_remove(i);
+            self.stats.dropped += 1;
+        }
+        let dt = self.dt();
+        self.bodies.push(Body::new(key, e, pos, &modes, hold, dt, seed, self.now));
+        self.bodies.len() - 1
+    }
+
+    pub fn render(&mut self, l: &mut [f32], r: &mut [f32]) {
+        for (l, r) in l.chunks_mut(MAX_BLOCK).zip(r.chunks_mut(MAX_BLOCK)) {
+            self.block(l, r);
+        }
+    }
+
+    fn block(&mut self, l: &mut [f32], r: &mut [f32]) {
+        let n = l.len();
+        let span = n as f32 / self.sr;
+        self.volume_now += (self.volume - self.volume_now) * (1.0 - (-span / 0.03).exp());
+        let paused = self.scale_goal < 5e-4;
+        if !paused {
+            let k = 1.0 - (-span / 0.05).exp();
+            let s = (self.scale.ln() + (self.scale_goal.ln() - self.scale.ln()) * k).exp();
+            self.scale = if (s / self.scale_goal - 1.0).abs() < 1e-3 { self.scale_goal } else { s };
+        }
+        let mute_goal = if paused { 0.0 } else { 1.0 };
+        let mute_was = self.mute;
+        self.mute += (mute_goal - self.mute) * (1.0 - (-span / 0.012).exp());
+        if paused && self.mute < 1e-3 {
+            self.mute = 0.0;
+            l.fill(0.0);
+            r.fill(0.0);
+            return;
+        }
+
+        let b = Block { t: self.now, dt: self.dt(), n };
+        self.map.begin(b.t, b.dt);
+        let end = b.end();
+        if self.queue.iter().any(|q| q.0 < end) {
+            let mut due: Vec<(f64, Event)> = Vec::new();
+            self.queue.retain(|q| {
+                if q.0 < end {
+                    due.push(*q);
+                }
+                q.0 >= end
+            });
+            due.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (t, ev) in due {
+                self.on_event(t.max(b.t), &ev, &b);
+            }
+        }
+        self.voices(&b);
+        self.hear(&b, l, r);
+        if !self.raw {
+            if self.tone_on {
+                self.tone(&b, l, r);
+            }
+            for i in 0..n {
+                let m = mute_was + (self.mute - mute_was) * i as f32 / n as f32;
+                l[i] *= m;
+                r[i] *= m;
+            }
+        }
+        self.ear.bypass = self.raw;
+        self.ear.run(l, r, self.scale, self.volume_now);
+        self.now = end;
+        self.map.w += n as u64;
+    }
+
+    fn voices(&mut self, b: &Block) {
+        let n = b.n;
+        self.stats.voices = self.shocks.len() + self.bursts.len() + self.bodies.len() + self.showers.len() + self.scuffs.len() + self.breaths.len();
+        let em = &mut self.emitters;
+        self.shocks.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
+        self.bursts.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
+        self.bodies.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
+        self.whines.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
+        self.scuffs.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
+        self.breaths.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
+        for (p, e) in self.pools.iter_mut().zip(em.iter_mut()) {
+            p.render(b, &mut e.inp[..n]);
+        }
+        let pools = &mut self.pools;
+        self.showers.retain_mut(|v| v.render(b, pools, em));
+    }
+
+    fn hear(&mut self, b: &Block, l: &mut [f32], r: &mut [f32]) {
+        let k = band_poles(self.sr);
+        let scene = Scene {
+            room: &self.room,
+            mats: &self.mats,
+            me: self.me,
+            scale: self.scale,
+            sr: self.sr,
+            panes: self.panes_stamp,
+            tail: self.tail.total(),
+        };
+        self.turn = (self.turn + 1) % EMITTERS;
+        let mut acc = [[[0.0f32; 4]; MAX_BLOCK]; 2];
+        let mut near = [[[0.0f32; 4]; MAX_BLOCK]; 2];
+        let mut out = [[0.0f32; MAX_BLOCK]; 2];
+        let mut send = [0.0f32; MAX_BLOCK];
+        self.stats.taps = 0;
+        let mut budget = 2;
+        for i in 0..EMITTERS {
+            let e = &mut self.emitters[(i + self.turn) % EMITTERS];
+            if !e.live {
+                continue;
+            }
+            e.write(b, &self.map, &k);
+            e.inp[..b.n].fill(0.0);
+            if !e.placed || (budget > 0 && e.stale(&scene)) {
+                e.place(&scene);
+                budget -= 1;
+            }
+            e.hear(b, &self.map, &mut acc, &mut near, self.sr);
+            e.outer_ear(&mut near, b.n, self.sr, &mut out);
+            if !self.room.open {
+                e.feed(b, &self.map, self.tail.wait, &mut send);
+            }
+            self.stats.taps += e.tap_count();
+            if b.t - e.last_loud > REACH {
+                e.live = false;
+            }
+        }
+        if !self.room.open {
+            self.tail.run(b, &self.map, &self.room, self.scale, &k, &send, self.sr, &mut out);
+        }
+        for (e, o) in [l, r].into_iter().enumerate() {
+            for i in 0..b.n {
+                let a = acc[e][i];
+                o[i] = out[e][i] + a[0] + a[1] + a[2] + a[3];
+            }
+        }
+    }
+
+    fn tone(&mut self, b: &Block, l: &mut [f32], r: &mut [f32]) {
+        let dt = b.dt as f32;
+        let t = &mut self.tone;
+        let to_glass = unit(sub([self.room.lo[0], 1.5, 0.0], self.me.pos), [1.0, 0.0, 0.0]);
+        let side = dot(to_glass, self.me.right);
+        let (gl, gr) = ((1.0 - 0.35 * side).sqrt(), (1.0 + 0.35 * side).sqrt());
+        t.car.0 += dt * b.n as f32;
+        if t.car.0 > t.car.1 {
+            t.car = (0.0, t.rng.range(7.0, 19.0), t.rng.range(0.15, 1.0));
+        }
+        let u = (t.car.0 / t.car.1 - 0.5) * t.car.1 / 1.7;
+        let car = t.car.2 * (-u * u).exp();
+        t.sway += (t.rng.bi() - t.sway) * (0.4 * dt * b.n as f32).min(1.0);
+        let street = 1.35e-3 * (1.0 + 0.5 * t.sway) * (1.0 + 2.2 * car);
+        let wind = 0.55e-3;
+        let (fl, fh) = (115.0, (420.0 + 500.0 * car).min(b.top()));
+        t.svf[0].set(fl, 0.6, dt);
+        t.svf[1].set(fl, 0.6, dt);
+        t.svf[2].set(fh, 0.5, dt);
+        t.svf[3].set(fh, 0.5, dt);
+        let (al, ah) = (street * band_noise_amp(fl, 0.6, b.rate()), 0.4 * street * band_noise_amp(fh, 0.5, b.rate()));
+        let ka = pole(2600.0_f32.min(b.top()), dt);
+        let aa = wind * (b.rate() / 24_000.0).sqrt() * 0.6;
+        for i in 0..b.n {
+            let c = t.rng.white();
+            let (x, y) = (t.rng.white(), t.rng.white());
+            let (p, q) = (0.8 * c + 0.6 * x, 0.8 * c + 0.6 * y);
+            t.phase += 50.0 * dt;
+            let w = 2.0 * std::f32::consts::PI * t.phase;
+            let hum = 2.6e-4 * ((2.0 * w).sin() + 0.35 * (4.0 * w).sin() + 0.22 * (6.0 * w + 0.7).sin() + 0.08 * (12.0 * w).sin());
+            t.lp[0] += ka * (t.rng.white() * aa - t.lp[0]);
+            t.lp[1] += ka * (t.rng.white() * aa - t.lp[1]);
+            l[i] += (t.svf[0].band(p * al) + t.svf[2].band(p * ah)) * gl + hum + t.lp[0];
+            r[i] += (t.svf[1].band(q * al) + t.svf[3].band(q * ah)) * gr + hum + t.lp[1];
+        }
+        t.phase -= t.phase.floor();
+    }
+}
