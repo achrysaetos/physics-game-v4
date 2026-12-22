@@ -31,9 +31,14 @@ pub struct Spill {
 }
 
 impl Engine {
+    /// What a bullet knocks loose, drawn as loud as the rest of its work.
+    pub(super) fn spill(&mut self, t: f64, at: V3, n: V3, s: &Spill, rng: &mut Rng) {
+        self.shed(t, at, n, s, self.push_of(PUSH), rng);
+    }
+
     /// Throws a spill from `at` out along `n` and sounds every landing. Each crumb flies on its own,
     /// so height, energy, angle and the room around it decide what is heard.
-    pub(super) fn spill(&mut self, t: f64, at: V3, n: V3, s: &Spill, rng: &mut Rng) {
+    pub(super) fn shed(&mut self, t: f64, at: V3, n: V3, s: &Spill, push: f32, rng: &mut Rng) {
         let most = s.most.min(PIECE);
         if most < 0.6e-3 || s.mass < 1e-6 {
             return;
@@ -124,7 +129,7 @@ impl Engine {
         if self.lost(at, pa) {
             return;
         }
-        let k = self.loud(pa) * self.push_of(PUSH);
+        let k = self.loud(pa) * push;
         for x in &mut list {
             x.p *= k;
             x.ring *= k;

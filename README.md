@@ -32,7 +32,6 @@ npm run preview    # then open the address it prints
 | 1 to 7 | full speed down to a hundredth |
 | Left, right | wind the last ten seconds back and forth, Shift quicker; Space then plays from there, and whatever you do starts a new story |
 | O | show the forces |
-| B | your own shooter gets a small hidden push when he loses his balance, at most 15% of his weight and drawn in white with O. This switches it off or on |
 | N | reset the room |
 | H | the list of keys |
 

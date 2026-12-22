@@ -5,10 +5,10 @@ mod breath;
 mod burst;
 mod crackle;
 mod grains;
-mod press;
+mod ground;
 mod knocks;
 mod panel;
-mod scuff;
+mod press;
 mod shock;
 mod whine;
 
@@ -17,10 +17,10 @@ pub use breath::*;
 pub use burst::*;
 pub use crackle::*;
 pub use grains::*;
-pub use press::*;
+pub use ground::*;
 pub use knocks::*;
 pub use panel::*;
-pub use scuff::*;
+pub use press::*;
 pub use shock::*;
 pub use whine::*;
 

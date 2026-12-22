@@ -7,7 +7,7 @@ use crate::contact::{blow, scrape, Face, Pulse};
 use crate::objects::*;
 use crate::room::*;
 use crate::voices::*;
-use super::{default_dims, hash_place, key, soft, FIXED, LOOSE, PAIR};
+use super::{default_dims, hash_place, key, soft, FIXED, LOOSE};
 use std::f32::consts::PI;
 use std::rc::Rc;
 
@@ -48,8 +48,7 @@ impl Engine {
         }
         let (ma, mb) = (self.mats.list[mats.0], self.mats.list[mats.1]);
         if soft(&ma) || soft(&mb) {
-            let (soft_side, other, other_id, other_mat) = if soft(&ma) { (mats.0, mb, ids.1, mats.1) } else { (mats.1, ma, ids.0, mats.0) };
-            self.thud(t, soft_side, other, other_id, other_mat, at, j, v, mass, rng);
+            self.thud(t, ids, mats, at, j, v, mass, rng);
             return;
         }
         let tiny = |m: &Mat, id: i32| id > 0 && (mass < 0.0022 || (matches!(m.family, Family::Glass | Family::Stone | Family::Board) && mass < 0.09));
@@ -174,7 +173,7 @@ impl Engine {
         for e in ends.iter().filter(|e| e.what.is_none()) {
             let em = self.emitter(at, None);
             for p in &pulses {
-                self.add_press(Press { e: em, t0: t + p.from as f64, pulse: *p, direct: e.direct });
+                self.add_ground(Ground { e: em, t0: t + p.from as f64, pulse: *p, direct: e.direct });
             }
         }
         for x in taken {
@@ -205,28 +204,6 @@ impl Engine {
         if !self.lost(at, pa) {
             let g = self.loud(pa);
             self.bodies[i].strike(t, len, j * g, 0.0, 0.0, place, None);
-        }
-    }
-
-    /// The same on a part of the building.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn knock_fixed(&mut self, t: f64, m: &Mat, mat: usize, j: f32, len: f32, at: V3, _rng: &mut Rng) {
-        let (id, dims) = self.solid(at, mat);
-        let direct = give_way(m, dims[2]);
-        let push = direct * 2.0 * j / len;
-        if m.family == Family::Stone {
-            if !self.lost(at, push) {
-                let pulse = Pulse::smooth(len, j * self.loud(push));
-                let e = self.emitter(at, None);
-                self.add_press(Press { e, t0: t, pulse, direct });
-            }
-            return;
-        }
-        let i = self.fixed_body(id, mat, dims, at);
-        let pa = self.bodies[i].mode_sum() * j + push;
-        if !self.lost(at, pa) {
-            let g = self.loud(pa);
-            self.bodies[i].strike(t, len, j * g, 0.3 * direct, 0.0, hash_place(at), None);
         }
     }
 
@@ -286,38 +263,13 @@ impl Engine {
         }
     }
 
+    /// Two hard things slide over each other, or one rolls if `p` gives a radius.
     pub(super) fn rub(&mut self, t: f64, ids: (i32, i32), mats: (usize, usize), at: V3, p: [f32; 4], rng: &mut Rng) {
-        let [force, speed, dur, radius] = p;
-        let (ma, mb) = (self.mats.list[mats.0], self.mats.list[mats.1]);
-        let (force, speed) = (force.abs().min(3000.0), speed.abs());
+        let (force, speed, dur, radius) = (p[0].abs().min(3000.0), p[1].abs(), p[2], p[3]);
         if speed < 0.004 || force <= 0.0 {
             return;
         }
         let until = t + (dur.clamp(0.0, 0.1) as f64 * 1.6).max(0.006);
-        if soft(&ma) || soft(&mb) {
-            let sole = [mats.0, mats.1].iter().any(|m| matches!(self.mats.name(*m), "sole" | "rubber"));
-            let pa = if sole { 0.0022 } else { 0.0011 } * (force / 50.0).powf(0.4) * speed.min(4.0).powf(0.9);
-            if self.lost(at, pa * 2.0) {
-                return;
-            }
-            let g = self.loud(pa * 3.0);
-            let e = self.emitter(at, None);
-            let k = key(PAIR, ids.0.wrapping_mul(7919) ^ ids.1);
-            let i = self.scuff(k, e);
-            let s = &mut self.scuffs[i];
-            s.until = until;
-            s.rms = pa * g;
-            s.f = if sole { 900.0 + 1300.0 * speed.min(2.0) } else { 700.0 + 900.0 * speed.min(2.5) };
-            s.q = 0.45;
-            s.crackle = if sole { 0.8 } else { 0.6 };
-            return;
-        }
-        self.drag(t, until, ids, mats, at, (force, speed, radius), rng);
-    }
-
-    /// Two hard things slide over each other, or one rolls if `radius` is not zero.
-    #[allow(clippy::too_many_arguments)]
-    fn drag(&mut self, t: f64, until: f64, ids: (i32, i32), mats: (usize, usize), at: V3, (force, speed, radius): (f32, f32, f32), rng: &mut Rng) {
         // Something met for the first time while it slides weighs what presses.
         for id in [ids.0, ids.1].into_iter().filter(|id| *id > 0 && !self.known.contains_key(id)) {
             self.weighed.entry(id).or_insert(force / 9.81);

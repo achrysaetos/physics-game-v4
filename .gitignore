@@ -5,3 +5,4 @@ __pycache__/
 *.pyc
 /captures/raw/
 todo.md
+/sound/things/__*.stl

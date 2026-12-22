@@ -6,6 +6,7 @@ use crate::field::Field;
 use crate::materials::Materials;
 use crate::objects::{Known, What};
 use crate::room::*;
+use crate::score::People;
 use crate::space::*;
 use crate::score::Contact;
 use crate::voices::*;
@@ -63,14 +64,13 @@ pub struct Engine {
     pub shocks: Vec<Shock>,
     pub bursts: Vec<Burst>,
     pub crackles: Vec<Crackle>,
-    pub presses: Vec<Press>,
+    pub grounds: Vec<Ground>,
     pub bodies: Vec<Body>,
     pub showers: Vec<Shower>,
     pub knocks: Vec<Knocks>,
     pub panels: Vec<Panel>,
     pub whines: Vec<Whine>,
-    pub scuffs: Vec<Scuff>,
-    pub breaths: Vec<Breath>,
+    pub people: People,
     tone: Tone,
     queue: Vec<(f64, Event)>,
     pub known: BTreeMap<i32, Known>,
@@ -151,14 +151,13 @@ impl Engine {
             shocks: Vec::with_capacity(MAX_SHOCKS),
             bursts: Vec::with_capacity(MAX_BURSTS),
             crackles: Vec::with_capacity(12),
-            presses: Vec::with_capacity(32),
+            grounds: Vec::with_capacity(32),
             bodies: Vec::with_capacity(MAX_BODIES),
             showers: Vec::with_capacity(MAX_SHOWERS),
             knocks: Vec::with_capacity(MAX_KNOCKS),
             panels: Vec::with_capacity(MAX_PANELS),
             whines: Vec::with_capacity(6),
-            scuffs: Vec::with_capacity(12),
-            breaths: Vec::with_capacity(8),
+            people: People::default(),
             tone: Tone { rng: Rng::new(seed ^ 77), lp: [0.0; 8], svf: [Svf::default(); 4], phase: 0.0, car: (0.0, 6.0, 0.0), sway: 0.0 },
             queue: Vec::with_capacity(1024),
             known: BTreeMap::new(),
@@ -266,14 +265,13 @@ impl Engine {
         self.shocks.clear();
         self.bursts.clear();
         self.crackles.clear();
-        self.presses.clear();
+        self.grounds.clear();
         self.bodies.clear();
         self.showers.clear();
         self.knocks.clear();
         self.panels.clear();
         self.whines.clear();
-        self.scuffs.clear();
-        self.breaths.clear();
+        self.people.clear();
         self.crack_from_muzzle.clear();
         for (e, p) in self.emitters.iter_mut().zip(&mut self.pools) {
             e.live = false;
@@ -355,9 +353,9 @@ impl Engine {
             self.stats.dropped += 1;
         }
     }
-    pub fn add_press(&mut self, s: Press) {
-        if self.presses.len() < 128 {
-            self.presses.push(s);
+    pub fn add_ground(&mut self, s: Ground) {
+        if self.grounds.len() < 128 {
+            self.grounds.push(s);
         } else {
             self.stats.dropped += 1;
         }
@@ -503,17 +501,17 @@ impl Engine {
 
     fn voices(&mut self, b: &Block) {
         let n = b.n;
-        self.stats.voices = self.shocks.len() + self.bursts.len() + self.crackles.len() + self.bodies.len() + self.showers.len() + self.knocks.len() + self.panels.len() + self.scuffs.len() + self.breaths.len();
+        self.stats.voices = self.shocks.len() + self.bursts.len() + self.crackles.len() + self.bodies.len() + self.showers.len() + self.knocks.len() + self.panels.len() + self.people.presses.len() + self.people.breaths.len();
         let em = &mut self.emitters;
         let one = |e: usize| [split(e).0; 3];
         let held = (self.shocks.iter().map(|v| one(v.e)))
             .chain(self.bursts.iter().map(|v| one(v.e)))
             .chain(self.crackles.iter().map(|v| one(v.e)))
-            .chain(self.presses.iter().map(|v| one(v.e)))
+            .chain(self.grounds.iter().map(|v| one(v.e)))
             .chain(self.bodies.iter().map(|v| one(v.e)))
             .chain(self.whines.iter().map(|v| one(v.e)))
-            .chain(self.scuffs.iter().map(|v| one(v.e)))
-            .chain(self.breaths.iter().map(|v| one(v.e)))
+            .chain(self.people.presses.iter().map(|v| one(v.e)))
+            .chain(self.people.breaths.iter().map(|v| one(v.e)))
             .chain(self.panels.iter().map(|v| one(v.e)))
             .chain(self.knocks.iter().map(|v| v.e))
             .chain(self.showers.iter().map(|v| v.e));
@@ -521,11 +519,11 @@ impl Engine {
         self.shocks.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
         self.bursts.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
         self.crackles.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
-        self.presses.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
+        self.grounds.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
         self.bodies.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
         self.whines.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
-        self.scuffs.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
-        self.breaths.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
+        self.people.presses.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
+        self.people.breaths.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
         for (p, e) in self.pools.iter_mut().zip(em.iter_mut()) {
             p.render(b, &mut e.inp[..n]);
         }
