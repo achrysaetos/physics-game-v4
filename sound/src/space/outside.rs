@@ -982,7 +982,9 @@ impl Outside {
                 let (a, b) = (self.seen(shop, mouth, 1, 0, &f, false), self.seen(shop, me.pos, here, 1, &f, false));
                 std::array::from_fn(|q| 2.0 * a[q] * b[q])
             };
-            (toward(g), [[1.0; 4]; 2], [[1.0; 4]; 2])
+            // Off the street the town comes over the roofs and in at the mouth.
+            let town = if here == 1 { [1.0; 4] } else { self.seen(shop, me.pos, here, 1, &f, false).map(|g| (0.35 + 1.3 * g).sqrt()) };
+            (toward(g), [[1.0; 4]; 2], [town; 2])
         };
         let mut x = [[0.0f32; MAX_BLOCK]; 2];
         inside.run(b, map, &|f| shop.rt60(f), scale, k, send, sr, &mut x);
