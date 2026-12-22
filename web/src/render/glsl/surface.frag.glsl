@@ -251,7 +251,11 @@ void main() {
   #ifdef CAP
     end = true;
   #endif
-    if (ng.y > 0.7 || end) s.albedo = texture(uCutMap, (ng.y > 0.7 ? s.p.xz : s.p.zy) * uCutScale).rgb;
+    vec2 at = (ng.y > 0.7 ? s.p.xz : s.p.zy) * uCutScale;
+  #ifdef CUT_TURNED
+    at = at.yx;
+  #endif
+    if (ng.y > 0.7 || end) s.albedo = texture(uCutMap, at).rgb;
 #endif
     s.n = ng; s.rough = 0.95; s.metal = 0.0; s.ao = 1.0; params = vec3(0.0);
   }

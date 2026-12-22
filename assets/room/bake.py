@@ -50,7 +50,8 @@ def plain(look, target):
 
 
 def one_mesh(name, groups, uv1, mats):
-    """All static geometry as one object, so one bake call fills the atlas."""
+    """All static geometry as one object, so one bake call fills the atlas. What borrows its light from the floor stays out."""
+    groups = {k: {**g, 'T': g['T'][g['W'][g['T'][:, 0]] > 0]} for k, g in groups.items()}
     ks = list(groups); o = np.cumsum([0] + [len(groups[k]['P']) for k in ks]); cat = lambda f: np.concatenate([groups[k][f] for k in ks]); looks = sorted({k[1] for k in ks}); d = dict(P=cat('P'), N=cat('N'), UV=cat('UV'), C=cat('C'), T=np.concatenate([groups[k]['T'] + a for k, a in zip(ks, o)])); ob = SC.mesh(name, d, mats[looks[0]], np.concatenate([uv1[k] for k in ks])); me = ob.data
     for l in looks[1:]: me.materials.append(mats[l])
     me.polygons.foreach_set('material_index', np.concatenate([np.full(len(groups[k]['T']), looks.index(k[1]), np.int32) for k in ks])); me.uv_layers.active = me.uv_layers['UV1']; me.uv_layers['UV1'].active_render = True; me.update(); return ob
@@ -78,10 +79,11 @@ def smooth(e, ok, P, N):
     """Averages each texel with those around it on the same flat piece of surface, wider where the samples were few and noisy, as in the bays between studs."""
     lum = e @ np.array([.2126, .7152, .0722], np.float32); out = [e]; rough = None
     for hop in (1, 2, 4, 8):
-        a = out[-1]; s, w = np.zeros_like(a), np.zeros(ok.shape, np.float32); m1, m2 = np.zeros_like(w), np.zeros_like(w)
+        a = out[-1]; la = a @ np.array([.2126, .7152, .0722], np.float32); s, w = np.zeros_like(a), np.zeros(ok.shape, np.float32); m1, m2 = np.zeros_like(w), np.zeros_like(w)
         for dy, ky in zip(range(-2, 3), (1, 4, 6, 4, 1)):
             for dx, kx in zip(range(-2, 3), (1, 4, 6, 4, 1)):
                 r = lambda q: np.roll(q, (dy * hop, dx * hop), (0, 1)); d = r(P) - P; k = ky * kx * r(ok) * ((r(N) * N).sum(-1) > .9) * np.exp(-((d * N).sum(-1) / .006) ** 2) * ((d * d).sum(-1) < (.024 * hop * 2.9) ** 2)
+                if rough is not None: k = k * np.exp(-(np.log((r(la) + 1e-3) / (la + 1e-3)) / (.18 + 1.5 * rough)) ** 2)      # a step in the light, as from one side of a wall to the other, stays a step
                 k = k.astype(np.float32); s += r(a) * k[..., None]; w += k
                 if rough is None: m1 += r(lum) * k; m2 += r(lum) ** 2 * k
         out.append(np.where(ok[..., None], s / np.maximum(w, 1e-6)[..., None], a))
@@ -94,7 +96,7 @@ def smooth(e, ok, P, N):
 def light_map(st):
     groups, uv1, density, img, ob, mats = st; import lightmap; raw = f'{TMP}/map.npz'
     if 'finish' in sys.argv: z = np.load(raw); a, b = z['sky'].astype(np.float32), z['bounce'].astype(np.float32)
-    else: a = bake(ob, img, True, 48); b = bake(ob, img, False, 128); np.savez_compressed(raw, sky=a.astype(np.float16), bounce=b.astype(np.float16))
+    else: a = bake(ob, img, True, 64); b = bake(ob, img, False, 224); np.savez_compressed(raw, sky=a.astype(np.float16), bounce=b.astype(np.float16))
     P, N = guide(ob, img, 'POSITION'), guide(ob, img, 'NORMAL') * 2 - 1; N /= np.maximum(np.linalg.norm(N, axis=-1, keepdims=True), 1e-6)
     ok = (a + b).sum(-1) > 3e-3; print('texels lit', ok.mean()); e = smooth(a, ok, P, N) + smooth(b, ok, P, N)
     e, ok2 = spread(e, ok, 6); e = denoise(np.where(ok2[..., None], e, np.median(e[ok], 0))); write(f'{OUT}/lightmap.exr', e); return dict(file='lightmap.exr', size=lightmap.SIZE, texelsPerMetre=round(density, 1))

@@ -41,10 +41,10 @@ const specFiles = import.meta.glob<PersonSpec>('../../../spec/people/*.json', { 
 const personSpec = async (id: string): Promise<PersonSpec | null> => (await specFiles[`../../../spec/people/${id}.json`]?.()) ?? null;
 const cutOf = (m: THREE.Mesh): CutGroup | null => { const v = extra(m, 'cut'); return extra(m, 'look') === 'column' ? 'column' : typeof v === 'string' && v !== 'none' ? (v as CutGroup) : null; };
 
-/** What a slice through each material shows, and how many metres one picture of it covers. */
-const CORES: Record<string, readonly [string, number, number]> = {
+/** What a slice through each material shows, and how many metres one picture of it covers in x and z. The last is true where the picture lies on its side. */
+const CORES: Record<string, readonly [string, number, number, boolean?]> = {
   core_concrete: ['core_concrete', 0.6, 0.6], core_brick: ['core_brick', 0.9, 0.45], core_plaster: ['core_plaster', 0.5, 0.5], core_gypsum: ['core_gypsum', 0.25, 0.25], core_drywall: ['core_gypsum', 0.25, 0.25],
-  core_endgrain: ['core_endgrain', 0.4, 0.1], core_pine: ['core_endgrain', 0.4, 0.1], core_plywood: ['ply_edge', 0.5, 0.072], core_mineral_wool: ['mineral_wool', 0.6, 0.6], core_steel: ['aluminium', 0.5, 0.5],
+  core_endgrain: ['core_endgrain', 0.4, 0.1], core_pine: ['core_endgrain', 0.4, 0.1], along_pine: ['timber', 1.2, 2.4, true], core_plywood: ['ply_edge', 0.5, 0.072], core_mineral_wool: ['mineral_wool', 0.6, 0.6], core_steel: ['aluminium', 0.5, 0.5],
   core_aluminium: ['aluminium', 0.5, 0.5], core_tile: ['core_gypsum', 0.25, 0.25], core_polymer: ['grime', 0.4, 0.4], core_cardboard: ['cardboard', 0.5, 0.5],
 };
 
@@ -66,7 +66,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
 
   const slices = new Map(await Promise.all([...new Set(Object.values(CORES).map((c) => c[0]))].map(async (n) => [n, await loadTexture(`${base}room/tex/${n}_d.webp`, true)] as const)));
   const cut = (group: CutGroup | null, core: string): Pick<Surface, 'cut' | 'cutMap'> => {
-    const c = group ? CORES[core] : undefined, map = c && slices.get(c[0]), cutMap = map && { map, metres: [c[1], c[2]] as const };
+    const c = group ? CORES[core] : undefined, map = c && slices.get(c[0]), cutMap = map && { map, metres: [c[1], c[2]] as const, turned: !!c[3] };
     return { cut: group, ...(cutMap ? { cutMap } : {}) }; };
 
   const details = new Map(await Promise.all([...['concrete', 'brick', 'plaster', 'paper'].map((n) => ['room', n]), ...['denim', 'flannel', 'fleece', 'canvas', 'skin'].map((n) => ['people', n])].map(async ([dir, n]) => [n!, await loadTexture(`${base}${dir}/tex/detail_${n}.webp`, false)] as const)));
@@ -96,7 +96,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     batches.push(factory.batch(c.geometry, { mat: id(c.material), ...blockoutLook(c.material), dust: 0.25, ...cut(c.cut, `core_${c.material}`), ...(c.grain ? { grain: c.grain } : {}) }, { kind: 'static' }));
 
   for (const c of roomCaps(world.room)) {
-    const b = factory.batch(c.geometry, { ...blockoutLook(c.material), procedural: false, mat: id(c.material), ...cut(c.cut, `core_${c.material}`), cutWith: c.cutWith }, { kind: 'static' }, { sun: false, cube: false });
+    const b = factory.batch(c.geometry, { ...blockoutLook(c.material), procedural: false, mat: id(c.material), ...cut(c.cut, c.core), cutWith: c.cutWith }, { kind: 'static' }, { sun: false, cube: false });
     b.mesh.frustumCulled = false; batches.push(b);
   }
 

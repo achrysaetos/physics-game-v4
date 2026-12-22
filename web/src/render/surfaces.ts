@@ -47,7 +47,7 @@ export interface Surface {
   /** The plane of a thing that leans on a wall and goes away with it until somebody moves it. */
   cutPlane?: THREE.IUniform<THREE.Vector4>;
   /** What a slice through the solid shows, laid over the cut in metres per repeat. */
-  cutMap?: { map: THREE.Texture; metres: readonly [number, number] };
+  cutMap?: { map: THREE.Texture; metres: readonly [number, number]; turned?: boolean };
   /** Close-up structure over a big map: brightness ratio / 2, normal x, normal y; repeats per unit of `uv`. */
   detail?: { map: THREE.Texture; repeat: readonly [number, number]; strength: number };
   morph?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
@@ -133,7 +133,7 @@ export class SurfaceFactory {
     if (s.lightMap && has('uv1')) defines.LIGHTMAP = '';
     if (s.procedural) defines.PROCEDURAL = '';
     if (s.cut || s.cutPlane) defines.CUT = '';
-    if (s.cutMap) defines.CUT_MAP = '';
+    if (s.cutMap) { defines.CUT_MAP = ''; if (s.cutMap.turned) defines.CUT_TURNED = ''; }
     if (s.detail && has('uv')) defines.DETAIL = '';
     const person = placement.kind === 'skinned' ? placement.person : 0;
     if (placement.kind === 'skinned' && s.bleeds) defines.BLOOD = '';
