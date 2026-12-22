@@ -348,8 +348,8 @@ impl Gun {
             let kind = [failure::Kind::Nine, failure::Kind::FiveFiveSix, failure::Kind::Buck][self.mech.kind()];
             w.fire(&damage::Muzzle { kind, gun: self.mech.kind() as u32, dt: m.dt, pos: m.pos, dir: m.dir, vel: m.vel, gas_mass: m.gas_mass, gas_pressure: m.gas_pressure, gas_temperature: m.gas_temperature });
         }
-        // The mouth of a long hull comes out of the chamber late.
-        if !self.vented && self.mech.worked().0 < [-0.005, -0.005, -0.045][self.mech.kind()] {
+        // The case seals the chamber until its mouth has left it.
+        if !self.vented && self.mech.worked().0 < [-0.019, -0.044, -0.060][self.mech.kind()] {
             self.vented = true;
             let side = [v3(-0.35, 0.93, 0.0), v3(-0.95, 0.3, -0.1), v3(-0.97, 0.24, 0.0)][self.mech.kind()];
             let from = at.transform_point(self.breech + side * 0.009 + V3::Z * [0.004, 0.004, -0.03][self.mech.kind()]);

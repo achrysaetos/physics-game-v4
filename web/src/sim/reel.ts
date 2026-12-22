@@ -11,11 +11,17 @@ export interface Kept {
 }
 
 /** Which views only say what happened since the picture before. */
-export const LIGHT = VIEW.indexOf('light'), GLOW = VIEW.indexOf('glow'), EVENTS = VIEW.indexOf('events');
+const LIGHT = VIEW.indexOf('light'), GLOW = VIEW.indexOf('glow'), EVENTS = VIEW.indexOf('events'), PASSING = [LIGHT, GLOW, EVENTS];
+const NONE = new Float32Array(0);
 
-/** Moments in the order of time. */
+/** Pictures at least this far apart, in base steps, are kept while time runs. */
+const APART = 75;
+
+/** What was shown in the last ten seconds, in the order of time, with nothing left out between two pictures. */
 export class Reel {
   private readonly all: Kept[] = [];
+  /** Pictures since the last one that was kept. */
+  private row: Kept[] = [];
 
   /** How many are older than `tick`. */
   private before(tick: number): number {
@@ -24,23 +30,26 @@ export class Reel {
     return a;
   }
 
-  /** Keeps a copy, sharing every view that is still the same as in the moment before. */
-  add(k: Kept): void {
+  /** Takes in the next picture of time running on. It is copied, sharing every view that is still the same as in the one kept before. */
+  add(k: Kept, step: number): void {
     const i = this.before(k.tick), last = this.all[i - 1], next = this.all[i];
-    if (next && next.tick - k.tick < k.span / 2 || last && k.tick - last.tick < k.span / 2) return;
-    this.all.splice(i, 0, { ...k, views: k.views.map((v, j) => { const w = last?.views[j]; return w && same(v, w) ? w : v.slice(); }) });
+    if (this.row.length && this.row.at(-1)!.tick !== k.tick - k.span) this.row = [];
+    if (next && (next.tick === k.tick || next.tick - next.span <= k.tick - k.span)) { this.row = []; return; }
+    if (last && k.tick - last.tick < APART) { this.row.push({ ...k, views: k.views.map((v, j) => (PASSING.includes(j) ? v.slice() : NONE)) }); return; }
+    const all = run([...this.row, k], step);
+    this.row = [];
+    this.all.splice(i, 0, { ...all, views: all.views.map((v, j) => { const w = last?.views[j]; return w && same(v, w) ? w : v.slice(); }) });
   }
 
-  /** The nearest moment, if they lie no further than `gap` apart there. */
-  at(tick: number, gap: number, overlay: boolean): Kept | null {
+  /** The nearest moment, where nothing is missing between the ones around it. */
+  at(tick: number, overlay: boolean): Kept | null {
     const i = this.before(tick), b = this.all[i], a = b?.tick === tick ? b : this.all[i - 1];
-    if (!a || !b || b.tick - a.tick > gap) return null;
+    if (!a || !b || a !== b && b.tick - b.span > a.tick) return null;
     const k = tick - a.tick < b.tick - tick ? a : b;
     return overlay && !k.overlay ? null : k;
   }
 
-  /** What was shown between two moments, without either. */
-  between(a: number, b: number): Kept[] { return this.all.slice(this.before(Math.min(a, b) + 1), this.before(Math.max(a, b))); }
+  get pictures(): readonly Kept[] { return this.all; }
 
   forget(older: number, newer: number): void {
     this.all.splice(this.before(newer + 1));
@@ -59,7 +68,23 @@ function same(a: Float32Array, b: Float32Array): boolean {
   return true;
 }
 
-export function join(list: readonly Float32Array[]): Float32Array {
+/** The last of several pictures in a row, with everything that flashed and sounded since before the first. `step` is the length of a base step. */
+export function run(row: readonly Kept[], step: number): Kept {
+  const k = row.at(-1)!;
+  if (row.length === 1) return k;
+  const start = row[0]!.tick - row[0]!.span, events = join(row.map((k) => k.views[EVENTS]!));
+  let o = 0;
+  for (const k of row) for (const end = o + k.views[EVENTS]!.length; o < end; o += 16) events[o + 1]! += (k.tick - k.span - start) * step;
+  return { ...k, span: k.tick - start, views: k.views.map((v, i) => (i === EVENTS ? events : i === LIGHT || i === GLOW ? join(row.map((s) => s.views[i]!)) : v)) };
+}
+
+/** The same the other way round: the first of them, with the light of the others. Noises are only heard forward. */
+export function rewound(row: readonly Kept[]): Kept {
+  const k = row[0]!;
+  return { ...k, span: row.reduce((n, s) => n + s.span, 0), views: k.views.map((v, i) => (i === EVENTS ? NONE : i === LIGHT || i === GLOW ? join(row.map((s) => s.views[i]!)) : v)) };
+}
+
+function join(list: readonly Float32Array[]): Float32Array {
   if (list.length === 1) return list[0]!;
   const all = new Float32Array(list.reduce((n, a) => n + a.length, 0));
   let n = 0;

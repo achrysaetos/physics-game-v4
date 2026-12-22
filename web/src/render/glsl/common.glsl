@@ -4,8 +4,8 @@
 float sq(float x) { return x * x; }
 vec3 sq2(vec3 x) { return x * x; }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
-/** How light a stored colour is, black things and the empty sky kept in a usable range. */
-float paper(vec3 root) { float a = luma(root * root); return a < 1e-4 ? 0.5 : max(a, 0.02); }
+/** How much light a stored colour throws back, the shine every surface has included. The empty sky gets a middle value. */
+float paper(vec3 root) { float a = luma(root * root); return a < 1e-4 ? 0.5 : a + 0.04; }
 vec3 qrot(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 
 // Hashes: Jarzynski and Olano, "Hash Functions for GPU Rendering", pcg family.

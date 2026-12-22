@@ -14,7 +14,7 @@ const PAIR = 1 / 60, LONGEST = 120;
 const PALM = 2;
 export interface BloodMesh { geometry: THREE.BufferGeometry; skin: boolean }
 /** The patch of body round one wound. */
-interface Patch { person: number; seed: number; time: number; lost: number; used: number }
+interface Patch { person: number; seed: number; seg: number; place: readonly number[]; time: number; lost: number; used: number }
 
 const at = new THREE.Vector3(), out = new THREE.Vector3(), up = new THREE.Vector3(), radial = new THREE.Vector3(), centre = new THREE.Vector3();
 const start = (spec: PersonSpec, seg: number): Vec3 => spec.joints[SEGMENTS[seg]!];
@@ -66,15 +66,17 @@ export class Blood {
   forget(): void { this.patches.clear(); this.table.data.fill(0); this.table.upload(); this.bare = true; }
 
   /** The patch of a wound: its own, a free one, or the one that was looked after longest ago. */
-  private patch(person: number, seed: number, time: number): readonly [number, boolean] {
+  private patch(person: number, w: ArrayLike<number>, k: number, time: number): readonly [number, boolean] {
+    // Another shot after winding back can draw the same seed.
+    const seed = w[k + 7]!, seg = w[k]!, place = [w[k + 1]!, w[k + 2]!, w[k + 3]!];
     let pick = 0, oldest = Infinity;
     for (let i = 0; i < GRID * GRID; i++) {
       const p = this.patches.get(i);
-      if (p && p.person === person && p.seed === seed) return [i, false];
+      if (p && p.person === person && p.seed === seed && p.seg === seg && place.every((v, j) => Math.abs(v - p.place[j]!) < 0.01)) return [i, false];
       const used = p ? p.used : -Infinity;
       if (used < oldest) { oldest = used; pick = i; }
     }
-    this.patches.set(pick, { person, seed, time, lost: 0, used: 0 });
+    this.patches.set(pick, { person, seed, seg, place, time, lost: 0, used: 0 });
     return [pick, true];
   }
 
@@ -111,7 +113,7 @@ export class Blood {
       if (person * ROW * 4 >= d.length) return;
       d[person * ROW * 4] = n;
       for (let which = 0; which < n; which++) {
-        const k = which * S, [patch, fresh] = this.patch(person, w![k + 7]!, f.time);
+        const k = which * S, [patch, fresh] = this.patch(person, w!, k, f.time);
         this.patches.get(patch)!.used = f.time;
         this.describe((person * ROW + 1 + which * 4) * 4, spec!, w!, k, patch);
         todo.push({ person, which, patch, fresh, lost: w![k + 5]!, age: w![k + 6]! });

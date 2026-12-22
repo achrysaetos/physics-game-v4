@@ -15,11 +15,11 @@ export type Segment = (typeof SEGMENTS)[number];
 
 export const STRIDE = {
   bodies: 8, bones: 7, pose: 7, rounds: 9, bullets: 8, shards: 8,
-  marks: 14, grains: 8, light: 9, events: 16, panes: 8, wounds: 12, clouds: 11, glow: 11,
+  marks: 14, grains: 8, light: 9, events: 16, panes: 8, wounds: 12, clouds: 11, glow: 11, folds: 8,
 } as const;
 
 /** Broken material is geometry (`scars`); only what lies on a surface is a mark. */
-export const MARK = { blood: 6, smear: 7 } as const;
+export const MARK = { blood: 6, smear: 7, rub: 8 } as const;
 
 /**
  * `marks[].body`: -1 is the fixed room in world space, 0..n is an index into `bodies` with the
@@ -88,6 +88,8 @@ export interface FrameInput {
   shards: Float32Array;
   /** `size` is a radius and `depth` how deep it goes, both in metres. For blood `depth` is the thickness of the film. Only ever grows, except on a rewind. */
   marks: Float32Array;
+  /** Cardboard boxes that have given: index into `world.bodyMeshes`, what is left of width, height and depth, how far each of four flaps is bent. */
+  folds?: Float32Array;
   /**
    * Real holes, craters and dents, oldest first. Each entry is compared by identity, so keep the same
    * object for the same scar; dropping entries off the end (a rewind) is cheap.
@@ -178,7 +180,7 @@ export interface RoomSpec {
     points?: readonly Vec3[]; thick?: number; cut?: CutGroup | null; grain?: Vec3; look?: string;
   }[];
   panes: readonly { id: string; mat: string; pos: Vec3; quat: Quat; size: Vec3; cut?: CutGroup | null }[];
-  props: readonly { id: string; mesh: string; mat: string; mass: number; pos: Vec3; quat: Quat; shapes?: readonly PropShape[] }[];
+  props: readonly { id: string; mesh: string; mat: string; mass: number; pos: Vec3; quat: Quat; shapes?: readonly PropShape[]; carton?: boolean }[];
 }
 
 export interface CameraState {
@@ -217,10 +219,14 @@ export interface RenderOptions {
   haze?: number;
   /** 0 lets the wall stand, 1 cuts it away; left out, the camera decides. */
   cut?: Partial<Record<CutGroup, number>>;
+  /** Real seconds since the last picture. With it, what stands free in the room takes a moment to make way and to come back. */
+  dt?: number;
   /** How far a simplified shape may stray on screen, as a multiple of a quarter of a pixel. 0 always draws every triangle. */
   detail?: number;
   /** Points that the inner wall and the column must not hide. They are cut away while they stand before one of them. */
   keep?: Vec3[];
+  /** People, by their place in `FrameInput.people`, whom nothing in the room may hide. The inner wall, the column and big loose things are cut down while they do. */
+  watch?: readonly number[];
   /** Development timings. Never for the player's view. */
   perf?: boolean;
   debug?: DebugView;

@@ -94,8 +94,9 @@ pub struct Cloud {
     sway: V3,
     /// Trace of `spread` when it was last looked at for splitting.
     wide: f64,
-    /// Way it may still go before it can meet something new, and the face it met last.
+    /// Way it may still go before it can meet something new, which way that was looked up, and the face it met last.
     clear: f64,
+    ahead: V3,
     wall: (V3, f64),
     born: u64,
     next: u64,
@@ -105,7 +106,7 @@ pub struct Cloud {
 
 impl Cloud {
     fn new(at: V3, v: V3, spread: Sym, area: f64, of: u16) -> Cloud {
-        Cloud { at, v, spread, bends: Sym([0.0; 6]), area, of, sink: 0.0, lift: 0.0, age: 0.0, fuel: 0.0, lights: 0.0, burns: 1.0, kelvin: 0.0, shot: 0, burn: 0.0, told: 0, told_at: at, riot: 0.0, sway: V3::ZERO, wide: spread.trace(), clear: 0.0, wall: (V3::ZERO, -1.0), born: 0, next: 0, first: 0 }
+        Cloud { at, v, spread, bends: Sym([0.0; 6]), area, of, sink: 0.0, lift: 0.0, age: 0.0, fuel: 0.0, lights: 0.0, burns: 1.0, kelvin: 0.0, shot: 0, burn: 0.0, told: 0, told_at: at, riot: 0.0, sway: V3::ZERO, wide: spread.trace(), clear: 0.0, ahead: V3::ZERO, wall: (V3::ZERO, -1.0), born: 0, next: 0, first: 0 }
     }
     /// Where it is at a later tick, and its shape there.
     pub fn now(&self, tick: u64, h: f64) -> (V3, Sym) {
@@ -527,11 +528,12 @@ impl Gas {
             let turn = 2.0 * PI * rng.f();
             let out = rng.f().sqrt();
             let side = sx * cos(turn) + sy * sin(turn);
-            let angle = 0.27 * out + 0.09 * rng.normal();
+            // The last of the gas goes narrowly, in the wake of the first: none of it stops on its own.
+            let angle = (0.27 * out + 0.08 * rng.normal().clamp(-1.4, 1.4)) * (0.35 + 0.65 * p);
             let dir = (m.dir * cos(angle) + side * sin(angle)).normalize();
             let rim = out * out;
             let start = (230.0 + 780.0 * pow(p, 0.45)) * (1.0 - 0.4 * rim) * rng.range(0.75, 1.15);
-            let reach = 0.135 * libm::cbrt(gas) * (0.22 + 0.78 * pow(p, 0.6)) * (1.0 - 0.45 * rim) * rng.range(0.75, 1.3);
+            let reach = 0.135 * libm::cbrt(gas) * (0.5 + 0.5 * pow(p, 0.6)) * (1.0 - 0.45 * rim) * rng.range(0.75, 1.3);
             let from = m.pos + m.dir * (0.004 + z * (0.95 - 0.55 * rim) * rng.range(0.8, 1.0)) + side * ((0.0025 + 0.30 * z) * out);
             let size = (0.007 + 0.17 * z) * rng.range(0.7, 1.3);
             let axis = m.dir.cross(side) * 0.62 + toss(&mut rng) * 0.55;
@@ -543,6 +545,8 @@ impl Gas {
             // Fuel left in the gas lights again where it meets air, in some lumps and not in others.
             let some = 0.25 + 0.7 * j.light.relight;
             let burns = rng.f() < some;
+            // More gas takes longer to mix with the air it burns in.
+            let wide = libm::cbrt(gas);
             let n = 12;
             for _ in 0..n {
                 let off = v3(rng.normal(), rng.normal(), rng.normal()) * (0.62 * e.size);
@@ -553,8 +557,8 @@ impl Gas {
                 c.riot = 0.6 * riot(m.gas_mass * 1350.0);
                 if burns {
                     c.fuel = j.light.joules * rng.range(0.1, 1.9) / (34.0 * n as f64 * some);
-                    c.lights = rng.range(0.1e-3, 0.6e-3);
-                    c.burns = rng.range(0.3e-3, 0.9e-3);
+                    c.lights = rng.range(0.04e-3, 0.3e-3) * wide;
+                    c.burns = rng.range(0.12e-3, 0.4e-3) * wide;
                     c.shot = j.id;
                     c.kelvin = j.light.kelvin * rng.range(0.84, 1.0);
                 }
@@ -627,6 +631,8 @@ fn toss(r: &mut Rng) -> V3 { v3(r.normal(), r.normal(), r.normal()).normalize_or
 
 /// Dust of a hit: how fast each class of grain falls, m/s, how much a gram of it hides, m2, and its share of the mass.
 const CLASS: [(f64, f64, f64); 3] = [(0.006, 0.16, 0.16), (0.07, 0.036, 0.30), (0.42, 0.011, 0.54)];
+/// Plaster has no grit in it: a bullet crushes it to flour, which hides more than twice as much a gram as what comes off concrete.
+fn flour(material: u16) -> f64 { if material == 2 { 2.3 } else { 1.0 } }
 
 impl Gas {
     /// Dust thrown off a face. `parts` go the same way out; together they drag the air along.
@@ -638,7 +644,7 @@ impl Gas {
         let every = (parts.len() / 14).max(1);
         let mean = parts.iter().map(|g| g.vel.length()).sum::<f64>() / parts.len() as f64;
         // A little dust makes do with few clouds, each standing for several: they are needed where more is to be seen.
-        let hidden = mass * 1e3 * CLASS.iter().map(|c| c.1 * c.2).sum::<f64>();
+        let hidden = mass * flour(parts[0].material as u16) * 1e3 * CLASS.iter().map(|c| c.1 * c.2).sum::<f64>();
         let times = if parts.len() < 60 { 2 } else { 1 };
         let kept = (hidden / (0.3e-4 * (7 * times * parts.len()) as f64)).clamp(0.1, 1.0);
         for (i, g) in parts.iter().enumerate() {
@@ -653,9 +659,9 @@ impl Gas {
                     if rng.f() > kept { continue; }
                     let off = v3(rng.normal(), rng.normal(), rng.normal()) * (0.35 * g.size);
                     // Every speed down to almost none, so that a tail joins the puff to the hole.
-                    let fast = rng.range(0.05, 1.25) * [0.8, 1.0, 1.25][k];
+                    let fast = (0.05 + 1.2 * libm::pow(rng.f(), 1.5)) * [0.8, 1.0, 1.25][k];
                     let r = g.size * rng.range(0.25, 0.55);
-                    let mut c = Cloud::new(g.pos + off + n_out(n, off), dir * (speed * fast) + toss(&mut rng) * (0.3 * speed), Sym::round(r), g.mass * 1e3 * hides * share / (some as f64 * kept) * rng.range(0.4, 1.6), g.material as u16);
+                    let mut c = Cloud::new(g.pos + off + n_out(n, off), dir * (speed * fast) + toss(&mut rng) * (0.3 * speed), Sym::round(r), g.mass * flour(g.material as u16) * 1e3 * hides * share / (some as f64 * kept) * rng.range(0.4, 1.6), g.material as u16);
                     c.spread.along(dir * (r * 3.5 * rng.f()), 1.0);
                     c.sink = sink * rng.range(0.6, 1.5);
                     c.riot = 1.5 * riot(mass * mean);
@@ -930,14 +936,14 @@ impl Gas {
             // Fine mixing, by the eddies too small to follow and by its own way through the air.
             let mid = old + 0.5 * dt;
             let wild = c.riot * libm::sqrt(libm::sqrt(mid)) / mid;
-            to.grow(2.0 * dt * (3e-5 + 0.5 * s.mix * s.share + 0.014 * slip * small + 0.08 * wild * small * fine));
+            to.grow(2.0 * dt * (3e-5 + 0.5 * s.mix * s.share + (0.014 + 0.015 * still) * slip * small + 0.08 * wild * small * fine));
             c.bends = Sym(std::array::from_fn(|i| (to.0[i] - c.spread.0[i]) / dt));
             c.burn = if burning { c.fuel / dt * if c.age > c.lights + 4.0 * c.burns { 1.0 } else { 1.0 - exp((unlit - dt).min(0.0) / c.burns) } } else { 0.0 };
             (c.told, c.told_at) = (tick, c.at);
             let go = speed * step * h;
-            if go > c.clear && speed > 1e-6 {
+            if speed > 1e-6 && (go > c.clear || c.v.dot(c.ahead) < 0.8 * speed) {
                 let look = (0.5 * speed).min(0.4).max(go) + r;
-                c.clear = look;
+                (c.clear, c.ahead) = (look, c.v / speed);
                 c.wall.1 = -1e9;
                 if let Some(hit) = w.cast(c.at, c.v / speed, look, |_, _| true) {
                     if hit.normal.length_squared() > 0.5 { c.wall = (hit.normal, hit.normal.dot(c.at + c.v * (hit.t / speed))); } else { c.clear = 0.02; }
@@ -1026,7 +1032,7 @@ fn look(w: &World, s: Source) -> (V3, V3, f64) {
             let t = (w.tick - l.tick) as f64 * w.rates.h;
             let open = g.mech.worked().0 < -0.004;
             let much = (1.1e-3 * exp(-t / 0.04) + 0.5e-4 * (g.warm * 0.14).min(1.0) * exp(-t / 4.0)) * if open { 1.0 } else { 0.25 };
-            (at, w.point_vel(g.body, at), if much < 4e-6 { 0.0 } else if t < 0.004 { 1e-12 } else { much })
+            (at, w.point_vel(g.body, at), if much < 4e-6 { 0.0 } else if !g.vented { 1e-12 } else { much })
         }
         Source::Muzzle(i) => {
             let g = &w.guns[i as usize];

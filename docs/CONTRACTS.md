@@ -82,11 +82,12 @@ Each segment's joint connects it to its parent at the segment's proximal joint c
 | `people[i].fingers` | 40 | for thumb, index, middle, ring, little of left, then right: bend in radians of the three joints, then how far the root is swung to the side, about (first bone) x (axis the finger bends about) |
 | `people[i].face` | 11 | `lids` 0 open to 1 shut and down to -0.16 for wide eyes, `jaw` 0..1, `grimace` 0..1, `gaze_yaw`, `gaze_pitch`, `pallor` 0..1, then 0..1 each: `brow_knit`, `brow_raise`, `squint`, `snarl`, `mouth_stretch`, for the blend shapes of those names |
 | `people[i].wounds` | 12 | places that show blood: `segment`, `px,py,pz` in rest space from the segment's joint, `radius` m, `lost` mL so far, `age` s, `seed`, `nx,ny,nz` the way out in rest space, `kind` 0 a bullet's way in, 1 its way out, 2 blood on a palm |
-| `guns[i]` | 7 × (1 + parts) | pose of the frame, then of each part in the order of `parts` in the gun's spec. A part with rotation 0,0,0,0 is not there; a magazine outside a gun is a row of its own with nothing but the magazine |
+| `guns[i]` | 7 × (1 + parts) | pose of the frame, then of each part in the order of `parts` in the gun's spec. A part with rotation 0,0,0,0 is not there; a magazine outside a gun is a row of its own with nothing but the magazine, and keeps that row, empty, once it is in a gun |
 | `rounds` | 9 | `kind, px..qw, heat` for every cartridge and case, in the gun, magazine or on the floor. kind 0 live 9 mm, 1 empty 9 mm, 2 live 5.56, 3 empty 5.56, 4 live 12 ga, 5 empty 12 ga |
 | `bullets` | 8 | `px,py,pz, vx,vy,vz, caliber, deform` in flight |
 | `shards` | 8 | `def, pose` pieces broken off things; `shardDefs[def]` has material and mesh |
-| `marks` | 14 | `kind, body(-1 static), px,py,pz, nx,ny,nz, tx,ty,tz, size, depth, seed` what lies on a surface for good: 6 a blood drop or pool, 7 a blood smear. `size` is a radius, `depth` the thickness of the film. Broken material is geometry, in `scars` |
+| `marks` | 14 | `kind, body(-1 static), px,py,pz, nx,ny,nz, tx,ty,tz, size, depth, seed` what lies on a surface for good: 6 a blood drop or pool, 7 a blood smear. `size` is a radius, `depth` the thickness of the film. 8 is a rub, where a body or a heavy prop slid or pressed (`sim/src/rub.rs`): `t` the way it went, `size` half its width, `depth` how much came off or on, 0..1, and the whole part of `seed` says what of: `& 3` is 0 dusty floor, 1 plaster, 2 wood, `+ 4` when it only pressed. Broken material is geometry, in `scars` |
+| `folds` | 8 | `def, left_x, left_y, left_z, flap0..3` a cardboard box that has given (`sim/src/carton.rs`): the share left of its width, height and depth, and how far each flap has been bent outwards from where it was, radians. A box as it was made has no row |
 | `grains` | 8 | `px,py,pz, size, opacity, kind, heat, seed` spall, splinters and crumbs small enough to be particles |
 | `clouds` | 11 | `px,py,pz, xx,yy,zz,xy,xz,yz, area, of` one small cloud of smoke or dust: middle, variances of a Gaussian (m²), how much light it stops (m²), and what it is: -1 smoke, otherwise the material the dust came from |
 | `glow` | 11 | `px,py,pz, xx,yy,zz,xy,xz,yz, energy_J, temperature_K` one small piece of hot gas or an ember along its way, and the light it gave since the last frame |
@@ -112,7 +113,7 @@ Each segment's joint connects it to its parent at the segment's proximal joint c
 | 10 | wound | segment index, energy J, depth m, 1 if it left the body |
 | 11 | breath | flow L/s signed (+ out), effort 0..1, pain 0..1, wetness 0..1 |
 | 12 | cloth | rubbing speed m/s, area m², tension 0..1, 0 sleeves and shirt or 1 trousers |
-| 13 | crack | stress energy J, length m, 0, 0 (wood, plaster, tile giving way; not sent yet) |
+| 13 | crack | stress energy J, length m, 0, 0 (sent by the box of screws, once for each fold that gives; wood, plaster and tile giving way: not sent yet) |
 
 `matA`, `matB` index `spec/materials.json`.
 

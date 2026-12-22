@@ -7,7 +7,7 @@
  */
 const MUZZLE = [-3.84, 1.6, 0.16];
 
-export default ({ id = 'p01', x = 4.15, z = 0.62, back = 0.7, slant = 0.12, start = 0.6, t = 1.9, on = 6, dx = 0, dy = 0.0, dz = 0, sure = 1, shots = 1, gap = 0.22, side = 0, view, tilt = 0.2, tall = 2.5, seg = 1, before = 0.4, after = 6, slow = 1, fps = 30, at, overlay = 0 } = {}) => {
+export default ({ id = 'p01', x = 3.9, z = 0.62, back = 0.7, slant = 0.12, start = 0.6, t = 1.9, on = 6, dx = 0, dy = 0.0, dz = 0, sure = 1, shots = 1, gap = 0.22, side = 0, view, tilt = 0.2, tall = 2.5, seg = 1, before = 0.4, after = 6, slow = 1, fps = 30, at, overlay = 0 } = {}) => {
   const face = -Math.PI / 2, pose = { at: { who: 1, seg: +seg, off: [0.25, -0.15, 0.15] }, yaw: face + +(view ?? (+side ? -0.1 : -0.5)), tilt: +tilt, tall: +tall };
   const fire = +t, end = fire + +after;
   const gone = Math.max(0, fire - +start - 0.5) * +back, line = [+x + gone - MUZZLE[0], 1.45 + +dy - MUZZLE[1], +z + 0.12 + +dz + +slant * gone - MUZZLE[2]];

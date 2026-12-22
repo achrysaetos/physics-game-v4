@@ -9,6 +9,8 @@ use crate::world::*;
 /// Fastest a hand goes, m/s, and how hard it can speed up, m/s².
 const QUICK: f64 = 5.0;
 const SNAP: f64 = 90.0;
+/// Nobody drags with what he lifts with: this much of its strength it has to the side.
+const ASIDE: f64 = 0.4;
 /// A palm gives up pushing at this speed, m/s, has this much reach, m, and lasts this long, s. Even a tap is a push of `TAP`.
 const PALM: f64 = 3.2;
 const REACH: f64 = 0.8;
@@ -18,7 +20,7 @@ const TAP: f64 = 0.09;
 #[derive(Clone, Debug)]
 pub enum Hand {
     /// `hold` is a place in `World::holds`. `goal` is where the player points, `was` where the hand was a step ago.
-    Pull { hold: u32, goal: V3, was: V3 },
+    Pull { hold: u32, goal: V3, was: V3, strong: f64 },
     /// On the point `at` of a body, in its own axes. `done` once the player lets go; `force` is what it pushes with now, for the overlay.
     Push { body: u32, at: V3, way: V3, from: V3, strong: f64, time: f64, done: bool, force: f64 },
 }
@@ -59,14 +61,14 @@ pub fn grab(w: &mut World, body: u32, p: V3, strong: f64) {
     let mut t = Hold::new(0, body, p, k.rot.transpose() * (p - k.x), Q::IDENTITY);
     t.k = 12.0e3;
     t.c = 500.0;
-    t.f_max = strong;
+    t.f_max = ASIDE * strong;
     // Fingers do not let it swing for ever, though they give way to every turn.
     let i = w.bodies[body as usize].inertia;
     t.ka = 0.0;
     t.ca = (i.x_axis.x + i.y_axis.y + i.z_axis.z) / 3.0 / 0.2;
     t.t_max = (0.01 * strong).min(4.0);
     w.holds.push(t);
-    w.hand = Some(Hand::Pull { hold: w.holds.len() as u32 - 1, goal: p, was: p });
+    w.hand = Some(Hand::Pull { hold: w.holds.len() as u32 - 1, goal: p, was: p, strong });
 }
 
 /// Where the hand that has hold of something should go.
@@ -108,7 +110,7 @@ pub fn step(w: &mut World) {
     let h = w.rates.h;
     let Some(mut hand) = w.hand.take() else { return };
     let stays = match &mut hand {
-        Hand::Pull { hold, goal, was } => {
+        Hand::Pull { hold, goal, was, strong } => {
             let b = w.holds[*hold as usize].b;
             if w.holds[*hold as usize].alive && w.bodies[b as usize].alive {
                 w.wake(b);
@@ -121,6 +123,8 @@ pub fn step(w: &mut World) {
                 t.run = v + (want - v).clamp_length_max(SNAP * h);
                 t.la += t.run * h;
                 *was = t.la;
+                let f = t.force(h);
+                t.f_max = *strong * (ASIDE + (1.0 - ASIDE) * (f.y / f.length().max(1.0)).max(0.0));
                 true
             } else { false }
         }

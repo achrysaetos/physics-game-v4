@@ -11,12 +11,12 @@ export interface Spot { hit: Hit; point: V3; normal: V3 }
 /** Copies the poses, because the arrays of a moment are used again before the graphics card answers. */
 export const posesOf = (f: FrameInput): Poses => ({ bodies: f.bodies.slice(), guns: f.guns.map((g) => g.slice()), people: f.people.map((p) => ({ bones: p.bones.slice() })) });
 
-/** The pose a hit is fixed to, or null when it stays where it is. */
+/** The pose a hit is fixed to, or null when it stays where it is or is not there now. */
 function frameOf(h: Hit, at: Poses): [Float32Array, number] | null {
   switch (h.kind) {
     case 'prop': return h.index * STRIDE.bodies < at.bodies.length ? [at.bodies, h.index * STRIDE.bodies + 1] : null;
     case 'person': { const p = at.people[h.index]; return p ? [p.bones, h.segment * STRIDE.bones] : null; }
-    case 'gun': { const g = at.guns[h.index]; return g && h.part * STRIDE.pose < g.length ? [g, h.part * STRIDE.pose] : null; }
+    case 'gun': { const g = at.guns[h.index], o = h.part * STRIDE.pose; return g?.subarray(o + 3, o + 7).some(Boolean) ? [g, o] : null; }
     default: return null;
   }
 }
@@ -26,19 +26,21 @@ function frameOf(h: Hit, at: Poses): [Float32Array, number] | null {
  * the pointer slides over the surface found last.
  */
 export class Mark {
-  private on: { hit: Hit; point: V3; normal: V3 } | null = null;
+  /** In the axes of the thing if it is on one, and where that was in the world when last seen. */
+  private on: { hit: Hit; point: V3; normal: V3; moves: boolean; last: Spot } | null = null;
 
   set(p: Spot, at: Poses): void {
     const f = frameOf(p.hit, at);
-    this.on = { hit: p.hit, point: f ? turn(f[0], f[1], sub(p.point, origin(f)), true) : p.point, normal: f ? turn(f[0], f[1], p.normal, true) : p.normal };
+    this.on = { hit: p.hit, moves: f !== null, last: p, point: f ? turn(f[0], f[1], sub(p.point, origin(f)), true) : p.point, normal: f ? turn(f[0], f[1], p.normal, true) : p.normal };
   }
 
   clear(): void { this.on = null; }
 
   spot(at: Poses): Spot | null {
     if (!this.on) return null;
-    const { hit, point, normal } = this.on, f = frameOf(hit, at);
-    return f ? { hit, point: add(origin(f), turn(f[0], f[1], point)), normal: turn(f[0], f[1], normal) } : { hit, point, normal };
+    const { hit, point, normal, moves } = this.on, f = moves ? frameOf(hit, at) : null;
+    if (f) this.on.last = { hit, point: add(origin(f), turn(f[0], f[1], point)), normal: turn(f[0], f[1], normal) };
+    return this.on.last;
   }
 
   /** Slides along to where the line of sight meets the surface now, at most `far` metres nearer or further. */

@@ -30,7 +30,6 @@ Branch `claude/project-thread-bz8gsv`. Nobody holds a shotgun in the game yet. A
 - The sound of the action, the hulls and the wad. The blast is done by "Make the sound carry the shot". Contacts 40 to 80 in `spec/shotgun.json` name the parts that meet.
 - Firing, pumping and loading by a person. The stand gives the recoil of a stand, so every shot kicks the same. A new shell appears at the loading port of the stand, because no hand brings it.
 - Seen by fresh reviewers and left for now: stock and fore-end look like two woods when one of them is in the sun, the receiver is a little boxy, the lettering on the shell heads is soft up close, the barrel shows the ceiling joists as slanted streaks.
-- Smoke at the muzzle after a shot stands as hard white streaks at normal speed. That belongs to the air (`Gas::breath`).
 
 **For the hands**
 
