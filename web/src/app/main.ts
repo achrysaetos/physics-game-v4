@@ -131,7 +131,7 @@ async function play(): Promise<void> {
       const options: RenderOptions = { keep: [chest, bone(now, ME, HEAD), ...(riding ? [riding.point] : [])], overlay: now.overlay, detail: DETAIL };
       canvas.style.cursor = grip.holding ? 'grabbing' : tool ? 'grab' : 'crosshair';
       renderer.render(now.frame, view, options);
-      window.seen?.({ tick: now.tick, head: now.head, aim: goal, under: spot, view, yaw: crane.yaw, tall: crane.tall, at: crane.at, cost: now.cost, rate: reins.rate, held: reins.held, holding: grip.holding, chest, light: now.frame.light.length, paused: now.frame.paused, close: close.spot(poses) }, canvas, now.frame);
+      window.seen?.({ tick: now.tick, head: now.head, aim: goal, under: spot, view, yaw: crane.yaw, tall: crane.tall, at: crane.at, cost: now.cost, rate: reins.rate, held: reins.held, holding: grip.holding, chest, light: now.frame.light.length, paused: now.frame.paused, drawn: now.overlay ? (now.overlay.lines!.length + now.overlay.arrows!.length + now.overlay.arcs!.length) / 7 : 0, close: close.spot(poses) }, canvas, now.frame);
       s?.frame(now.frame, view, now.tick < drawn.tick ? 0 : reins.rate);
       drawn = now;
       if (asked - answered < ANSWERS) {
