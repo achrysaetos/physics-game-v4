@@ -81,14 +81,17 @@ fn run(from: &str, to: &str) -> Result<(), String> {
     }
     let n = (doc.get("duration").f32_or(3.0) * sr) as usize;
     let (mut l, mut r) = (vec![0.0f32; n], vec![0.0f32; n]);
-    let mut at = 0;
+    // The engine glides between speeds, which would leave the sound early after a slowdown and late after a speed-up.
+    // Here the whole plan is known, so each block goes at the speed that brings the engine to where the film is.
+    let pace = |t: f32| plan.iter().rev().find(|p| p.0 <= t).or(plan.first()).map_or(1.0, |p| p.1);
+    let (mut at, mut film) = (0, e.now);
     while at < n {
-        for p in &plan {
-            if p.0 * sr <= at as f32 {
-                e.set_time_scale(p.1);
-            }
-        }
         let end = (at + 128).min(n);
+        let span = (end - at) as f32 / sr;
+        let speed = pace(at as f32 / sr);
+        film += speed as f64 * span as f64;
+        let behind = (film - e.now) as f32 - speed * span;
+        e.snap_time_scale(if speed < 5e-4 { speed } else { (speed + behind / 0.01).max(speed * 0.25) });
         e.render(&mut l[at..end], &mut r[at..end]);
         at = end;
     }
