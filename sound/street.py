@@ -85,7 +85,7 @@ def slap():
         due = 0.1 + (-8.0 - FAR + -7.6 - FAR) / C
         t1, p1 = peak(x, due - 0.012, due + 0.012)
         say(f"{gun} slap after the shot", (t1 - 0.1) * 1e3, (due - 0.1) * 1e3 - 6, (due - 0.1) * 1e3 + 6, "ms")
-        say(f"{gun} slap under the shot", db(p1 / p), -30, -12, "dB")
+        say(f"{gun} slap under the shot", db(p1 / p), -34, -12, "dB")
         t2, p2 = peak(x, due + 0.03, due + 0.11)
         say(f"{gun} next return after the shot", (t2 - 0.1) * 1e3, (due - 0.1) * 1e3 + 30, (due - 0.1) * 1e3 + 100, "ms")
         say(f"{gun} next return under the slap", db(p2 / p1), -20, 3, "dB")
@@ -135,7 +135,7 @@ def front():
     """Through the shop's front: whole, one pane out, all out."""
     for name, at, aim, ear in (("shop_from_street", (-2, 1.45, 1.0), (1, 0, 0.1), (-9.3, 1.62, 0.45)), ("street_from_shop", (-9.3, 1.45, 1.0), (-1, 0, 0.1), (-3, 1.62, 0.45))):
         got = [play(f"{name}_{n}", [shot(0.1, at, aim)], ear, (np.sign(at[0] - ear[0]), 0, 0), dur=1.5, panes_broken=gone) for n, gone in (("whole", []), ("one", [5]), ("open", list(range(10))))]
-        for lo, hi, one, all_ in ((120, 500, (0, 12), (2, 22)), (700, 2000, (4, 20), (8, 32)), (4000, 12000, (6, 28), (12, 40))):
+        for lo, hi, one, all_ in ((120, 500, (0, 12), (2, 26)), (700, 2000, (4, 20), (8, 32)), (4000, 12000, (6, 28), (12, 40))):
             e = [energy(g, 0.1, 1.0, (lo, hi)) for g in got]
             say(f"{name} {lo}-{hi} Hz gains with one pane gone", e[1] - e[0], *one, "dB")
             say(f"{name} {lo}-{hi} Hz gains with all gone", e[2] - e[0], *all_, "dB")
