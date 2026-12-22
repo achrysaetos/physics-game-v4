@@ -30,7 +30,7 @@ const steps = [
   ['fire-slow', async () => { for (let i = 0; i < 3; i++) await keyboard.press('Period'); await mouse.down(); await wait(3); await mouse.up(); }],
   ['forces', async () => { await keyboard.press('KeyO'); await wait(1.5); }],
   ['back', async () => { await keyboard.press('KeyO'); await held('ArrowLeft', 3); }],
-  ['reload', async () => { for (let i = 0; i < 3; i++) await keyboard.press('Comma'); await keyboard.press('KeyR'); await wait(6); }],
+  ['reload', async () => { await keyboard.press('Space'); for (let i = 0; i < 3; i++) await keyboard.press('Comma'); await keyboard.press('KeyR'); await wait(6); }],
   ['drop', async () => { await keyboard.press('KeyG'); await wait(4); }],
   ['close', async () => { await mouse.wheel(0, -900); await wait(3); }],
 ];

@@ -1,6 +1,7 @@
 """Writes a skinned GLB from numpy arrays."""
-import json, struct
+import io, json, struct
 import numpy as np
+from PIL import Image
 
 
 class Glb:
@@ -36,9 +37,16 @@ class Glb:
 
     def image(self, path):
         if path not in self._img:
-            data = open(path, "rb").read()
-            self.images.append(dict(bufferView=self.view(data), mimeType="image/png" if path.endswith("png") else "image/jpeg"))
-            self.textures.append(dict(source=len(self.images) - 1, sampler=0))
+            # WebP halves the colour resolution, which would blur the weave in a normal map: those stay JPEG
+            if path.endswith("_normal.jpg"):
+                data, kind = open(path, "rb").read(), "image/jpeg"
+            else:
+                b = io.BytesIO()
+                Image.open(path).save(b, "WEBP", quality=90, method=4)
+                data, kind = b.getvalue(), "image/webp"
+            self.images.append(dict(bufferView=self.view(data), mimeType=kind))
+            i = len(self.images) - 1
+            self.textures.append(dict(sampler=0) | (dict(source=i) if kind == "image/jpeg" else dict(extensions=dict(EXT_texture_webp=dict(source=i)))))
             self._img[path] = len(self.textures) - 1
         return self._img[path]
 
@@ -103,8 +111,9 @@ class Glb:
                  samplers=[dict(magFilter=9729, minFilter=9987, wrapS=10497, wrapT=10497)],
                  skins=[dict(joints=[base + i for i in range(len(joint_names))], skeleton=root[0], inverseBindMatrices=self.accessor(ib.reshape(-1, 16), "MAT4", None))],
                  accessors=self.acc, bufferViews=self.views, buffers=[dict(byteLength=len(self.bin))])
-        if any("byteStride" in v for v in self.views):
-            g["extensionsUsed"] = g["extensionsRequired"] = ["KHR_mesh_quantization"]
+        used = ["KHR_mesh_quantization"] * any("byteStride" in v for v in self.views) + ["EXT_texture_webp"] * any("extensions" in t for t in self.textures)
+        if used:
+            g["extensionsUsed"] = g["extensionsRequired"] = used
         j = json.dumps(g, separators=(",", ":")).encode()
         j += b" " * (-len(j) % 4)
         while len(self.bin) % 4:
