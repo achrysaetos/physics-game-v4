@@ -482,7 +482,7 @@ impl Lane {
         let r = &mut self.rng;
         let a = &mut self.ask;
         a.next = self.t + if self.quiet { r.range(4.0, 15.0) } else { r.range(1.5, 6.0) };
-        a.crouch = if r.f() < 0.2 { r.f() } else { 0.0 };
+        a.crouch = if r.f() < 0.3 { r.f().sqrt() } else { 0.0 };
         let stood = a.vel == [0.0; 2];
         a.vel = [0.0; 2];
         a.heading = wrap(yaw + if r.f() < 0.5 { 0.15 * r.normal() } else { r.range(-PI, PI) * r.f() });
