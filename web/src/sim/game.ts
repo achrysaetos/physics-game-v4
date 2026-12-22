@@ -88,10 +88,11 @@ export class Game {
     }
     const view = (n: ViewName) => { const i = VIEW.indexOf(n), from = i ? r.ends[i - 1]! : 0; return new Float32Array(r.data, from * 4, r.ends[i]! - from); };
     const bones = view('bones'), fingers = view('fingers'), face = view('face'), wounds = view('wounds'), guns = view('guns'), haze = view('air');
+    const mien = face.length / this.world.people.length;
     const people = this.world.people.map((_, i): PersonView => {
       const mine: number[] = [];
       for (let k = 0; k < wounds.length; k += 9) if (wounds[k] === i) mine.push(...wounds.subarray(k + 1, k + 9));
-      return { bones: bones.subarray(i * 154, i * 154 + 154), fingers: fingers.subarray(i * 30, i * 30 + 30), face: face.subarray(i * 6, i * 6 + 6), wounds: new Float32Array(mine) };
+      return { bones: bones.subarray(i * 154, i * 154 + 154), fingers: fingers.subarray(i * 30, i * 30 + 30), face: face.subarray(i * mien, i * mien + mien), wounds: new Float32Array(mine) };
     });
     // A magazine on the floor counts as a gun of which nothing else is there, so the list of guns grows with them.
     const held: Float32Array[] = [];

@@ -32,7 +32,7 @@ export interface Loaded {
 /** Rounds and cases are drawn in groups by distance, in metres, so that near ones do not make the far ones costly. */
 export const ROUND_STEPS = [0, 0.7, 2, 6] as const;
 /** Blend shapes this renderer drives, by the names it accepts in the GLB. */
-export const FACE: readonly RegExp[] = [/lid|blink/i, /jaw|mouth_?open/i, /grimace|pain/i];
+export const FACE: readonly RegExp[] = [/lid|blink/i, /jaw|mouth_?open/i, /grimace|pain/i, /brow_knit/, /brow_raise/, /squint/, /snarl/, /mouth_stretch/];
 
 const specFiles = import.meta.glob<PersonSpec>('../../../spec/people/*.json', { import: 'default' });
 const personSpec = async (id: string): Promise<PersonSpec | null> => (await specFiles[`../../../spec/people/${id}.json`]?.()) ?? null;

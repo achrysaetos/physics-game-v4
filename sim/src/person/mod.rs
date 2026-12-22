@@ -11,7 +11,11 @@ pub mod hands;
 pub mod harm;
 pub mod limb;
 pub mod pickup;
+/// Floats in a face of the views.
+pub const FACE: usize = 11;
+pub mod mien;
 pub mod plight;
+
 pub mod policy;
 pub mod reflex;
 pub mod sense;
@@ -110,6 +114,7 @@ pub struct Person {
     pub tone: f64,
     /// Share of their strength that the legs, left and right, put into holding the body up.
     pub stand: [f64; 2],
+    pub mien: mien::Mien,
     /// The least that hips and ankles still do when the knees give, to push the back against a wall.
     pub push: f64,
     /// Global multiplier on strength (fitness, blood loss).
@@ -205,7 +210,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
     let mut p = Person {
         harm: harm::Harm::new(&def, id), sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
         cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
-        tone: 1.0, stand: [1.0; 2], push: 0.0, vigor: 1.0, brace: [1.0; 4], brace_lag: [1.0; 4], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
+        tone: 1.0, stand: [1.0; 2], mien: mien::Mien::new(id), push: 0.0, vigor: 1.0, brace: [1.0; 4], brace_lag: [1.0; 4], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
         action: vec![], policy: None, life: None, walls: vec![], wall_turn: 0, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None, instinct: None,
     };
     p.instinct = Some(Box::new(instinct::Instinct::new(&p, w)));
@@ -307,12 +312,11 @@ impl Person {
         self.shooter.as_ref().map_or(own, |s| { let (busy, b) = (s.busy(), s.bends()); [0, 1].map(|i| if busy[i] { b[i] } else { own[i] }) })
     }
 
-    /// Lids, jaw, grimace, gaze yaw, gaze pitch, pallor.
-    pub fn face(&self, tick: u64, h: f64) -> [f64; 6] {
-        let mut f = self.harm.face();
-        if let Some(d) = &self.instinct { (f[3], f[4]) = d.gaze(); f[0] = f[0].max(d.blinks(tick, h)); f[2] = f[2].max(0.5 * d.fear * self.harm.awake); }
-        if let Some(s) = &self.shooter { (f[3], f[4]) = s.gaze(); }
-        f
+    /// Lids, jaw, grimace, gaze yaw, gaze pitch, pallor, brows drawn together, brows up, squint, nose up, mouth corners back.
+    pub fn face(&self, tick: u64, h: f64) -> [f64; FACE] {
+        let [lids, jaw, grimace, knit, raise, squint, snarl, stretch] = self.mien.at(tick, h);
+        let (yaw, pitch) = self.shooter.as_ref().map(|s| s.gaze()).unwrap_or_else(|| { let (g, d) = (self.instinct.as_ref().map_or((0.0, 0.0), |d| d.gaze()), self.mien.dart()); (g.0 + d.0, g.1 + d.1) });
+        [lids, jaw, grimace, yaw, pitch, self.harm.pallor(), knit, raise, squint, snarl, stretch]
     }
 
     pub fn joint_pos(&self, w: &World, s: usize) -> V3 { w.origin(self.seg[s]) }

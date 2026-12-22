@@ -80,7 +80,6 @@ pub struct Harm {
     /// Litres in the lungs above what rests there.
     pub fill: f64,
     hold: f64,
-    blink: f64,
     rng: Rng,
 }
 
@@ -100,7 +99,7 @@ impl Harm {
         Harm {
             inside: Arc::new(Anatomy::new(&joint, &tip, &boxes)), openings: vec![], record: vec![], spots: vec![], left: [[V3::ONE; 2]; JOINTS], shock: vec![],
             grip_left: [1.0; 2], grip_shock: [(0.0, 0); 2], lost: 0.0, flow: 0.0, heart: false, brain: false, lungs: 1.0, winded: 0.0, pain: 0.0, ache: 0.0, effort: 0.08,
-            pressure: 1.0, oxygen: 1.0, awake: 1.0, phase: rng.f(), air: 0.0, fill: 0.0, hold: 0.0, blink: rng.range(1.0, 5.0), rng,
+            pressure: 1.0, oxygen: 1.0, awake: 1.0, phase: rng.f(), air: 0.0, fill: 0.0, hold: 0.0, rng,
         }
     }
 
@@ -149,14 +148,7 @@ impl Harm {
         self.hold = self.hold.max(2.6 * w.winded);
     }
 
-    /// lids, jaw, grimace, gaze yaw, gaze pitch, pallor.
-    pub fn face(&self) -> [f64; 6] {
-        let out = 1.0 - self.awake;
-        let blink = if self.blink < 0.14 { 1.0 - (self.blink / 0.07 - 1.0).abs() } else { 0.0 };
-        let pale = ((self.lost / 1600.0).min(1.0) * 0.7 + 0.5 * (1.0 - self.pressure)).min(1.0);
-        [(blink.max(0.62 * out)).max(0.25 * self.pain * self.awake).min(1.0), (0.12 * self.effort + 0.35 * out + 0.25 * self.winded + 0.02 * self.air.abs()).min(1.0),
-            (self.pain * self.awake).min(1.0), 0.0, 0.0, pale]
-    }
+    pub fn pallor(&self) -> f64 { ((self.lost / 1600.0).min(1.0) * 0.7 + 0.5 * (1.0 - self.pressure)).min(1.0) }
 }
 
 /// A bullet arrives at one segment of a person.
@@ -231,6 +223,9 @@ impl Person {
         if (w.tick + self.id as u64 * 13) % every != 0 { return; }
         let dt = every as f64 * h;
         self.breathe(w, dt);
+        let (fear, bang) = self.instinct.as_ref().map_or((0.0, (0, 0.0)), |d| (d.fear, d.bang));
+        self.mien.start(bang.0, bang.1);
+        self.mien.update(&self.harm, fear, w.kin[self.seg[CHEST] as usize].v, w.tick, h);
         if !self.harm.hurt() && self.stand == [1.0; 2] { return; }
         let g = &mut self.harm;
 
@@ -321,8 +316,6 @@ impl Person {
         let g = &mut self.harm;
         let goal = (0.07 + power / 550.0 + 0.25 * g.pain + 0.4 * (1.0 - g.lungs)).min(1.0);
         g.effort += (goal - g.effort) * dt / if goal > g.effort { 7.0 } else { 25.0 };
-        g.blink -= dt;
-        if g.blink < 0.0 { g.blink = g.rng.range(1.2, 6.5); }
         let alive = g.oxygen > 0.02 && !(g.brain && g.awake <= 0.0);
         g.hold = (g.hold - dt).max(0.0);
         if g.hold > 0.0 || !alive { g.air *= exp(-dt / 0.08); } else {

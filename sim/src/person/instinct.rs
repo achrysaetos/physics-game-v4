@@ -127,7 +127,8 @@ pub struct Instinct {
     down: bool,
     /// Temper: 0 freezes and curls up, 1 runs.
     pub bold: f64,
-    blink: u64,
+    /// When the last loud thing reaches the face, and how loud it was.
+    pub bang: (u64, f64),
     mood: Mood,
     /// When fright turns into a decision.
     decide: Option<u64>,
@@ -155,13 +156,12 @@ impl Instinct {
             chain: [[5, 6, 7, 8], [9, 10, 11, 12]].map(|j| Chain::new(p, w, CHEST, &j)), shape: [p.def.hand(0), p.def.hand(1)],
             front: std::array::from_fn(|s| p.def.hulls[NAMES[s]].iter().map(|x| x[2]).fold(f64::NEG_INFINITY, f64::max) - p.def.joint(s).z), arm: [still.clone(), still],
             jolts: vec![], sore: None, fold: [V3::ZERO; JOINTS], low: 0.0, giving: None, posture: Posture::new(&mut rng), other: Task::Hang, wounds: 0, heard: 0, used: 0.0, fear: 0.0, threat: None, look: None, gaze: (0.0, 0.0), turn: (0.0, 0.0), looking: 0.0, felt: vec![], lean: V3::ZERO, unsteady: 0, falling: 0.0, down: false,
-            bold: rng.f(), blink: 0, mood: Mood::Calm, decide: None, way: Way::default(), mark: (V3::ZERO, 0), glance: rng.range(0.0, 20000.0) as u64, faces: vec![], aimed: None, covered: 0.0, rng,
+            bold: rng.f(), bang: (0, 0.0), mood: Mood::Calm, decide: None, way: Way::default(), mark: (V3::ZERO, 0), glance: rng.range(0.0, 20000.0) as u64, faces: vec![], aimed: None, covered: 0.0, rng,
         }
     }
 
     pub fn bends(&self) -> [[Bend; 5]; 2] { [self.arm[0].bend, self.arm[1].bend] }
     pub fn gaze(&self) -> (f64, f64) { self.gaze }
-    pub fn blinks(&self, tick: u64, h: f64) -> f64 { let t = (tick.saturating_sub(self.blink)) as f64 * h; if self.blink > 0 && tick >= self.blink && t < 0.22 { 1.0 - (t / 0.22).powi(3) } else { 0.0 } }
 
     /// What each hand is about and how far its palm is from where it should be, for looking at.
     pub fn tell(&self, p: &Person, w: &World) -> String {
@@ -249,7 +249,6 @@ impl Instinct {
             let b = p.seg[x.segment];
             self.threat = Some(w.origin(b) + flat(w.kin[b as usize].q * n).normalize_or_zero() * 4.0);
             self.decide = Some(after(self.rng.range(0.7, 1.6)));
-            self.blink = after(0.040);
             // One more wound brings the end nearer.
             let next = Giving::new(&place, whole, self.bold, w.tick, h, &mut self.rng);
             self.giving = match (self.giving, next) {
@@ -308,7 +307,7 @@ impl Instinct {
             let loud = (1.3 - 0.06 * away).clamp(0.3, 1.2) * (1.0 - 0.8 * self.used);
             self.used += 0.4 * (1.0 - self.used);
             let from = |s: f64| b.tick + ((late + s) / w.rates.h) as u64;
-            self.blink = from(0.035);
+            self.bang = (from(0.035), loud.min(1.0));
             let start = from(self.rng.range(0.055, 0.085));
             let bend = startle(&mut self.rng);
             self.jolts.push(Jolt { from: start, size: loud * self.rng.range(0.7, 1.1), hold: self.rng.range(0.06, 0.12), fade: self.rng.range(0.14, 0.28), bend });
@@ -790,7 +789,8 @@ impl Instinct {
         let face = hq.conjugate() * (ck.q * v3(sin(want.0) * cos(want.1), -sin(want.1), cos(want.0) * cos(want.1)));
         let (gy, gp) = (atan2(face.x, face.z.max(0.05)), atan2(face.y, (face.x * face.x + face.z * face.z).sqrt()));
         let k = on * awake;
-        self.gaze = (ease(self.gaze.0, (gy * k).clamp(-0.6, 0.6), 9.0), ease(self.gaze.1, (gp * k).clamp(-0.5, 0.4), 9.0));
+        // Eyes nobody moves any more stay where they came to rest.
+        if awake > 0.35 { self.gaze = (ease(self.gaze.0, (gy * k).clamp(-0.6, 0.6), 9.0), ease(self.gaze.1, (gp * k).clamp(-0.5, 0.4), 9.0)); }
     }
 }
 
