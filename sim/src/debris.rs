@@ -8,6 +8,7 @@ use arrayvec::ArrayVec;
 use failure::glass::Shard;
 use parry3d_f64::bounding_volume::Aabb;
 use parry3d_f64::shape::SharedShape;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Base steps per piece step. Pieces take turns, so the work is even.
@@ -44,6 +45,12 @@ pub struct Chip {
 }
 
 impl Chip {
+    pub fn mass(&self) -> f64 { 1.0 / self.im }
+    /// Its lowest corner.
+    pub fn low(&self, w: &World) -> V3 {
+        let (x, q) = self.pose(w, 0.0);
+        self.verts.iter().map(|v| x + q * (*v - self.origin)).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or(x)
+    }
     pub fn pose(&self, w: &World, age: f64) -> (V3, Q) {
         match self.on {
             None => { let q = if age > 0.0 { integrate_q(self.q, self.w, age) } else { self.q }; (self.x + self.v * age + q * self.origin, q) }
@@ -55,11 +62,12 @@ impl Chip {
 
 /// Height of settled rubble above the floor.
 #[derive(Clone)]
-pub struct Litter { top: Arc<Vec<f32>> }
+pub struct Litter { top: Arc<Vec<f32>>, /** Out of doors, where nothing is level: how high it reaches in the world, by tiles, for only the few it lies on. */ out: BTreeMap<(i32, i32), Arc<[f32; TILE * TILE]>> }
+const TILE: usize = 32;
 const LC: f64 = 0.04;
 const LN: [usize; 2] = [312, 200];
 const LO: [f64; 2] = [-6.24, -4.0];
-impl Default for Litter { fn default() -> Self { Litter { top: Arc::new(vec![]) } } }
+impl Default for Litter { fn default() -> Self { Litter { top: Arc::new(vec![]), out: BTreeMap::new() } } }
 impl Litter {
     fn cell(x: f64, z: f64) -> Option<usize> {
         let (i, j) = ((x - LO[0]) / LC, (z - LO[1]) / LC);
@@ -73,6 +81,21 @@ impl Litter {
         let Some(i) = Litter::cell(x, z) else { return };
         if self.top.is_empty() { self.top = Arc::new(vec![0.0; LN[0] * LN[1]]); }
         if self.top[i] < top as f32 { Arc::make_mut(&mut self.top)[i] = top.min(0.12) as f32; }
+    }
+    fn tile(x: f64, z: f64) -> ((i32, i32), usize) {
+        let (i, j, n) = ((x / LC).floor() as i32, (z / LC).floor() as i32, TILE as i32);
+        ((i.div_euclid(n), j.div_euclid(n)), i.rem_euclid(n) as usize + TILE * j.rem_euclid(n) as usize)
+    }
+    /// Height in the world of what lies there: in the shop the floor when nothing does, out of doors none.
+    pub fn top(&self, w: &World, p: V3) -> Option<f64> {
+        if w.outside(p).is_none() { return Some(self.at(p.x, p.z)); }
+        let (k, i) = Litter::tile(p.x, p.z);
+        self.out.get(&k).map(|t| t[i] as f64).filter(|t| t.is_finite())
+    }
+    fn raise_out(&mut self, x: f64, z: f64, top: f64) {
+        let (k, i) = Litter::tile(x, z);
+        let t = self.out.entry(k).or_insert_with(|| Arc::new([f32::NEG_INFINITY; TILE * TILE]));
+        if t[i] < top as f32 { Arc::make_mut(t)[i] = top as f32; }
     }
 }
 
@@ -89,7 +112,7 @@ pub struct Debris {
     pub landed: Vec<(u32, f64)>,
 }
 
-fn column(p: V3) -> u32 { let f = |x: f64| ((x + 10.0) / 0.25).clamp(0.0, 255.0) as u32; f(p.x) * 256 + f(p.z) }
+fn column(p: V3) -> u32 { let f = |x: f64| ((x + 40.0) / 0.25).clamp(0.0, 511.0) as u32; f(p.x) * 512 + f(p.z) }
 
 impl Debris {
     pub fn moving(&self) -> usize { self.moving.iter().map(|m| m.len()).sum() }
@@ -108,6 +131,17 @@ impl Debris {
             verts.swap_remove(worst.1);
         }
         let reach = verts.iter().map(|p| p.length()).fold(0.0, f64::max);
+        // A big shard of heavy plate would drop over a sill or a kerb that passes between its corners.
+        if let Some(g) = glass.as_ref().filter(|g| g.thick > 0.0065 && g.material == failure::Material::GlassAnnealed && reach > 0.06) {
+            let n = g.poly.len();
+            let middle = (0..n).map(|i| (g.poly[i] - g.centre) * 0.985).collect::<Vec<_>>();
+            for i in 0..n {
+                let (a, b) = (middle[i], middle[(i + 1) % n]);
+                let k = ((b - a).length() / 0.06).ceil() as usize;
+                for t in (1..k).map(|j| j as f64 / k as f64) { for z in [-0.5, 0.5] { verts.push(a.lerp(b, t).extend(z * g.thick) - com); } }
+                for t in [0.35, 0.7] { if a.length() * t > 0.05 { for z in [-0.5, 0.5] { verts.push((a * t).extend(z * g.thick) - com); } } }
+            }
+        }
         // Slivers would need a far smaller step than their looks deserve.
         let least = 0.02 * m * reach * reach;
         let i = i + M3::from_diagonal(V3::splat(least));
@@ -124,6 +158,17 @@ impl Debris {
         c.alive = false;
         for m in &mut self.moving { m.retain(|&i| i != id); }
         self.asleep.retain(|x| x.1 != id);
+    }
+
+    /// Wake what lies on the room within `r` of a point, for something there has given way.
+    pub fn rouse(&mut self, at: V3, r: f64) {
+        let mut up = vec![];
+        self.asleep.retain(|x| { let c = &self.chips[x.1 as usize]; let stays = c.on != Some(0) || (c.x - at).length() > r + c.reach; if !stays { up.push(x.1); } stays });
+        for id in up {
+            let c = &mut self.chips[id as usize];
+            (c.on, c.still, c.fresh) = (None, 0.0, 0);
+            self.moving[(id as u64 % EVERY) as usize].push(id);
+        }
     }
 
     /// Seconds of motion a piece is behind the world.
@@ -161,8 +206,9 @@ impl Debris {
         c.v /= 1.0 + 0.5 * 1.2 * area * speed * c.im * h;
         c.w /= 1.0 + 0.35 * h;
         let low = c.x.y - c.reach;
-        let heap = if low < 0.13 { self.litter.at(c.x.x, c.x.z) } else { 0.0 };
-        let held = (!c.near.is_empty() || (heap > 0.0 && low < heap + 0.01)) && self.touch(c, id, w, h, heap);
+        let heap = if w.outside(c.x).is_some() { self.litter.top(w, c.x) } else if low < 0.13 { Some(self.litter.at(c.x.x, c.x.z)).filter(|h| *h > 0.0) } else { None };
+        let heaped = heap.is_some_and(|h| low < h + 0.01);
+        let held = (!c.near.is_empty() || heaped) && self.touch(c, id, w, h, heap.is_some());
         c.x += c.v * h;
         c.q = integrate_q(c.q, c.w, h);
         if c.x.y < -3.0 || c.x.length_squared() > 2500.0 { c.alive = false; return false; }
@@ -175,14 +221,15 @@ impl Debris {
     }
 
     /// Whether anything held it up.
-    fn touch(&mut self, c: &mut Chip, id: u32, w: &mut World, h: f64, heap: f64) -> bool {
+    fn touch(&mut self, c: &mut Chip, id: u32, w: &mut World, h: f64, heap: bool) -> bool {
         struct Point { r: V3, n: V3, d: f64, body: u32, mu: f64, k: f64, jn: f64, vn0: f64 }
         let rot = M3::from_quat(c.q);
         let ii = rot * c.ii * rot.transpose();
         let slack = 0.0015 + c.v.length() * h + c.w.length() * c.reach * h;
-        let mut pts: ArrayVec<Point, 24> = ArrayVec::new();
+        let mut pts: ArrayVec<Point, 72> = ArrayVec::new();
+        let most = if c.verts.len() > 14 { 72 } else { 24 };
         let mut add = |r: V3, n: V3, d: f64, body: u32, mu: f64, c: &Chip| {
-            if pts.is_full() { return; }
+            if pts.len() == most { return; }
             let a = r.cross(n);
             // A large piece can weigh more than the foot it lies against, so what it touches gives way too.
             let other = if body != 0 && w.bodies[body as usize].awake { let k = &w.kin[body as usize]; let a = (c.x + r - k.x).cross(n); k.im + a.dot(k.ii * a) } else { 0.0 };
@@ -203,11 +250,12 @@ impl Debris {
                 if d < slack && d > -0.03 { add(r, pose.rotation * n, d, col.body, mu, c); }
             }
         }
-        if heap > 0.0 {
+        if heap {
             for v in c.verts.iter() {
                 let r = rot * *v;
                 let p = c.x + r;
-                let d = p.y - self.litter.at(p.x, p.z);
+                let Some(top) = self.litter.top(w, p) else { continue };
+                let d = p.y - top;
                 if d < slack && d > -0.05 { add(r, V3::Y, d, 0, 0.7, c); }
             }
         }
@@ -259,7 +307,9 @@ impl Debris {
         }).unwrap_or(0);
         c.v = V3::ZERO;
         c.w = V3::ZERO;
-        let low = c.x.y - c.reach;
+        let out = w.outside(c.x).is_some();
+        let floor = if out { w.under(c.x + V3::Y * 0.02, 0.25).unwrap_or(f64::NEG_INFINITY) } else { 0.0 };
+        let low = c.x.y - c.reach - floor;
         if under == 0 && low < 0.1 && c.glass.is_some() {
             let n = c.q * V3::Z;
             if n.y.abs() > 0.8 {
@@ -268,7 +318,9 @@ impl Debris {
                 let k = (reach / LC).ceil() as i32;
                 for i in -k..=k { for j in -k..=k {
                     let d = v3(i as f64 * LC, 0.0, j as f64 * LC);
-                    if d.length() < reach { self.litter.raise(c.x.x + d.x, c.x.z + d.z, c.x.y + half * 0.8); }
+                    if d.length() >= reach { continue; }
+                    if out { self.litter.raise_out(c.x.x + d.x, c.x.z + d.z, (c.x.y - (n.x * d.x + n.z * d.z) / n.y).min(floor + 0.12) + half * 0.8); }
+                    else { self.litter.raise(c.x.x + d.x, c.x.z + d.z, c.x.y + half * 0.8); }
                 } }
             }
         }
@@ -286,6 +338,7 @@ impl Debris {
     fn disturb(&mut self, w: &World) {
         if !self.sorted { self.asleep.sort_unstable(); self.sorted = true; }
         let mut wake: Vec<u32> = vec![];
+        let top = if w.out.is_some() { 2.6 } else { 1.5 };
         for &b in w.moving() {
             let bd = &w.bodies[b as usize];
             let k = &w.kin[b as usize];
@@ -296,7 +349,7 @@ impl Debris {
                 let pose = crate::contact::body_pose(k) * col.local;
                 let m = pose.transform_point(col.bc);
                 let r = col.bh.length() + 0.05;
-                if m.y - r > 1.5 { continue; }
+                if m.y - r > top { continue; }
                 for cx in 0..=((2.0 * r / 0.25) as i32 + 1) {
                     let x = m.x - r + cx as f64 * 0.25;
                     let (a, z) = (column(v3(x, 0.0, m.z - r)), column(v3(x, 0.0, m.z + r)));

@@ -13,6 +13,9 @@ use crate::field::{store, Field, GATES, NODES};
 use crate::materials::Materials;
 use crate::room::*;
 
+mod outside;
+pub use outside::Outside;
+
 const EDGES: [f32; 3] = [350.0, 1400.0, 5600.0];
 pub const CENTRES: [f32; 4] = [170.0, 700.0, 2800.0, 10_000.0];
 const RING: usize = 1 << 17;

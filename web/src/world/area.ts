@@ -4,7 +4,9 @@ import type { PropShape, Quat, RoomSpec, Vec3 } from '../render/frame';
 /** Solids that are lifted out of the way together. Lifted, they end at `down`. `with` is the shop's wall they belong to and go with. */
 export interface AreaCut { id: string; lo: Vec3; hi: Vec3; down: number; with?: 'west' | 'east' | 'ceiling' }
 /** The air a sound out there hangs in: its box, and what each side is made of (x lo, x hi, ground, top, z lo, z hi), null where it is open. */
-export interface AreaSound { lo: Vec3; hi: Vec3; faces: readonly (string | null)[]; relief: number }
+export interface AreaAir { lo: Vec3; hi: Vec3; faces: readonly (string | null)[] }
+/** `also` holds pockets of air beside the first, such as a passage: where two boxes touch at a side that is open in one of them, sound goes through. */
+export interface AreaSound extends AreaAir { relief: number; also?: readonly AreaAir[] }
 export interface Spawn { pos: Vec3; yaw: number }
 export interface AreaSpec {
   id: string;

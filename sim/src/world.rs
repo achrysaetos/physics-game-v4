@@ -7,6 +7,7 @@ use crate::grid::Grid;
 use crate::gun::{self, Gun, LooseMag, LooseRound};
 use crate::joint::*;
 use crate::math::*;
+use crate::out::Out;
 use crate::person::Person;
 use crate::specks::Specks;
 use crate::gas::Gas;
@@ -83,6 +84,8 @@ pub struct World {
     pub specks: Specks,
     pub gas: Gas,
     pub air: Air,
+    /// What lies past the shop's walls, when an area is open.
+    pub out: Option<Arc<Out>>,
     /// The player's own hand, while it is at something.
     pub hand: Option<crate::hand::Hand>,
     /// Contacts that ended their first few milliseconds during this step.
@@ -135,7 +138,7 @@ impl World {
             bangs: vec![], events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], lanes: Default::default(), awake_joints: vec![],
             statics: Arc::new(Grid::default()), sleepers: Arc::new(Grid::default()), movers: Arc::new(Grid::default()), tracking: false,
             grid_dirty: true, sleep_dirty: true, way: vec![], next_group: 1,
-            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), gas: Gas::default(), air: Air::default(), knocks: vec![], hand: None,
+            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), gas: Gas::default(), air: Air::default(), knocks: vec![], hand: None, out: None,
         };
         w.add_body(0.0, V3::ZERO, M3::ZERO, V3::ZERO, Q::IDENTITY, Tag::Static);
         w
@@ -339,7 +342,7 @@ impl World {
         if self.grid_dirty {
             let items: Vec<(u32, Aabb)> = self.bodies[0].colliders.iter().filter(|&&c| self.colliders[c as usize].alive)
                 .map(|&c| { let col = &self.colliders[c as usize]; (c, col.shape.compute_aabb(&self.collider_pose(col))) }).collect();
-            self.statics = Arc::new(Grid::build(&items));
+            self.statics = Arc::new(Grid::build(&items, self.out.is_some()));
             self.grid_dirty = false;
         }
         if self.sleep_dirty {
@@ -354,7 +357,7 @@ impl World {
                     if col.alive { items.push((c, col.shape.compute_aabb(&self.collider_pose(col)))); }
                 }
             }
-            self.sleepers = Arc::new(Grid::build(&items));
+            self.sleepers = Arc::new(Grid::build(&items, self.out.is_some()));
             self.awake_joints.clear();
             for (i, j) in self.joints.iter().enumerate() {
                 if j.alive && (self.bodies[j.a as usize].awake || self.bodies[j.b as usize].awake) { self.awake_joints.push(i as u32); }
@@ -442,7 +445,7 @@ impl World {
             }
         }
         boxes.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.2.cmp(&q.2)));
-        if self.tracking { self.movers = Arc::new(Grid::build(&boxes.iter().map(|b| (b.2, b.3)).collect::<Vec<_>>())); }
+        if self.tracking { self.movers = Arc::new(Grid::build(&boxes.iter().map(|b| (b.2, b.3)).collect::<Vec<_>>(), self.out.is_some())); }
         let mut keys: Vec<(u64, u32, u32)> = Vec::with_capacity(boxes.len() * 4);
         let mut add = |w: &World, c: u32, d: u32| {
             let (lo, hi) = if c < d { (c, d) } else { (d, c) };
@@ -768,8 +771,31 @@ impl World {
         }
     }
 
+    /// Take away what has fallen off the edge of the world. Someone who has lies still there, out of sight.
+    fn lose(&mut self) {
+        let Some(pit) = self.out.as_ref().map(|o| o.pit) else { return };
+        let gone: Vec<u32> = self.awake.iter().copied().filter(|&b| self.kin[b as usize].x.y < pit).collect();
+        for b in gone {
+            if !self.bodies[b as usize].alive { continue; }
+            let whole = match self.bodies[b as usize].tag {
+                Tag::Segment { person, .. } => {
+                    let mut p = self.people[person as usize].clone();
+                    p.set_tone(self, 0.0);
+                    p.set_brain(None);
+                    (p.shooter, p.instinct, p.steady) = (None, None, None);
+                    let all = p.seg.to_vec();
+                    self.people[person as usize] = p;
+                    all
+                }
+                _ => vec![b],
+            };
+            for b in whole { self.remove_body(b); let k = &mut self.kin[b as usize]; k.v = V3::ZERO; k.w = V3::ZERO; }
+        }
+    }
+
     /// Put quiet islands to sleep.
     fn rest(&mut self, dt: f64) {
+        self.lose();
         let n = self.bodies.len();
         let mut root: Vec<u32> = (0..n as u32).collect();
         fn find(r: &mut [u32], mut i: u32) -> u32 {
@@ -882,6 +908,17 @@ impl World {
         Some((h.time_of_impact, n))
     }
 
+    /// The open air and ground, if that is where a point is.
+    pub fn outside(&self, p: V3) -> Option<&Out> { self.out.as_deref().filter(|_| !Out::inside(p)) }
+
+    /// Has this fallen off the edge of the world? The shop alone has none.
+    pub fn lost(&self, p: V3) -> bool { self.out.as_ref().is_some_and(|o| p.y < o.pit) }
+
+    /// Height of what is under a point, no more than `down` below it, that will not move: ground, floors, steps, walls. Glass does not count.
+    pub fn under(&self, p: V3, down: f64) -> Option<f64> {
+        self.cast(p, -V3::Y, down, |c, _| { let c = &self.colliders[c as usize]; c.body == 0 && !crate::damage::stuff(c.mat).is_glass() }).map(|h| p.y - h.t)
+    }
+
     /// Is a small ball of the room's fabric at this point?
     pub fn filled(&self, p: V3, r: f64) -> bool {
         let mut any = false;
@@ -898,13 +935,22 @@ impl World {
     pub fn ray(&self, o: V3, d: V3, max: f64, skip: impl Fn(&World, u32) -> bool) -> Option<RayHit> {
         let ray = Ray::new(o, d);
         let mut best: Option<RayHit> = None;
-        for (i, c) in self.colliders.iter().enumerate() {
-            if !c.alive || skip(self, i as u32) { continue; }
+        let end = o + d * max;
+        let bb = Aabb::new(o.min(end) - V3::splat(1e-6), o.max(end) + V3::splat(1e-6));
+        let mut near: Vec<u32> = vec![];
+        for g in [&self.statics, &self.sleepers] { g.query(&bb, |c| near.push(c)); }
+        for &b in &self.awake { near.extend(&self.bodies[b as usize].colliders); }
+        // The first of two that are equally far wins, so they are asked in order.
+        near.sort_unstable();
+        near.dedup();
+        for i in near {
+            let c = &self.colliders[i as usize];
+            if !c.alive || skip(self, i) { continue; }
             let pose = self.collider_pose(c);
             let lim = best.as_ref().map_or(max, |b| b.t);
             if let Some(h) = c.shape.cast_ray_and_get_normal(&pose, &ray, lim, true) {
                 if best.as_ref().map_or(true, |b| h.time_of_impact < b.t) {
-                    best = Some(RayHit { t: h.time_of_impact, collider: i as u32, body: c.body, normal: h.normal });
+                    best = Some(RayHit { t: h.time_of_impact, collider: i, body: c.body, normal: h.normal });
                 }
             }
         }

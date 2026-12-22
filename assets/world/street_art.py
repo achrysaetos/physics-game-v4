@@ -10,9 +10,7 @@ import street
 from site_plan import FOOT, ROAD, CROWN, KX, FKX, FAR, FX, KERB, YARD, AXIS, OVER, SIDE, SHALF
 from meshlib import norm, tube
 from mesh import Mesh, basis, delaunay_2d_cdt, Vector
-try: from street_looks import LOOKS, SIGNS, GRAIN_V, FIXED
-except ImportError: from street_plain import LOOKS; SIGNS, GRAIN_V, FIXED = {}, (), ()
-LOOKS.setdefault('felt', {**LOOKS.get('asphalt_patch', LOOKS['asphalt'])})
+from street_looks import LOOKS, SIGNS, GRAIN_V, FIXED
 
 OUT = os.path.join(SP.SHOP.REPO, 'web', 'areas', 'street')
 WALLS = {'stock_brick', 'red_brick', 'dark_red_brick', 'painted_brick', 'ext_brick', 'stucco'}
@@ -244,13 +242,7 @@ def write(groups, uv1, path, tex='tex/'):
     G.write(path); export.LOOKS.clear(); export.LOOKS.update(saved); return G
 
 
-def plain():
-    from PIL import Image
-    p = os.path.join(OUT, 'tex'); os.makedirs(p, exist_ok=True)
-    for k, c in (('d', (255, 255, 255)), ('n', (128, 128, 255)), ('o', (255, 190, 0))): Image.new('RGB', (8, 8), c).save(f'{p}/s_plain_{k}.webp', lossless=True)
-
-
 if __name__ == '__main__':
     import time; t = time.time(); g = build().merged(); import lightmap; uv1, density = lightmap.unwrap(g); n = sum(len(x['T']) for x in g.values()); print(f'{time.time() - t:.0f} s, {n} triangles, light map {density:.1f} texels a metre at weight 1'); by = {}
     for (c, l), x in g.items(): by[l] = by.get(l, 0) + len(x['T'])
-    print(sorted(by.items(), key=lambda k: -k[1])); any(l['tex'] == 's_plain' for l in LOOKS.values()) and plain(); write(g, uv1, os.path.join(OUT, 'static.glb')); import pickle; os.makedirs('/tmp/world', exist_ok=True); pickle.dump((g, uv1, density), open('/tmp/world/street.pkl', 'wb'))
+    print(sorted(by.items(), key=lambda k: -k[1])); write(g, uv1, os.path.join(OUT, 'static.glb')); import pickle; os.makedirs('/tmp/world', exist_ok=True); pickle.dump((g, uv1, density), open('/tmp/world/street.pkl', 'wb'))

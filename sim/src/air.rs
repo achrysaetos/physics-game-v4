@@ -2,6 +2,7 @@
 //! bodies, and the haze of dust and smoke it carries. Fine detail rides on top as puffs.
 use crate::body::Tag;
 use crate::math::*;
+use crate::out::Out;
 use crate::world::*;
 use std::sync::Arc;
 
@@ -25,6 +26,9 @@ pub struct Air {
     /// Mean square speed, for falling asleep.
     stir: f64,
     asleep: bool,
+    /// The open air past the walls, when there is any, and the time there.
+    pub out: Option<Arc<Out>>,
+    t: f64,
 }
 
 #[inline] fn at(x: usize, y: usize, z: usize) -> usize { x + N[0] * (z + N[2] * y) }
@@ -44,9 +48,12 @@ fn sample(f: &[f32], p: [f64; 3]) -> f64 {
 
 impl Air {
     pub fn at(&self, p: V3) -> V3 {
+        if let Some(o) = self.outside(p) { return o.wind(p, self.t); }
         if self.u.is_empty() || self.asleep { return V3::ZERO; }
         self.sample_at((p - ORG) / CELL)
     }
+    /// The open air, if that is where this is.
+    pub fn outside(&self, p: V3) -> Option<&Out> { self.out.as_deref().filter(|_| !Out::inside(p)) }
     fn sample_at(&self, g: V3) -> V3 {
         v3(sample(&self.u, [g.x, g.y - 0.5, g.z - 0.5]), sample(&self.v, [g.x - 0.5, g.y, g.z - 0.5]), sample(&self.w, [g.x - 0.5, g.y - 0.5, g.z]))
     }
@@ -95,6 +102,8 @@ impl Air {
 
     /// Spread an impulse (N s) over the air within `r` of a point.
     pub fn push(&mut self, p: V3, j: V3, r: f64) {
+        // Out of doors the breeze takes it.
+        if self.outside(p).is_some() { return; }
         self.wake();
         let g = (p - ORG) / CELL;
         let reach = (r / CELL).max(1.0);
@@ -127,6 +136,7 @@ impl Air {
     }
 
     pub fn step(&mut self, w: &World) {
+        if self.out.is_some() { self.t = w.time(); }
         let every = (EVERY / w.rates.h).round() as u64;
         if self.u.is_empty() || self.asleep || w.tick % every != 0 { return; }
         if self.open.is_empty() { self.map(w); }

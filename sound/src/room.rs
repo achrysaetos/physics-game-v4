@@ -43,7 +43,7 @@ pub struct Slab {
 }
 
 impl Slab {
-    fn local(&self, p: V3) -> V3 {
+    pub(crate) fn local(&self, p: V3) -> V3 {
         let d = sub(p, self.c);
         [dot(d, self.ax[0]), dot(d, self.ax[1]), dot(d, self.ax[2])]
     }
@@ -54,7 +54,7 @@ impl Slab {
         }
         p
     }
-    fn hit(&self, a: V3, b: V3) -> Option<(f32, f32)> {
+    pub(crate) fn hit(&self, a: V3, b: V3) -> Option<(f32, f32)> {
         let (mut t0, mut t1) = (1e-4f32, 1.0f32 - 1e-4);
         for i in 0..3 {
             let d = b[i] - a[i];
@@ -92,6 +92,11 @@ impl Slab {
     fn area(&self) -> f32 {
         let h = self.h;
         8.0 * (h[0] * h[1] + h[1] * h[2] + h[0] * h[2])
+    }
+    /// The world axis its thin side faces.
+    pub(crate) fn thin_axis_world(&self) -> usize {
+        let n = self.ax[self.thin_axis()];
+        (0..3).max_by(|&a, &b| n[a].abs().total_cmp(&n[b].abs())).unwrap()
     }
     pub fn thin_axis(&self) -> usize {
         (0..3).min_by(|&a, &b| self.h[a].total_cmp(&self.h[b])).unwrap()
@@ -143,14 +148,17 @@ impl Room {
     }
 
     pub fn from_json(text: &str, m: &Materials) -> Result<Room, String> {
-        let j = Json::parse(text)?;
+        Room::read(&Json::parse(text)?, None, m)
+    }
+
+    /// `air` is the box of a place beside the shop, whose faces are read elsewhere. The shop is centred on the origin.
+    pub fn read(j: &Json, air: Option<(V3, V3)>, m: &Materials) -> Result<Room, String> {
         let open = j.get("open").is_true();
-        let size = j.get("size").vec3().unwrap_or([12.0, 3.2, 7.5]);
+        let size = air.map(|(lo, hi)| sub(hi, lo)).or(j.get("size").vec3()).unwrap_or([12.0, 3.2, 7.5]);
         if size.iter().any(|s| !(*s > 0.5)) {
             return Err("room size must be positive metres".into());
         }
-        let lo = [-size[0] / 2.0, 0.0, -size[2] / 2.0];
-        let hi = [size[0] / 2.0, size[1], size[2] / 2.0];
+        let (lo, hi) = air.unwrap_or(([-size[0] / 2.0, 0.0, -size[2] / 2.0], [size[0] / 2.0, size[1], size[2] / 2.0]));
         let mut solids = Vec::new();
         for s in j.get("solids").arr() {
             if let Some(b) = read_solid(s, m) {
@@ -177,7 +185,10 @@ impl Room {
             let name = w.map(|v| v.str()).filter(|s| !s.is_empty());
             own.unwrap_or(m.list[m.id(name.unwrap_or(["glass_annealed", "plaster", "concrete", "drywall", "brick", "plaster"][i]))].absorb)
         };
-        let faces = [0, 1, 2, 3, 4, 5].map(|i| Face::look(i, lo, hi, &solids, &panes, m, bare(i)));
+        let faces = [0, 1, 2, 3, 4, 5].map(|i| match air {
+            None => Face::look(i, lo, hi, &solids, &panes, m, bare(i)),
+            Some(_) => Face { soft: bare(i), panes: Vec::new(), depth: Vec::new() },
+        });
         let inside = |s: &Slab| (0..3).all(|k| s.c[k] > lo[k] + 0.15 && s.c[k] < hi[k] - 0.15);
         let mut loose_area = [0.0; 7];
         let mut clutter = Vec::new();

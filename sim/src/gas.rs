@@ -14,6 +14,8 @@ const ATM: f64 = 101_325.0;
 /// Clouds and eddies the room holds at most. Past it nothing splits, and new ones are fewer and fatter.
 const MOST: usize = 1500;
 const EDDIES: usize = 220;
+/// Banks of one kind out of doors before they are joined over longer ways.
+const BANKS: usize = 90;
 
 /// Smoke of one round, kg of particles per kg of powder gas, for the pistol, the carbine and the shotgun (weighed by the
 /// EPA, AP-42 15.1), and what a kilogram of it hides, m2 (worked out from its measured grain sizes).
@@ -98,11 +100,13 @@ pub struct Cloud {
     next: u64,
     /// Tick at which it came into the air.
     pub first: u64,
+    /// Out of doors, where no grid carries the haze: what many small clouds have run together into.
+    pub bank: bool,
 }
 
 impl Cloud {
     fn new(at: V3, v: V3, spread: Sym, area: f64, of: u16) -> Cloud {
-        Cloud { at, v, spread, area, of, sink: 0.0, lift: 0.0, age: 0.0, fuel: 0.0, lights: 0.0, burns: 1.0, kelvin: 0.0, shot: 0, lit: 0.0, lit_at: at, riot: 0.0, sway: V3::ZERO, wide: spread.trace(), clear: 0.0, wall: (V3::ZERO, -1.0), born: 0, next: 0, first: 0 }
+        Cloud { at, v, spread, area, of, sink: 0.0, lift: 0.0, age: 0.0, fuel: 0.0, lights: 0.0, burns: 1.0, kelvin: 0.0, shot: 0, lit: 0.0, lit_at: at, riot: 0.0, sway: V3::ZERO, wide: spread.trace(), clear: 0.0, wall: (V3::ZERO, -1.0), born: 0, next: 0, first: 0, bank: false }
     }
     pub fn now(&self, w: &World) -> V3 { self.at + self.v * ((w.tick - self.born) as f64 * w.rates.h) }
 }
@@ -246,13 +250,25 @@ const ROOM: [[f64; 7]; 12] = [
     [102.0, 88.0, 61.0, -0.0012, 0.0027, -0.0019, -4.6],
 ];
 
+/// What a breeze between houses adds to its own mean: eddies from the size of a room down to that of a head, going along with it.
+const STREET: [[f64; 7]; 8] = [
+    [0.7, 0.3, -0.9, 0.055, 0.020, 0.050, 0.62],
+    [-1.3, 0.5, 0.6, 0.030, 0.026, 0.045, -0.31],
+    [0.9, -1.6, 1.9, -0.050, 0.012, 0.034, -1.24],
+    [2.4, 1.1, -1.5, 0.020, -0.034, 0.012, 0.80],
+    [-2.9, 2.3, 2.6, 0.022, 0.028, 0.004, -1.47],
+    [4.1, -3.0, -3.7, 0.018, 0.017, 0.010, 2.05],
+    [-5.2, -4.4, 4.9, 0.016, -0.018, 0.009, -2.78],
+    [7.1, 6.2, 6.6, -0.013, 0.004, 0.012, -3.71],
+];
+
 /// Four of those waves: wave vector, direction, and phase now.
 #[derive(Clone, Copy)]
 struct Waves { k: [F4; 3], d: [F4; 3], k2: F4, phase: F4 }
-fn waves(t: f64) -> [Waves; 3] {
+fn waves<const N: usize>(of: &[[f64; 7]], t: f64) -> [Waves; N] {
     std::array::from_fn(|n| {
         let m: [_; 4] = std::array::from_fn(|l| {
-            let m = ROOM[4 * n + l];
+            let m = of[4 * n + l];
             let (k, d) = (v3(m[0], m[1], m[2]), v3(m[3], m[4], m[5]));
             // Take out what is left along the wave.
             (k, d - k * (d.dot(k) / k.length_squared()), (m[6] * t + m[0]) % (2.0 * PI))
@@ -720,7 +736,8 @@ impl Gas {
         if self.clouds.is_empty() || !(self.brisk || w.tick % 4 == 0) { return; }
         let h = w.rates.h;
         let t = w.time();
-        let waves = waves(t);
+        let waves: [Waves; 3] = waves(&ROOM, t);
+        let street: Option<[Waves; 2]> = w.out.is_some().then(|| self::waves(&STREET, t));
         let mut brisk = false;
         let full = self.clouds.len() as f64 / MOST as f64;
         // A fast lump wakes smoke that was hanging still.
@@ -729,6 +746,8 @@ impl Gas {
         let (lo, hi) = quick.iter().fold((V3::splat(1e9), V3::splat(-1e9)), |(a, b), (p, r, _)| (a.min(*p - V3::splat(r.sqrt())), b.max(*p + V3::splat(r.sqrt()))));
         let (room_left, tick) = (MOST.saturating_sub(self.clouds.len()), w.tick);
         let mut split = vec![];
+        let mut over_to: Vec<Cloud> = vec![];
+        let out = w.out.clone();
         let mut rng = self.rng;
         let (near, glow) = (&self.near, &mut self.glow);
         self.clouds.retain_mut(|c| {
@@ -747,14 +766,20 @@ impl Gas {
             let old = c.age + 0.004;
             let root = libm::sqrt(libm::sqrt(old));
             let (wild, wide) = (c.riot * root / old, 4.0 * c.riot * root);
-            let (ru, rg) = if still > 0.02 || wild > 0.01 { room(&waves, c.at, still * if c.lift > 0.0 { 1.0 + 1.4 * loose } else { 1.0 }, wild / 0.025, wide) } else { (V3::ZERO, M3::ZERO) };
+            let (mut ru, mut rg) = if still > 0.02 || wild > 0.01 { room(&waves, c.at, still * if c.lift > 0.0 { 1.0 + 1.4 * loose } else { 1.0 }, wild / 0.025, wide) } else { (V3::ZERO, M3::ZERO) };
             let rise = c.lift * (1.0 - ease(c.age / 0.05));
             c.lift *= ease(dt / 1.6);
             if wild > 0.01 {
                 let (own, hold) = (0.5 * wild * libm::cbrt(small / wide).min(1.0), ease(dt * wild / (3.0 * wide)));
                 c.sway = c.sway * hold + v3(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5) * (3.46 * own * libm::sqrt(1.0 - hold * hold));
             } else { c.sway = V3::ZERO; }
-            let u = s.u * s.share + c.sway + w.air.at(c.at) * still + ru + v3(0.0, rise - c.sink, 0.0);
+            let blows = w.air.at(c.at);
+            let open = out.as_deref().filter(|_| !crate::out::Out::inside(c.at));
+            if let (Some(street), true) = (&street, open.is_some()) {
+                let (u, g) = room(street, c.at, still * (0.35 + 1.1 * blows.length()), 0.0, 0.0);
+                (ru, rg) = (ru + u, rg + g);
+            }
+            let u = s.u * s.share + c.sway + blows * still + ru + v3(0.0, rise - c.sink, 0.0);
             // What moves against the air is stopped by it within a few times its own width; heavy grains take their time.
             let rel = c.v - u;
             let slip = rel.length();
@@ -768,6 +793,8 @@ impl Gas {
             c.spread = c.spread.carried(&(M3::IDENTITY + f));
             // Fine mixing, by the eddies too small to follow and by its own way through the air.
             c.spread.grow(2.0 * dt * (3e-5 + 0.5 * s.mix * s.share + 0.014 * slip * small + if wide > 0.0 { 0.008 * wild * small * libm::cbrt(small / wide).min(1.0) } else { 0.0 }));
+            // In the open the breeze's own small eddies take over, the faster the wider it is.
+            if open.is_some() { c.spread.grow(2.0 * dt * 0.035 * still * small * libm::cbrt(small)); }
             if c.fuel > 0.0 && c.age > c.lights {
                 let burnt = c.fuel * (1.0 - exp(-dt / c.burns));
                 c.fuel -= burnt;
@@ -786,8 +813,14 @@ impl Gas {
             // Once wider than a hand it goes over, little by little, to the haze that the air itself carries.
             let deep = c.area / (2.0 * PI * c.spread.wide());
             let over = 1.0 + 6.0 * full * full;
-            if deep < 0.0012 * over || r > 0.22 { w.air.soak(c.at, c.area, 1.5 * r); return false; }
-            if r > 0.07 {
+            if open.is_some() {
+                if !c.bank && (deep < 0.0012 * over || r > 0.22) { over_to.push(*c); return false; }
+                if c.bank {
+                    if deep < 1.5e-4 * over || c.at.y > 9.0 { return false; }
+                    c.area *= ease(dt * 0.5 * (0.004 / deep).min(3.0));
+                }
+            } else if deep < 0.0012 * over || r > 0.22 { w.air.soak(c.at, c.area, 1.5 * r); return false; }
+            if r > 0.07 && open.is_none() {
                 let part = 1.0 - exp(-dt * 2.0 * over);
                 w.air.soak(c.at, c.area * part, 1.5 * r);
                 c.area *= 1.0 - part;
@@ -835,12 +868,47 @@ impl Gas {
                 // The floor keeps what has fallen as far as it.
                 if c.wall.0.y > 0.6 && c.sink > 0.0 { c.area *= exp(-step * h * c.sink / r.max(0.004)); }
             }
+            // Rays along its way miss a floor that climbs under it.
+            if let Some(o) = open {
+                if let Some(g) = o.ground(c.at.x, c.at.z).filter(|g| (g - 0.3..g + r + go).contains(&c.at.y)) {
+                    c.at.y = c.at.y.max(g + 0.01);
+                    c.v.y = c.v.y.max(0.0);
+                    if c.sink > 0.0 { c.area *= exp(-step * h * c.sink / r.max(0.004)); }
+                }
+            }
             c.next = tick + step as u64;
             true
         });
         self.rng = rng;
         self.brisk = brisk || !split.is_empty();
         for mut d in split { d.next = d.born; self.clouds.push(d); }
+        for c in over_to { self.bank(w, c); }
+    }
+
+    /// Out of doors what is too thin or too wide to follow alone runs together with others like it, and the whole goes on with the
+    /// breeze, with the same smoke in the same place spread as wide as before.
+    fn bank(&mut self, w: &World, mut c: Cloud) {
+        let near = |b: &Cloud| (b.now(w) - c.at).length_squared() / (0.3 + (b.spread.trace() / 3.0).sqrt()).powi(2);
+        let (mut best, mut n) = ((f64::INFINITY, 0), 0);
+        for (i, b) in self.clouds.iter().enumerate().filter(|(_, b)| b.bank && b.of == c.of) { n += 1; let d = near(b); if d < best.0 { best = (d, i); } }
+        // Never through a wall or the edge of a step.
+        let joins = best.0 < if n < BANKS { 1.0 } else { 16.0 } && { let d = self.clouds[best.1].now(w) - c.at; let l = d.length(); l < 1e-6 || w.cast(c.at, d / l, l, |c, _| w.colliders[c as usize].body == 0).is_none() };
+        if !joins {
+            c.bank = true;
+            c.next = w.tick;
+            if n < 2 * BANKS { self.clouds.push(c); }
+            return;
+        }
+        let b = &mut self.clouds[best.1];
+        let part = c.area / (b.area + c.area).max(1e-12);
+        let d = c.at - b.now(w);
+        for (x, y) in b.spread.0.iter_mut().zip(c.spread.0) { *x += (y - *x) * part; }
+        b.spread.along(d, part * (1.0 - part));
+        b.at += d * part;
+        b.v += (c.v - b.v) * part;
+        b.sink += (c.sink - b.sink) * part;
+        b.area += c.area;
+        b.wide = b.wide.max(b.spread.trace());
     }
 
     /// Thin threads from what is still hot inside: cases, the barrel, and the open breech.

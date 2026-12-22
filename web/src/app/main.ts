@@ -136,7 +136,7 @@ async function play(): Promise<void> {
       canvas.style.cursor = grip.holding ? 'grabbing' : tool ? 'grab' : 'crosshair';
       renderer.render(now.frame, view, options);
       window.seen?.({ tick: now.tick, head: now.head, aim: goal, under: spot, view, yaw: crane.yaw, tall: crane.tall, at: crane.at, cost: now.cost, rate: reins.rate, held: reins.held, holding: grip.holding, chest, light: now.frame.light.length, paused: now.frame.paused, close: close.spot(poses) }, canvas, now.frame);
-      s?.frame(now.frame, view, now.tick < drawn.tick ? 0 : reins.rate);
+      s?.frame(now.frame, view, now.tick < drawn.tick ? 0 : reins.rate, chest);
       drawn = now;
       if (asked - answered < ANSWERS) {
         const n = ++asked;
@@ -149,7 +149,8 @@ async function play(): Promise<void> {
 
 function introduce(sound: Sound, game: Game): void {
   sound.setRoom(game.room);
-  sound.setProps(game.props.slice(0, game.room.props.length));
+  sound.setAreas(game.areas);
+  sound.setProps(game.props);
   sound.setPeople(game.builds);
   sound.nameGunSounds(-1, game.gunSounds);
 }

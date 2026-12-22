@@ -26,7 +26,7 @@ pub struct Speck {
     born: u64,
     pub next: u64,
     /// Lying on this body, `pos` then being in its space. 0 is the room, u32::MAX is still flying.
-    on: u32,
+    pub on: u32,
     pub hit: Option<(V3, u32)>,
 }
 const FLYING: u32 = u32::MAX;
@@ -95,7 +95,7 @@ fn fall(s: &mut Speck, w: &mut World) -> bool {
     let dt = (w.tick - s.born) as f64 * h;
     s.pos += s.vel * dt;
     s.born = w.tick;
-    if s.pos.y < -0.5 { return false; }
+    if w.lost(s.pos) || (w.out.is_none() && s.pos.y < -0.5) { return false; }
     if s.kind == SPARK {
         s.heat *= exp(-dt / 0.16);
         if s.heat < 0.03 { return false; }
@@ -122,7 +122,8 @@ fn fall(s: &mut Speck, w: &mut World) -> bool {
         let slow = (s.vel - under).length();
         if (n.y > 0.45 && vn.abs() < 0.45 && slow < 0.35) || (vn.abs() < 0.05 && slow < 0.15) {
             s.on = body;
-            if body == 0 && s.pos.y < 0.05 { s.pos.y += w.debris.litter.at(s.pos.x, s.pos.z); }
+            if body == 0 && w.outside(s.pos).is_some() { if let Some(t) = w.debris.litter.top(w, s.pos).filter(|t| (s.pos.y..s.pos.y + 0.13).contains(t)) { s.pos.y = t; } }
+            else if body == 0 && s.pos.y < 0.05 { s.pos.y += w.debris.litter.at(s.pos.x, s.pos.z); }
             if body != 0 { s.pos = w.kin[body as usize].q.inverse() * (s.pos - w.origin(body)); }
             s.vel = V3::ZERO;
             return false;
@@ -175,6 +176,7 @@ fn drift(s: &mut Speck, w: &mut World) -> bool {
     let dt = (w.tick - s.born) as f64 * w.rates.h;
     s.pos += s.vel * dt;
     s.born = w.tick;
+    if w.lost(s.pos) { return false; }
     let wind = w.air.at(s.pos);
     let k = 18e-6 * 9.0 / (2.0 * 1060.0 * s.size * s.size);
     s.vel = wind + (s.vel - wind) * exp(-k * dt) + w.gravity * ((1.0 - exp(-k * dt)) / k);

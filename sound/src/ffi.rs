@@ -54,6 +54,16 @@ pub extern "C" fn sound_set_room(h: *mut Handle) -> i32 {
         Err(_) => 1,
     }
 }
+/// Reads the text buffer as the `area.json` of a place beside the shop, or the parts of it that sound: `sound`, `solids`,
+/// `panes`, `props`. Places are opened in order, `slot` 0 first, after the room. Returns 0 on success.
+#[no_mangle]
+pub extern "C" fn sound_set_area(h: *mut Handle, slot: u32) -> i32 {
+    let h = at(h);
+    match std::str::from_utf8(&h.text).map_err(|e| e.to_string()).and_then(|t| h.engine.set_area(slot as usize, t)) {
+        Ok(()) => 0,
+        Err(_) => 1,
+    }
+}
 #[no_mangle]
 pub extern "C" fn sound_set_people(h: *mut Handle, n: f32) {
     at(h).engine.set_people(n.clamp(0.0, 40.0));
@@ -67,13 +77,13 @@ pub extern "C" fn sound_set_pane(h: *mut Handle, i: u32, broken: u32) {
 pub extern "C" fn sound_set_listener(h: *mut Handle, px: f32, py: f32, pz: f32, fx: f32, fy: f32, fz: f32, ux: f32, uy: f32, uz: f32) {
     at(h).engine.set_listener([px, py, pz], [fx, fy, fz], [ux, uy, uz]);
 }
-/// Ties body `id` in the events to prop `prop` of the room file. Without it, mass and
+/// Ties body `id` in the events to prop `prop` of the room file, or of the places after it. Without it, mass and
 /// material decide what a body sounds like. Returns 0 on success.
 #[no_mangle]
 pub extern "C" fn sound_set_prop(h: *mut Handle, id: i32, prop: u32) -> i32 {
     let e = &mut at(h).engine;
-    let Some(known) = e.room.props.get(prop as usize) else { return 1 };
-    e.known.insert(id, *known);
+    let Some(known) = e.prop(prop as usize).copied() else { return 1 };
+    e.known.insert(id, known);
     0
 }
 #[no_mangle]

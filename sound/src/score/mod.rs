@@ -73,7 +73,7 @@ impl Engine {
         let mut r = rng;
         // The loudness a dropped case gets: a law per chip would make forty chips a hammer blow.
         let k = self.loud(100.0);
-        let floor = [at[0], 0.02, at[2]];
+        let floor = [at[0], 0.02 + self.floor_under(at), at[2]];
         let mut e = [at_e; 3];
         for slot in e.iter_mut().skip(1) {
             let p = add(floor, [r.bi() * 0.6, 0.0, r.bi() * 0.6]);

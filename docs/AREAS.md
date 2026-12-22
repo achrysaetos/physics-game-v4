@@ -31,7 +31,7 @@ At most 40 MB for the street and 25 MB for the yard, no file above 25 MB.
 - `drops`: `cuts` of an area that is open already whose drawing goes with them: the yard takes the passage's gate away.
 - `needs`: areas that have to be open first.
 - `cuts`: groups of solids that are lifted out of the camera's way together, each with its box `lo`, `hi`, the height `down` it is cut to, and `with` where it goes with one of the shop's walls.
-- `sound`: the air out there, as a box and what each of its six sides is made of; `null` is open air.
+- `sound`: the air out there, as a box and what each of its six sides is made of; `null` is open air. `also` lists more such boxes, for a passage or a yard beside it; where two touch and one is open, sound goes through.
 
 ## What it may cost
 

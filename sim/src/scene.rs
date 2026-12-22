@@ -36,7 +36,20 @@ pub struct Solid {
 }
 
 #[derive(Deserialize, Clone, Debug)]
-pub struct Pane { pub id: String, pub mat: String, pub pos: [f64; 3], #[serde(default = "unit")] pub quat: [f64; 4], pub size: [f64; 3] }
+pub struct Pane {
+    pub id: String,
+    pub mat: String,
+    pub pos: [f64; 3],
+    #[serde(default = "unit")]
+    pub quat: [f64; 4],
+    /// Across, up, thickness.
+    pub size: [f64; 3],
+    /// For a pane that is not a rectangle, see `PaneSpec`.
+    #[serde(default)]
+    pub corners: Option<[[f64; 2]; 4]>,
+    #[serde(default)]
+    pub film: bool,
+}
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Prop {
@@ -74,6 +87,49 @@ pub struct Spawn { pub pos: Vec<f64>, #[serde(default)] pub yaw: f64 }
 #[derive(Deserialize, Clone, Debug)]
 pub struct Spawns { pub shooter: Spawn, #[serde(default)] pub people: Vec<Spawn> }
 
+/// A place beside the shop, as `web/areas/<id>/area.json` lays it out. docs/AREAS.md says what is in it.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Area {
+    pub id: String,
+    /// Ids of solids, or how they begin, that this area stands in for.
+    #[serde(default)]
+    pub replaces: Vec<String>,
+    #[serde(default)]
+    pub needs: Vec<String>,
+    #[serde(flatten)]
+    pub room: Room,
+}
+
+impl Room {
+    /// One room of this one and an area beside it, as `join` in web/src/world/area.ts makes it for the game.
+    pub fn join(mut self, a: Area) -> Room {
+        self.solids.retain(|s| !a.replaces.iter().any(|r| s.id == *r || s.id.strip_prefix(r.as_str()).is_some_and(|x| x.starts_with('_'))));
+        self.solids.extend(a.room.solids);
+        self.panes.extend(a.room.panes);
+        self.props.extend(a.room.props);
+        self.spawns = a.room.spawns.or(self.spawns);
+        self
+    }
+
+    /// The shop with these areas open and the ones they need, from the files of the repo. For tests and examples.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with(ids: &[&str]) -> Room {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../");
+        let read = |p: &str| std::fs::read(format!("{root}{p}")).unwrap_or_else(|e| panic!("{p}: {e}"));
+        let mut todo: Vec<String> = ids.iter().rev().filter(|i| !i.is_empty()).map(|i| i.to_string()).collect();
+        let (mut had, mut room): (Vec<String>, Room) = (vec![], serde_json::from_slice(&read("spec/room.json")).expect("room.json"));
+        while let Some(id) = todo.pop() {
+            if had.contains(&id) { continue; }
+            let a: Area = serde_json::from_slice(&read(&format!("web/areas/{id}/area.json"))).expect("area.json");
+            let first: Vec<String> = a.needs.iter().filter(|n| !had.contains(n)).cloned().collect();
+            if !first.is_empty() { todo.push(id); todo.extend(first.into_iter().rev()); continue; }
+            room = room.join(a);
+            had.push(id);
+        }
+        room
+    }
+}
+
 fn unit() -> [f64; 4] { [0.0, 0.0, 0.0, 1.0] }
 pub fn quat(q: [f64; 4]) -> Q { Q::from_xyzw(q[0], q[1], q[2], q[3]).normalize() }
 
@@ -104,8 +160,13 @@ pub fn load(w: &mut World, room: &Room) -> Placed {
     let mut damage = std::mem::take(&mut w.damage);
     for (i, p) in room.panes.iter().enumerate() {
         let m = w.mat(&p.mat);
-        let c = w.add_static_box(arr(p.size) * 0.5, arr(p.pos), quat(p.quat), m);
-        damage.add_pane(w, i, c);
+        let half = arr(p.size) * 0.5;
+        let shape = match &p.corners {
+            Some(c) => SharedShape::convex_hull(&c.iter().flat_map(|c| [-half.z, half.z].map(|z| V3::new(c[0], c[1], z))).collect::<Vec<_>>()).unwrap_or_else(|| panic!("pane {} is flat", p.id)),
+            None => SharedShape::cuboid(half.x, half.y, half.z),
+        };
+        let c = w.add_collider(0, shape, Pose::from_parts(arr(p.pos), quat(p.quat)), m, L_WORLD, u32::MAX);
+        damage.add_pane(w, i, c, p);
         out.panes.push(c);
     }
     w.damage = damage;
@@ -131,5 +192,7 @@ pub fn load(w: &mut World, room: &Room) -> Placed {
         }
         out.props.push(b);
     }
+    w.out = crate::out::Out::of(w).map(std::sync::Arc::new);
+    w.air.out = w.out.clone();
     out
 }

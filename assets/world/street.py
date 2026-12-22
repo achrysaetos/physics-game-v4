@@ -67,14 +67,14 @@ def frontage(F, W, u0, paint, top=3.45, ends=(.42, .42), project=.13, drop=.53):
     for n, (p, q) in (('l', (a, a + ends[0])), ('r', (b - ends[1], b))):
         F.box(f'pil_{n}', 'pine', (p + .03, q - .03), (.20, top - .62), (0, project * .7), grain='y', **P); F.box(f'plinth_{n}', 'pine', (p, q), (FOOT, .20), (0, project), **P)
         F.box(f'cap_{n}', 'pine', (p, q), (top - .62, top - .55), (0, project), **P); F.box(f'console_{n}', 'pine', (p + .04, q - .04), (top - .55, top + .02), (0, project + .11), **P)
-    F.box('fascia', 'pine', (a + ends[0], b - ends[1]), (top - drop, top - .02), (0, .10), grain='x', look=paint + '_sign'); F.box('fascia_cap', 'pine', (a - .02, b + .02), (top + .02, top + .09), (0, project + .15), grain='x', **P)
+    F.box('fascia', 'pine', (a + ends[0], b - ends[1]), (top - drop, top + .02), (0, .10), grain='x', look=paint + '_sign'); F.box('fascia_cap', 'pine', (a - .02, b + .02), (top + .02, top + .09), (0, project + .15), grain='x', **P)
     F.box('fascia_lead', 'steel', (a - .02, b + .02), (top + .09, top + .094), (0, project + .16), look='lead', thick=.004)
 
 
 def shutter(F, id, u, y, d=-.06):
     F.box(id + '_curtain', 'steel', u, (y[0], y[1]), (d - .0009, d), look='shutter', thick=.0009, core='core_steel'); F.box(id + '_rail', 'aluminium', u, (y[0], y[0] + .07), (d - .02, d + .015), look='aluminium', thick=.003)
     for n, e in (('l', u[0]), ('r', u[1])): F.box(f'{id}_guide{n}', 'steel', (e - .035, e + .035), y, (d - .03, d + .03), look='galvanised', thick=.003)
-    F.box(id + '_box', 'steel', (u[0] - .04, u[1] + .04), (y[1] - .01, y[1] + .28), (-.16, .16), look='shutter_box', thick=.0012)
+    F.box(id + '_box', 'steel', (u[0] - .04, u[1] + .04), (y[1] - .01, y[1] + .31), (-.16, .16), look='shutter_box', thick=.0012)
 
 
 def shopfront(F, id, u, y1, door, paint, stall='stall_tiles', riser=.55, bars=2, inner=True, glass='shop_plate'):
@@ -187,7 +187,8 @@ def spawns():
     return dict(shooter=at(*me, FOOT, (-20, 2.2)), people=[at(-13.4, 1.4, CROWN), at(-16.9, -6.4, FOOT), at(-7.7, 5.4, FOOT, (-12, 6)), at(-12.6, -4.9, CROWN, (-10.9, -3)), at(-16.8, 7.4, FOOT, (-9, 8))])
 
 
-META = dict(replaces=['pavement', 'kerb', 'road'], sound=dict(lo=[FAR, ROAD, -END], hi=[FX, 10.0, END], faces=['brick', 'brick', 'concrete', None, None, None], relief=.3))
+META = dict(replaces=['pavement', 'kerb', 'road'], sound=dict(lo=[FAR, ROAD, -END], hi=[FX, 10.0, END], faces=['brick', 'brick', 'concrete', None, None, None], relief=.3,
+    also=[dict(lo=[FX, FOOT, PASS[0]], hi=[BX + .10, 10.0, PASS[1]], faces=[None, 'pine', 'brick', None, 'brick', 'brick'])]))
 
 
 def build():

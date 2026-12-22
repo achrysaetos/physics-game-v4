@@ -15,6 +15,14 @@ pub fn heading(p: &Person, w: &World) -> Frame {
 
 pub fn ground(p: &Person, _w: &World) -> f64 { p.balance.floor }
 
+/// How high the ground is where a hand comes down near someone. In the shop alone that is taken to be what they stand on; outdoors
+/// there may be a kerb or a slope between.
+pub fn ground_at(p: &Person, w: &World, at: V3) -> f64 {
+    let own = p.balance.floor;
+    if w.out.is_none() { return own; }
+    w.under(v3(at.x, own + 0.5, at.z), 1.0).filter(|g| (g - own).abs() < 0.4).unwrap_or(own)
+}
+
 fn put(o: &mut Vec<f32>, v: V3, s: f64) { for x in [v.x, v.y, v.z] { o.push((x * s) as f32); } }
 
 pub fn body_senses(p: &Person, w: &World) -> Vec<f32> {

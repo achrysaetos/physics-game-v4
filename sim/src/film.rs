@@ -114,5 +114,25 @@ impl Film {
         for j in y..(y + h).min(self.h) { for i in x..(x + w).min(self.w) { let k = (j * self.w + i) * 3; self.buf[k..k + 3].copy_from_slice(&c); } }
     }
 
+    /// Nothing but sky, for a place that brings its own ground.
+    pub fn sky(&mut self) {
+        self.z.fill(f32::INFINITY);
+        for c in self.buf.chunks_mut(3) { c.copy_from_slice(&[205, 212, 220]); }
+    }
+    /// A round soft cloud: its width, and how much of what is behind its middle it hides.
+    pub fn haze(&mut self, at: V3, wide: f64, hides: f64, col: [f64; 3]) {
+        let (r, u, f, s) = self.basis();
+        let d = at - self.eye;
+        let z = d.dot(f);
+        if z < 0.2 { return; }
+        let (x, y, q) = (self.w as f64 * 0.5 + d.dot(r) / z * s, self.h as f64 * 0.5 - d.dot(u) / z * s, (wide / z * s).max(0.4));
+        let span = |c: f64, n: usize| (c - 2.6 * q).max(0.0) as usize..((c + 2.6 * q).max(0.0) as usize).min(n);
+        for j in span(y, self.h) { for i in span(x, self.w) {
+            let k = j * self.w + i;
+            if z > self.z[k] as f64 { continue; }
+            let a = hides * libm::exp(-0.5 * ((i as f64 - x).powi(2) + (j as f64 - y).powi(2)) / (q * q));
+            for c in 0..3 { self.buf[k * 3 + c] = (self.buf[k * 3 + c] as f64 * (1.0 - a) + col[c] * 255.0 * a) as u8; }
+        } }
+    }
     pub fn frame(&self) -> &[u8] { &self.buf }
 }
