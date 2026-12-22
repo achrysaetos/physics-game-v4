@@ -47,6 +47,7 @@ One `World` owns everything that changes, and `World: Clone`. Rewind and replay 
 
 - No simulation state may live outside `World`. No wall clock, no unseeded randomness, no hash-map iteration order.
 - The renderer and the audio engine are pure readers of world state and events. Anything they cache must be rebuildable when time jumps backward.
+- What the player does goes into the world only as `input` of `sim/src/play.rs`, one row each: the hand tool too. Anything new he can do needs a number there, or looking back will not bring it back.
 - Base step is 1/6000 s (`DT`). At 1/100 speed each 60 fps frame is one base step. Gun mechanisms may take smaller inner steps.
 
 ## Skeleton (22 segments)
@@ -99,8 +100,8 @@ Each segment's joint connects it to its parent at the segment's proximal joint c
 
 | Kind | Name | p0..p3 |
 |---|---|---|
-| 1 | impact | impulse N·s, normal speed m/s, smaller mass kg, contact radius m |
-| 2 | slide | normal force N, slip speed m/s, contact area m², duration s (about 240 per second per sliding contact) |
+| 1 | impact | impulse N·s, normal speed m/s, smaller mass kg, where on the lighter body: -1 to 1 along its longest axis from its centre of mass |
+| 2 | slide | normal force N, slip speed m/s, change of force since the report before N, duration s (240 per second for a contact that slips, and for soles, cloth and flesh while the force on them changes) |
 | 3 | roll | normal force N, rolling speed m/s, radius m, duration s |
 | 4 | muzzle | gun kind, muzzle pressure Pa, powder gas mass kg, bullet speed m/s |
 | 5 | gun_part | part index, energy J, relative speed m/s, contact id from the gun spec's `sounds` |

@@ -1,7 +1,7 @@
 //! A running game: the world, everything that was put into it, and the last ten seconds to go back to.
 //! Rewinding restores a saved world and plays the same input again, so what comes back is what happened.
+use crate::hand;
 use crate::gun::{self, gunmech::rig::Stroke, stand::Stand};
-use crate::joint::Hold;
 use crate::math::*;
 use crate::person;
 use crate::view::{self, Views};
@@ -11,6 +11,9 @@ use std::collections::VecDeque;
 /// Seconds between saved worlds, and how many are kept.
 const KEY: f64 = 0.1;
 const KEYS: usize = 103;
+/// Worlds saved between two of those while time is wound a little at a time, and how many stay.
+const PER_KEY: u64 = 6;
+const NEAR: usize = 12;
 
 /// One thing the player, or a script in the player's place, does at one tick.
 #[derive(Clone, Copy, Debug)]
@@ -31,25 +34,31 @@ pub mod input {
     pub const FETCH: u32 = 10;
     /// person, 1 to help him keep his balance a little, 0 to leave him to himself.
     pub const STEADY: u32 = 11;
-    /// body, point, strength in newtons.
+    /// body, or 0 for the loose thing at the point; point; strength in newtons.
     pub const GRAB: u32 = 6;
-    /// point.
+    /// point to pull it to.
     pub const HAUL: u32 = 7;
+    /// Lets go of what was grabbed or pushed.
     pub const RELEASE: u32 = 8;
-    /// body, point, impulse.
+    /// body, or 0 for the loose thing at the point; point; way to push in the plane of the floor, x and z; strength in newtons.
+    pub const PUSH: u32 = 12;
+    /// body, point, impulse: a blow without a hand, for tests and films.
     pub const SHOVE: u32 = 9;
     /// stand, seconds the finger stays.
-    pub const SQUEEZE: u32 = 12;
+    pub const SQUEEZE: u32 = 13;
     /// stand, seconds back, at the end and forward, how far back in metres, and the strength of the arm in newtons.
-    pub const PUMP: u32 = 13;
+    pub const PUMP: u32 = 14;
     /// stand. One shell up the tube.
-    pub const FEED: u32 = 14;
+    pub const FEED: u32 = 15;
+    /// how many, and two corners. Spent pistol cases let go over a stretch of floor.
+    pub const CASES: u32 = 16;
 }
 
 pub struct Play {
     pub world: World,
     log: Vec<(u64, Input)>,
     keys: VecDeque<World>,
+    near: VecDeque<World>,
     /// Newest tick reached. The world is behind it while looking back.
     head: u64,
     next: usize,
@@ -61,7 +70,7 @@ pub struct Play {
 impl Play {
     pub fn new(world: World) -> Self {
         let head = world.tick;
-        let mut p = Play { world, log: vec![], keys: VecDeque::new(), head, next: 0, views: Views::default(), seen: head, blob: vec![] };
+        let mut p = Play { world, log: vec![], keys: VecDeque::new(), near: VecDeque::new(), head, next: 0, views: Views::default(), seen: head, blob: vec![] };
         p.keys.push_back(p.world.clone());
         p
     }
@@ -74,6 +83,7 @@ impl Play {
         if t < self.head {
             self.log.truncate(self.next);
             self.keys.retain(|k| k.tick <= t);
+            self.near.retain(|k| k.tick <= t);
             self.head = t;
         }
         self.log.push((t, i));
@@ -91,10 +101,7 @@ impl Play {
             if self.world.tick > self.head {
                 self.head = self.world.tick;
                 if self.world.tick % every == 0 {
-                    let mut k = self.world.clone();
-                    k.events.clear();
-                    k.gas.glow.clear();
-                    self.keys.push_back(k);
+                    self.keys.push_back(still(&mut self.world));
                     if self.keys.len() > KEYS { self.keys.pop_front(); }
                 }
             }
@@ -104,19 +111,38 @@ impl Play {
     pub fn oldest(&self) -> u64 { self.keys.front().map_or(self.head, |k| k.tick) }
 
     /// Go to any tick between the oldest saved world and the newest one reached.
-    pub fn seek(&mut self, tick: u64) {
+    pub fn seek(&mut self, tick: u64) { self.toward(tick, u64::MAX); }
+
+    /// At most `most` steps of the way to a tick. True once there.
+    pub fn toward(&mut self, tick: u64, most: u64) -> bool {
         let tick = tick.clamp(self.oldest(), self.head);
-        let k = self.keys.iter().rposition(|k| k.tick <= tick).unwrap_or(0);
-        if tick < self.world.tick || self.keys[k].tick > self.world.tick {
-            self.world = self.keys[k].clone();
+        let near = self.every() / PER_KEY;
+        let saved = self.keys.iter().chain(&self.near).filter(|k| k.tick <= tick).max_by_key(|k| k.tick);
+        if let Some(k) = saved.filter(|k| tick < self.world.tick || k.tick > self.world.tick) {
+            self.world = k.clone();
             let t = self.world.tick;
             self.next = self.log.partition_point(|l| l.0 < t);
         }
-        while self.world.tick < tick { self.run(1); }
+        for _ in 0..most.min(tick - self.world.tick) {
+            self.run(1);
+            let t = self.world.tick;
+            if t % near != 0 || t % self.every() == 0 || self.near.iter().any(|k| k.tick == t) { continue; }
+            self.near.push_back(still(&mut self.world));
+            if self.near.len() > NEAR { self.near.pop_front(); }
+        }
         self.world.events.clear();
         self.world.gas.glow.clear();
         self.seen = self.world.tick;
+        self.world.tick == tick
     }
+}
+
+/// A copy to go back to. What flashed and sounded on the way there has been shown.
+fn still(w: &mut World) -> World {
+    let (events, glow) = (std::mem::take(&mut w.events), std::mem::take(&mut w.gas.glow));
+    let k = w.clone();
+    (w.events, w.gas.glow) = (events, glow);
+    k
 }
 
 fn apply(w: &mut World, i: Input) {
@@ -131,11 +157,11 @@ fn apply(w: &mut World, i: Input) {
             let moving = |v: [f64; 2]| v[0].abs() + v[1].abs() > 0.05;
             let v = [a[1], a[2]];
             if moving(q.cmd.vel) && !moving(v) { q.cmd.anchor = [c.x, c.z]; }
-            q.cmd = person::Command { vel: v, heading: a[3], crouch: a[4], anchor: q.cmd.anchor };
+            q.cmd = person::Command { vel: v, heading: a[3], crouch: a[4], anchor: q.cmd.anchor, thrown: false };
         }
         input::AIM | input::TRIGGER => {
             let Some(s) = w.people.get_mut(a[0] as usize).and_then(|p| p.shooter.as_mut()) else { return };
-            if i.kind == input::AIM { s.order.target = p; s.order.raise = a[4]; } else { s.order.trigger = a[1] > 0.5; }
+            if i.kind == input::AIM { s.order.target = p; s.order.raise = a[4]; } else if a[1] > 0.5 { s.order.trigger = true; s.finger.tap = false; } else { s.finger.tap = s.order.trigger; }
         }
         input::RELOAD | input::DROP | input::FETCH => {
             let Some(mut s) = w.people.get_mut(a[0] as usize).and_then(|p| p.shooter.take()) else { return };
@@ -144,25 +170,10 @@ fn apply(w: &mut World, i: Input) {
             w.people[a[0] as usize].shooter = Some(s);
         }
         input::STEADY => if let Some(q) = w.people.get_mut(a[0] as usize) { q.steady = (a[1] > 0.5).then(Default::default); },
-        input::GRAB => {
-            let b = a[0] as u32;
-            if b == 0 || b as usize >= w.bodies.len() { return; }
-            w.wake(b);
-            let k = &w.kin[b as usize];
-            let mut t = Hold::new(0, b, p, k.rot.transpose() * (p - k.x), Q::IDENTITY);
-            t.k = 4000.0;
-            t.c = 250.0;
-            t.f_max = a[4];
-            t.t_max = 0.0;
-            w.holds.push(t);
-            w.hand = Some(w.holds.len() as u32 - 1);
-        }
-        input::HAUL => if let Some(h) = w.hand {
-            let b = w.holds[h as usize].b;
-            w.wake(b);
-            w.holds[h as usize].la = v3(a[0], a[1], a[2]);
-        },
-        input::RELEASE => if let Some(h) = w.hand.take() { w.holds[h as usize].alive = false; },
+        input::GRAB => hand::grab(w, a[0] as u32, p, a[4]),
+        input::HAUL => hand::haul(w, v3(a[0], a[1], a[2])),
+        input::PUSH => hand::push(w, a[0] as u32, p, v3(a[4], 0.0, a[5]), a[6]),
+        input::RELEASE => hand::release(w),
         100..=102 => {
             let (kind, speed, gas) = [(failure::Kind::Nine, 360.0, 0.35e-3), (failure::Kind::FiveFiveSix, 900.0, 1.65e-3), (failure::Kind::Buck, 400.0, 1.9e-3)][i.kind as usize - 100];
             let dir = v3(a[4], a[5], a[6]).normalize();
@@ -179,6 +190,7 @@ fn apply(w: &mut World, i: Input) {
             }
             w.stands = stands;
         }
+        input::CASES => gun::scatter(w, 0, a[0] as usize, p, v3(a[4], a[5], a[6])),
         input::SHOVE => w.impulse_at(a[0] as u32, p, v3(a[4], a[5], a[6])),
         _ => {}
     }
@@ -232,6 +244,9 @@ pub unsafe extern "C" fn play_input(p: *mut Play, kind: u32, a: f64, b: f64, c: 
 pub unsafe extern "C" fn play_run(p: *mut Play, ticks: u32) { (*p).run(ticks as u64); }
 #[no_mangle]
 pub unsafe extern "C" fn play_seek(p: *mut Play, tick: f64) { (*p).seek(tick.max(0.0) as u64); }
+/// 1 once the tick is reached, 0 when it takes more than `most` steps from here.
+#[no_mangle]
+pub unsafe extern "C" fn play_toward(p: *mut Play, tick: f64, most: u32) -> u32 { (*p).toward(tick.max(0.0) as u64, most as u64) as u32 }
 /// 0 now, 1 newest tick, 2 oldest tick that can be gone back to.
 #[no_mangle]
 pub unsafe extern "C" fn play_tick(p: *mut Play, which: u32) -> f64 { let p = &*p; (match which { 0 => p.world.tick, 1 => p.head, _ => p.oldest() }) as f64 }

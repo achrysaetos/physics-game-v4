@@ -19,8 +19,8 @@ impl Skeleton {
     pub fn of(p: &Person, w: &World, fingers: bool) -> Skeleton {
         let d = &*p.def;
         let mut frames = Vec::with_capacity(BONES);
-        let turns: [Q; SEGS] = std::array::from_fn(|s| w.kin[p.seg[s] as usize].q);
-        let at: [V3; SEGS] = std::array::from_fn(|s| w.origin(p.seg[s]));
+        let now = p.seg.map(|b| w.shown(b));
+        let (at, turns) = (now.map(|x| x.0), now.map(|x| x.1));
         let put = |q: Q, at: V3, rest: V3| Frame::new(q, at - q * rest);
         for s in 0..SEGS { frames.push(put(turns[s], at[s], d.joint(s))); }
         if !fingers { for hand in [HAND_L, HAND_R] { for _ in 0..15 { frames.push(frames[hand]); } } }
@@ -31,11 +31,14 @@ impl Skeleton {
                     for _ in 0..3 { frames.push(frames[hand]); }
                     continue;
                 };
+                let bend = &bends[(hand == HAND_R) as usize][f];
+                let aside = qexp((arr(j[1]) - arr(j[0])).cross(axis).normalize() * bend[3]);
                 let (mut q, mut o, mut from) = (turns[hand], at[hand], d.joint(hand));
                 for k in 0..3 {
                     let joint = arr(j[k]);
                     o += q * (joint - from);
-                    q *= Q::from_axis_angle(axis, bends[(hand == HAND_R) as usize][f][k]);
+                    if k == 0 { q *= aside; }
+                    q *= Q::from_axis_angle(axis, bend[k]);
                     frames.push(put(q, o, joint));
                     from = joint;
                 }

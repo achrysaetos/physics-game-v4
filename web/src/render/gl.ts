@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import common from './glsl/common.glsl?raw';
 import globals from './glsl/globals.glsl?raw';
+import outsideChunk from './glsl/outside.glsl?raw';
 
 export type Uniforms = Record<string, THREE.IUniform>;
 export const u = <T>(value: T): { value: T } => ({ value });
@@ -13,7 +14,9 @@ precision highp samplerCube;
 precision highp usampler2D;
 precision highp sampler2DArray;
 `;
-export const glsl = (...parts: string[]): string => PRECISION + common + globals + parts.join('\n');
+/** Set before a renderer is built that also draws places round the shop. Its shaders then know about them; all others are the same to the letter. */
+export const build = { outside: false };
+export const glsl = (...parts: string[]): string => PRECISION + common + (build.outside ? `#define OUTSIDE\n#define unwalled shopUnwalled\n${globals}\n#undef unwalled\n${outsideChunk}` : globals) + parts.join('\n');
 
 const FULLSCREEN_VS = `precision highp float;
 in vec3 position; out vec2 vUv;
@@ -47,6 +50,8 @@ export class Pass {
 
   run(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget | null, layer = 0): void {
     renderer.setRenderTarget(target, layer);
+    // Every pixel is written, but only a clear tells a chip that draws in tiles not to fetch the old ones first.
+    if (this.material.blending === THREE.NoBlending) renderer.clear(true, this.material.depthWrite, false);
     renderer.render(this.scene, triangleCamera);
   }
 }

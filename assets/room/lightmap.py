@@ -1,4 +1,4 @@
-"""Second UV set: one rectangle per chart in a single atlas, texel density set by each chart's weight."""
+"""Second UV set: one rectangle per chart in a single atlas, texel density set by each chart's weight. A chart of weight 0 has no light of its own: it borrows the floor's where it lies, its LUV being x and z."""
 import numpy as np
 from meshlib import pack
 
@@ -15,10 +15,10 @@ def charts(groups):
 
 def unwrap(groups):
     """uv1 per group, v down, and texels per metre at weight 1."""
-    keys, lo, hi, w = charts(groups); ext = (hi - lo) * w[:, None]; turn = ext[:, 1] > ext[:, 0]; e = np.where(turn[:, None], ext[:, ::-1], ext); a, b = 4.0, 400.0
+    keys, lo, hi, w = charts(groups); lent = w == 0; home = keys.index((('none', 'floor'), 0)) if lent.any() else 0; own = np.where(lent, home, np.arange(len(w))); ext = (hi - lo) * w[:, None]; turn = ext[:, 1] > ext[:, 0]; e = np.where(turn[:, None], ext[:, ::-1], ext); a, b = 4.0, 400.0
     for _ in range(24):
-        d = (a + b) / 2; px = np.maximum(np.ceil(e * d), CORE).astype(int) + 2 * PAD; at, h = pack(px, SIZE) if px[:, 0].max() <= SIZE else (None, 1e9); a, b = (d, b) if h <= SIZE else (a, d)
-    px = np.maximum(np.ceil(e * a), CORE).astype(int) + 2 * PAD; at, h = pack(px, SIZE); out = {}; i = 0
+        d = (a + b) / 2; px = np.maximum(np.ceil(e * d), CORE).astype(int) + 2 * PAD; px[lent] = 0; at, h = pack(px, SIZE) if px[:, 0].max() <= SIZE else (None, 1e9); a, b = (d, b) if h <= SIZE else (a, d)
+    px = np.maximum(np.ceil(e * a), CORE).astype(int) + 2 * PAD; px[lent] = 0; at, h = pack(px, SIZE); lo, w, turn, px, at = (v[own] for v in (lo, w, turn, px, at)); out = {}; i = 0
     for k, g in groups.items():
         c, inv = np.unique(g['chart'], return_inverse=True); n = len(c); s = slice(i, i + n); i += n; q = (g['LUV'] - lo[s][inv]) * w[s][inv][:, None] * a; t = turn[s][inv]; q = np.where(t[:, None], q[:, ::-1], q); span = (px[s] - 2 * PAD)[inv]; q = np.minimum(q, span); mid = np.where(span == CORE, .5, q); out[k] = (at[s][inv] + PAD + mid) / SIZE
     return out, a

@@ -40,6 +40,8 @@ pub trait Mechanism: Clone {
     fn muzzle(&self) -> (DVec3, DVec3);
     /// How far along z the part that `Inputs::slide` works stands from its rest, and its speed.
     fn worked(&self) -> (f64, f64);
+    /// Mass of that part.
+    fn heft(&self) -> f64;
     /// That part, or the bolt, is held back by its catch.
     fn locked_open(&self) -> bool;
     fn in_battery(&self) -> bool;
@@ -168,6 +170,9 @@ macro_rules! mechanism {
             }
             fn worked(&self) -> (f64, f64) {
                 self.$worked()
+            }
+            fn heft(&self) -> f64 {
+                self.spec.$worked.mass
             }
             fn locked_open(&self) -> bool {
                 self.locked_open()
@@ -326,6 +331,9 @@ impl Mechanism for AnyGun {
     }
     fn worked(&self) -> (f64, f64) {
         each!(self, g => g.worked())
+    }
+    fn heft(&self) -> f64 {
+        each!(self, g => g.heft())
     }
     fn locked_open(&self) -> bool {
         each!(self, g => Mechanism::locked_open(g))

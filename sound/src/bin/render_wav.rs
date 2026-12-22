@@ -3,12 +3,13 @@
 //! { "duration": 3, "rate": 48000, "seed": 1, "scale": 1 | [[t_heard, scale], ...],
 //!   "room": null | "path.json" | {...},
 //!   "listener": {"pos":[],"fwd":[],"up":[]} | [[t_heard, px,py,pz, fx,fy,fz], ...],
-//!   "raw": false, "tone": true, "people": 2 | [{"id":0,"height":1.8,"mass":80,"female":false}], "panes_broken": [],
+//!   "raw": false, "tone": true, "ear": true, "people": 2 | [{"id":0,"height":1.8,"mass":80,"female":false}], "panes_broken": [],
 //!   "gun_sounds": ["trigger", ...], "props": [body id of each prop of the room],
 //!   "bodies": [{"id":1,"mat":"steel","mass":1,"half":[],"hollow":false}],
 //!   "events": [[kind, t, idA, idB, matA, matB, px,py,pz, nx,ny,nz, p0,p1,p2,p3], ...] }
 //!
-//! Materials may be given by name. `raw` writes pascal at the ears with no ear model.
+//! Materials may be given by name. `raw` writes pascal at the ears with no ear model; without `ear`
+//! the mix is written before the overloaded ear bends it.
 
 use sound::engine::{Engine, EVENT};
 use sound::json::Json;
@@ -38,6 +39,7 @@ fn run(from: &str, to: &str) -> Result<(), String> {
     }
     e.raw = doc.get("raw").is_true();
     e.tone_on = *doc.get("tone") != Json::Bool(false);
+    e.ear_on = *doc.get("ear") != Json::Bool(false);
     let people = doc.get("people");
     e.set_people(if people.arr().is_empty() { people.f32_or(2.0) } else { people.arr().len() as f32 });
     for p in people.arr() {
