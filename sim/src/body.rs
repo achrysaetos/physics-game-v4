@@ -38,6 +38,8 @@ pub struct Body {
     pub awake: bool,
     pub can_sleep: bool,
     pub still: f64,
+    /// It took at least half a second to get here from the place before.
+    pub slow: bool,
     /// Pose when it last started to look still.
     pub was: (V3, Q),
     pub group: u32,
