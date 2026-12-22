@@ -2,6 +2,9 @@
 pub mod anatomy;
 pub mod balance;
 pub mod def;
+pub mod hands;
+pub mod limb;
+pub mod shooter;
 pub mod policy;
 pub mod sense;
 
@@ -36,6 +39,13 @@ pub struct Muscle {
     /// Extra voluntary target that replaces the policy's for this joint (aiming, reaching, guarding), with weight.
     pub over: V3,
     pub over_w: V3,
+    /// Added to the target whoever set it.
+    pub bias: V3,
+    /// Torque ordered outright, for loads and movements that are known in advance, and the same after activation lag.
+    pub push: V3,
+    push_lag: V3,
+    /// Stiffening by pulling with both sides at once, 1 at ordinary tone.
+    pub stiff: f64,
     /// Share of strength left: 1 healthy, 0 destroyed. Kept per direction so a cut extensor still flexes.
     pub cap_neg: V3,
     pub cap_pos: V3,
@@ -90,6 +100,7 @@ pub struct Person {
     past: Vec<[V3; JOINTS]>,
     past_i: usize,
     pub external: bool,
+    pub shooter: Option<Box<shooter::Shooter>>,
 }
 
 pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
@@ -131,7 +142,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
         let q = size * sex(s);
         muscles.push(Muscle {
             kp: arr(sp.kp) * size, kd: arr(sp.kd) * size, tneg: arr(sp.tneg) * q, tpos: arr(sp.tpos) * q, vmax: sp.vmax, dry: sp.dry * size,
-            want: V3::ZERO, lag: V3::ZERO, over: V3::ZERO, over_w: V3::ZERO,
+            want: V3::ZERO, lag: V3::ZERO, over: V3::ZERO, over_w: V3::ZERO, bias: V3::ZERO, push: V3::ZERO, push_lag: V3::ZERO, stiff: 1.0,
             cap_neg: V3::ONE, cap_pos: V3::ONE, tired_neg: V3::ZERO, tired_pos: V3::ZERO,
         });
         for k in 0..3 { if sp.act[k] { act.push((s - 1, k)); } }
@@ -150,7 +161,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
         sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
         cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
         tone: 1.0, vigor: 1.0, brace: [1.0; 3], brace_lag: [1.0; 3], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
-        action: vec![], policy: None, balance: Default::default(), reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false,
+        action: vec![], policy: None, balance: Default::default(), reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None,
     };
     p.action = vec![0.0; p.act.len() + 3];
     p.pose(w, pos, yaw);
@@ -232,6 +243,12 @@ impl Person {
         for p in self.past.iter_mut() { *p = [V3::ZERO; JOINTS]; }
     }
 
+    /// Bends of each finger's joints, thumb to little, left hand then right.
+    pub fn fingers(&self) -> [[hands::Bend; 5]; 2] { self.shooter.as_ref().map_or([hands::LAX; 2], |s| s.bends()) }
+
+    /// Lids, jaw, grimace, gaze yaw, gaze pitch, pallor.
+    pub fn face(&self) -> [f64; 6] { self.shooter.as_ref().map_or([0.0; 6], |s| s.face()) }
+
     pub fn joint_pos(&self, w: &World, s: usize) -> V3 { w.origin(self.seg[s]) }
 
     pub fn com(&self, w: &World) -> (V3, V3) {
@@ -260,6 +277,10 @@ impl Person {
                 self.act_on(&a);
                 self.action = a;
             } else if self.balance.on { self.act_on(&vec![0.0; self.act.len() + 3]); }
+        }
+        if let Some(mut s) = self.shooter.take() {
+            s.update(self, w);
+            self.shooter = Some(s);
         }
         if w.tick % ms == 0 { self.activate(w, h * ms as f64); }
     }
@@ -331,7 +352,8 @@ impl Person {
             let j = &mut w.joints[self.joint[i] as usize];
             let m = &mut self.muscles[i];
             now[i] = j.cdot;
-            let want = m.want + (m.over - m.want) * m.over_w;
+            let want = m.want + (m.over - m.want) * m.over_w + m.bias;
+            m.push_lag += (m.push - m.push_lag) * k_lag;
             m.lag += (want - m.lag) * k_lag;
             let s = i + 1;
             let b = if s >= 14 { self.brace_lag[0] } else if s <= 5 { self.brace_lag[1] } else { self.brace_lag[2] };
@@ -346,7 +368,9 @@ impl Person {
                 j.tpos[k] = (m.tpos[k] * live * cp * hill(v)).max(m.dry);
                 j.tneg[k] = (m.tneg[k] * live * cn * hill(-v)).max(m.dry);
                 let share = 0.5 * (cn + cp);
+                let b = b * m.stiff;
                 j.kp[k] = m.kp[k] * b * self.tone * share;
+                if j.kp[k] > 0.0 { j.target[k] += m.push_lag[k] * self.tone * share / j.kp[k]; }
                 j.kd[k] = m.kd[k] * b.sqrt() * self.tone * share + m.dry * 400.0 * (1.0 - self.tone * share);
                 let t = j.tau[k];
                 let use_n = (-t).max(0.0) / m.tneg[k].max(1e-3);

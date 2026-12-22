@@ -29,6 +29,25 @@ pub struct PersonDef {
     #[serde(default)]
     pub tips: BTreeMap<String, [f64; 3]>,
     pub hulls: BTreeMap<String, Vec<[f64; 3]>>,
+    #[serde(default)]
+    pub eyes: Vec<[f64; 3]>,
+    /// Hands: centre of a gripped rod, the way the palm faces, the rod's axis toward the thumb, finger joints and curl axes.
+    #[serde(default)]
+    pub grip_l: Option<[f64; 3]>,
+    #[serde(default)]
+    pub grip_r: Option<[f64; 3]>,
+    #[serde(default)]
+    pub palm_l: Option<[f64; 3]>,
+    #[serde(default)]
+    pub palm_r: Option<[f64; 3]>,
+    #[serde(default)]
+    pub grip_axis_l: Option<[f64; 3]>,
+    #[serde(default)]
+    pub grip_axis_r: Option<[f64; 3]>,
+    #[serde(default)]
+    pub fingers: BTreeMap<String, BTreeMap<String, [[f64; 3]; 4]>>,
+    #[serde(default)]
+    pub finger_axes: BTreeMap<String, BTreeMap<String, [f64; 3]>>,
 }
 
 impl PersonDef {
@@ -175,6 +194,6 @@ impl PersonDef {
             let b = g(&format!("toes_{sd}"));
             tips.insert(format!("toes_{sd}"), [b.x, b.y, b.z + 0.075 * k]);
         }
-        PersonDef { id: id.into(), sex: if male { "m" } else { "f" }.into(), height: h, mass, joints: j, tips, hulls }
+        PersonDef { id: id.into(), sex: if male { "m" } else { "f" }.into(), height: h, mass, joints: j, tips, hulls, eyes: vec![[0.031 * k, 0.936 * h, 0.092 * k], [-0.031 * k, 0.936 * h, 0.092 * k]], grip_l: None, grip_r: None, palm_l: None, palm_r: None, grip_axis_l: None, grip_axis_r: None, fingers: BTreeMap::new(), finger_axes: BTreeMap::new() }
     }
 }

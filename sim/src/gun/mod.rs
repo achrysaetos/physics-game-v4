@@ -88,6 +88,13 @@ pub struct Gun {
 pub struct LooseRound { pub body: u32, pub spent: bool, pub dent: f64, heat: f64, born: f64, roll: f64 }
 
 impl LooseRound {
+    /// Head centre and the way it points, +Z to the mouth.
+    pub fn head(&self, w: &World) -> (V3, Q) {
+        let (o, q) = (w.origin(self.body), w.kin[self.body as usize].q);
+        let c = w.bodies[self.body as usize].colliders[0];
+        (o - q * v3(0.0, w.colliders[c as usize].bh.y, 0.0), (q * rot_x(-0.5 * PI) * qexp(v3(0.0, 0.0, self.roll))).normalize())
+    }
+
     pub fn heat(&self, now: f64) -> f64 { self.heat * exp((self.born - now) / COOL) }
 }
 
