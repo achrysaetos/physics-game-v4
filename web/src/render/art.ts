@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import type { LightGrid } from './skylight';
 import { Cls, type Surface } from './surfaces';
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
@@ -32,15 +33,15 @@ const sharpen = <T extends THREE.Texture | null>(t: T): T => { if (t) t.anisotro
 
 const exr = new EXRLoader();
 /** The room's baked light: irradiance in kilolux on `uv1`, and nine coefficients a colour for each probe. */
-export async function loadBake(base: string): Promise<{ map: THREE.Texture | null; grid: Float32Array | null } | null> {
-  const index = await fetch(`${base}light.json`).then((r) => (r.ok ? (r.json() as Promise<{ map?: { file: string }; grid?: { file: string } }>) : null)).catch(() => null);
+export async function loadBake(base: string): Promise<{ map: THREE.Texture | null; grid: Float32Array | null; at: Omit<LightGrid, 'grid'> | null } | null> {
+  const index = await fetch(`${base}light.json`).then((r) => (r.ok ? (r.json() as Promise<{ map?: { file: string }; grid?: Omit<LightGrid, 'grid'> & { file: string } }>) : null)).catch(() => null);
   if (!index) return null;
   const [map, grid] = await Promise.all([
     index.map ? exr.loadAsync(base + index.map.file) : null,
     index.grid ? fetch(base + index.grid.file).then(async (r) => new Float32Array(await r.arrayBuffer())) : null,
   ]);
   if (map) { map.minFilter = map.magFilter = THREE.LinearFilter; map.generateMipmaps = false; map.needsUpdate = true; }
-  return { map, grid };
+  return { map, grid, at: index.grid ?? null };
 }
 
 const CLASS_WORDS: readonly (readonly [RegExp, Cls])[] = [
