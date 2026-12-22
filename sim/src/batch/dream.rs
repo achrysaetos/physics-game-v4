@@ -825,7 +825,7 @@ impl Task {
                 let kept = self.guide[l].and_then(|i| g.far(i, &q).map(|d| (d, i)));
                 let (far, i) = match kept { Some(k) if k.0 < 1.3 * far => k, _ => (far, i) };
                 self.guide[l] = Some(i);
-                self.sure[l] = (2.0 - (far / N as f32).sqrt() / NEARBY).clamp(0.0, 1.0);
+                self.sure[l] = (2.0 - (far / N as f32).sqrt() / NEARBY).max(0.0).min(1.0);
             }
             sure.set(l, self.sure[l]);
         }
@@ -1184,6 +1184,7 @@ impl Guide {
             for k in 0..N { let d = x[k] - wide[k]; s = d.mla(d, s); }
             if s.lt(F::of(best)).any() { for l in 0..L { if s.get(l) < best { (best, at) = (s.get(l), (b * L + l) * SKIP); } } }
         }
+        let at = at.min(self.rows.len() - 1);
         let near = at.saturating_sub(SKIP - 1)..(at + SKIP).min(self.rows.len());
         near.map(|s| (self.off(s, q), self.rows[s] as usize)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap()
     }
