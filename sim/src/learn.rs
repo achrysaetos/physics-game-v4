@@ -16,17 +16,17 @@ pub const STYLE: usize = AGO.len() * STILL + 3;
 pub const EXTRA: usize = 48;
 pub const PRIV: usize = OBS + FRAME + EXTRA;
 pub const INFO: usize = 20;
-pub const KNOBS: usize = 20;
+pub const KNOBS: usize = 21;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Task {
     pub push: f64, pub speed: f64, pub turn: f64, pub crouch: f64, pub hurt: f64, pub vary: f64, pub play_falls: f64, pub load: f64, pub still: f64, pub effort: f64,
-    pub clip_start: f64, pub smooth: f64, pub slip: f64, pub calm: f64, pub care: f64, pub arms: f64, pub wall: f64, pub limp: f64, pub drives: f64, pub down: f64,
+    pub clip_start: f64, pub smooth: f64, pub slip: f64, pub calm: f64, pub care: f64, pub arms: f64, pub wall: f64, pub limp: f64, pub drives: f64, pub down: f64, pub jolt: f64,
 }
 impl Task {
     fn from(k: &[f32]) -> Self {
         let f = |i: usize| k[i] as f64;
-        Task { push: f(0), speed: f(1), turn: f(2), crouch: f(3), hurt: f(4), vary: f(5), play_falls: f(6), load: f(7), still: f(8), effort: f(9), clip_start: f(10), smooth: f(11), slip: f(12), calm: f(13), care: f(14), arms: f(15), wall: f(16), limp: f(17), drives: f(18), down: f(19) }
+        Task { push: f(0), speed: f(1), turn: f(2), crouch: f(3), hurt: f(4), vary: f(5), play_falls: f(6), load: f(7), still: f(8), effort: f(9), clip_start: f(10), smooth: f(11), slip: f(12), calm: f(13), care: f(14), arms: f(15), wall: f(16), limp: f(17), drives: f(18), down: f(19), jolt: f(20) }
     }
 }
 
@@ -147,6 +147,34 @@ const UNHURT: Injury = Injury { at: 1e9, cap: [1.0; JOINTS], tone: 1.0, over: 1.
 struct Script { firm: f64, twist: f64, from: [f32; ACT], to: [f32; ACT], start: f64, over: f64, next: f64, shots: u32, next_shot: f64, kick: f64 }
 const SCRIPT0: Script = Script { firm: 1.0, twist: 0.0, from: [0.0; ACT], to: [0.0; ACT], start: 0.0, over: 0.3, next: 0.0, shots: 0, next_shot: 1e9, kick: 0.0 };
 
+/// A flinch as `person::instinct` makes them: a quick bend added to every joint's target, and what stays of it.
+#[derive(Clone, Copy)]
+struct Jolt { at: f64, size: f64, hold: f64, fade: f64, rest: f64, bend: [[f64; 3]; JOINTS] }
+impl Jolt {
+    fn now(&self, t: f64) -> f64 {
+        if t < self.at { return 0.0; }
+        let t = t - self.at;
+        self.size * (if t < self.hold { 1.0 } else { exp(-(t - self.hold) / self.fade) }).max(self.rest)
+    }
+
+    fn any(r: &mut Rng, at: f64) -> Self {
+        let mut b = [[0.0; 3]; JOINTS];
+        let kind = r.next() % 4;
+        if kind == 0 {
+            // A start at a loud noise.
+            for (i, x) in [(0, 0.05), (1, 0.05), (2, 0.05), (3, 0.24), (4, -0.10), (13, 0.10), (17, 0.10), (14, 0.20), (18, 0.20), (15, 0.10), (19, 0.10)] { b[i][0] = x; }
+            for a in [5, 9] { b[a] = [0.38, 0.10, 0.0]; b[a + 1] = [0.30, -0.10, 0.0]; b[a + 2] = [0.75, 0.0, 0.0]; }
+        } else {
+            let (x, front) = (r.range(-1.0, 1.0), if r.f() < 0.8 { 1.0 } else { -0.35 });
+            for (i, s) in [(0, 0.9), (1, 1.0), (2, 0.8)] { b[i] = [0.26 * front * s, 0.13 * x * s, 0.15 * x * front.signum() * s]; }
+            for a in [5, 9] { let k = r.f(); b[a] = [0.3 * k, 0.2 * k, 0.0]; b[a + 1] = [0.3 * k, -0.4 * r.f(), 0.0]; b[a + 2][0] = 1.2 * r.f(); }
+            if kind == 1 { for l in [13, 17] { b[l][0] = 0.18; b[l + 1][0] = 0.28; } }
+            if kind == 2 { let l = if x > 0.0 { 13 } else { 17 }; b[l][0] = 0.50; b[l + 1][0] = 0.95; b[l + 2][0] = 0.25; }
+        }
+        Jolt { at, size: r.range(0.35, 1.1), hold: r.range(0.07, 0.18), fade: r.range(0.18, 0.45), rest: if kind > 0 && r.f() < 0.5 { r.range(0.0, 0.55) } else { 0.0 }, bend: b }
+    }
+}
+
 /// Where a person would like the hands or the whole body to go because of a drive.
 #[derive(Clone, Copy, Default)]
 struct Urge { from: f64, until: f64, seg: usize, at: V3, hand: usize, held: bool }
@@ -182,6 +210,8 @@ struct Env {
     guard: Urge,
     dread: Urge,
     grab: Urge,
+    jolts: Vec<Jolt>,
+    jolted: bool,
     /// Segments that touched something at the last sample, and how fast each was going.
     met: [bool; SEGS],
     pace: [f64; SEGS],
@@ -249,7 +279,7 @@ impl Env {
     fn new(seed: u64) -> Self {
         Env {
             rng: Rng::new(seed), body: 0, mind: Mind::new(DELAY), d: Drives::default(), snap: SNAP0, past: [STILL0; KEEP], ago: 0, t: 0.0, end: 0.0, lvl: 0.0, next_cmd: 0.0, next_push: 0.0, shoves: vec![],
-            since_push: 9.0, since_cmd: 0.0, drift: V3::ZERO, a1: [0.0; ORDERS], a2: [0.0; ORDERS], mu: 0.7, noise: 0.0, fallen: false, down: 0.0, air: [0.0; 2], harm: UNHURT, script: SCRIPT0, wall: None, guard: Urge::default(), dread: Urge::default(), grab: Urge::default(), met: [false; SEGS], pace: [0.0; SEGS], sum: [0.0; INFO],
+            since_push: 9.0, since_cmd: 0.0, drift: V3::ZERO, a1: [0.0; ORDERS], a2: [0.0; ORDERS], mu: 0.7, noise: 0.0, fallen: false, down: 0.0, air: [0.0; 2], harm: UNHURT, script: SCRIPT0, wall: None, guard: Urge::default(), dread: Urge::default(), grab: Urge::default(), jolts: vec![], jolted: false, met: [false; SEGS], pace: [0.0; SEGS], sum: [0.0; INFO],
         }
     }
 
@@ -348,6 +378,9 @@ impl Env {
             self.harm.over = pow(30.0, r.f()) * 0.2;
             self.harm.tone = if r.f() < 0.8 { 0.0 } else { r.range(0.1, 0.6) };
         }
+        self.jolts.clear();
+        self.jolted = false;
+        if r.f() < k.jolt { for _ in 0..1 + r.next() % 3 { let at = r.range(0.3, 9.0); self.jolts.push(Jolt::any(r, at)); } }
         self.guard = Urge { until: -1.0, ..Default::default() };
         self.dread = self.guard;
         self.grab = self.guard;
@@ -428,6 +461,7 @@ impl Env {
             if t - dt <= h.at {
                 for j in 0..JOINTS { b.cap[j].set(l, h.cap[j]); }
                 self.next_cmd = self.next_cmd.min(t + self.rng.range(0.2, 1.2));
+                if self.rng.f() < 0.8 { let at = t + self.rng.range(0.05, 0.12); self.jolts.push(Jolt::any(&mut self.rng, at)); }
                 // Whatever did this also gave a small knock.
                 if self.rng.f() < 0.6 { let d = self.rng.range(-PI, PI); let seg = [0, 1, 2, 3, 3, 6, 10, 14, 15, 18, 19][(self.rng.next() % 11) as usize]; self.shoves.push(Shove { left: 0.01, force: v3(sin(d), 0.0, cos(d)) * (self.rng.range(1.0, 7.0) / 0.01), seg, at: V3::ZERO }); }
             }
@@ -602,11 +636,19 @@ impl Pod {
         let (mut effort, mut power) = ([0f64; L], [0f64; L]);
         let mut load = [[0f64; SEGS]; L];
         let mut floor = [[0f64; SEGS]; L];
-        for _ in 0..2 {
+        let want: [[[f32; 3]; JOINTS]; L] = std::array::from_fn(|l| std::array::from_fn(|j| b.want[j].get(l)));
+        for half in 0..2 {
             b.clear_sums();
             let mut any = false;
             for s in 0..SEGS { b.force[s] = batch::simd::V::ZERO; b.torque[s] = batch::simd::V::ZERO; }
-            for (l, e) in self.env.iter_mut().enumerate() { any |= e.forces(b, l, 1.0 / SENSE_HZ); }
+            for (l, e) in self.env.iter_mut().enumerate() {
+                any |= e.forces(b, l, 1.0 / SENSE_HZ);
+                if e.jolts.is_empty() { continue; }
+                let mut add = [[0.0; 3]; JOINTS];
+                for x in &e.jolts { let g = x.now(e.t + half as f64 / SENSE_HZ); for j in 0..JOINTS { for a in 0..3 { add[j][a] += x.bend[j][a] * g; } } }
+                for j in 0..JOINTS { if add[j] != [0.0; 3] || e.jolted { b.want[j].set(l, std::array::from_fn(|a| want[l][j][a] + add[j][a] as f32)); } }
+                e.jolted = true;
+            }
             b.push(any);
             for _ in 0..ticks { b.step(); }
             let n = ticks as f64;
@@ -786,7 +828,7 @@ mod abi {
     #[no_mangle]
     pub unsafe extern "C" fn school_task_now(g: *const School, k: *mut f32) {
         let t = &(*g).task;
-        wr(k, KNOBS).copy_from_slice(&[t.push, t.speed, t.turn, t.crouch, t.hurt, t.vary, t.play_falls, t.load, t.still, t.effort, t.clip_start, t.smooth, t.slip, t.calm, t.care, t.arms, t.wall, t.limp, t.drives, t.down].map(|x| x as f32));
+        wr(k, KNOBS).copy_from_slice(&[t.push, t.speed, t.turn, t.crouch, t.hurt, t.vary, t.play_falls, t.load, t.still, t.effort, t.clip_start, t.smooth, t.slip, t.calm, t.care, t.arms, t.wall, t.limp, t.drives, t.down, t.jolt].map(|x| x as f32));
     }
     #[no_mangle]
     pub unsafe extern "C" fn school_levels(g: *mut School, lo: f64, hi: f64) { for p in (*g).pods.iter_mut() { for e in p.env.iter_mut() { e.lvl = e.rng.range(lo, hi); } } }

@@ -15,7 +15,7 @@ import torch.nn as nn
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 vp, sz = ctypes.c_void_p, ctypes.c_size_t
-KNOBS = dict(push=0, speed=0, turn=0, crouch=0, hurt=0, vary=0, play_falls=0, load=0, still=1, effort=1, clip_start=0, smooth=1, slip=1, calm=1, care=1, arms=0, wall=0, limp=0, drives=0, down=0)
+KNOBS = dict(push=0, speed=0, turn=0, crouch=0, hurt=0, vary=0, play_falls=0, load=0, still=1, effort=1, clip_start=0, smooth=1, slip=1, calm=1, care=1, arms=0, wall=0, limp=0, drives=0, down=0, jolt=0)
 FLOOR = ('90_16', '90_17', '90_18', '140_01', '140_02', '140_03', '140_04', '140_08', '140_09', '139_16', '139_17', '139_18', '111_03', '133_01')
 # Clips a calm grown-up would not produce, or that need furniture.
 SKIP = ('13_01', '143_18', '113_15', '139_05', '111_36', '111_37', '111_29', '111_30', '77_19', '77_20', '77_22', '139_19', '139_20', '139_22', '105_24', '105_26', '105_16', '140_06', '140_07',
