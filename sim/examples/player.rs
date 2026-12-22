@@ -1,4 +1,4 @@
-//! player BRAIN [SECONDS] [SEEDS] [PERSON] [OUT.jpg]: a restless player at the keys in the real room. Every second or so another act: walk, turn back, stop, crouch, aim somewhere else, shoot, hurry, reload. Counts falls and says what was asked just before each. With OUT, films the end of the one run SEEDS. OPEN=1 leaves out the room, BARE=1 the gun, SKIP=7,10 those acts.
+//! player BRAIN [SECONDS] [SEEDS] [PERSON] [OUT.jpg]: a restless player at the keys in the real room. Every second or so another act: walk, turn back, stop, crouch, aim somewhere else, shoot, hurry, reload. Counts falls and says what was asked just before each. With OUT, films the end of the one run SEEDS. OPEN=1 leaves out the room, BARE=1 the gun, SKIP=7,10 those acts. RISE=1 plays on after a fall and says how long he took to get up.
 use sim::film::{faces, Film};
 use sim::math::*;
 use sim::person::{self, *};
@@ -26,12 +26,11 @@ fn play(brain: &Option<Brain>, secs: f64, seed: u64, who: &str, mut look: impl F
     w.people[me].set_brain(brain.clone());
     if std::env::var("BARE").is_err() { sim::play::arm(&mut w, me, 15, 0); }
     let mut g = Play::new(w);
-    if std::env::var("STEADY").is_ok() { g.input(Input { kind: 11, a: [me as f64, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }); }
     let dt = 1.0 / 60.0;
     let n = (dt / g.world.rates.h).round() as u64;
     let mut r = Dice(0x9E3779B97F4A7C15 ^ (seed + 1).wrapping_mul(0xD1342543DE82EF95));
     let (mut keys, mut low, mut fast, mut goal, mut until, mut fire) = ([0.0f64; 2], 0.0, false, v3(4.5, 1.2, 0.1), 1.5, 0.0);
-    let (mut log, mut falls, mut t) = (vec![], vec![], 0.0);
+    let (mut log, mut falls, mut t, mut touched, mut down, mut stood) = (vec![], vec![], 0.0, vec![], 0.0, 0.0);
     while t < secs {
         if t >= until {
             until = t + 0.4 + 1.6 * r.roll();
@@ -56,14 +55,36 @@ fn play(brain: &Option<Brain>, secs: f64, seed: u64, who: &str, mut look: impl F
         g.input(Input { kind: 1, a: [me as f64, keys[0] * v, keys[1] * v, face, low, 0.0, 0.0, 0.0] });
         g.input(Input { kind: 2, a: [me as f64, goal.x, goal.y, goal.z, 1.0, 0.0, 0.0, 0.0] });
         g.input(Input { kind: 3, a: [me as f64, (t < fire && (t * 5.0).fract() < 0.5) as u8 as f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] });
-        g.run(n);
+        for _ in 0..4 {
+            g.run(n / 4);
+            let (w, p) = (&g.world, &g.world.people[me]);
+            let mine = |b: u32| p.seg.iter().position(|x| *x == b);
+            for q in w.active.iter().map(|i| &w.pairs[*i as usize]).filter(|q| q.load() / w.rates.h > 20.0) {
+                let (a, b) = (mine(q.a), mine(q.b));
+                let what = match (a, b) {
+                    (Some(a), Some(b)) if a.min(b) >= 14 && a.min(b) < 18 && a.max(b) >= 18 => format!("own {}", NAMES[a]),
+                    (Some(s), None) | (None, Some(s)) => { let (o, c) = if a.is_some() { (q.b, q.cb) } else { (q.a, q.ca) }; if o == 0 && s >= 16 && w.colliders[c as usize].bh.y < 0.09 { continue; } format!("{} on {} {:.1} kg", NAMES[s], w.mats[w.colliders[c as usize].mat as usize].id, w.bodies[o as usize].m) }
+                    _ => continue,
+                };
+                if touched.iter().rev().take(6).all(|x: &(f64, String)| x.1 != what) { touched.push((t, what)); }
+            }
+        }
         t += dt;
         look(&g.world, t);
         let p = &g.world.people[me];
         let c = p.com(&g.world).0;
         if g.world.origin(p.seg[0]).y - ((c.y > 1.9) as u8 as f64) < 0.32 * p.leg {
-            falls.push(format!("{t:.1} s at {:.1} {:.1}: {}", c.x, c.z, log[log.len().saturating_sub(4)..].join(", ")));
-            break;
+            if down == 0.0 {
+                let near: Vec<String> = touched.iter().filter(|x| x.0 > t - 2.0 && x.0 < t - 0.5).map(|x| format!("{:.1} {}", x.0 - t, x.1)).collect();
+                falls.push(format!("{t:.1} s at {:.1} {:.1}: {}{}", c.x, c.z, log[log.len().saturating_sub(4)..].join(", "), if near.is_empty() { String::new() } else { format!("; touched {}", near.join(", ")) }));
+            }
+            if std::env::var("RISE").is_err() || down > 15.0 { break; }
+            down += dt;
+            stood = 0.0;
+        } else if down > 0.0 {
+            down += dt;
+            stood = if (g.world.kin[p.seg[CHEST] as usize].q * V3::Y).y > 0.85 - 0.25 * low && g.world.origin(p.seg[0]).y - p.balance.floor > (0.85 - 0.3 * low) * p.leg { stood + dt } else { 0.0 };
+            if stood > 0.3 { falls.last_mut().unwrap().push_str(&format!("; up after {:.1} s", down - stood)); down = 0.0; }
         }
     }
     (t, falls)

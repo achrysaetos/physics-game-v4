@@ -15,6 +15,9 @@ uniform vec3 uLightPos;
 #endif
 layout(location = 0) out vec4 oDistance;
 void main() {
+#if defined(OUTSIDE) && defined(STATIC) && !defined(AREA)
+  if (vPos.x < -0.5 * uRoom.x - 0.335) discard;
+#endif
 #ifdef ALPHA
   float alpha = uColor.a;
   #ifdef MAP

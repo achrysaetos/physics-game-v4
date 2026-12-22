@@ -1,5 +1,6 @@
 import { createSound, type Sound } from '../audio';
 import { createRenderer, type PickResult, type RenderOptions, type Vec3 } from '../render';
+import { STEADY } from '../render/quality';
 import { brain, Game, type Moment } from '../sim/game';
 import { DO, type Deed } from '../sim/protocol';
 import { CLOSE, Crane } from './camera';
@@ -10,6 +11,7 @@ import { measure } from './measure';
 import { Reins } from './reins';
 import { dot, length, seen, sight, sub, unit, type Sight } from './space';
 import { studio } from './studio';
+import { openAreas } from '../world/area';
 
 declare global { interface Window { /** Told about every picture by the tools that play the app. */ seen?: (what: object, canvas: HTMLCanvasElement, frame: Moment['frame']) => void } }
 
@@ -36,7 +38,7 @@ if (query.has('studio')) void studio(canvas, base); else if (query.has('measure'
 
 async function play(): Promise<void> {
   // 60 pictures a second leave 16.6 ms; the browser and the screen need the rest.
-  const renderer = createRenderer(canvas, base, query.has('scale') ? { compress: !query.has('raw'), rehearse: !query.has('plain') } : { budget: 11 });
+  const renderer = createRenderer(canvas, base, { outside: query.has('world'), ...(query.has('scale') ? { compress: query.has('raw') ? 'none' : 'pack', rehearse: !query.has('plain') } : { budget: STEADY }) });
   const crane = new Crane(), hands = new Controls(canvas, crane);
   const size = () => renderer.resize(innerWidth, innerHeight, Number(query.get('scale') ?? 1), devicePixelRatio);
   addEventListener('resize', size);
@@ -52,9 +54,10 @@ async function play(): Promise<void> {
   let sound: Sound | null = null;
   void createSound({ seed: (Math.random() * 2 ** 32) >>> 0 }).then((s) => (sound = s), (e) => console.error('No sound:', e));
 
-  let steady = true;
+  // `?world=street` opens a place beside the shop, where this build has it.
+  const areas = await openAreas(query.get('world')?.split(',') ?? []);
   for (;;) {
-    const game = await Game.start(base, null, 1.2, await brain(base));
+    const game = await Game.start(base, null, 1.2, await brain(base), areas);
     if (sound) introduce(sound, game);
     hands.take();
     try { await round(game, () => sound); } finally { game.close(); }
@@ -66,7 +69,7 @@ async function play(): Promise<void> {
     const reins = new Reins(game.step, LONGEST), grip = new Grip(game.room);
     /** What is under the pointer, the last thing there that is not himself, where that was when the pointer last rested, what was zoomed in on, and what the hand touched. */
     const under = new Mark(), aim = new Mark(), meant = new Mark(), close = new Mark(), touched = new Mark();
-    let now: Moment = await game.ask({ run: 0 }, [[DO.steady, ME, +steady]]), drawn = now, view = crane.state();
+    let now: Moment = await game.ask({ run: 0 }), drawn = now, view = crane.state();
     let overlay = false, firing = false, away = false, met = false, resting = false, looks = false, clock = performance.now();
     let asked = 0, answered = 0, last = [hands.x, hands.y], from = last, rests = 0, lens = crane.goal;
 
@@ -108,7 +111,6 @@ async function play(): Promise<void> {
         else if (key === 'KeyN') reset = true;
         else if (key === 'KeyO') overlay = !overlay;
         else if (reins.press(key) || winding) continue;
-        else if (key === 'KeyB') { steady = !steady; acts.push([DO.steady, ME, +steady]); }
         else if (key === 'KeyR') acts.push([DO.reload, ME]);
         else if (key === 'KeyG') acts.push([DO.drop, ME]);
         else if (key === 'Fire' && !tool) { firing = true; acts.push([DO.trigger, ME, 1]); }
@@ -125,7 +127,7 @@ async function play(): Promise<void> {
       const takes = acts.some(([kind, , on]) => kind !== DO.release && !(kind === DO.trigger && !on)) || presses.some((p) => p.down && /^Key[WASDC]$/.test(p.key));
       const move = reins.move(dt, now, down, held, takes), deeds: Deed[] = [];
       if ('look' in move) { if (grip.busy) grip.release(); away = true; } else if (!past || takes) {
-        if (away) { deeds.push([DO.steady, ME, +steady], [DO.trigger, ME, 0]); if (!grip.busy) deeds.push([DO.release]); away = false; }
+        if (away) { deeds.push([DO.trigger, ME, 0]); if (!grip.busy) deeds.push([DO.release]); away = false; }
         if (move.run) {
           const a = crane.ahead, crouch = +down.has('KeyC'), v = (down.has('ShiftLeft') && !grip.busy ? HURRY : WALK) * (1 - 0.45 * crouch);
           const face = goal && Math.hypot(goal[0] - chest[0], goal[2] - chest[2]) > 0.35 ? Math.atan2(goal[0] - chest[0], goal[2] - chest[2]) : heading(now, ME);
@@ -167,7 +169,7 @@ async function play(): Promise<void> {
 
 function introduce(sound: Sound, game: Game): void {
   sound.setRoom(game.room);
-  sound.setProps(game.props);
+  sound.setProps(game.props.slice(0, game.room.props.length));
   sound.setPeople(game.builds);
   sound.nameGunSounds(-1, game.gunSounds);
 }

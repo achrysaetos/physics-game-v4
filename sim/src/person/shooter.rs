@@ -58,6 +58,11 @@ pub struct Shooter {
     pub stumbles: bool,
     /// Falling, on the floor or getting up: the arms answer to the body, and the gun stays in the right hand.
     pub sprawls: bool,
+    /// An arm is not yet in the posture that suits where the hand is, and for how long to look out for that.
+    wound: [bool; 2],
+    wary: f64,
+    /// For how long he has stood well since.
+    stood: f64,
     /// Where the gun was when it was taken, and how long ago: it comes to where it belongs from there.
     pub lift: Option<(Pose, f64)>,
     /// How far the magazine in the hand should be from home, along the well.
@@ -77,8 +82,6 @@ pub struct Shooter {
     neck: Chain,
     pub arm: [Plan; 2],
     head: Plan,
-    /// The left arm's posture at the end of its way, and what that was worked out for.
-    pub ends: ([V3; MAX], Pose),
     /// How far short of its planned place each hand must stay, the arm being as long as it is.
     pub miss: [f64; 2],
     /// How far the arms are taken over from the balance sense, and how far the neck is.
@@ -130,9 +133,9 @@ impl Shooter {
         let gun = w.guns.first().map_or_else(|| std::sync::Arc::new(crate::gun::Shape::pistol()), |g| g.shape.clone());
         Shooter {
             order, gun: None, lost: vec![], known: w.mags.len(), hands: [Hand::new(), Hand::new()], finger: Finger::default(), aim: Aim::new(p.cmd.heading, order.raise),
-            jobs: VecDeque::new(), job_t: 0.0, seek: None, low: 0.0, stoop: None, gather: None, stumbles: false, sprawls: false, lift: None, deep: 0.0, pouch: vec![], loops: vec![], thumb: [0.0; 2], pressed: [0.0; 2], gaze: None,
+            jobs: VecDeque::new(), job_t: 0.0, seek: None, low: 0.0, stoop: None, gather: None, stumbles: false, sprawls: false, wound: [false; 2], wary: 0.0, stood: 0.0, lift: None, deep: 0.0, pouch: vec![], loops: vec![], thumb: [0.0; 2], pressed: [0.0; 2], gaze: None,
             grasps: Grasps::new(&shape, &gun), shape, girth: Trunk::girth(p), chain, neck: Chain::new(p, w, CHEST, &[3, 4]),
-            arm: [Plan::still(ARM_REST); 2], ends: (ARM_REST, Pose::IDENTITY), head: Plan::still([V3::ZERO; MAX]), taken: [0.0; 2], nods: 1.0, miss: [0.0; 2],
+            arm: [Plan::still(ARM_REST); 2], head: Plan::still([V3::ZERO; MAX]), taken: [0.0; 2], nods: 1.0, miss: [0.0; 2],
             felt: vec![], eyes: (0.0, 0.0), since_shot: 9.0, chance: [0.0; 4], kick: 4.0, square: p.cmd.heading, hips: p.cmd.heading,
             reach: long(12) + long(11), rng: Rng::new(p.id as u64 * 104_729 + 5), goal: Pose::IDENTITY, gap: Pose::IDENTITY,
         }
@@ -306,24 +309,25 @@ impl Shooter {
             let sent = h.sent();
             // On its way a free hand turns as it comes easiest, and its elbow keeps clear of the ribs.
             let way = if h.on == On::Nothing && matches!(self.jobs.front(), Some(Step::Regrip | Step::Fetch | Step::Pass)) { ((h.goal.translation - h.at.translation).length() / 0.10).min(1.0) } else if matches!(self.jobs.front(), Some(Step::Rise | Step::Pass)) { 1.0 } else { 0.0 };
+            let way = if self.wound[i] { 1.0 } else { way };
             let tight = self.aim.work.x.max(way);
             let mut to = hand_goal(i, &sent, goal, if h.on == On::Gun { 30.0 } else { 14.0 * (1.0 - 0.95 * way) }, tight);
             // An elbow that would sink into the ribs is brought out beside them.
             (to.clear, to.short) = trunk.clear(&self.chain[i].lay(chest, &c), i, tight);
             let mut ease = [ARM_EASE[0] + 10.0 * self.aim.work.x, ARM_EASE[1], ARM_EASE[2], ARM_EASE[3]];
             let mut rest = ARM_REST;
-            if way > 0.0 {
+            if way > 0.0 || self.wary > 0.0 {
                 // The arm heads for the posture it will end in, so it does not wind itself up on the way.
-                let (mut e, was) = self.ends;
-                let new = (was.translation - h.goal.translation).length() > 0.05 || (was.rotation * h.goal.rotation.conjugate()).w.abs() < 0.97;
                 let easy = if self.jobs.front() == Some(&Step::Fetch) { BELT_REST } else { ARM_REST };
-                if new { e = easy; }
+                let mut e = easy;
                 let mut end = hand_goal(i, &h.goal, goal, 14.0, tight);
-                for _ in 0..if new { 60 } else { 1 } {
+                for _ in 0..12 {
                     (end.clear, end.short) = trunk.clear(&self.chain[i].lay(chest, &e), i, tight);
                     self.chain[i].reach(chest, &mut e, &easy, &ease, &end, 1);
                 }
-                self.ends = (e, h.goal);
+                // Whoever got to the gun with the elbow the wrong way round goes on until it is right.
+                let far = (0..MAX).map(|n| (e[n] - c[n]).length()).fold(0.0, f64::max);
+                self.wound[i] = far > if self.wound[i] { 0.25 } else { 0.5 };
                 rest = e;
                 for e in &mut ease { *e += 60.0 * way; }
             }
@@ -350,7 +354,11 @@ impl Shooter {
     fn sprawl(&mut self, p: &mut Person, w: &mut World) {
         let floor = p.life.as_ref().is_some_and(|l| l.on_floor());
         let falls = p.instinct.as_ref().is_some_and(|d| d.falling() > if self.sprawls { 0.1 } else { 0.7 });
-        let now = self.gun.is_some() && self.seek.is_none() && self.stoop.is_none() && p.life.is_some() && (floor || falls);
+        // The arms come back once he stands: from hanging beside him they find their way, from the floor they do not.
+        let pel = w.kin[p.seg[0] as usize].v.length();
+        let stands = (w.kin[p.seg[CHEST] as usize].q * V3::Y).y > 0.93 && pel < 0.45 && w.origin(p.seg[0]).y - p.balance.floor > 0.85 * p.leg;
+        self.stood = if stands && !floor && !falls { self.stood + 1.0 / RATE } else { 0.0 };
+        let now = self.gun.is_some() && self.seek.is_none() && self.stoop.is_none() && p.life.is_some() && (floor || falls || self.sprawls && self.stood < 0.2);
         if now {
             if !self.sprawls {
                 self.let_go(w, 0);
@@ -359,7 +367,14 @@ impl Shooter {
             }
             (self.gather, self.stumbles) = (Some(0.0), true);
         } else if self.sprawls { self.lift = self.gun.map(|g| (w.guns[g].pose(w), 0.0)); }
+        self.wary = if now { 3.0 } else { (self.wary - 1.0 / RATE).max(0.0) };
         self.sprawls = now;
+        // Rolling about and then turning round to the target, the gun goes with the body and does not lag behind it.
+        if self.stumbles && self.gather.is_some() && self.stoop.is_none() {
+            let yaw = |s: usize| yaw_of(w.kin[p.seg[s] as usize].q);
+            (self.hips, self.square) = (yaw(0), yaw(CHEST));
+            if now { self.aim.yaw = Ease::at(self.hips); self.aim.was.0 = self.hips; }
+        }
     }
 
     /// Up from the floor with a gun: stand, turn to where it is wanted, and only then hold it out.

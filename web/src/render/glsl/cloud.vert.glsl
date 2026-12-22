@@ -12,11 +12,12 @@ void main() {
   float many = aLook.z / (aLook.z + 1.5);
   vec3 tint = vec3(0.66, 0.72, 0.79);
   if (aLook.x >= 0.0) {
-    // A heap has the colour of light that met many grains, one grain alone is much paler (Kubelka and Munk).
-    vec3 heap = powder(int(aLook.x + 0.5));
-    tint = mix(1.0 - sq2((1.0 - heap) / (1.0 + heap)), heap, many);
+    // A heap has the colour of light that met many grains, one grain alone is much paler (Kubelka and Munk), the more so
+    // as most of the light only bends a little round it.
+    vec3 heap = powder(int(aLook.x + 0.5)), lost = sq2((1.0 - heap) / (1.0 + heap));
+    tint = mix((1.0 - lost) / (1.0 - 0.55 * lost), heap, many);
   }
-  vec3 l = uSunE * sun * 0.25 * (dustPhase(dot(v, uSunDir)) * exp(-aLook.y) + 0.17 * many * exp(-0.35 * aLook.y));
+  vec3 l = uSunE * sun * 0.25 * (dustPhase(dot(v, uSunDir)) * exp(-aLook.y) + 0.1 * many * exp(-0.35 * aLook.y));
   l += airGlow(p) * (0.35 + 0.65 * exp(-0.7 * aLook.w));
   if (uFlashOn > 0.0) {
     vec3 d = p - uFlashPos; float r = length(d);

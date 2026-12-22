@@ -15,6 +15,7 @@ mod on {
     #[inline(always)] pub fn div(a: Four, b: Four) -> Four { unsafe { _mm_div_ps(a, b) } }
     #[inline(always)] pub fn min(a: Four, b: Four) -> Four { unsafe { _mm_min_ps(a, b) } }
     #[inline(always)] pub fn max(a: Four, b: Four) -> Four { unsafe { _mm_max_ps(a, b) } }
+    #[inline(always)] pub fn any(a: Four) -> bool { unsafe { _mm_movemask_ps(_mm_cmpgt_ps(a, _mm_setzero_ps())) != 0 } }
 }
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 mod on {
@@ -29,6 +30,7 @@ mod on {
     #[inline(always)] pub fn div(a: Four, b: Four) -> Four { f32x4_div(a, b) }
     #[inline(always)] pub fn min(a: Four, b: Four) -> Four { f32x4_pmin(a, b) }
     #[inline(always)] pub fn max(a: Four, b: Four) -> Four { f32x4_pmax(a, b) }
+    #[inline(always)] pub fn any(a: Four) -> bool { v128_any_true(f32x4_gt(a, f32x4_splat(0.0))) }
 }
 #[cfg(not(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128"))))]
 mod on {
@@ -43,6 +45,7 @@ mod on {
     #[inline(always)] pub fn div(a: Four, b: Four) -> Four { both(a, b, |a, b| a / b) }
     #[inline(always)] pub fn min(a: Four, b: Four) -> Four { both(a, b, f32::min) }
     #[inline(always)] pub fn max(a: Four, b: Four) -> Four { both(a, b, f32::max) }
+    #[inline(always)] pub fn any(a: Four) -> bool { a.iter().any(|v| *v > 0.0) }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -54,6 +57,10 @@ impl F4 {
     #[inline(always)] pub fn max(self, b: f32) -> F4 { F4(on::max(self.0, on::all(b))) }
     #[inline(always)] pub fn abs(self) -> F4 { F4(on::max(self.0, on::sub(on::all(0.0), self.0))) }
     #[inline(always)] pub fn over(self, b: F4) -> F4 { F4(on::div(self.0, b.0)) }
+    /// The lesser of each two.
+    #[inline(always)] pub fn both(self, b: F4) -> F4 { F4(on::min(self.0, b.0)) }
+    /// Whether any of them is above nothing.
+    #[inline(always)] pub fn any(self) -> bool { on::any(self.0) }
     #[inline(always)] pub fn sum(self) -> f64 { let a = on::list(self.0); ((a[0] + a[1]) + (a[2] + a[3])) as f64 }
 }
 macro_rules! op { ($t:ident, $f:ident) => {

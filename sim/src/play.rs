@@ -1,6 +1,7 @@
 //! A running game: the world, everything that was put into it, and the last ten seconds to go back to.
 //! Rewinding restores a saved world and plays the same input again, so what comes back is what happened.
 use crate::hand;
+use crate::gun::{self, gunmech::rig::Stroke, stand::Stand};
 use crate::math::*;
 use crate::person;
 use crate::view::{self, Views};
@@ -31,8 +32,6 @@ pub mod input {
     pub const DROP: u32 = 5;
     /// person, body of a gun, or 0 for the nearest.
     pub const FETCH: u32 = 10;
-    /// person, 1 to help him keep his balance a little, 0 to leave him to himself.
-    pub const STEADY: u32 = 11;
     /// body, or 0 for the loose thing at the point; point; strength in newtons.
     pub const GRAB: u32 = 6;
     /// point to pull it to.
@@ -43,6 +42,14 @@ pub mod input {
     pub const PUSH: u32 = 12;
     /// body, point, impulse: a blow without a hand, for tests and films.
     pub const SHOVE: u32 = 9;
+    /// stand, seconds the finger stays.
+    pub const SQUEEZE: u32 = 13;
+    /// stand, seconds back, at the end and forward, how far back in metres, and the strength of the arm in newtons.
+    pub const PUMP: u32 = 14;
+    /// stand. One shell up the tube.
+    pub const FEED: u32 = 15;
+    /// how many, and two corners. Spent pistol cases let go over a stretch of floor.
+    pub const CASES: u32 = 16;
 }
 
 pub struct Play {
@@ -92,7 +99,7 @@ impl Play {
             if self.world.tick > self.head {
                 self.head = self.world.tick;
                 if self.world.tick % every == 0 {
-                    self.keys.push_back(still(&self.world));
+                    self.keys.push_back(still(&mut self.world));
                     if self.keys.len() > KEYS { self.keys.pop_front(); }
                 }
             }
@@ -118,7 +125,7 @@ impl Play {
             self.run(1);
             let t = self.world.tick;
             if t % near != 0 || t % self.every() == 0 || self.near.iter().any(|k| k.tick == t) { continue; }
-            self.near.push_back(still(&self.world));
+            self.near.push_back(still(&mut self.world));
             if self.near.len() > NEAR { self.near.pop_front(); }
         }
         self.world.events.clear();
@@ -129,10 +136,10 @@ impl Play {
 }
 
 /// A copy to go back to. What flashed and sounded on the way there has been shown.
-fn still(w: &World) -> World {
-    let mut k = w.clone();
-    k.events.clear();
-    k.gas.glow.clear();
+fn still(w: &mut World) -> World {
+    let (events, glow) = (std::mem::take(&mut w.events), std::mem::take(&mut w.gas.glow));
+    let k = w.clone();
+    (w.events, w.gas.glow) = (events, glow);
     k
 }
 
@@ -148,7 +155,7 @@ fn apply(w: &mut World, i: Input) {
             let moving = |v: [f64; 2]| v[0].abs() + v[1].abs() > 0.05;
             let v = [a[1], a[2]];
             if moving(q.cmd.vel) && !moving(v) { q.cmd.anchor = [c.x, c.z]; }
-            q.cmd = person::Command { vel: v, heading: a[3], crouch: a[4], anchor: q.cmd.anchor };
+            q.cmd = person::Command { vel: v, heading: a[3], crouch: a[4], anchor: q.cmd.anchor, thrown: false };
         }
         input::AIM | input::TRIGGER => {
             let Some(s) = w.people.get_mut(a[0] as usize).and_then(|p| p.shooter.as_mut()) else { return };
@@ -160,7 +167,6 @@ fn apply(w: &mut World, i: Input) {
             s.ask(&w.people[a[0] as usize], w, match i.kind { input::RELOAD => Act::Ready, input::DROP if s.gun.is_some() => Act::Drop, input::DROP => Act::Fetch(0), _ => Act::Fetch(a[1] as u32) });
             w.people[a[0] as usize].shooter = Some(s);
         }
-        input::STEADY => if let Some(q) = w.people.get_mut(a[0] as usize) { q.steady = (a[1] > 0.5).then(Default::default); },
         input::GRAB => hand::grab(w, a[0] as u32, p, a[4]),
         input::HAUL => hand::haul(w, v3(a[0], a[1], a[2])),
         input::PUSH => hand::push(w, a[0] as u32, p, v3(a[4], 0.0, a[5]), a[6]),
@@ -170,6 +176,18 @@ fn apply(w: &mut World, i: Input) {
             let dir = v3(a[4], a[5], a[6]).normalize();
             w.fire(&crate::damage::Muzzle { kind, gun: i.kind - 100, dt: 0.0, pos: p, dir, vel: dir * speed, gas_mass: gas, gas_pressure: 35e6, gas_temperature: 1400.0 });
         }
+        input::SQUEEZE | input::PUMP | input::FEED => {
+            let mut stands = std::mem::take(&mut w.stands);
+            if let Some(s) = stands.get_mut(a[0] as usize) {
+                match i.kind {
+                    input::SQUEEZE => s.squeeze(w, a[1]),
+                    input::PUMP => s.pump(w, Stroke { start: 0.0, back: a[1], dwell: a[2], forward: a[3], depth: a[4] }, a[5]),
+                    _ => s.feed(w),
+                }
+            }
+            w.stands = stands;
+        }
+        input::CASES => gun::scatter(w, 0, a[0] as usize, p, v3(a[4], a[5], a[6])),
         input::SHOVE => w.impulse_at(a[0] as u32, p, v3(a[4], a[5], a[6])),
         _ => {}
     }
@@ -191,6 +209,16 @@ pub fn arm(w: &mut World, person: usize, rounds: usize, kind: usize) {
     let full = w.guns[g].mech.well().map(|m| m.capacity as usize);
     let spares = full.map_or(vec![], |full| [1, 2].map(|n| { gun::add_magazine(w, AnyMagazine::loaded(kind, full, seed * 100 + n), at, Q::IDENTITY); w.mags.len() - 1 }).to_vec());
     person::shooter::arm(w, person, g, &spares, person::shooter::Order::at(ahead, 0.0));
+}
+
+/// Put a loaded pump gun on a stand, its bore at this point, `yaw` as for people and `rise` upward from there.
+#[no_mangle]
+pub unsafe extern "C" fn sim_stand(host: *mut crate::ffi::Host, rounds: u32, x: f64, y: f64, z: f64, yaw: f64, rise: f64) {
+    let w = &mut (*host).world;
+    let mech = gun::gunmech::AnyGun::loaded(2, rounds as usize, w.guns.len() as u64 + 1);
+    let g = gun::add(w, mech, v3(x, y, z), rot_y(yaw) * rot_x(-rise));
+    let s = Stand::new(w, g);
+    w.stands.push(s);
 }
 
 /// `host` comes from `sim_new` and is used up: spawn people and set brains first.

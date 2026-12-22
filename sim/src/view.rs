@@ -68,7 +68,7 @@ impl Views {
             let b = &w.bodies[i];
             if !b.alive { continue; }
             match b.tag {
-                Tag::Prop(d) => { of[id::BODIES].push(d as f32); pose(&mut of[id::BODIES], w.origin(i as u32), w.kin[i].q); of[id::IDS].push(i as f32); }
+                Tag::Prop(d) => { of[id::BODIES].push(d as f32); let (x, q) = w.shown(i as u32); pose(&mut of[id::BODIES], x, q); of[id::IDS].push(i as f32); }
                 Tag::Round(k) => {
                     let r = &w.rounds[k as usize];
                     let (x, q) = r.head(w);
@@ -78,7 +78,7 @@ impl Views {
             }
         }
         for p in &w.people {
-            for s in 0..SEGS { pose(&mut of[id::BONES], w.origin(p.seg[s]), w.kin[p.seg[s] as usize].q); }
+            for b in p.seg { let (x, q) = w.shown(b); pose(&mut of[id::BONES], x, q); }
             for finger in p.fingers().iter().flatten() { put(&mut of[id::FINGERS], finger); }
             put(&mut of[id::FACE], &p.face(w.tick, h));
             match &p.soft { Some(s) => s.show(p, w, &mut of[id::SOFT]), None => of[id::SOFT].push(0.0) }
@@ -151,13 +151,14 @@ impl Views {
         // What moved while the shutter was open is smeared along its way.
         let open = 0.5 * (w.tick - since.min(w.tick)) as f64 * h;
         for c in &w.gas.clouds {
-            let mut s = c.spread;
+            let (at, mut s) = c.now(w.tick, h);
             let way = c.v * open.min(((w.tick - c.first) as f64 + 1.0) * h);
             s.along(way.clamp_length_max(0.35), 1.0 / 12.0);
-            vec(&mut of[id::CLOUDS], c.now(w));
+            vec(&mut of[id::CLOUDS], at);
             put(&mut of[id::CLOUDS], &s.0);
             put(&mut of[id::CLOUDS], &[c.area, if c.of == crate::gas::SMOKE { -1.0 } else { c.of as f64 }]);
         }
+        w.gas.shine(w.tick, h);
         // All the burning gas of one shot as one lamp. The share of a glow that eyes see grows about as the seventh power
         // of its temperature.
         for f in w.gas.flashes.clone() {
@@ -241,7 +242,7 @@ pub fn def(o: &mut Vec<f32>, d: &crate::damage::Def) {
 struct Sketch { lines: Vec<f32>, points: Vec<f32>, arrows: Vec<f32>, arcs: Vec<f32>, areas: Vec<f32>, n: usize }
 
 mod ink {
-    pub const HELP: f64 = 0.0;
+    pub const HAND: f64 = 0.0;
     pub const BULLET: f64 = 1.0;
     pub const SUPPORT: f64 = 2.0;
     pub const FORCE: f64 = 3.0;
@@ -289,7 +290,7 @@ pub fn overlay(o: &mut Vec<f32>, w: &World) {
         let p = &w.pairs[i as usize];
         if !p.touching { continue; }
         let (a, b) = (who(w, p.a), who(w, p.b));
-        let (at, f) = (w.kin[p.a as usize].x + p.ca_r, (p.n * p.load() + p.lt) / w.rates.h);
+        let (at, f) = (w.kin[p.a as usize].x + p.ca_r, (p.n * p.load() + p.drag()) / w.rates.h);
         // The floor pushes the man, not the other way round.
         let f = if p.b == 0 || (a.is_some() && b.is_none()) { -f } else { f };
         if f.length() > if a.is_some() && a == b { 20.0 } else { 4.0 } { s.arrow(at, f * LONG, ink::FORCE); }
@@ -317,11 +318,6 @@ pub fn overlay(o: &mut Vec<f32>, w: &World) {
         s.line(foot, stop, ink::WEIGHT);
         s.dot(c, 4.5, ink::WEIGHT);
         s.dot(stop, 3.0, ink::WEIGHT);
-        // The hidden help the player's own shooter gets, five times as long as other forces, and its turning.
-        if let Some(h) = &p.steady {
-            if h.push.length() > 1.0 { s.arrow(c, h.push * LONG * 5.0, ink::HELP); }
-            if h.turn.length() > 0.5 { s.arc(c, (h.turn * TURN).clamp_length_max(5.0), 0.12, ink::HELP); }
-        }
     }
     // Where the barrel of a gun in somebody's hands points now.
     for i in 0..w.people.len() {
@@ -332,7 +328,7 @@ pub fn overlay(o: &mut Vec<f32>, w: &World) {
         s.line(at, at + d * far, ink::BULLET);
         s.dot(at + d * far, 2.5, ink::BULLET);
     }
-    if let Some((_, at, f)) = crate::hand::feel(w) { s.dot(at, 4.0, ink::HELP); s.arrow(at, f * LONG, ink::HELP); }
+    if let Some((_, at, f)) = crate::hand::feel(w) { s.dot(at, 4.0, ink::HAND); s.arrow(at, f * LONG, ink::HAND); }
     o.clear();
     put(o, &[s.lines.len() as f64, s.points.len() as f64, s.arrows.len() as f64, s.arcs.len() as f64, s.n as f64]);
     for part in [&s.lines, &s.points, &s.arrows, &s.arcs, &s.areas] { o.extend(part); }

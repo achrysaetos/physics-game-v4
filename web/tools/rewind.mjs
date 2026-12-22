@@ -19,7 +19,7 @@ const room = JSON.parse(read('spec/room.json')), { shooter, people } = room.spaw
 const cast = [{ id: 'shooter', ...shooter, armed: 15 }, ...people.slice(0, 4).map((s, i) => ({ id: `p0${i + 1}`, ...s }))];
 const e = await Engine.load({
   wasm: 'web/public/assets/sim.wasm', brain: 'web/public/assets/brain.bin', soft: 'web/public/assets/people/soft/', settle: 1.2, materials: read('spec/materials.json').toString(), room: read('spec/room.json').toString(),
-  people: cast.map(({ id, pos, yaw, armed }) => ({ id, def: read(`spec/people/${id}.json`).toString(), x: pos[0], y: pos[1], z: pos[2], yaw, armed })),
+  stands: [], people: cast.map(({ id, pos, yaw, armed }) => ({ id, def: read(`spec/people/${id}.json`).toString(), x: pos[0], y: pos[1], z: pos[2], yaw, armed })),
 });
 
 let n = 0, faults = 0, scars = [];
