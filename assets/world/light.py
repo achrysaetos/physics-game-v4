@@ -55,6 +55,7 @@ def inside(P):
 if __name__ == '__main__':
     B.inside = inside; todo = [x for x in sys.argv[1:] if x in ('map', 'grid')] or ['map', 'grid']; p = f'{B.OUT}/light.json'; j = json.load(open(p)) if os.path.exists(p) else {}
     j['units'] = {'irradiance': 'kilolux'}; j['sun'] = dict(dir=SP.SHOP.sun_dir().tolist(), kilolux=SP.SHOP.SUN_LUX / 1000, colour=SC.kelvin_rgb(SP.SHOP.SUN_K).tolist()); st = static_scene()
-    if 'grid' in todo: j['grid'] = B.probe_grid(st)
+    # A probe gathers over 32 directions, so it needs a fifth of the shop's samples.
+    if 'grid' in todo: q = B.Q; B.Q = min(q, .2); j['grid'] = B.probe_grid(st); B.Q = q
     if 'map' in todo: j['map'] = B.light_map(st)
     os.makedirs(B.OUT, exist_ok=True); json.dump(j, open(p, 'w'), indent=1); print('done')
