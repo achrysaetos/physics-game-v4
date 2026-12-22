@@ -224,6 +224,8 @@ impl World {
         }
     }
 
+    pub fn parted(&self, a: u32, b: u32) -> bool { self.apart.contains(&(a.min(b), a.max(b))) }
+
     pub fn let_meet(&mut self, a: u32, b: u32) { self.apart.retain(|p| *p != (a.min(b), a.max(b))); }
 
     pub fn sleep_now_dirty(&mut self) { self.sleep_dirty = true; }
@@ -244,6 +246,13 @@ impl World {
         let k = &mut self.kin[b as usize];
         k.v += j * k.im;
         k.w += k.ii * (p - k.x).cross(j);
+    }
+
+    pub fn twist(&mut self, b: u32, j: V3) {
+        if b == 0 { return; }
+        self.wake(b);
+        let k = &mut self.kin[b as usize];
+        k.w += k.ii * j;
     }
 
     pub fn wake(&mut self, b: u32) {

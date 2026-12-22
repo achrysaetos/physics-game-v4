@@ -1,0 +1,147 @@
+//! What a person does with a pistol: hold it, shoot it, feed it, clear it, drop it. Every number is measured on the gun.
+use gunmech::{Magazine, Pistol, Round, Spec};
+use sim::gun;
+use sim::math::*;
+use sim::person::{self, shooter::{self, Act, Order}, *};
+use sim::world::*;
+use std::sync::Arc;
+
+struct Range { w: World, me: usize, g: usize, order: Order }
+
+impl Range {
+    fn new(rounds: usize) -> Self {
+        let mut w = World::new(serde_json::from_str(include_str!("../../spec/materials.json")).unwrap());
+        let c = w.mat("concrete");
+        w.add_static_box(v3(6.0, 0.1, 6.0), v3(0.0, -0.1, 0.0), Q::IDENTITY, c);
+        let def: PersonDef = serde_json::from_str(include_str!("../../spec/people/p01.json")).unwrap();
+        let me = person::spawn(&mut w, Arc::new(def), V3::ZERO, 0.0);
+        let s = Arc::new(Spec::pistol());
+        let mech = Pistol::new(s.clone(), 1).with_magazine(Magazine::loaded(&s, rounds, 1)).with_chambered(Round::live(0.3)).with_hammer_cocked();
+        let g = gun::add(&mut w, mech, v3(0.0, 1.5, 0.5), Q::IDENTITY);
+        gun::add_magazine(&mut w, s.clone(), Magazine::loaded(&s, 16, 5), v3(1.0, 0.5, 0.0), Q::IDENTITY);
+        let order = Order::at(v3(0.0, 1.45, 7.0), 1.0);
+        shooter::arm(&mut w, me, g, &[0], order);
+        let mut r = Range { w, me, g, order };
+        r.run(1.0, |_| {});
+        r
+    }
+
+    fn step(&mut self) {
+        self.w.people[self.me].shooter.as_mut().unwrap().order = self.order;
+        self.w.step();
+    }
+
+    fn run(&mut self, secs: f64, mut see: impl FnMut(&Range)) {
+        for _ in 0..(secs / self.w.rates.h).round() as u64 { self.step(); see(self); }
+    }
+
+    /// Press the trigger for a tenth of a second at each of these times, and watch for `secs`.
+    fn shoot(&mut self, at: &[f64], secs: f64, mut see: impl FnMut(&Range, f64)) {
+        for i in 0..(secs / self.w.rates.h).round() as u64 {
+            let t = i as f64 * self.w.rates.h;
+            self.order.trigger = at.iter().any(|a| t >= *a && t < a + 0.1);
+            self.step();
+            see(self, t);
+        }
+    }
+
+    fn ask(&mut self, a: Act) {
+        let mut s = self.w.people[self.me].shooter.take().unwrap();
+        s.ask(&self.w, a);
+        self.w.people[self.me].shooter = Some(s);
+    }
+
+    /// Run until the hands are done, and how long that took.
+    fn done(&mut self, most: f64) -> f64 {
+        let from = self.w.time();
+        while !self.w.people[self.me].shooter.as_ref().unwrap().jobs.is_empty() {
+            self.step();
+            assert!(self.w.time() - from < most, "still at it after {most} s");
+        }
+        self.w.time() - from
+    }
+
+    /// Degrees the muzzle points left of and above the target.
+    fn off(&self) -> (f64, f64) {
+        let (at, d) = self.w.guns[self.g].bore(&self.w);
+        let t = self.order.target - at;
+        let a = |v: V3| (atan2(v.x, v.z).to_degrees(), atan2(v.y, (v.x * v.x + v.z * v.z).sqrt()).to_degrees());
+        (a(d).0 - a(t).0, a(d).1 - a(t).1)
+    }
+
+    fn live(&self) -> bool { self.w.guns[self.g].mech.chambered().is_some_and(|r| !r.spent) }
+}
+
+#[test]
+fn holds_the_gun_on_the_target() {
+    let mut r = Range::new(16);
+    let mut worst = 0.0f64;
+    r.run(2.0, |r| { let (y, q) = r.off(); worst = worst.max(y.abs()).max(q.abs()); });
+    println!("never more than {worst:.2} degrees off");
+    assert!(worst < 1.2);
+}
+
+#[test]
+fn a_fast_pair_climbs_and_comes_back() {
+    let mut r = Range::new(16);
+    let (mut shots, mut peak, mut second, mut n) = (vec![], 0.0f64, 0.0, 0);
+    r.shoot(&[0.3, 0.5], 1.2, |r, t| {
+        let q = r.off().1;
+        if r.w.guns[0].fired > n { n = r.w.guns[0].fired; shots.push(t); if n == 2 { second = q; } }
+        if n == 1 { peak = peak.max(q); }
+    });
+    println!("shots at {shots:.3?}, muzzle up {peak:.1} degrees, {second:.1} off at the second; {:?} at the end", r.off());
+    assert_eq!(shots.len(), 2);
+    assert!((shots[1] - shots[0] - 0.2).abs() < 0.03);
+    assert!(peak > 6.0 && peak < 20.0);
+    assert!(second.abs() < 3.0 && r.off().1.abs() < 1.5);
+}
+
+#[test]
+fn shoots_dry_and_reloads() {
+    let mut r = Range::new(1);
+    r.shoot(&[0.2, 0.5], 1.0, |_, _| {});
+    assert!(r.w.guns[0].fired == 2 && r.w.guns[0].mech.slide_locked());
+    r.ask(Act::Ready);
+    let took = r.done(4.0);
+    println!("reloaded in {took:.2} s");
+    assert!(r.live() && r.w.guns[0].mech.in_battery());
+    r.shoot(&[0.8], 1.2, |_, _| {});
+    assert_eq!(r.w.guns[0].fired, 3);
+}
+
+#[test]
+fn slack_hands_jam_the_gun_and_clear_it() {
+    let mut r = Range::new(16);
+    r.order.firm = 0.15;
+    r.run(0.3, |_| {});
+    r.shoot(&[0.1, 0.31, 0.52, 0.73], 1.2, |_, _| {});
+    assert!(!r.live(), "it should have failed to feed after {} shots", r.w.guns[0].fired);
+    r.order.firm = 1.0;
+    r.run(0.4, |_| {});
+    r.ask(Act::Ready);
+    println!("cleared in {:.2} s", r.done(4.0));
+    assert!(r.live() && r.w.guns[0].mech.in_battery());
+}
+
+#[test]
+fn a_dropped_gun_lies_on_the_floor_and_does_not_go_off() {
+    let mut r = Range::new(16);
+    r.ask(Act::Drop);
+    r.run(2.0, |_| {});
+    let b = r.w.guns[0].body as usize;
+    println!("lies at {:.3?}", r.w.kin[b].x);
+    assert!(r.w.people[r.me].shooter.as_ref().unwrap().gun.is_none());
+    assert!(r.w.kin[b].x.y < 0.15 && r.w.kin[b].v.length() < 0.2 && r.w.guns[0].fired == 0);
+}
+
+#[test]
+fn a_copy_of_the_world_goes_on_the_same() {
+    let mut r = Range::new(1);
+    r.shoot(&[0.2, 0.5], 1.0, |_, _| {});
+    r.ask(Act::Ready);
+    r.run(1.0, |_| {});
+    let mut c = Range { w: r.w.clone(), me: r.me, g: r.g, order: r.order };
+    for r in [&mut r, &mut c] { r.run(1.0, |_| {}); }
+    assert_eq!(r.w.hash(), c.w.hash());
+}
