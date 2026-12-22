@@ -15,15 +15,17 @@ struct Pixel {
   vec3 p, n, v, albedo, f0; float rough, metal, nv; int cls; vec4 params;
 };
 
-vec3 evalLight(Pixel s, vec3 l, vec3 e, float shadow) {
+/** `edge` is the width in metres over which the shadow falls off here. */
+vec3 evalLight(Pixel s, vec3 l, vec3 e, float shadow, float edge) {
   float nl = dot(s.n, l), nls = saturate(nl);
   vec3 h = normalize(l + s.v);
   float nh = saturate(dot(s.n, h)), vh = saturate(dot(s.v, h));
   vec3 diffuse = s.albedo * (1.0 - s.metal);
   if (s.cls == CLASS_SKIN) {
-    vec3 w = vec3(0.42, 0.16, 0.08) * (0.35 + 0.65 * s.params.x);
+    // Red light travels about 3.5 mm in skin, green 1.2 and blue 0.6: far round a nostril, hardly round a neck.
+    vec3 w = vec3(0.02, 0.01, 0.005) + vec3(0.33, 0.12, 0.06) * s.params.x;
     vec3 d = saturate((vec3(nl) + w) / sq2(1.0 + w));
-    vec3 sh = vec3(pow(shadow, 0.62), shadow, shadow);
+    vec3 sh = pow(vec3(shadow), 1.0 / (1.0 + vec3(0.0035, 0.0012, 0.0006) / max(edge, 0.004)));
     float a2 = sq(sq(s.rough)), b2 = sq(sq(s.rough * 0.55));
     float spec = mix(D_GGX(a2, nh) * V_Smith(a2, s.nv, nls), D_GGX(b2, nh) * V_Smith(b2, s.nv, nls), 0.18);
     return e * (diffuse * d * sh / PI + spec * F_Schlick(vec3(0.028), vh) * nls * shadow);
@@ -81,8 +83,8 @@ void main() {
   s.f0 = mix(vec3(0.04), s.albedo, s.metal); s.params = g4;
 
   float jitter = ign(gl_FragCoord.xy, uFrame);
-  float shadow = texelFetch(uSun, px, 0).r;
-  vec3 c = evalLight(s, uSunDir, uSunE, shadow);
+  vec2 sun = texelFetch(uSun, px, 0).rg; float shadow = sun.r;
+  vec3 c = evalLight(s, uSunDir, uSunE, shadow, sun.g * 32.0 * uProjInfo.y * dot(s.p - uCam, uCamFwd) * uRes.w);
 
   float ao = textureLod(uAo, vUv, 0.0).r * g4.w;
   float occ = textureLod(uOcclusion, vUv, 0.0).r;
@@ -108,7 +110,7 @@ void main() {
     }
     // Light leaves the gas in all directions, a little less straight back over the gun.
     float lobe = 0.8 + 0.3 * dot(-l, uFlashDir);
-    c += evalLight(s, l, uFlashI * lobe / max(r2, 0.0009), lit / 6.0);
+    c += evalLight(s, l, uFlashI * lobe / max(r2, 0.0009), lit / 6.0, uFlashSize * 0.5);
   }
   vec3 diffuse = s.albedo * (1.0 - s.metal);
   if (s.cls == CLASS_CLOTH) diffuse *= 1.0 + 0.4 * s.params.x * pow(1.0 - s.nv, 3.0);

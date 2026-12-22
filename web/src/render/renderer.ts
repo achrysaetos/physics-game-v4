@@ -13,6 +13,7 @@ import ssrFs from './glsl/ssr.frag.glsl?raw';
 import compositeFs from './glsl/composite.frag.glsl?raw';
 import taaFs from './glsl/taa.frag.glsl?raw';
 import bloomDownFs from './glsl/bloomdown.frag.glsl?raw';
+import aroundFs from './glsl/around.frag.glsl?raw';
 import bloomUpFs from './glsl/bloomup.frag.glsl?raw';
 import toneFs from './glsl/tone.frag.glsl?raw';
 import resolveFs from './glsl/resolve.frag.glsl?raw';
@@ -46,7 +47,7 @@ import { SunShadow, draw } from './sun';
 import { clearFilm, Kind, SurfaceFactory, type Batch } from './surfaces';
 import { View } from './view';
 import { levelsOf, pickLevel } from './lod';
-import { loadWorld, ROUND_STEPS } from './world';
+import { loadWorld, ROUND_STEPS, type Leaning } from './world';
 
 export interface Renderer {
   render(frame: FrameInput, camera: CameraState, options?: RenderOptions): void;
@@ -117,11 +118,13 @@ class ShopRenderer implements Renderer {
   private lit!: THREE.WebGLRenderTarget; private ssr!: THREE.WebGLRenderTarget; private hdr!: THREE.WebGLRenderTarget;
   private history!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private bloom: THREE.WebGLRenderTarget[] = [];
+  private leaning: Leaning[] = [];
+  private around!: THREE.WebGLRenderTarget;
   private picture!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private tiles!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private occlusion!: THREE.WebGLRenderTarget; private air!: THREE.WebGLRenderTarget;
 
-  private readonly pass: Record<'ao' | 'aoFilter' | 'sunMask' | 'sunFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'resolve' | 'dof' | 'tiles' | 'motion' | 'down' | 'up' | 'tone', Pass>;
+  private readonly pass: Record<'ao' | 'aoFilter' | 'sunMask' | 'sunFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'resolve' | 'dof' | 'tiles' | 'motion' | 'down' | 'up' | 'around' | 'tone', Pass>;
   private readonly tex: Record<'gAlbedo' | 'gNormal' | 'gMotion' | 'gIndirect' | 'gParams' | 'gDepth' | 'uAo' | 'uSun' | 'uRaw' | 'uLit' | 'uSsr' | 'uOcclusion' | 'uAir', THREE.IUniform<THREE.Texture | null>>;
   private readonly flash: Flash;
   private readonly haze: Air;
@@ -205,7 +208,8 @@ class ShopRenderer implements Renderer {
       motion: new Pass('motion-blur', glsl(motionFs), { ...all, uSource: t(), uTiles: t(), uShutter: u(0.5) }),
       down: new Pass('bloom-down', glsl(bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
       up: new Pass('bloom-up', glsl(bloomUpFs), { ...all, uSource: t(), uWeight: u(0.5) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
-      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, uSource: t(), uBloom: t(), uGrain: u(0.012), uSquashed: u(0), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
+      around: new Pass('around', glsl(aroundFs), { ...all, uSource: t() }),
+      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uSquashed: u(0), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
     this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
@@ -225,8 +229,9 @@ class ShopRenderer implements Renderer {
       for (const rt of [...(this.history ?? []), ...(this.picture ?? []), ...this.bloom]) rt.dispose();
       this.history = [target(width, height, [{}]), target(width, height, [{}])];
       this.picture = [target(width, height, [{}]), target(width, height, [{}])];
-      this.bloom = [];
+      this.bloom = []; this.around?.dispose();
       for (let i = 0, bw = width, bh = height; i < 6; i++) { bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); this.bloom.push(target(bw, bh, [{}])); }
+      this.around = target(this.bloom[3]!.width, this.bloom[3]!.height, [{ format: THREE.RedFormat, filter: THREE.NearestFilter }]);
       this.out.value.set(width, height);
       this.reset = true;
     }
@@ -303,6 +308,7 @@ class ShopRenderer implements Renderer {
       this.gi.setBaked(loaded.grid);
       this.fixed = loaded.batches; this.scars.clear(); this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces; this.folds = loaded.folds;
       this.skeletons.setPeople(loaded.specs);
+      this.leaning = loaded.leaning;
       this.films = loaded.films.map((f) => clearFilm(f.geometry, f.person, { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU }));
       this.blood.setPeople(loaded.specs, loaded.blood);
       this.occluders.setWorld(loaded.specs, loaded.capsules);
@@ -348,7 +354,7 @@ class ShopRenderer implements Renderer {
     return most;
   }
 
-  private cuts(options: RenderOptions): void {
+  private cuts(options: RenderOptions, frame: FrameInput): void {
     const room = this.world!.room, cam = this.view.camera.position, H = room.size[1];
     const auto = (nx: number, nz: number, d: number) => {
       const v = new THREE.Vector2(cam.x - nx * d, cam.z - nz * d);
@@ -360,6 +366,16 @@ class ShopRenderer implements Renderer {
     };
     // With the ceiling off, the walls end where it hung.
     const top = THREE.MathUtils.lerp(H + 1, H - 0.001, options.cut?.ceiling ?? amount.ceiling);
+    const at = new THREE.Vector3();
+    for (const l of this.leaning) {
+      let stands = 0;
+      for (let o = 0; o < frame.bodies.length; o += STRIDE.bodies) {
+        if (frame.world.bodyMeshes[frame.bodies[o]!] !== l.mesh) continue;
+        at.fromArray(frame.bodies, o + 1);
+        for (const h of l.home) stands = Math.max(stands, 1 - THREE.MathUtils.smoothstep(at.distanceTo(h), 0.03, 0.2));
+      }
+      l.plane.value.w = THREE.MathUtils.lerp(H + 1, 0.16, (options.cut?.[l.wall] ?? amount[l.wall]) * stands);
+    }
     for (const g of Object.keys(amount) as CutGroup[]) {
       const a = options.cut?.[g] ?? amount[g];
       const low = g === 'ceiling' ? -1 : 0.16;
@@ -386,7 +402,7 @@ class ShopRenderer implements Renderer {
     if (paused) this.prev = null;
     this.debug.value = options.debug && options.debug !== 'linear' ? DEBUG[options.debug] : 0;
     this.pass.tone.material.uniforms.uLinear!.value = options.debug === 'linear' ? 1 : 0;
-    this.cuts(options);
+    this.cuts(options, frame);
 
     this.marks.update(frame.marks, frame.scars);
     this.uploadPoses(frame);
@@ -490,6 +506,7 @@ class ShopRenderer implements Renderer {
     this.tex.gDepth.value = this.mirrors.depth; this.tex.uAo.value = this.tex.uOcclusion.value = white;
     this.marks.update(frame.marks, frame.scars); this.uploadPoses(frame); this.glass.update(frame, new THREE.Vector3());
     for (const c of Object.values(this.factory.cutPlanes)) c.value.set(0, 1, 0, 100);
+    for (const l of this.leaning) l.plane.value.w = 100;
     this.glass.own.uWestCut!.value = 100; this.lightU.uFlashOn!.value = 0; this.debug.value = 0;
     this.sun.render(r, this.fixed, this.marks.holes); this.glass.renderSun(r);
     this.settle(r);
@@ -547,8 +564,9 @@ class ShopRenderer implements Renderer {
     }
     let from = now.texture;
     this.bloom.forEach((k, i) => { d.uSource!.value = from; d.uFirst!.value = i === 0 ? 1 : 0; this.pass.down.run(r, k); from = k.texture; });
+    this.pass.around.material.uniforms.uSource!.value = this.bloom[3]!.texture; this.pass.around.run(r, this.around);
     for (let i = this.bloom.length - 1; i > 0; i--) { up.uSource!.value = this.bloom[i]!.texture; this.pass.up.run(r, this.bloom[i - 1]!); }
-    t.uSource!.value = now.texture; t.uBloom!.value = this.bloom[0]!.texture;
+    t.uSource!.value = now.texture; t.uBloom!.value = this.bloom[0]!.texture; t.uAround!.value = this.around.texture;
     this.pass.tone.run(r, null);
   }
 

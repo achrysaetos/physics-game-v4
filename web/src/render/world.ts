@@ -11,6 +11,9 @@ import { Cls, instanced, Kind, type Batch, type Surface, type SurfaceFactory } f
 import type { PropCapsule } from './occluders';
 import type { PoseTable, Spring } from './poses';
 
+/** Bodies of one mesh that stood against a wall at the start: which wall, where they stood, and the plane that cuts them. */
+export interface Leaning { mesh: string; wall: CutGroup; home: THREE.Vector3[]; plane: THREE.IUniform<THREE.Vector4> }
+
 export interface Loaded {
   batches: Batch[];
   specs: (PersonSpec | null)[];
@@ -22,6 +25,7 @@ export interface Loaded {
   folds: { person: number; drive: FoldDrive; weights: number[] }[];
   /** Corneas and tear lines: geometry and whose they are. */
   films: { geometry: THREE.BufferGeometry; person: number }[];
+  leaning: Leaning[];
   /** Baked irradiance probes, when there are any. */
   grid: Float32Array | null;
 }
@@ -95,9 +99,23 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
 
   const props = new Map(world.room.props.map((p) => [p.mesh, p]));
   const capsuleOf = new Map<string, PropCapsule | null>();
+  const leaning: Leaning[] = [], [W, , D] = world.room.size, box = new THREE.Box3(), pose = new THREE.Matrix4();
+  /** The wall that every body of this mesh leans on, if there is one. */
+  const leans = (mesh: string, parts: readonly THREE.BufferGeometry[]): Leaning | null => {
+    const homes = world.room.props.filter((p) => p.mesh === mesh);
+    const walls = homes.map((p): CutGroup | null => {
+      box.makeEmpty(); pose.compose(new THREE.Vector3(...p.pos), new THREE.Quaternion(...p.quat), new THREE.Vector3(1, 1, 1));
+      for (const g of parts) { const v = g.getAttribute('position'), at = new THREE.Vector3(); for (let i = 0; i < v.count; i++) box.expandByPoint(at.fromBufferAttribute(v, i).applyMatrix4(pose)); }
+      if (box.min.y > 0.05 || box.max.y < 0.6) return null;
+      const gaps: [CutGroup, number][] = [['west', box.min.x + W / 2], ['east', W / 2 - box.max.x], ['north', box.min.z + D / 2], ['south', D / 2 - box.max.z]];
+      return gaps.find(([, gap]) => gap < 0.08)?.[0] ?? null;
+    });
+    return walls[0] && walls.every((w) => w === walls[0]) ? { mesh, wall: walls[0], home: homes.map((p) => new THREE.Vector3(...p.pos)), plane: u(new THREE.Vector4(0, 1, 0, 100)) } : null;
+  };
   const register = (keys: string[], node: THREE.Object3D, mat: number, object: Kind, cls: (n: string) => Cls) => {
     const parts = meshes(node).map((m) => [m, coarsen(bake(m, node))] as const);
-    const looks = parts.map(([m]) => { const material = Array.isArray(m.material) ? m.material[0]! : m.material; return { ...surfaceOf(material, mat, cls(material.name)), ...detail(material) }; });
+    const lean = object === Kind.Prop ? leans(keys[0]!.slice(5), parts.map(([, g]) => g)) : null; if (lean) leaning.push(lean);
+    const looks = parts.map(([m]): Surface => { const material = Array.isArray(m.material) ? m.material[0]! : m.material; return { ...surfaceOf(material, mat, cls(material.name)), ...detail(material), ...(lean ? { cutPlane: lean.plane } : {}) }; });
     const placement = { kind: 'instanced', object, marks: object === Kind.Prop } as const;
     // Things of several materials cast one shadow.
     const solid = parts.map(([, g], i) => !looks[i]!.alpha && !g.hasAttribute('aSqueeze')), joined = solid.filter(Boolean).length > 1;
@@ -155,7 +173,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   });
 
   batches.push(...poses.batches());
-  return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, folds, grid: light?.grid ?? null };
+  return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, folds, leaning, grid: light?.grid ?? null };
 }
 
 function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], folds: Loaded['folds'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>): Batch[] {

@@ -42,6 +42,8 @@ export interface Surface {
   cut?: CutGroup | null;
   /** A second wall that takes this one down with it, for corners. */
   cutWith?: CutGroup | null;
+  /** The plane of a thing that leans on a wall and goes away with it until somebody moves it. */
+  cutPlane?: THREE.IUniform<THREE.Vector4>;
   /** What a slice through the solid shows, laid over the cut in metres per repeat. */
   cutMap?: { map: THREE.Texture; metres: readonly [number, number] };
   /** Close-up structure over a big map: brightness ratio / 2, normal x, normal y; repeats per unit of `uv`. */
@@ -123,7 +125,7 @@ export class SurfaceFactory {
     if (s.orm) { defines.ORM = ''; if (s.ormAo) defines.ORM_AO = ''; }
     if (s.lightMap && has('uv1')) defines.LIGHTMAP = '';
     if (s.procedural) defines.PROCEDURAL = '';
-    if (s.cut) defines.CUT = '';
+    if (s.cut || s.cutPlane) defines.CUT = '';
     if (s.cutMap) defines.CUT_MAP = '';
     if (s.detail && has('uv')) defines.DETAIL = '';
     const person = placement.kind === 'skinned' ? placement.person : 0;
@@ -142,7 +144,7 @@ export class SurfaceFactory {
       uIndex: u(placement.kind === 'static' ? placement.id ?? 0 : 0), uBlood: this.blood(person), uBloodTile: u(new THREE.Vector3(...(s.bloodTile ?? [0, 0, 1]))),
       ...(s.folds ? { uFolds: u(s.folds.texture), uFoldRows: u(s.folds.rows), uFoldWeight: s.folds.weights } : {}),
       uMorph: u(s.morph?.texture ?? null), uMorphRows: u(s.morph?.rows ?? 0), uMorphWeight: s.morph?.weights ?? u([0, 0, 0, 0, 0, 0, 0, 0]),
-      ...(s.cut ? { uCut: this.cutPlanes[s.cut], uCutWith: this.cutPlanes[s.cutWith ?? s.cut] } : {}),
+      ...(s.cutPlane ? { uCut: s.cutPlane, uCutWith: s.cutPlane } : s.cut ? { uCut: this.cutPlanes[s.cut], uCutWith: this.cutPlanes[s.cutWith ?? s.cut] } : {}),
     };
     const uniforms = { ...this.shared, ...own };
     const side = s.twoSided ? THREE.DoubleSide : THREE.FrontSide;
