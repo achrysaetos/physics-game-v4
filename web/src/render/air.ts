@@ -65,7 +65,7 @@ export class Air {
   readonly lens: Uniforms = { uLens: u(0), uFocus: u(1) };
 
   constructor(light: Uniforms, tex: Uniforms, flash: Uniforms, probes: Uniforms, outSize: THREE.IUniform<THREE.Vector2>) {
-    this.box = { uAirMin: u(new THREE.Vector3()), uAirSize: u(new THREE.Vector3(1, 1, 1)), uAirGrid: this.grid, uAirFull: u(AIR_FULL), uHaze: u(HAZE) };
+    this.box = { uAirMin: u(new THREE.Vector3()), uAirSize: u(new THREE.Vector3(1, 1, 1)), uAirGrid: this.grid, uAirFull: u(AIR_FULL), uHaze: u(HAZE), uDrift: u(drift()) };
     const all = { ...light, ...tex, ...flash, ...this.box, ...this.lens, uOutSize: outSize };
     this.pass = new Pass('air', glsl(lightChunk, mediumChunk, airFs), all);
     const add = { glslVersion: THREE.GLSL3, uniforms: all, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor } as const;
@@ -111,3 +111,19 @@ function grid(data: Uint8Array, x: number, y: number, z: number): THREE.Data3DTe
   return t;
 }
 const emptyGrid = () => grid(new Uint8Array(1), 1, 1, 1);
+
+/** Smooth noise 16 cells wide that repeats, two texels a cell. */
+function drift(): THREE.Data3DTexture {
+  const N = 32, at = Float32Array.from({ length: 4096 }, () => 0), d = new Uint8Array(N ** 3);
+  for (let i = 0, s = 1; i < at.length; i++) { s = Math.imul(s ^ (s >>> 15), 0x2c1b3c6d) + 0x9e3779b9 | 0; at[i] = ((s ^ (s >>> 13)) >>> 0) / 2 ** 32; }
+  const cell = (x: number, y: number, z: number) => at[(x & 15) + 16 * (y & 15) + 256 * (z & 15)]!;
+  for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    // Half way between two cells the eased blend is a plain mean.
+    let sum = 0;
+    for (let k = 0; k < 8; k++) sum += cell((x + (k & 1)) >> 1, (y + ((k >> 1) & 1)) >> 1, (z + (k >> 2)) >> 1);
+    d[x + N * (y + N * z)] = (sum / 8) * 255;
+  }
+  const t = grid(d, N, N, N);
+  t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
+  return t;
+}

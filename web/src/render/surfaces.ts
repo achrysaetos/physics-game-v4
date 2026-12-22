@@ -77,6 +77,8 @@ export interface Batch {
   bounds: THREE.Sphere | null;
   /** Metres from the eye to its nearest copy, for meshes drawn many times. */
   near: number | null;
+  /** Place in the order of drawing, nearest first. */
+  turn: number;
   /** Frames since any copy last moved. */
   rest: number;
   /** How much of the shape this frame's view needs, and what the current draw uses. Null for meshes with one version. */
@@ -161,7 +163,7 @@ export class SurfaceFactory {
     mesh.matrixAutoUpdate = false;
     if (placement.kind !== 'static') mesh.frustumCulled = false;
     const levels = levelsOf(geometry), level = levels?.[0] ?? null;
-    const batch: Batch = { mesh, surface: s, gbuffer, sun, cube, placement, cut: s.cut ?? null, base, hidden: false, bounds: null, near: null, rest: 0, level, drawn: level };
+    const batch: Batch = { mesh, surface: s, gbuffer, sun, cube, placement, cut: s.cut ?? null, base, hidden: false, bounds: null, near: null, turn: 0, rest: 0, level, drawn: level };
     if (levels) {
       // People of one model share a geometry, so the range is set at the moment of drawing.
       mesh.onBeforeRender = () => geometry.setDrawRange(batch.drawn!.start, batch.drawn!.count);
