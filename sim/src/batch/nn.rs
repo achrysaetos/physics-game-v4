@@ -309,6 +309,11 @@ impl Net {
 
     pub fn nudge(&mut self, j: usize, d: f32) { self.l.last_mut().unwrap().b[j] += d; }
 
+    /// Moves the weights a share `k` of the way to another's. Only for a net that is exported: its packed copy stays behind.
+    pub fn near(&mut self, o: &Net, k: f32) {
+        for (a, b) in self.l.iter_mut().zip(&o.l) { for (x, y) in a.w.iter_mut().zip(&b.w).chain(a.b.iter_mut().zip(&b.b)) { *x += k * (y - *x); } }
+    }
+
     pub fn size(g: &[&Grad]) -> f32 {
         let mut s = 0f64;
         for i in 0..g[0].w.len() {

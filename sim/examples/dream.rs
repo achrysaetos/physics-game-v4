@@ -120,6 +120,8 @@ mod run {
         let mut log = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/log.txt")).unwrap();
         let mut mark = [0f64; 2];
         let (mut err, mut sum, mut size, mut n, mut m) = (0.0, vec![0.0; 3 + PARTS.len().max(ASKED.len())], 0.0, 0, 0);
+        // What is handed over is the mean of the last few hundred versions, which is steadier than any one of them.
+        let mut mean = { let mut o = vec![]; mind.save(&mut o); Mind::load(&mut &o[..]) };
         while t0.elapsed().as_secs_f64() < minutes * 60.0 {
             let s = Instant::now();
             live(every, &mind, &mut desks, &mut past, &mut g, &mut obs, &mut falls, &mut aim_falls, &mut seen, &mut ends);
@@ -168,6 +170,7 @@ mod run {
             }
             spent[2] += s.elapsed().as_secs_f64();
             it += 1;
+            if it % 10 == 0 { for (a, b) in mean.nets.iter_mut().zip(&mind.nets) { a.near(b, 0.04); } }
             if it % 100 == 0 {
                 let mut e = [0f32; INFO];
                 for x in &ends { for j in 0..INFO { e[j] += if j == 13 { x[13] } else { x[j] / x[13].max(1.0) }; } }
@@ -196,7 +199,7 @@ mod run {
                 world.save(&mut o); mind.save(&mut o);
                 std::fs::write(format!("{dir}/tmp"), &o).unwrap();
                 std::fs::rename(format!("{dir}/tmp"), format!("{dir}/last.bin")).unwrap();
-                if will { std::fs::write(format!("{dir}/skills.bin"), mind.export()).unwrap(); }
+                if will { std::fs::write(format!("{dir}/skills.bin"), mean.export()).unwrap(); }
                 println!("  hardest: {}", g.worst().iter().take(12).map(|(n, f)| format!("{n} {f:.2}")).collect::<Vec<_>>().join(", "));
             }
         }
