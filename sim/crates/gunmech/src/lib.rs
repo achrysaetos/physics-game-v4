@@ -20,7 +20,7 @@ mod walls;
 pub use carbine::{Carbine, CarbineMagazine, CarbineSpec, CARBINE_JSON};
 pub use cart::Round;
 pub use events::{Event, Hit, Part};
-pub use guns::{AnyGun, AnyMagazine, Mechanism};
+pub use guns::{AnyGun, AnyMagazine, Mechanism, JSON};
 pub use json::Json;
 pub use magazine::{Magazine, MassProps};
 pub use core::{Inputs, Loose, Output, DT, SUBSTEPS};

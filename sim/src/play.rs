@@ -153,15 +153,12 @@ fn apply(w: &mut World, i: Input) {
     }
 }
 
-/// Put a loaded pistol in someone's hands. For a world not yet shown, before `play_new`.
+/// Put a loaded gun in someone's hands: 0 pistol, 1 carbine. For a world not yet shown, before `play_new`.
 #[no_mangle]
-pub unsafe extern "C" fn sim_arm(host: *mut crate::ffi::Host, person: u32, rounds: u32) {
-    use crate::gun::{self, gunmech};
+pub unsafe extern "C" fn sim_arm(host: *mut crate::ffi::Host, person: u32, rounds: u32, kind: u32) {
+    use crate::gun::{self, gunmech::AnyGun};
     let w = &mut (*host).world;
-    let spec = match w.guns.first() { Some(g) => g.mech.spec.clone(), None => std::sync::Arc::new(gunmech::Spec::pistol()) };
-    let seed = w.guns.len() as u64 + 1;
-    let mut mech = gunmech::Pistol::new(spec.clone(), seed).with_magazine(gunmech::Magazine::loaded(&spec, rounds as usize, seed)).with_hammer_cocked();
-    if rounds > 0 { mech = mech.with_chambered(gunmech::Round::live(0.7)); }
+    let mech = AnyGun::loaded(kind as usize, rounds as usize, w.guns.len() as u64 + 1);
     let k = w.people[person as usize].seg[person::CHEST];
     let at = w.origin(k) + w.kin[k as usize].q * V3::Z * 0.5;
     let g = gun::add(w, mech, at, w.kin[k as usize].q);

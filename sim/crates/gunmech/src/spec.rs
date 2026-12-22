@@ -45,7 +45,7 @@ section!(Ejector { r } vec { tip });
 section!(SlideStop { mass, inertia, catch_z, catch_y, tab_z, tab_y, tab_x, thumb_z, lift, notch_z, notch_len, spring, mu } vec { pivot });
 section!(Decocker { mass, inertia, thumb_r, max, spring0, spring_rate, lift } vec { pivot });
 section!(MagCatch { mass, z, y, travel, overlap, spring0, rate });
-section!(MagazineSpec { mass, capacity, round_tilt, top_y, head_z, front_gap, rear_gap, lip_front, front_wall_drop, half_width, taper, well_length, insert_over, friction, spring0, rate, spring_mass, follower_mass, follower_height, spring_travel, follower_empty_rise, stop_shelf, mouth_tolerance, angle_tolerance } vec { com, origin, axis });
+section!(MagazineSpec { mass, capacity, round_tilt, top_y, head_z, front_gap, rear_gap, lip_front, front_wall_drop, half_width, taper, well_length, insert_over, friction, spring0, rate, spring_mass, follower_mass, follower_height, spring_travel, spring_seat, follower_empty_rise, stop_shelf, mouth_tolerance, angle_tolerance } vec { com, origin, axis });
 section!(Cartridge { bullet_mass, case_mass, powder_mass, length, case_length, rim_r, rim_t, groove_r, groove_z, body_r, mouth_r, bullet_r, bullet_base, shoulder_z, shoulder_r, neck_z, nose_z, nose_r, com_live, com_case, it_live, ia_live, it_case, ia_case });
 section!(Ballistics { area, chamber_volume, force, gamma, covolume, burn_time, burn_ref, burn_exp, progress, start_pressure, engrave_force, bore_friction, heat_loss, variation, ignition_delay, gas_exit_speed, gas_temperature, primer_force, primer_energy, primer_depth });
 section!(FrameSpec { mass, grip_width } vec { com, inertia, web, grip_axis });

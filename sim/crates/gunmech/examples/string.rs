@@ -63,7 +63,7 @@ fn main() {
 }
 
 fn r_ok(g: &Pistol) -> &'static str {
-    if g.slide_locked() {
+    if g.locked_open() {
         return "locked open";
     }
     let inside = |spent: bool| g.rounds().find(|(c, p, _)| c.spent == spent && p.y > -0.012);

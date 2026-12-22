@@ -84,7 +84,7 @@
     "top_y": -0.0122, "head_z": -0.0775, "front_gap": 0.0008, "rear_gap": 0.0006, "lip_front": 0.026, "front_wall_drop": 0.0036,
     "half_width": 0.00405, "taper": 0.0, "straight": 0.02, "bend_r": 0.44, "wall": 0.0008, "well_length": 0.066, "insert_over": 0.0008,
     "friction": 0.4, "spring0": 14.0, "rate": 240.0, "spring_mass": 0.022, "follower_mass": 0.0125, "follower_height": 0.016,
-    "spring_travel": 0.144, "follower_empty_rise": 0.005, "stop_shelf": 0.0, "mouth_tolerance": 0.004, "angle_tolerance": 0.12
+    "spring_travel": 0.144, "spring_seat": 0, "follower_empty_rise": 0.005, "stop_shelf": 0.0, "mouth_tolerance": 0.004, "angle_tolerance": 0.12
   },
   "cartridge": {
     "bullet_mass": 0.004, "case_mass": 0.0061, "powder_mass": 0.00168, "length": 0.0574, "case_length": 0.0447, "rim_r": 0.0048,
@@ -201,7 +201,7 @@
     "sights": {"rear": [0, 0.0665, -0.168], "front": [0, 0.0665, 0.268], "dot": [0, 0.0665, -0.046]}
   },
   "hulls": {
-    "note": "Boxes for the world contact solver: centre, half size, pitch about x in radians (nose up positive). The slide boxes move with the charging handle, the magazine boxes with the magazine.",
+    "note": "Boxes for the world contact solver: centre, half size, pitch about x in radians (nose up positive). The slide boxes move with the charging handle, the magazine boxes with the magazine. A loose magazine has boxes in its own axes, origin at magazine.origin.",
     "frame": [
       {"centre": [0.0, 0.006, -0.092], "half": [0.0158, 0.0275, 0.112], "pitch": 0},
       {"centre": [0.0, -0.035, -0.095], "half": [0.0125, 0.0175, 0.095], "pitch": 0},
@@ -228,6 +228,14 @@
       {"centre": [0.0, -0.138479, -0.034832], "half": [0.0118, 0.015, 0.0315], "pitch": 0.2614},
       {"centre": [0.0, -0.165302, -0.026668], "half": [0.0118, 0.015, 0.0315], "pitch": 0.3295},
       {"centre": [0.0, -0.181542, -0.020729], "half": [0.0135, 0.0045, 0.034], "pitch": 0.3716}
+    ],
+    "loose_magazine": [
+      {"centre": [0.0, -0.0207, 0.0287], "half": [0.0118, 0.017, 0.0315], "pitch": 0.0},
+      {"centre": [0.0, -0.058052, 0.029821], "half": [0.0118, 0.0225, 0.0315], "pitch": 0.0739},
+      {"centre": [0.0, -0.099771, 0.035064], "half": [0.0118, 0.0225, 0.0315], "pitch": 0.1761},
+      {"centre": [0.0, -0.133979, 0.042668], "half": [0.0118, 0.015, 0.0315], "pitch": 0.2614},
+      {"centre": [0.0, -0.160802, 0.050832], "half": [0.0118, 0.015, 0.0315], "pitch": 0.3295},
+      {"centre": [0.0, -0.177042, 0.056771], "half": [0.0135, 0.0045, 0.034], "pitch": 0.3716}
     ]
   }
 }

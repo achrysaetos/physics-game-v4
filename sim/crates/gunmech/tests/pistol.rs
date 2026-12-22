@@ -62,7 +62,7 @@ fn string(hold: Hold, seed: u64) -> (usize, Rig<Pistol>, Vec<Shot>) {
             break;
         }
         shots.push(s);
-        if rig.gun.slide_locked() || !rig.gun.in_battery() || rig.gun.chambered().is_none_or(|r| r.spent) {
+        if rig.gun.locked_open() || !rig.gun.in_battery() || rig.gun.chambered().is_none_or(|r| r.spent) {
             break;
         }
     }
@@ -92,7 +92,7 @@ fn full_magazine_runs_to_slide_lock() {
         for hold in [Hold::FIRM, Hold::RELAXED] {
             let (n, rig, shots) = string(hold, seed);
             assert_eq!(n, 17, "seed {seed}");
-            assert!(rig.gun.slide_locked(), "seed {seed} did not lock open");
+            assert!(rig.gun.locked_open(), "seed {seed} did not lock open");
             assert_eq!(rig.gun.rounds().count(), 0);
             assert!(shots.iter().all(|s| s.thrown.len() == 1 && s.thrown[0].0.spent), "every shot throws its own case");
             assert!(shots.iter().all(|s| s.thrown[0].1.x < -0.5), "cases leave to the right");
@@ -189,7 +189,7 @@ fn a_clamped_gun_passes_on_every_newton_second() {
 
 #[test]
 fn a_loose_hold_jams_and_a_firm_one_does_not() {
-    let jams = |hold: Hold| (1..=8).filter(|&seed| !string(hold, seed).1.gun.slide_locked()).count();
+    let jams = |hold: Hold| (1..=8).filter(|&seed| !string(hold, seed).1.gun.locked_open()).count();
     assert_eq!(jams(Hold::FIRM), 0);
     let limp = jams(Hold::LIMP);
     assert!(limp >= 6, "only {limp} of 8 limp magazines jammed");
@@ -325,7 +325,7 @@ fn racking_loads_the_chamber_and_throws_a_live_round() {
 #[test]
 fn reload_from_lock() {
     let (_, mut rig, _) = string(Hold::FIRM, 2);
-    assert!(rig.gun.slide_locked());
+    assert!(rig.gun.locked_open());
     let s = rig.gun.spec.clone();
 
     let mut fell = None;
@@ -339,7 +339,7 @@ fn reload_from_lock() {
     let fell = fell.expect("the magazine drops free");
     assert_eq!(fell.what.count(), 0);
     assert!(fell.vel.dot(s.magazine.axis) > 0.3, "{:?}", fell.vel);
-    assert!(rig.gun.magazine().is_none() && rig.gun.slide_locked());
+    assert!(rig.gun.magazine().is_none() && rig.gun.locked_open());
 
     let deep = s.magazine.well_length - 0.006;
     let full = Magazine::loaded(&s, 16, 7);
@@ -355,12 +355,12 @@ fn reload_from_lock() {
     rig.touch.magazine = DVec3::ZERO;
     rig.run(0.05, |_, _, _| {});
     assert!(latched && rig.gun.magazine_travel().unwrap().2, "{:?}", rig.gun.magazine_travel());
-    assert!(rig.gun.slide_locked(), "still open");
+    assert!(rig.gun.locked_open(), "still open");
 
     rig.touch.slide_stop = 35.0;
     rig.run(0.2, |_, _, _| {});
     rig.touch.slide_stop = 0.0;
-    assert!(rig.gun.in_battery() && !rig.gun.slide_locked());
+    assert!(rig.gun.in_battery() && !rig.gun.locked_open());
     assert_eq!(rig.gun.chambered().map(|r| r.spent), Some(false));
     assert_eq!(rig.gun.magazine().unwrap().count(), 15);
     assert!(shoot(&mut rig, 0.2).fired.is_some());

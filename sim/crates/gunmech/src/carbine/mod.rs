@@ -318,6 +318,11 @@ impl Carbine {
         self.mag
     }
 
+    /// How far the magazine stands below its seat, its speed out, and whether the catch holds it.
+    pub fn magazine_travel(&self) -> Option<(f64, f64, bool)> {
+        self.mag.then(|| (self.k.q[D::Mag.at()], self.k.v[D::Mag.at()], self.sides.mag == Side::Behind))
+    }
+
     /// Rounds in the magazine.
     pub fn magazine_count(&self) -> usize {
         self.n + self.top.is_some() as usize

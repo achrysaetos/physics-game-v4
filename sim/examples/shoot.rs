@@ -106,12 +106,12 @@ fn main() {
             let slip = sh.holds[1].map_or(0.0, |h| w.holds[h as usize].slip);
             let chest = w.kin[p.seg[CHEST] as usize].q * V3::Y;
             let com = p.com(&w).0;
-            writeln!(csv, "{t:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.4},{:.1},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.2},{:.3},{:.3},{:.3},{:.3},{:.4},{:.2},{:.2},{:.3}", y - ty, q - tq, gy - ty, gq - tq, sh.trim.0 * deg, sh.trim.1 * deg, w.guns[g].mech.slide().0, sh.finger.force, gp.x, gp.y, gp.z, sh.goal.translation.x, sh.goal.translation.y, sh.goal.translation.z, slip, atan2(chest.z, chest.y) * deg, com.x, com.z, w.joints[p.joint[12] as usize].c.y * deg, w.guns[g].mech.hammer().0, w.guns[g].mech.trigger_angle() * 0.0215, yaw_of(w.kin[p.seg[CHEST] as usize].q) * deg, yaw_of(w.kin[p.seg[0] as usize].q) * deg, com.y).unwrap();
+            writeln!(csv, "{t:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.4},{:.1},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.2},{:.3},{:.3},{:.3},{:.3},{:.4},{:.2},{:.2},{:.3}", y - ty, q - tq, gy - ty, gq - tq, sh.trim.0 * deg, sh.trim.1 * deg, w.guns[g].mech.worked().0, sh.finger.force, gp.x, gp.y, gp.z, sh.goal.translation.x, sh.goal.translation.y, sh.goal.translation.z, slip, atan2(chest.z, chest.y) * deg, com.x, com.z, w.joints[p.joint[12] as usize].c.y * deg, w.guns[g].mech.hammer().0, w.guns[g].mech.trigger_angle() * 0.0215, yaw_of(w.kin[p.seg[CHEST] as usize].q) * deg, yaw_of(w.kin[p.seg[0] as usize].q) * deg, com.y).unwrap();
         }
     }
     for (n, m) in mean.iter().enumerate().take(13) {
         if joints { let m = m.map(|v| v / count as f64); println!("{:8} at {:6.3} asked {:6.3} | torque {:6.1} pushed {:6.1}, uneven by {:5.1}", NAMES[n + 1], m[0], m[1], m[2], m[3], (m[4] - m[3] * m[3]).max(V3::ZERO).powf(0.5)); }
     }
-    println!("{:.1} us a step; {} shots; slide locked {}", start.elapsed().as_secs_f64() * 1e6 / (d.end * hz), shots, w.guns[g].mech.slide_locked());
+    println!("{:.1} us a step; {} shots; slide locked {}", start.elapsed().as_secs_f64() * 1e6 / (d.end * hz), shots, w.guns[g].mech.locked_open());
     if let Some(mut o) = out { drop(o.stdin.take()); o.wait().unwrap(); }
 }

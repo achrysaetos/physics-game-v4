@@ -3,7 +3,7 @@
 use super::hands::*;
 use super::limb::*;
 use super::*;
-use crate::gun::Touch;
+use crate::gun::{gunmech::Mechanism, Touch};
 
 /// Control ticks per second.
 const RATE: f64 = 250.0;
@@ -270,7 +270,7 @@ impl Shooter {
         let f = &mut self.finger;
         f.force = 0.0;
         if !f.on { return; }
-        let t = &gun.mech.spec.trigger;
+        let t = gun.mech.trigger();
         let (pad, v) = gun.mech.trigger_pad();
         let gone = t.pivot.z + t.pad_r * sin(t.pad_phase) - pad.z;
         let strong = self.squeeze[1];

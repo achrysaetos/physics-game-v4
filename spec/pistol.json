@@ -79,7 +79,7 @@
     "round_tilt": 0.0611, "top_y": -0.0106, "head_z": -0.0385, "front_gap": 0.0002, "rear_gap": 0.0001, "lip_front": 0.0135,
     "front_wall_drop": 0.0052, "half_width": 0.00425, "taper": 0.0215, "wall": 0.0009, "well_length": 0.108, "insert_over": 0.0006,
     "friction": 0.3, "spring0": 9.5, "rate": 185.0, "spring_mass": 0.012, "follower_mass": 0.0085, "follower_height": 0.013,
-    "spring_travel": 0.09, "follower_empty_rise": 0.0045, "stop_shelf": -0.0083, "mouth_tolerance": 0.0035, "angle_tolerance": 0.1
+    "spring_travel": 0.09, "spring_seat": 0.113, "follower_empty_rise": 0.0045, "stop_shelf": -0.0083, "mouth_tolerance": 0.0035, "angle_tolerance": 0.1
   },
   "cartridge": {
     "bullet_mass": 0.008, "case_mass": 0.004, "powder_mass": 0.0004, "length": 0.0297, "case_length": 0.01915, "rim_r": 0.00498,
@@ -172,10 +172,14 @@
     "magazine_base": [0.0, -0.12198, -0.076509]
   },
   "hulls": {
-    "note": "Boxes for the world contact solver: centre, half size, pitch about x in radians (nose up positive). The slide box moves with the slide, the magazine box with the magazine.",
+    "note": "Boxes for the world contact solver: centre, half size, pitch about x in radians (nose up positive). The slide box moves with the slide, the magazine box with the magazine. A loose magazine has boxes in its own axes, origin at magazine.origin.",
     "frame": [{"centre": [0, -0.0195, 0.0205], "half": [0.0125, 0.0062, 0.0815], "pitch": 0}, {"centre": [0, -0.073, -0.053], "half": [0.0165, 0.047, 0.0255], "pitch": -0.31416}, {"centre": [0, -0.0617, 0.02], "half": [0.0056, 0.0017, 0.026], "pitch": 0}, {"centre": [0, -0.045, 0.0455], "half": [0.0056, 0.015, 0.0024], "pitch": 0}, {"centre": [0, -0.0275, -0.071], "half": [0.009, 0.0028, 0.011], "pitch": 0}],
     "slide": [{"centre": [0, -0.0009, 0.0258], "half": [0.0131, 0.0121, 0.0858], "pitch": 0}, {"centre": [0, 0.0143, -0.0472], "half": [0.0092, 0.0031, 0.0048], "pitch": 0}, {"centre": [0, 0.0141, 0.1025], "half": [0.0017, 0.0029, 0.005], "pitch": 0}],
     "hammer": [{"centre": [0, -0.004, -0.066], "half": [0.004, 0.009, 0.006], "pitch": 0}],
-    "magazine": [{"centre": [0, -0.118, -0.0755], "half": [0.016, 0.004, 0.029], "pitch": 0}]
+    "magazine": [{"centre": [0, -0.118, -0.0755], "half": [0.016, 0.004, 0.029], "pitch": 0}],
+    "loose_magazine": [
+      {"centre": [0, -0.05974, -0.00627], "half": [0.0112, 0.05825, 0.0165], "pitch": -0.31416},
+      {"centre": [0, -0.11839, -0.02638], "half": [0.0126, 0.00375, 0.028], "pitch": -0.31416}
+    ]
   }
 }

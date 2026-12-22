@@ -1,12 +1,12 @@
 //! The guns behind one interface.
 
-use crate::carbine::{Carbine, CarbineMagazine, CarbineSpec};
+use crate::carbine::{Carbine, CarbineMagazine, CarbineSpec, CARBINE_JSON};
 use crate::cart::Round;
 use crate::core::{Inputs, Output};
 use crate::events::{Event, Part};
 use crate::magazine::{Magazine, MassProps};
 use crate::pistol::Pistol;
-use crate::spec::{Cartridge, FrameSpec, MagazineSpec, Spec, Trigger};
+use crate::spec::{Cartridge, FrameSpec, MagazineSpec, Spec, Trigger, PISTOL_JSON};
 use glam::{DQuat, DVec3};
 use std::sync::Arc;
 
@@ -39,9 +39,20 @@ pub trait Mechanism: Clone {
     fn muzzle(&self) -> (DVec3, DVec3);
     /// How far along z the part that `Inputs::slide` works stands from its rest, and its speed.
     fn worked(&self) -> (f64, f64);
+    /// That part, or the bolt, is held back by its catch.
+    fn locked_open(&self) -> bool;
+    fn in_battery(&self) -> bool;
+    /// The hammer is held back.
+    fn is_cocked(&self) -> bool;
+    /// The round in line with the chamber, if any.
+    fn chambered(&self) -> Option<Round>;
     /// Shape of the magazine this gun takes, if it takes any.
     fn well(&self) -> Option<&MagazineSpec>;
     fn has_magazine(&self) -> bool;
+    /// Rounds in the magazine.
+    fn magazine_count(&self) -> usize;
+    /// How far the magazine stands below its seat, its speed out, and whether the catch holds it.
+    fn magazine_travel(&self) -> Option<(f64, f64, bool)>;
     /// Offer a magazine to the well, by the pose and velocity of its reference point. It is taken when it is
     /// lined up in the mouth, handed back otherwise.
     #[allow(clippy::result_large_err)]
@@ -103,11 +114,29 @@ macro_rules! mechanism {
             fn worked(&self) -> (f64, f64) {
                 self.$worked()
             }
+            fn locked_open(&self) -> bool {
+                self.locked_open()
+            }
+            fn in_battery(&self) -> bool {
+                self.in_battery()
+            }
+            fn is_cocked(&self) -> bool {
+                self.is_cocked()
+            }
+            fn chambered(&self) -> Option<Round> {
+                self.chambered()
+            }
             fn well(&self) -> Option<&MagazineSpec> {
                 Some(&self.spec.magazine)
             }
             fn has_magazine(&self) -> bool {
                 self.has_magazine()
+            }
+            fn magazine_count(&self) -> usize {
+                self.magazine_count()
+            }
+            fn magazine_travel(&self) -> Option<(f64, f64, bool)> {
+                self.magazine_travel()
             }
             fn offer(&mut self, mag: AnyMagazine, pos: DVec3, rot: DQuat, vel: DVec3) -> Result<(), AnyMagazine> {
                 match mag {
@@ -141,18 +170,43 @@ macro_rules! each {
 }
 
 impl AnyGun {
-    /// Name of its spec, model and pictures.
-    pub fn id(&self) -> &'static str {
+    /// Place of this gun among the kinds: 0 pistol, 1 carbine.
+    pub fn kind(&self) -> usize {
         match self {
-            AnyGun::Pistol(_) => "pistol",
-            AnyGun::Carbine(_) => "carbine",
+            AnyGun::Pistol(_) => 0,
+            AnyGun::Carbine(_) => 1,
         }
     }
 
-    pub fn round_count(&self) -> usize {
-        each!(self, g => g.rounds().filter(|(r, ..)| !r.spent).count())
+    /// Parts of a kind of gun in the order of its spec.
+    pub fn parts_of(kind: usize) -> &'static [Part] {
+        [Pistol::PARTS, Carbine::PARTS][kind]
+    }
+
+    pub fn json(&self) -> &'static str {
+        JSON[self.kind()]
+    }
+
+    /// Loaded, cocked, a round in the chamber if there is one to spare.
+    pub fn loaded(kind: usize, rounds: usize, seed: u64) -> AnyGun {
+        let live = Round::live(0.7);
+        match kind {
+            0 => {
+                let s = Arc::new(Spec::pistol());
+                let g = Pistol::new(s.clone(), seed).with_magazine(Magazine::loaded(&s, rounds, seed)).with_hammer_cocked();
+                if rounds > 0 { g.with_chambered(live) } else { g }.into()
+            }
+            _ => {
+                let s = Arc::new(CarbineSpec::new());
+                let g = Carbine::new(s.clone(), seed).with_magazine(CarbineMagazine::loaded(&s, rounds, seed)).with_hammer_cocked();
+                if rounds > 0 { g.with_chambered(live) } else { g }.into()
+            }
+        }
     }
 }
+
+/// Specs of the guns in the order of their kinds.
+pub const JSON: [&str; 2] = [PISTOL_JSON, CARBINE_JSON];
 
 impl From<Pistol> for AnyGun {
     fn from(g: Pistol) -> Self {
@@ -218,11 +272,29 @@ impl Mechanism for AnyGun {
     fn worked(&self) -> (f64, f64) {
         each!(self, g => g.worked())
     }
+    fn locked_open(&self) -> bool {
+        each!(self, g => Mechanism::locked_open(g))
+    }
+    fn in_battery(&self) -> bool {
+        each!(self, g => g.in_battery())
+    }
+    fn is_cocked(&self) -> bool {
+        each!(self, g => g.is_cocked())
+    }
+    fn chambered(&self) -> Option<Round> {
+        each!(self, g => g.chambered())
+    }
     fn well(&self) -> Option<&MagazineSpec> {
         each!(self, g => g.well())
     }
     fn has_magazine(&self) -> bool {
         each!(self, g => Mechanism::has_magazine(g))
+    }
+    fn magazine_count(&self) -> usize {
+        each!(self, g => g.magazine_count())
+    }
+    fn magazine_travel(&self) -> Option<(f64, f64, bool)> {
+        each!(self, g => g.magazine_travel())
     }
     fn offer(&mut self, mag: AnyMagazine, pos: DVec3, rot: DQuat, vel: DVec3) -> Result<(), AnyMagazine> {
         each!(self, g => g.offer(mag, pos, rot, vel))
@@ -248,11 +320,25 @@ macro_rules! every {
 
 /// Its own axes have their origin at `magazine.origin` of the spec.
 impl AnyMagazine {
-    /// Name of the gun it belongs to.
-    pub fn id(&self) -> &'static str {
+    /// Kind of the gun it belongs to.
+    pub fn kind(&self) -> usize {
         match self {
-            AnyMagazine::Pistol(..) => "pistol",
-            AnyMagazine::Carbine(..) => "carbine",
+            AnyMagazine::Pistol(..) => 0,
+            AnyMagazine::Carbine(..) => 1,
+        }
+    }
+
+    /// `rounds` in a magazine for a gun of this kind.
+    pub fn loaded(kind: usize, rounds: usize, seed: u64) -> AnyMagazine {
+        match kind {
+            0 => {
+                let s = Arc::new(Spec::pistol());
+                AnyMagazine::Pistol(Magazine::loaded(&s, rounds, seed), s)
+            }
+            _ => {
+                let s = Arc::new(CarbineSpec::new());
+                AnyMagazine::Carbine(CarbineMagazine::loaded(&s, rounds, seed), s)
+            }
         }
     }
 
@@ -278,6 +364,12 @@ impl AnyMagazine {
 
     pub fn follower_pose(&self) -> (DVec3, DQuat) {
         every!(self, m, s => m.follower_pose(s))
+    }
+
+    /// Seat of its spring.
+    pub fn spring_pose(&self) -> (DVec3, DQuat) {
+        let m = self.design();
+        (m.axis * m.spring_seat, DQuat::IDENTITY)
     }
 
     /// Compression 0 to 1 of its spring.

@@ -235,7 +235,7 @@ impl Pistol {
         self.sides.full == Side::Behind
     }
 
-    pub fn slide_locked(&self) -> bool {
+    pub fn locked_open(&self) -> bool {
         self.sides.notch == Side::Behind
     }
 
@@ -251,6 +251,10 @@ impl Pistol {
 
     pub fn magazine(&self) -> Option<&Magazine> {
         self.mag.as_ref()
+    }
+
+    pub fn magazine_count(&self) -> usize {
+        self.mag.as_ref().map_or(0, |m| m.n)
     }
 
     pub fn has_magazine(&self) -> bool {
@@ -345,7 +349,7 @@ impl Pistol {
                 let (p, r) = m.follower_pose(s);
                 (p + s.magazine.origin + sunk, r)
             }
-            Part::MagSpring => (s.magazine.origin + s.magazine.axis * 0.1130 + sunk, DQuat::IDENTITY),
+            Part::MagSpring => (s.magazine.origin + s.magazine.axis * s.magazine.spring_seat + sunk, DQuat::IDENTITY),
             _ => return None,
         })
     }
