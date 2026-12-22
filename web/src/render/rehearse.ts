@@ -16,7 +16,8 @@ function scarOn(b: Batch, body: number, material: number): ScarView | null {
     if (n.length() < 1e-7) continue;
     n.normalize(); u.normalize();
     const o = a.clone().add(c).add(d).divideScalar(3), v = n.clone().cross(u);
-    return { material, body, frame: new Float32Array([...o, ...u, ...v, ...n]), cut: QUAD, positions: square(0.0005), index: [0, 1, 2, 0, 2, 3], layer: [0, 1, 2, 11] };
+    const frame = new Float32Array([...o, ...u, ...v, ...n]);
+    return { material, body, frame, through: false, cuts: [{ frame, deep: 0, outline: QUAD }], core: { seed: 1, radius: 0.01, pit: 0.004, lead: 1, powder: 1, ragged: 0, strata: [material, 1] }, positions: square(0.0005), index: [0, 1, 2, 0, 2, 3], layer: [0, 1, 2, 11] };
   }
   return null;
 }
@@ -39,6 +40,8 @@ export function rehearsal(world: WorldDefs, specs: readonly (PersonSpec | null)[
   };
   room.filter((b) => b.placement.kind === 'static').forEach((b) => wound(b, -1));
   world.room.props.forEach((_, i) => bodyBatches(i).forEach((b) => wound(b, i)));
+  // A chip off each of those faces.
+  for (const s of scars) shardDefs.push({ material: s.material, positions: square(0), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), layer: [0, 0, 1, 1], index: s.index, from: { body: s.body, face: s.frame, lay: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]) } });
 
   const people = specs.map((spec, i) => {
     const bones = new Float32Array(22 * 7), x = -2 + (i % 5), z = -1 + Math.floor(i / 5);

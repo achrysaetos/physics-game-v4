@@ -166,7 +166,7 @@ export class SurfaceFactory {
       name, glslVersion: THREE.GLSL3, defines: d, uniforms: { ...uniforms, ...extra }, side: sd, blending: THREE.NoBlending,
       vertexShader: glsl(surfaceVs), fragmentShader: fs,
     });
-    const gbuffer = seen ? make('gbuffer', glsl('#define MARK_SHADING', layersChunk, marksChunk, s.procedural ? blockoutChunk : '', defines.BLOOD === undefined ? '' : woundsChunk, surfaceFs.replace('//BLEED', bloodChunk)), defines, {}, side) : null;
+    const gbuffer = seen ? make('gbuffer', glsl('#define MARK_SHADING', marksChunk, layersChunk, s.procedural ? blockoutChunk : '', defines.BLOOD === undefined ? '' : woundsChunk, surfaceFs.replace('//BLEED', bloodChunk)), defines, {}, side) : null;
     const shadowSide = s.twoSided ? THREE.DoubleSide : THREE.FrontSide;
     const sun = sunny ? make('sun', glsl(marksChunk, shadowFs), { ...vertexOnly, SHADOW: '' }, this.sunU, shadowSide) : null;
     const cube = near ? make('cube', glsl(marksChunk, shadowFs), { ...vertexOnly, SHADOW: '', CUBE: '' }, this.cubeU, shadowSide) : null;
