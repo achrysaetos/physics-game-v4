@@ -1,4 +1,5 @@
 //! scene OUT.jpg SECONDS [key=value ...]: people in the real room, seen from above with the walls cut away; a sheet of 24 pictures.
+//! take=FILE: people and deeds of a web take, `node -e` its default export as JSON, played step for step as the browser plays it
 //! people=x,z,yaw,id[,limp[,height of the floor there]];...  drag=t0,t1,person,seg,x,y,z (pulls a segment to a point);...  armed (the first aims a pistol at the second)  shots=t,x,y,z,tx,ty,tz;...  shoves=t,person,seg,jx,jy,jz;...  brain=FILE  walk=t,person,vx,vz,heading,crouch;...  at=x,z  tall=METRES  yaw=  tilt=  from=
 use sim::film::{art::Art, faces, Film};
 use sim::math::*;
@@ -37,7 +38,16 @@ fn main() {
         let target = w.origin(w.people[1].seg[CHEST]);
         person::shooter::arm(&mut w, 0, g, &[], person::shooter::Order::at(target, 1.0));
     }
-    for _ in 0..(num("settle", 1.0) * hz) as u64 { w.step(); }
+    let take: serde_json::Value = get("take").map_or(serde_json::Value::Null, |f| serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap());
+    let of = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0);
+    for r in take["people"].as_array().unwrap_or(&vec![]) {
+        let id = r["id"].as_str().unwrap();
+        let i = person::spawn(&mut w, Arc::new(serde_json::from_slice(&read(&format!("people/{id}.json"))).unwrap()), v3(of(&r["at"][0]), of(&r["at"][1]), of(&r["at"][2])), of(&r["yaw"]));
+        w.people[i].set_brain(brain.clone().or_else(|| Brain::read(&std::fs::read(format!("{root}web/public/assets/brain.bin")).unwrap())));
+        if let Ok(b) = std::fs::read(format!("{root}web/public/assets/people/soft/{id}.cage")) { sim::soft::dress(&mut w, i, &b); }
+        if let Some(n) = r["armed"].as_u64() { sim::play::arm(&mut w, i, n as usize, 0); }
+    }
+    for _ in 0..(if take.is_null() { num("settle", 1.0) } else { take["settle"].as_f64().unwrap_or(1.2) } / w.rates.h) as u64 { w.step(); }
     let art = Art::load(&format!("{root}web/public/assets"), &["p01"]);
     let mut acts: Vec<(f64, Input)> = rows("shots").iter().map(|r| { let v: Vec<f64> = r.iter().map(f).collect(); (v[0], Input { kind: 100, a: [0.0, v[1], v[2], v[3], v[4] - v[1], v[5] - v[2], v[6] - v[3], 0.0] }) }).collect();
     acts.extend(rows("shoves").iter().map(|r| {
@@ -56,7 +66,25 @@ fn main() {
         for k in 1..=n { let t = k as f64 / n as f64; let q = x + (v3(v[4], v[5], v[6]) - x) * t; acts.push((v[0] + (v[1] - v[0]) * t, Input { kind: 7, a: [q.x, q.y, q.z, 0.0, 0.0, 0.0, 0.0, 0.0] })); }
         acts.push((v[1] + 0.02, Input { kind: 8, a: [0.0; 8] }));
     }
-    acts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut on: Vec<Option<(usize, usize)>> = vec![None; acts.len()];
+    for a in take["acts"].as_array().unwrap_or(&vec![]) {
+        let kind = match a["do"].as_str().unwrap() { "walk" => 1, "aim" => 2, "trigger" => 3, "reload" => 4, "drop" => 5, "steady" => 11, "shot" => 100, x => panic!("{x}?") };
+        let (at, sits) = (&a["at"], a["at"]["who"].is_u64());
+        let p = if sits { &at["off"] } else { at };
+        let mut args = vec![of(&a["who"])];
+        if !at.is_null() { args.extend((0..3).map(|k| of(&p[k]))); }
+        args.extend(a["args"].as_array().unwrap_or(&vec![]).iter().map(of));
+        args.resize(8, 0.0);
+        let mut t = of(&a["t"]);
+        loop {
+            acts.push((t, Input { kind, a: args.clone().try_into().unwrap() }));
+            on.push(sits.then(|| (at["who"].as_u64().unwrap() as usize, at["seg"].as_u64().unwrap() as usize)));
+            t += 1.0 / 60.0;
+            if !a["to"].is_number() || t >= of(&a["to"]) { break; }
+        }
+    }
+    let mut acts: Vec<(u64, Input, Option<(usize, usize)>)> = acts.into_iter().zip(on).map(|((t, i), on)| ((t * hz).round() as u64, i, on)).collect();
+    acts.sort_by_key(|a| a.0);
     let (cw, ch, cols, n) = (640usize, 440usize, 6usize, 24usize);
     let (from, secs) = (num("from", 0.0), a[2].parse::<f64>().unwrap());
     let c = get("at").map_or(V3::ZERO, |v| { let p: Vec<f64> = v.split(',').map(|x| x.parse().unwrap()).collect(); v3(p[0], 0.9, p[1]) });
@@ -77,16 +105,31 @@ fn main() {
     let mut run = |p: &mut Play, to: f64| {
         let to = (to * hz) as u64;
         while p.world.tick - begun < to {
-            while acts.first().map_or(false, |x| (x.0 * hz) as u64 <= p.world.tick - begun) { let x = acts.remove(0).1; p.input(x); }
+            while acts.first().map_or(false, |x| x.0 <= p.world.tick - begun) {
+                let (_, mut x, on) = acts.remove(0);
+                if let Some((who, seg)) = on { let c = p.world.kin[p.world.people[who].seg[seg] as usize].x; for k in 0..3 { x.a[1 + k] += c[k]; } }
+                p.input(x);
+            }
             p.run(1);
+            let w = &mut p.world;
+            for e in w.events.iter().filter(|e| matches!(e.kind, sim::events::MUZZLE | sim::events::BULLET_HIT | sim::events::WOUND)) {
+                let on = match (e.kind, w.bodies.get(e.b as usize).map(|b| b.tag)) {
+                    (sim::events::WOUND, _) => format!("in person {} {}", e.a, NAMES[e.p[0] as usize]),
+                    (sim::events::BULLET_HIT, Some(tag)) => format!("on {tag:?}"),
+                    _ => String::new(),
+                };
+                println!("{:.3} s  {} at ({:.2} {:.2} {:.2}) {on}", (e.tick - begun) as f64 / hz, ["shot", "", "strikes", "", "", "", "wound"][e.kind as usize - 4], e.pos.x, e.pos.y, e.pos.z);
+            }
+            w.events.clear();
         }
     };
     for k in 0..n {
         let t = from + (secs - from) * k as f64 / (n - 1) as f64;
         run(&mut p, t);
         let w = &p.world;
+        if let Some(who) = get("follow") { let x = w.kin[w.people[who.parse::<usize>().unwrap()].seg[0] as usize].x; let to = v3(x.x, 0.85, x.z); film.eye += to - film.look; film.look = to; }
         film.begin();
-        for (i, c) in w.colliders.iter().enumerate().filter(|(i, c)| c.alive && !hulls[*i].1.is_empty() && (c.body == 0 || matches!(w.bodies[c.body as usize].tag, sim::body::Tag::Prop(_)))) {
+        for (i, c) in w.colliders.iter().take(hulls.len()).enumerate().filter(|(i, c)| c.alive && !hulls[*i].1.is_empty() && (c.body == 0 || matches!(w.bodies[c.body as usize].tag, sim::body::Tag::Prop(_)))) {
             let pose = w.collider_pose(c);
             let (pts, tri) = &hulls[i];
             let q: Vec<V3> = pts.iter().map(|&x| pose.transform_point(x)).collect();
@@ -105,7 +148,7 @@ fn main() {
             println!("{t:.2} s  {i} at ({:.2} {:.2} {:.2}) wants ({:.1} {:.1}) crouch {:.1}  {}", c.x, c.y, c.z, q.cmd.vel[0], q.cmd.vel[1], q.cmd.crouch, q.instinct.as_ref().map_or(String::new(), |d| d.tell(q, w)));
         }
     }
-    for (b, was) in stood.iter().enumerate() {
+    for (b, was) in stood.iter().take(p.world.bodies.len()).enumerate() {
         let sim::body::Tag::Prop(i) = p.world.bodies[b].tag else { continue };
         let far = (p.world.kin[b].x - *was).length();
         if far > 0.15 { println!("moved {} {far:.2} m", room.props[i as usize].id); }
