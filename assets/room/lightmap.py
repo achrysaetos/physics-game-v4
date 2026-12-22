@@ -15,7 +15,7 @@ def charts(groups):
 
 def unwrap(groups):
     """uv1 per group, v down, and texels per metre at weight 1."""
-    keys, lo, hi, w = charts(groups); lent = w == 0; home = keys.index((('none', 'floor'), 0)); own = np.where(lent, home, np.arange(len(w))); ext = (hi - lo) * w[:, None]; turn = ext[:, 1] > ext[:, 0]; e = np.where(turn[:, None], ext[:, ::-1], ext); a, b = 4.0, 400.0
+    keys, lo, hi, w = charts(groups); lent = w == 0; home = keys.index((('none', 'floor'), 0)) if lent.any() else 0; own = np.where(lent, home, np.arange(len(w))); ext = (hi - lo) * w[:, None]; turn = ext[:, 1] > ext[:, 0]; e = np.where(turn[:, None], ext[:, ::-1], ext); a, b = 4.0, 400.0
     for _ in range(24):
         d = (a + b) / 2; px = np.maximum(np.ceil(e * d), CORE).astype(int) + 2 * PAD; px[lent] = 0; at, h = pack(px, SIZE) if px[:, 0].max() <= SIZE else (None, 1e9); a, b = (d, b) if h <= SIZE else (a, d)
     px = np.maximum(np.ceil(e * a), CORE).astype(int) + 2 * PAD; px[lent] = 0; at, h = pack(px, SIZE); lo, w, turn, px, at = (v[own] for v in (lo, w, turn, px, at)); out = {}; i = 0

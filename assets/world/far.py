@@ -55,7 +55,7 @@ def build_scene(R):
     G = SP.Room(); G.panes = R.panes + street.build().panes
     # stand-ins for the rows beyond the houses that sit, so that they get no more sky than they will have, and the ground before them
     G.box('g0', 'concrete', (FAR, -.3, -95), (FX, ROAD, -17), look='asphalt'); G.box('g1', 'concrete', (FAR + 2.7, -.2, -95), (KX, -.02, -95.1), look='asphalt')
-    for i, (a, b) in enumerate((((FX, -95), (FX + 8, -44)), ((FAR - 8, -95), (FAR, -42.5)), ((FAR, -75), (FX, -70)))): G.box(f'b{i}', 'brick', (a[0], 0, a[1]), (b[0], 10, b[1]), look='stock_brick')
+    for i, (a, b) in enumerate((((FX, -95), (FX + 8, -44)), ((FAR - 8, -95), (FAR, -43.6)), ((FAR, -75), (FX, -70)))): G.box(f'b{i}', 'brick', (a[0], 0, a[1]), (b[0], 10, b[1]), look='stock_brick')
     concept.put(G, {}); return far
 
 
@@ -88,10 +88,12 @@ def houses(D, at, A):
         t = H - .15; quad([V(0, t, 0), V(w, t, 0), V(w, t, -.25), V(0, t, -.25)], top, (0, 1, 0)); quad([V(0, 9.1, -.25), V(w, 9.1, -.25), V(w, t, -.25), V(0, t, -.25)], brick, -n)
         for d0, d1 in ((-.25, -4.2), (-8.2, -4.2)): quad([V(0, 9.15, d0), V(w, 9.15, d0), V(w, 11.0, d1), V(0, 11.0, d1)], slate, norm(n * (1 if d0 > d1 else -1) * .42 + np.array([0, .9, 0])))
         for u in (0, w): quad([V(u, 0, 0), V(u, 0, -8.2), V(u, 9.15, -8.2), V(u, 9.15, 0)], brick, r * (1 if u else -1)); quad([V(u, 9.15, 0), V(u, 9.15, -8.2), V(u, 11, -4.2), V(u, 11, -4.2)], brick, r * (1 if u else -1))
-        c = V(.4 if not flip else w - .4, 0, -4.2)
-        for a, b in ((r * .3, n * .55), (n * .55, r * .3)):
-            for g in (-1, 1): q = c + a * g; quad([q - b + (0, 10.2, 0), q + b + (0, 10.2, 0), q + b + (0, 12.4, 0), q - b + (0, 12.4, 0)], brick, norm(a) * g)
-        quad([c - r * .3 - n * .55 + (0, 12.4, 0), c + r * .3 - n * .55 + (0, 12.4, 0), c + r * .3 + n * .55 + (0, 12.4, 0), c - r * .3 + n * .55 + (0, 12.4, 0)], dark, (0, 1, 0))
+        def block(c, a, b, y0, y1, roof=True):
+            for a, b in ((a, b), (b, a)):
+                for g in (-1, 1): q = c + a * g; quad([q - b + (0, y0, 0), q + b + (0, y0, 0), q + b + (0, y1, 0), q - b + (0, y1, 0)], brick, norm(a) * g)
+            if roof: quad([c - a - b + (0, y1, 0), c + a - b + (0, y1, 0), c + a + b + (0, y1, 0), c - a + b + (0, y1, 0)], dark, (0, 1, 0))
+        c = V(.5 if not flip else w - .5, 0, -1.7); block(c, r * .3, n * .55, 9.5, 12.95)
+        for k in range(4): block(c + n * (-.4 + k * .267), r * .085, n * .085, 12.95, 13.36 + .07 * (k % 2), False)
     rng = np.random.default_rng(3); width = {k: v[2] for k, v in D.items()}
     def row(kind, start, step, out, until, flipf=None):
         """Houses side by side from a point on, none like the one before it."""

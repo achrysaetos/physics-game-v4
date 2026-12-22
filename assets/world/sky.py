@@ -66,7 +66,7 @@ def main():
     def whole(w, h, lo, hi):
         e, z = grid(w, h, lo, hi); s = sky(e, z)
         if lo >= 16: return s
-        road = look(a, e, z + ROAD); there = (np.abs(z) < 5) & (np.abs(z) > 1.5) & (e > 12) & (e < 16); open_ = np.median(road[there] @ LUM); solid = 1 - smooth(road @ LUM, .28 * open_, .62 * open_); solid = np.maximum(solid, smooth(-e, -.2, .2)); m = solid * (1 - smooth(np.abs(z), 7, 10.5)) * (1 - smooth(e, 13, 16)) * smooth(e, -8, -4); haze = .10; return s * (1 - m[..., None]) + (road * (1 - haze) + s * haze) * m[..., None]
+        road = look(a, e, z + ROAD); there = (np.abs(z) < 5) & (np.abs(z) > 1.5) & (e > 12) & (e < 16); open_ = np.median(road[there] @ LUM); solid = 1 - smooth(road @ LUM, .28 * open_, .62 * open_); solid = np.maximum(solid, smooth(-e, -.2, .2)); m = solid * (1 - smooth(np.abs(z), 7, 10.5)) * (1 - smooth(e, 13, 16)) * smooth(e, -8, -4); haze = .008; return s * (1 - m[..., None]) + (road * (1 - haze) + s * haze) * m[..., None]
     strip = whole(8192, 512, *STRIP); top = whole(2048, 512, *ABOVE); size = 0
     for n, p in (('sky', strip), ('above', top)): f = f'{OUT}/{n}.webp'; Image.fromarray(code(p)).save(f, quality=92, method=6); size += os.path.getsize(f)
     all_ = whole(4096, 2048, -90, 90).astype(np.float32); save(all_)
