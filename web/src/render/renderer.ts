@@ -509,8 +509,10 @@ class ShopRenderer implements Renderer {
   private cuts(options: RenderOptions, frame: FrameInput, camera: CameraState): boolean {
     const room = this.world!.room, cam = this.view.camera.position, H = room.size[1], inner = this.inner ??= this.stand('partition'), pillar = this.pillar ??= this.stand('column'), keep = [...options.keep ?? [], ...limbs(options.watch ?? [], frame)];
     const auto = (nx: number, nz: number, d: number) => {
-      const v = new THREE.Vector2(cam.x - nx * d, cam.z - nz * d);
-      return THREE.MathUtils.smoothstep((v.x * nx + v.y * nz) / Math.max(v.length(), 0.01), -0.05, 0.12);
+      const v = new THREE.Vector2(cam.x - nx * d, cam.z - nz * d), out = v.x * nx + v.y * nz, along = Math.abs(cam.x * nz + cam.z * nx);
+      // From close by, the wall is gone before the eye is in it.
+      const near = along < (nx ? room.size[2] : room.size[0]) / 2 + 0.5 ? THREE.MathUtils.smoothstep(out, -0.3, -0.1) : 0;
+      return Math.max(near, THREE.MathUtils.smoothstep(out / Math.max(v.length(), 0.01), -0.05, 0.12));
     };
     const soon = options.dt === undefined ? 1 : 1 - Math.exp(-9 * options.dt);
     let moving = this.aside.update(cam, options.watch ?? [], frame, options.hold, options.dt);
