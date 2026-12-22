@@ -92,7 +92,7 @@ pub struct Engine {
     offset: f64,
     synced: bool,
     volume: f32,
-    exposure: f32,
+    pub(crate) exposure: f32,
     volume_now: f32,
     mute: f32,
     pub crack_from_muzzle: Vec<(f64, V3)>,

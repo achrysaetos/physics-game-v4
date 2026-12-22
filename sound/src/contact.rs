@@ -145,6 +145,7 @@ fn roughness(name: &str) -> f32 {
         "concrete" | "brick" => 60e-6,
         "plaster" | "drywall" => 60e-6,
         "pine" | "plywood" => 40e-6,
+        "cardboard" => 20e-6,
         "tile" => 15e-6,
         // Mouth and rim of a case: burrs, crimp marks and dents.
         "brass" => 25e-6,
@@ -180,17 +181,17 @@ pub struct Scrape {
     pub hop: Option<f32>,
 }
 
-/// A thing pressed on by `force` that goes at `speed` over another. A light one is thrown up by each bump it
+/// A thing of `mass` pressed on by `force` that goes at `speed` over another. A light one is thrown up by each bump it
 /// meets and lands on another: `recorded` cases roll with a knock every 3 to 9 ms (`/tmp/ref/action/facts.md`), which is how
-/// long gravity takes to bring them back. A heavy one stands on many grains at once, each sunk into the softer side.
+/// long their weight takes to bring them back. A heavy one stands on many grains at once, each sunk into the softer side.
 /// `round` is the radius it rolls on or that of the edge that slides.
-pub fn scrape(a: (&Face, &str), b: (&Face, &str), round: f32, force: f32, speed: f32) -> Scrape {
+pub fn scrape(a: (&Face, &str), b: (&Face, &str), round: f32, mass: f32, force: f32, speed: f32) -> Scrape {
     let high = a.0.rough + b.0.rough;
     let apart = if a.0.rough > b.0.rough { pitch(a.1) } else { pitch(b.1) };
     let slope = (2.0 * high / round).sqrt().min(0.3);
     // Half of a bump is met on the way down or aside.
     let up = 0.5 * slope * speed;
-    let aloft = 2.0 * up / 9.81;
+    let aloft = 2.0 * up * mass / force;
     let hops = 1.0 / aloft.max(apart / speed);
     let grain = grain_force(a.0.hard.min(b.0.hard), high, apart);
     let grains = force / grain * speed / apart;
