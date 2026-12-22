@@ -124,8 +124,6 @@ pub struct Instinct {
     balk: u64,
     /// How long they have been too low on the feet to come up again, s.
     sunk: f64,
-    /// When someone hiding on their feet will have had enough of that.
-    settle: Option<u64>,
     posture: Posture,
     /// What the hand that does not press does.
     other: Task,
@@ -190,7 +188,7 @@ impl Instinct {
         Instinct {
             chain: [[5, 6, 7, 8], [9, 10, 11, 12]].map(|j| Chain::new(p, w, CHEST, &j)), shape: [p.def.hand(0), p.def.hand(1)],
             front: std::array::from_fn(|s| p.def.hulls[NAMES[s]].iter().map(|x| x[2]).fold(f64::NEG_INFINITY, f64::max) - p.def.joint(s).z), arm: [still.clone(), still],
-            jolts: vec![], sore: None, fold: [V3::ZERO; JOINTS], low: 0.0, giving: None, stagger: None, leans: false, there: false, sunk: 0.0, balk: 0, settle: None, posture: Posture::new(p, w, &mut rng), other: Task::Hang, wounds: 0, heard: 0, used: 0.0, fear: 0.0, threat: None, look: None, gaze: (0.0, 0.0), turn: (0.0, 0.0), looking: 0.0, tip: 0.0, heed: None, felt: vec![], lean: V3::ZERO, unsteady: 0, falling: 0.0, down: false,
+            jolts: vec![], sore: None, fold: [V3::ZERO; JOINTS], low: 0.0, giving: None, stagger: None, leans: false, there: false, sunk: 0.0, balk: 0, posture: Posture::new(p, w, &mut rng), other: Task::Hang, wounds: 0, heard: 0, used: 0.0, fear: 0.0, threat: None, look: None, gaze: (0.0, 0.0), turn: (0.0, 0.0), looking: 0.0, tip: 0.0, heed: None, felt: vec![], lean: V3::ZERO, unsteady: 0, falling: 0.0, down: false,
             bold: rng.f(), bang: (0, 0.0), mood: Mood::Calm, reel: (0.8, 0.0, [0.0; 2]), decide: None, way: Way::default(), mark: (V3::ZERO, 0), glance: rng.range(0.0, 20000.0) as u64, pace: 0.0, others: vec![], aimed: None, covered: 0.0, rng,
         }
     }
@@ -631,26 +629,9 @@ impl Instinct {
                     p.cmd.heading = ease(p.cmd.heading, turn, 2.5);
                 }
                 if self.fear < 0.12 && p.cmd.crouch < 0.02 + low { self.mood = Mood::Calm; }
-                self.sink(p, w);
             }
         }
         if self.mood != Mood::Wall { self.there = false; }
-        if self.mood != Mood::Hide || self.fear < 0.3 { self.settle = None; }
-    }
-
-    /// Nobody stays in a half crouch for long. With something solid close by they get their back against it and slide down,
-    /// in the open they go flat, and the cool ones stay as they are and watch.
-    fn sink(&mut self, p: &mut Person, w: &World) {
-        if self.sore.is_some() || self.down || self.fear < 0.3 || rises(p) { return; }
-        let after = |s: f64| w.tick + (s / w.rates.h) as u64;
-        let Some(t) = self.settle else { self.settle = Some(after(self.rng.range(0.15, 1.1) + 1.2 * self.bold)); return };
-        if w.tick < t { return; }
-        self.settle = Some(u64::MAX);
-        if self.rng.f() > 1.15 - 0.6 * self.bold { return; }
-        let wall = p.drives.wall[2] < 1.1;
-        let gives = Giving { from: after(if wall { 1.5 } else { 0.0 }), over: self.rng.range(0.6, 1.3), left: [self.rng.range(0.16, 0.42), self.rng.range(0.16, 0.42)] };
-        self.giving = Some(gives);
-        if wall { (self.mood, self.mark) = (Mood::Wall, (p.com(w).0, w.tick)); }
     }
 
     /// The way `d` bent aside for whoever is in it, on the side they leave free.
