@@ -102,6 +102,9 @@ fn main() {
     let mut sheet = vec![0u8; cw * cols * ch * (n / cols) * 3];
     let begun = p.world.tick;
     let stood: Vec<V3> = p.world.kin.iter().map(|k| k.x).collect();
+    // When each thing on a table was first knocked, and each person's hips came down: enough to compare many plays without looking.
+    let mut knocked: Vec<Option<f64>> = vec![None; stood.len()];
+    let mut sat: Vec<Option<f64>> = vec![None; p.world.people.len()];
     let mut run = |p: &mut Play, to: f64| {
         let to = (to * hz) as u64;
         while p.world.tick - begun < to {
@@ -121,6 +124,10 @@ fn main() {
                 println!("{:.3} s  {} at ({:.2} {:.2} {:.2}) {on}", (e.tick - begun) as f64 / hz, ["shot", "", "strikes", "", "", "", "wound"][e.kind as usize - 4], e.pos.x, e.pos.y, e.pos.z);
             }
             w.events.clear();
+            if (w.tick - begun) % 60 > 0 { continue; }
+            let t = (w.tick - begun) as f64 / hz;
+            for (b, was) in stood.iter().enumerate().filter(|(b, _)| matches!(w.bodies[*b].tag, sim::body::Tag::Prop(_))) { if knocked[b].is_none() && (w.kin[b].x - *was).length() > 0.03 { knocked[b] = Some(t); } }
+            for (i, q) in w.people.iter().enumerate() { if sat[i].is_none() && w.kin[q.seg[0] as usize].x.y < 0.45 { sat[i] = Some(t); } }
         }
     };
     for k in 0..n {
@@ -145,14 +152,21 @@ fn main() {
         for y in 0..ch { let d = ((k / cols * ch + y) * cw * cols + k % cols * cw) * 3; sheet[d..d + cw * 3].copy_from_slice(&px[y * cw * 3..(y + 1) * cw * 3]); }
         for (i, q) in w.people.iter().enumerate() {
             let c = q.com(w).0;
+            if get("limbs").is_some() && i > 0 {
+                let c = |j: usize| w.joints[q.joint[j] as usize].c * 57.3;
+                let m = |j: usize| &q.muscles[j];
+                let sum = |f: &dyn Fn(usize) -> V3| { let s = (0..3).fold(V3::ZERO, |a, j| a + f(j)); format!("({:.0} {:.0} {:.0})", s.x, s.y, s.z) };
+                println!("      trunk is {} told {} wanted {} share {:.2} jolt {} | pain {:.2} awake {:.2} vigor {:.2} lost {:.0} | knees {:.0} {:.0} stand {:.2} {:.2} load {:.2} {:.2}", sum(&c), sum(&|j| m(j).over * 57.3), sum(&|j| m(j).want * 57.3), m(1).over_w.x, sum(&|j| m(j).jolt * 57.3), q.harm.pain, q.harm.awake, q.vigor, q.harm.lost, c(14).x, c(18).x, q.stand[0], q.stand[1], q.load[16] + q.load[17], q.load[20] + q.load[21]);
+            }
             println!("{t:.2} s  {i} at ({:.2} {:.2} {:.2}) wants ({:.1} {:.1}) crouch {:.1}  {}", c.x, c.y, c.z, q.cmd.vel[0], q.cmd.vel[1], q.cmd.crouch, q.instinct.as_ref().map_or(String::new(), |d| d.tell(q, w)));
         }
     }
     for (b, was) in stood.iter().take(p.world.bodies.len()).enumerate() {
         let sim::body::Tag::Prop(i) = p.world.bodies[b].tag else { continue };
         let far = (p.world.kin[b].x - *was).length();
-        if far > 0.15 { println!("moved {} {far:.2} m", room.props[i as usize].id); }
+        if far > 0.15 { println!("moved {} {far:.2} m from {:.2} s", room.props[i as usize].id, knocked[b].unwrap_or(0.0)); }
     }
+    for (i, t) in sat.iter().enumerate() { println!("person {i} {}", t.map_or("stays up".into(), |t| format!("is down at {t:.2} s"))); }
     let mut o = std::process::Command::new("ffmpeg").args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{}x{}", cw * cols, ch * n / cols), "-i", "-", "-q:v", "3", &a[1]]).stdin(std::process::Stdio::piped()).spawn().unwrap();
     o.stdin.take().unwrap().write_all(&sheet).unwrap();
     o.wait().unwrap();

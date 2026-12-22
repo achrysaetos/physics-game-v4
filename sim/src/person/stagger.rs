@@ -12,8 +12,11 @@ pub struct Stagger {
     /// Which way over the floor at first and at the end, and how fast, m/s.
     first: V3,
     then: V3,
-    /// What each leg holds at the worst moment.
+    /// What the leg that gives and the other one hold at the worst moment, for how long, and which it is, once that is known.
     knee: [f64; 2],
+    weak: f64,
+    near: Option<usize>,
+    side: usize,
     /// How far the hips are turned by it, rad, positive to the left.
     turn: f64,
 }
@@ -24,7 +27,7 @@ impl Stagger {
     pub fn new(at: &Place, away: V3, left: V3, hurt: f64, wall: Option<(V3, f64)>, now: u64, h: f64, rng: &mut Rng) -> Self {
         // How far it drives them back, how far to the side it struck, for how long, how much the near knee gives, and the turn.
         let (back, aside, long, knee, turn): (f64, f64, f64, f64, f64) = match at.part {
-            Part::Shoulder => (0.8, 1.2, 1.4, 1.0, 0.9),
+            Part::Shoulder => (0.8, 1.2, 1.4, 1.5, 0.9),
             Part::Arm | Part::Hand => (0.6, 0.35, 0.6, 0.35, 0.5),
             Part::Chest => (0.9, 0.35, 0.9, 0.6, 0.25),
             Part::Belly => (0.7, 0.2, 0.6, 0.65, 0.1),
@@ -40,21 +43,26 @@ impl Stagger {
         let first = away * b * 0.5 + left * a * 1.3;
         let (then, long) = match wall { Some((d, far)) => (d * b.max(0.6), long.max(far / 0.9)), None => (away * b + left * a * 0.5, long) };
         let pace = 1.4 * (0.5 + 0.5 * hurt);
-        let near = at.limb();
         let give = |k: f64| 1.0 - (k * hurt).min(0.92);
-        let mut knees = [give(knee * rng.range(0.7, 1.15)); 2];
-        knees[1 - near] = give(knee * rng.range(0.1, 0.5));
-        Stagger { from: after(from), feet: after(feet), until: after(feet + long * rng.range(0.7, 1.3)), first: first * pace, then: then * pace, knee: knees, turn: turn * at.side * at.front.signum() * rng.range(0.5, 1.2) }
+        let knees = [give(knee * rng.range(0.8, 1.3)), give(knee * rng.range(0.1, 0.5))];
+        Stagger { weak: rng.range(0.18, 0.34), near: None, side: at.limb(), from: after(from), feet: after(feet), until: after(feet + long * rng.range(0.7, 1.3)), first: first * pace, then: then * pace, knee: knees, turn: turn * at.side * at.front.signum() * rng.range(0.5, 1.2) }
     }
+
+    /// How far the blow still has them, 1 to 0.
+    pub fn shock(&self, tick: u64, h: f64) -> f64 { if tick < self.from { 0.0 } else { (1.3 - (tick - self.from) as f64 * h / 0.9).clamp(0.0, 1.0) } }
 
     pub fn until(&self) -> u64 { self.until }
     pub fn over(&self, tick: u64) -> bool { tick >= self.until }
 
-    /// Share of their strength the legs give.
-    pub fn legs(&self, tick: u64, h: f64) -> [f64; 2] {
-        let t = tick as f64 * h - self.from as f64 * h;
-        let k = if t < 0.0 { 0.0 } else if t < 0.06 { t / 0.06 } else { (1.0 - (t - 0.28) / 0.30).clamp(0.0, 1.0) };
-        self.knee.map(|l| 1.0 + (l - 1.0) * k)
+    /// Share of their strength the legs give. The one that carries them then is the one that gives; standing on both, it is
+    /// the one on the struck side. `load` is what each foot carries.
+    pub fn legs(&mut self, load: [f64; 2], tick: u64, h: f64) -> [f64; 2] {
+        if tick < self.from { return [1.0; 2]; }
+        let far = (load[0] - load[1]) / (load[0] + load[1]).max(0.1);
+        let near = *self.near.get_or_insert(if far.abs() > 0.3 { (far < 0.0) as usize } else { self.side });
+        let t = (tick - self.from) as f64 * h;
+        let k = if t < 0.05 { t / 0.05 } else { (1.0 - (t - self.weak) / 0.25).clamp(0.0, 1.0) };
+        std::array::from_fn(|i| 1.0 + (self.knee[(i != near) as usize] - 1.0) * k)
     }
 
     /// Where they want to be going, once the feet have caught on, and how much of the turn comes in `dt`.

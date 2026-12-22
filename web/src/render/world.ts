@@ -168,6 +168,10 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     poses.register(`bullet:${spent ? 'spent' : 'whole'}:${cal}`, [factory.batch(g, { mat: id('copper'), color: [0.72, 0.42, 0.28], rough: 0.28, metal: 1, twoSided: true }, { kind: 'instanced', object: Kind.Round })]);
   }
 
+  // The wad of a shotgun shell, plug first and petals open behind.
+  const wad = instanced(mergeVertices(new THREE.LatheGeometry([[0, 0.0195], [0.0092, 0.0195], [0.0092, 0.0055], [0.0202, -0.0187]].map(([x, y]) => new THREE.Vector2(x, y)), 20).rotateX(Math.PI / 2)));
+  poses.register('bullet:whole:185', [factory.batch(wad, { mat: id('shell'), color: [0.62, 0.60, 0.56], rough: 0.6, twoSided: true }, { kind: 'instanced', object: Kind.Round })]);
+
   const specs = await Promise.all(world.people.map(personSpec));
   const art = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadGlb(`${base}people/${p}.glb`)] as const)));
   const hangs = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadHang(`${base}people/soft/${p}.hang`)] as const)));

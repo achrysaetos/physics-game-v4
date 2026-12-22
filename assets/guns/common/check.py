@@ -42,8 +42,7 @@ def main():
         if n in SKIP:
             continue
         solid[n] = [s for s in parts.node(n) if not s.open_edges() and "spring" not in {kit.SLOTS[m] for m in s.m}]
-    cart = {0: cartridge.live(), 1: cartridge.empty()}
-    hull = {k: kit.lathe("z", [(z, r) for z, r in cartridge.case_outside()] + (cartridge.bullet_profile(cartridge.A.case_length + 0.05) if k == 0 else []), n=48) for k in cart}
+    hull = {k: kit.lathe("z", cartridge.silhouette(k), n=48) for k in (0, 1)}
     worst = {}
     for f in frames:
         now = [(n, posed(s, f["parts"].get(n) or (0, 0, 0, 0, 0, 0, 1))) for n, ss in solid.items() if n == "frame" or f["parts"].get(n) for s in ss]

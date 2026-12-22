@@ -23,6 +23,8 @@ impl Place {
         let part = match seg {
             PELVIS => if at.y > 0.09 { Part::Belly } else { Part::Hip },
             1 => Part::Belly,
+            // Under the collarbone, beside the joint, it is the arm that suffers.
+            CHEST if [7, 11].iter().any(|&s| { let d = at - (p.def.joint(s) - p.def.joint(CHEST)); d.x.hypot(d.y) < 0.115 }) => Part::Shoulder,
             2 | CHEST => Part::Chest,
             4 => Part::Neck,
             HEAD => Part::Head,
@@ -172,7 +174,7 @@ pub fn nurse(at: &Place, rng: &mut Rng) -> ([V3; JOINTS], f64) {
         Part::Belly if back => { b.trunk([-3.0, 1.0, 3.0], 14.0 * s, 0.0).neck(4.0, 0.0, 0.0); 0.15 }
         Part::Belly => { b.trunk([20.0, 13.0, 8.0], 6.0 * s, 0.0).neck(8.0, 0.0, 0.0); 0.28 }
         Part::Hip => { b.trunk([14.0, 8.0, 5.0], 10.0 * s, 0.0).neck(6.0, 0.0, 0.0); 0.18 }
-        Part::Shoulder => { b.trunk([9.0, 9.0, 8.0], 14.0 * s, 9.0 * s).neck(12.0, 7.0 * s, 0.0); 0.12 }
+        Part::Shoulder => { b.trunk([15.0, 14.0, 12.0], 20.0 * s, 14.0 * s).neck(14.0, 10.0 * s, 0.0); 0.16 }
         Part::Arm => { b.trunk([5.0, 5.0, 6.0], 9.0 * s, 6.0 * s).neck(10.0, 6.0 * s, 0.0); 0.08 }
         Part::Hand => { b.trunk([8.0, 8.0, 8.0], 4.0 * s, 0.0).neck(14.0, 0.0, 0.0); 0.12 }
         Part::Thigh => { b.trunk([18.0, 10.0, 6.0], 8.0 * s, 0.0).neck(6.0, 0.0, 0.0); 0.20 }

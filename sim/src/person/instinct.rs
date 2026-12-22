@@ -165,6 +165,9 @@ impl Instinct {
     /// Whether an arm is busy guarding, bracing, warding off or breaking a fall.
     pub fn at_work(&self, i: usize) -> bool { !matches!(self.arm[i].task, Task::Free | Task::Hang) }
 
+    /// How sure they are of falling, 0 to 1.
+    pub fn falling(&self) -> f64 { self.falling }
+
     pub fn new(p: &Person, w: &World) -> Self {
         let mut rng = Rng::new(p.id as u64 * 15_485_863 + 11);
         let still = Arm { task: Task::Free, rest: Task::Free, doing: Task::Free, from: 0, share: 0.0, at: V3::ZERO, v: V3::ZERO, was: Plan::still(HANG), bend: LAX, prop: None, numb: 0 };
@@ -231,11 +234,13 @@ impl Instinct {
             let k = if leans { -0.15 } else { 1.0 + if at.map_or(false, |a| a.on_leg()) { -0.4 } else { 0.45 } * self.failing(w) + 0.35 * pang };
             let cowers = at.is_none() && self.mood == Mood::Hide && self.fear > 0.2 && !self.down;
             let fold = if at.is_some() { Some(self.fold.map(|b| b * k)) } else if cowers { Some(cower(self.fear)) } else { None };
-            p.push = if self.mood == Mood::Wall && !self.down { 0.6 } else { 0.0 };
-            let slides = leans && self.giving.map_or(false, |g| w.tick >= g.from);
+            // Near the floor there is nothing left to push up from, and legs that went on trying would leave it.
+            let high = ((w.origin(p.seg[PELVIS]).y - p.balance.floor) / p.leg - 0.40) / 0.25;
+            p.push = if self.mood == Mood::Wall && !self.down { 0.6 * high.clamp(0.0, 1.0) } else { 0.0 };
+            let slides = leans && high > 0.2 && self.giving.map_or(false, |g| w.tick >= g.from);
             // The unhurt make themselves small on the floor and stir less.
-            let at = at.or((self.down && self.fear > 0.1).then_some(Place { part: Part::Chest, side: 0.0, front: 1.0, deep: false }));
-            self.posture.hold(p, w, at.as_ref(), fold, self.down, slides, pain.max(0.45 * self.fear), breath, dt, &mut self.rng);
+            let at = at.or((self.down && self.fear > 0.1).then_some(Place { part: Part::Chest, side: 0.0, front: 1.0, deep: false })).filter(|_| !rises(p));
+            self.posture.hold(p, w, at.as_ref(), fold, self.down, slides, self.stagger.map_or(0.0, |g| g.shock(w.tick, h)), pain.max(0.45 * self.fear), breath, dt, &mut self.rng);
             self.flee(p, w, dt);
             for j in [3, 4] { p.muscles[j].stiff = V3::ONE; }
             // In a flinch both sides of every joint pull, which is what makes it so abrupt.
@@ -393,7 +398,8 @@ impl Instinct {
         self.lean = lean;
         if lean.length() > 0.02 { self.unsteady = w.tick; }
         let high = w.origin(p.seg[CHEST]).y - p.balance.floor;
-        self.down = high < 0.27 * p.def.height;
+        let seat = w.origin(p.seg[PELVIS]).y - p.balance.floor;
+        self.down = high < 0.27 * p.def.height || seat < 0.11 * p.def.height;
         // Tilt counts for more the faster it goes further.
         let tilt = (1.0 - up.y).max(0.0);
         let sure = ((-v.y - 0.45) / 0.8).clamp(0.0, 1.0) * ((tilt - 0.03) / 0.12).clamp(0.0, 1.0);
@@ -436,9 +442,11 @@ impl Instinct {
         p.stand = self.giving.map_or([1.0; 2], |g| self.posture.legs(g.now(w.tick, w.rates.h)));
         if sore > 0.0 && self.down && self.giving.is_none() { self.giving = Some(Giving { from: w.tick, over: 0.8, left: [0.25; 2] }); }
         p.cmd.thrown = self.stagger.is_some();
-        if let Some(g) = self.stagger {
-            let k = g.legs(w.tick, w.rates.h);
-            for i in 0..2 { p.stand[i] = p.stand[i].min(k[i]); }
+        if let Some(g) = &mut self.stagger {
+            let k = g.legs([16, 20].map(|s| p.load[s] + p.load[s + 1]), w.tick, w.rates.h);
+            let g = *g;
+            // A straight knee holds without strength. It gives because what bends it still pulls.
+            for i in 0..2 { p.stand[i] = p.stand[i].min(k[i]); p.muscles[[14, 18][i]].jolt.x += 0.6 * (1.0 - k[i]); }
             if let Some((v, turn)) = g.feet(w.tick, w.rates.h, dt).filter(|_| !self.down) {
                 p.cmd.vel = [v.x, v.z];
                 p.cmd.heading += turn;
@@ -653,12 +661,14 @@ impl Instinct {
         }
         if p.harm.awake * p.tone < 0.4 || self.posture.limp() > 0.5 { for a in &mut self.arm { a.task = Task::Free; } return; }
         for i in 0..2 {
+            // An arm that has lost its strength lets go of whatever it was on.
+            if w.tick < self.arm[i].numb && matches!(self.arm[i].task, Task::Brace | Task::Land | Task::Ward | Task::Cover) { self.arm[i].task = Task::Free; self.arm[i].from = soon; }
             // A hand on something solid is worth more than one held out, for as long as it reaches.
             if self.arm[i].task == Task::Brace {
                 let x = self.arm[i].prop.unwrap();
                 let k = &w.kin[x.body as usize];
                 let gone = (k.x + k.q * x.at - w.origin(p.seg[[7, 11][i]])).length() > 0.42 * p.def.height;
-                if gone || since > 0.7 + 0.5 * i as f64 || self.down { self.arm[i].task = Task::Free; self.arm[i].from = soon; }
+                if gone || since > 0.7 + 0.5 * i as f64 || self.down || self.posture.lowers() == Some(i) { self.arm[i].task = Task::Free; self.arm[i].from = soon; }
                 continue;
             }
             // Sitting, one arm holds up what sinks to its side, until it slips.
@@ -675,16 +685,18 @@ impl Instinct {
             if w.tick < self.arm[i].numb || self.sore.map_or(false, |s| s.0.on_arm() && s.0.limb() == i) { continue; }
             // The hand on a wound stays there unless the fall is a hard one.
             let busy = matches!(self.arm[i].task, Task::Guard(_) | Task::Tuck) && self.arm[i].from <= w.tick;
-            if !(busy && self.mood == Mood::Wall) && self.lean.length() > if busy { 0.14 } else if self.arm[i].task != Task::Land { 0.05 } else { 0.10 } && !self.down {
+            if !(busy && self.mood == Mood::Wall) && self.lean.length() > if busy { 0.14 } else if self.arm[i].task != Task::Land { 0.05 } else { 0.10 } && !self.down && !rises(p) {
                 if let Some(x) = self.support(i, p, w) {
                     let a = &mut self.arm[i];
                     if a.prop.is_none() { a.task = Task::Brace; a.from = soon; a.prop = Some(x); continue; }
                 }
             }
             let a = &mut self.arm[i];
-            if self.falling > if busy { 0.7 } else { 0.35 } && !self.down {
+            // Someone who sits down hard is still falling for as long as the trunk goes over.
+            let over = !self.down || self.falling > 0.6 && w.origin(p.seg[CHEST]).y - p.balance.floor > 0.18 * p.def.height;
+            if self.falling > if busy { 0.7 } else { 0.35 } && over && !rises(p) {
                 if a.task != Task::Land { a.task = Task::Land; a.from = soon; }
-            } else if a.task == Task::Land && self.falling < 0.1 {
+            } else if a.task == Task::Land && (self.falling < 0.1 || rises(p)) {
                 a.task = Task::Free;
                 a.from = w.tick + (self.rng.range(0.25, 0.6) / w.rates.h) as u64;
             }
@@ -792,7 +804,7 @@ impl Instinct {
                 if heave > 0.0 {
                     let to = sh + flat(ck.q * V3::Z).clamp_length_max(0.8) * 0.28 + v3(across.x, 0.0, across.z) * 0.10;
                     (v3(to.x, p.balance.floor + 0.01, to.z), -V3::Y, 1.6, V3::ZERO, 0.6, 260.0 * heave)
-                } else { (v3(to.x, p.balance.floor + 0.015, to.z), -V3::Y, 1.3, V3::ZERO, 0.2, if slip > 0.0 { 0.0 } else { 60.0 }) }
+                } else { (v3(to.x, p.balance.floor + 0.015, to.z), -V3::Y, 1.3, V3::ZERO, 0.2, if slip > 0.0 { 0.0 } else { 60.0 + 200.0 * self.posture.carries() }) }
             }
             Task::Brace => {
                 let x = self.arm[i].prop.as_mut().unwrap();
@@ -963,6 +975,9 @@ pub fn look_about(w: &mut World) {
 }
 
 fn yaw_near(a: f64, by: f64) -> f64 { by + sin(a - by).atan2(cos(a - by)) }
+
+/// Whether they are on their way up from the floor, with hands and trunk busy at that.
+fn rises(p: &Person) -> bool { p.life.as_ref().is_some_and(|l| l.rises()) }
 
 /// How far, and which way, the falling weight lies outside the feet. Zero while they can still hold it.
 fn astray(p: &Person, w: &World) -> V3 {
