@@ -29,8 +29,8 @@ struct Gun {
     lobes: [Lobe; LOBES],
 }
 
-/// The blast that the loudness law is applied to, Pa at one metre to the side.
-const BLAST: f32 = 6200.0;
+/// The blast that the loudness law is applied to, Pa at one metre ahead of a pistol.
+const BLAST: f32 = 10_300.0;
 
 /// Fitted to the mean of 9, 10 and 3 shots per direction, recorded 3 m from the muzzle.
 const GUNS: [Gun; 3] = [
