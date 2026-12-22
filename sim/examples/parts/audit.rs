@@ -10,7 +10,7 @@ const DT: f64 = 1.0 / 30.0;
 #[derive(Default)]
 pub struct Audit { looks: Vec<Look> }
 
-struct Look { t: f64, hips: f64, down: bool, shoe: [f64; 2], hip: [f64; 2], knee: [f64; 2], load: [f64; 2], feet: [V3; 2], arm: [f64; 2], palm: [f64; 2], trunk: V3, chest: V3, head: f64, head_y: f64, com: V3, elbow: [f64; 2] }
+struct Look { t: f64, hips: f64, down: bool, shoe: [f64; 2], hip: [f64; 2], knee: [f64; 2], load: [f64; 2], feet: [V3; 2], arm: [f64; 2], palm: [f64; 2], trunk: V3, chest: V3, face: V3, neck: V3, head: f64, head_y: f64, com: V3, elbow: [f64; 2] }
 
 impl Audit {
     pub fn look(&mut self, t: f64, p: &Person, w: &World) {
@@ -27,7 +27,7 @@ impl Audit {
             load: [16, 20].map(|s| p.load[s] + p.load[s + 1]), feet: [16, 20].map(|s| o(s)),
             arm: [7, 11].map(|s| along(s).dot(q(CHEST) * -V3::Y).clamp(-1.0, 1.0).acos() * 57.3),
             palm: [HAND_L, HAND_R].map(|h| { let s = p.def.hand((h == HAND_R) as usize); let at = o(h) + q(h) * (s.grip - s.palm * 0.016); holes.iter().map(|x| (at - *x).length()).fold(9.0, f64::min) }),
-            elbow: [(8, 7), (12, 11)].map(|(e, s)| o(e).y - o(s).y), trunk: (0..3).fold(V3::ZERO, |a, j| a + c(j)), chest: q(CHEST) * V3::Y,
+            elbow: [(8, 7), (12, 11)].map(|(e, s)| o(e).y - o(s).y), trunk: (0..3).fold(V3::ZERO, |a, j| a + c(j)), chest: q(CHEST) * V3::Y, neck: o(HEAD), face: { let f = q(PELVIS) * V3::Z; v3(f.x, 0.0, f.z).normalize_or_zero() },
             head: (q(HEAD) * V3::Y).y, head_y: o(HEAD).y - p.balance.floor, com: p.com(w).0,
         });
     }
@@ -54,6 +54,23 @@ impl Audit {
                 }
             }
         }
+        // A free foot has a fifth to a third of a second to be somewhere else. Half a second is a leg that hangs in the air.
+        for f in 0..2 {
+            let mut up: Vec<(f64, f64, f64)> = vec![];
+            for x in l.iter().take(down.unwrap_or(l.len())).filter(|x| x.load[f] < 0.03 && x.shoe[f] > 0.10) { match up.last_mut() { Some(r) if x.t < r.1 + 0.05 => { r.1 = x.t; r.2 = r.2.max(x.shoe[f]); } _ => up.push((x.t, x.t, x.shoe[f])) } }
+            for r in up.iter().filter(|r| r.1 - r.0 > 0.5) {
+                // Where the weight is headed, seen from the foot that carries it: metres ahead and to the left.
+                let (i, n) = (l.iter().position(|x| x.t >= r.0).unwrap(), l.iter().position(|x| x.t >= r.1).unwrap());
+                let headed = (i.max(1)..=n).step_by(4).map(|k| { let v = (l[k].com - l[k - 1].com) / (l[k].t - l[k - 1].t); let d = l[k].com + v * 0.32 - l[k].feet[1 - f]; let q = l[k].face; format!("({:.2} {:.2})", d.dot(q), d.dot(v3(q.z, 0.0, -q.x))) }).collect::<Vec<_>>().join(" ");
+                println!("FAKE     {} leg hangs in the air at {:.2} to {:.2} s, {:.0} cm up, weight {headed}", ["left", "right"][f], s(r.0), s(r.1), 100.0 * r.2);
+            }
+        }
+        // Someone hurt never stands like a post: over any second the chest or the trunk's bend moves.
+        let posts = (0..l.len()).step_by(5).filter(|&i| s(l[i].t) > 1.0 && i + 30 < l.len()).filter(|&i| { let a = &l[i..i + 30]; let m = |f: &dyn Fn(&Look) -> f64| { let (lo, hi) = a.iter().fold((1e9f64, -1e9f64), |r, x| (r.0.min(f(x)), r.1.max(f(x)))); hi - lo };
+            a[0].hips > 0.45 && m(&|x| x.neck.x).hypot(m(&|x| x.neck.z)).hypot(m(&|x| x.neck.y)) < 0.02 && m(&|x| x.trunk.x) < 4.0 }).count();
+        if posts > 0 { println!("FAKE     stands like a post for {:.1} s", posts as f64 / 6.0); }
+        let rise = l.windows(7).filter(|a| a[0].hips > 0.6).map(|a| ((a[0].chest.y.acos() - a[6].chest.y.acos()) * 57.3 / (a[6].t - a[0].t), a[0].t)).fold((0.0, 0.0), |r: (f64, f64), x| if x.0 > r.0 { x } else { r });
+        if rise.0 > 150.0 { println!("FAKE     the trunk comes up at {:.0} deg a second at {:.2} s", rise.0, s(rise.1)); }
         steps.sort_by(|a, b| a.0.total_cmp(&b.0));
         println!("steps    {}", steps.iter().take(9).map(|x| x.1.clone()).collect::<Vec<_>>().join(" | "));
         if let Some(d) = down {

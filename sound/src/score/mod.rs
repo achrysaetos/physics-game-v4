@@ -53,8 +53,8 @@ impl Engine {
         match ev[0] as i32 {
             1 => self.impact(t, ids, mats, at, p, &mut rng, b),
             2 if soft(&self.mats.list[mats.0]) || soft(&self.mats.list[mats.1]) => self.press(t, ids, mats, at, dir, p, &mut rng),
-            2 => self.rub(t, ids, mats, at, [p[0], p[1], p[3], 0.0], &mut rng),
-            3 => self.rub(t, ids, mats, at, [p[0], p[1], p[3], p[2].max(1e-3)], &mut rng),
+            2 => self.rub(t, ids, mats, at, p, 0.0, &mut rng),
+            3 => self.rub(t, ids, mats, at, [p[0], p[1], 0.0, p[3]], p[2].max(1e-3), &mut rng),
             4 => self.muzzle(t, at, dir, p, &mut rng),
             5 => self.part(t, ids.0, at, p, &mut rng),
             6 => self.bullet(t, ids, mats, at, dir, p, &mut rng),

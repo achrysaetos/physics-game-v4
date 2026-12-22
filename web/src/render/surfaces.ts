@@ -19,6 +19,9 @@ import type { TexturePress } from './press';
 export const enum Cls { Std, Skin, Hair, Cloth, Eye, Coat, Aniso }
 export const enum Kind { Room, Prop, Person, Gun, Round, Shard, Pane }
 
+/** Metres that a garment is drawn nearer to the eye than it is, and between which two heights at rest that sets in. */
+export type Ramp = readonly [number, number, number];
+
 /** What a surface is made of, whichever file it came from. */
 export interface Surface {
   mat: number;
@@ -53,8 +56,8 @@ export interface Surface {
   detail?: { map: THREE.Texture; repeat: readonly [number, number]; strength: number };
   morph?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
   /** Blend targets of clothes: eight weights for the left half, eight for the right; normals follow positions in the texture. */
-  /** Metres that it is drawn nearer to the eye than it is, for clothes worn over others. */
-  over?: number;
+  /** Clothes, which are worn over others or under them. */
+  over?: readonly [Ramp, Ramp];
   /** Its place in the textures of `Drapery`. */
   soft?: { row: number; on: THREE.IUniform<number>; crease: THREE.Texture; tiles: readonly [number, number] };
   folds?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
@@ -135,6 +138,7 @@ export class SurfaceFactory {
     if (placement.kind === 'skinned') { defines.SKINNED = ''; if (s.morph) defines.MORPH = ''; if (s.folds) defines.FOLDS = ''; if (s.soft) defines.SOFT = ''; if (s.over) defines.OVER = ''; }
     const vertexOnly = { ...defines };
     if (placement.kind === 'slotted' || placement.kind === 'instanced' && placement.object === Kind.Prop) defines.WALLED = '';
+    else if (placement.kind === 'instanced') defines.LOOSE = '';
     if (s.normalMap && has('uv')) defines.NORMALMAP = '';
     if (s.orm) { defines.ORM = ''; if (s.ormAo) defines.ORM_AO = ''; }
     if (s.lightMap && has('uv1')) defines.LIGHTMAP = '';
@@ -159,7 +163,7 @@ export class SurfaceFactory {
       uIndex: u(placement.kind === 'static' ? placement.id ?? 0 : 0), ...this.blood,
       ...s.looks?.uniforms,
       ...(s.folds ? { uFolds: u(s.folds.texture), uFoldRows: u(s.folds.rows), uFoldWeight: s.folds.weights } : {}),
-      ...(s.over ? { uOver: u(s.over) } : {}),
+      ...(s.over ? { uOver: u(s.over.map((r) => new THREE.Vector3(...r))) } : {}),
       ...(s.soft ? { uSoftRow: u(s.soft.row), uSoftOn: s.soft.on, uCrease: u(s.soft.crease), uCreaseScale: u(new THREE.Vector2(...s.soft.tiles)) } : {}),
       uMorph: u(s.morph?.texture ?? null), uMorphRows: u(s.morph?.rows ?? 0), uMorphWeight: s.morph?.weights ?? u([0, 0, 0, 0, 0, 0, 0, 0]),
       ...(s.cutPlane ? { uCut: s.cutPlane, uCutWith: s.cutPlane } : s.cut ? { uCut: this.cutPlanes[s.cut], uCutWith: this.cutPlanes[s.cutWith ?? s.cut] } : {}),

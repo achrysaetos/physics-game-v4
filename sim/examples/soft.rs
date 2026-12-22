@@ -57,6 +57,19 @@ fn load(root: &str, id: &str) -> (Vec<Mesh>, Vec<u8>, Vec<u8>) {
     (out, std::fs::read(format!("{root}web/public/assets/people/soft/{id}.cage")).unwrap(), flesh)
 }
 
+/// How far the shirt is under the trousers.
+fn bite(t: f64, legs: &(&str, Vec<V3>, Vec<V3>), top: &(&str, Vec<V3>, Vec<V3>)) {
+    let mut deep: Vec<(f64, V3)> = vec![];
+    for x in &top.1 {
+        let (i, d) = legs.1.iter().enumerate().map(|(i, y)| (i, (*y - *x).length_squared())).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        if d > 0.0036 { continue; }
+        let k = (*x - legs.1[i]).dot(legs.2[i]);
+        if k < 0.002 { deep.push((-k, *x)); }
+    }
+    deep.sort_by(|a, b| b.0.total_cmp(&a.0));
+    println!("{t:.2} s: {} of {} points of the shirt under the trousers, deepest {:.1} cm, a tenth {:.1}", deep.len(), top.1.len(), deep.first().map_or(0.0, |x| x.0 * 100.0), deep.get(deep.len() / 10).map_or(0.0, |x| x.0 * 100.0));
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let get = |k: &str| a.iter().find_map(|x| x.strip_prefix(&format!("{k}=")).map(str::to_string));
@@ -145,6 +158,7 @@ fn main() {
             let mut starts = vec![];
             if let Some(s) = &q.soft { for l in &s.cage.sheets { starts.push(base); base += l.rest.len(); } }
             let flesh = base..nodes.len();
+            let mut worn: Vec<(&str, Vec<V3>, Vec<V3>)> = vec![];
             for m in meshes {
                 let folds = m.sheet.as_ref().and_then(|k| cage.sheets.get(k.0)?.drive.as_ref()).map(|d| fold_weights(d, &bones.turns)).unwrap_or_default();
                 let mut top = 0.0f32;
@@ -170,8 +184,10 @@ fn main() {
                     let s = 0.22 + 0.85 * n.dot(l).max(0.0) + 0.12 * n.dot(v3(-0.8, 0.2, 0.2)).max(0.0);
                     film.tri(v, m.col.map(|c| c * s), false, 0.0);
                 }
+                if flag("bite") && (m.name == "legs" || m.name == "top") { worn.push((m.name.as_str(), at.clone(), nrm.iter().map(|n| n.normalize_or_zero()).collect())); }
                 if top > 0.0 && flag("tell") { print!("{} {:.1} cm  ", m.name, top * 100.0); }
             }
+            if let [a, b] = &worn[..] { let (legs, top) = if a.0 == "legs" { (a, b) } else { (b, a) }; bite(t, legs, top); }
             if let (Some(s), Some(f), true) = (&q.soft, &q.flesh, flag("tell")) { println!("{t:.3} s {}, flesh of face and arms {:.1?} mm, belly and thighs {:.1?}", s.tell(), f.stir().map(|x| x * 1e3), s.shaken().map(|x| x * 1e3)); }
         }
         for g in &w.guns { film.gun(w, g, art.get_or_insert_with(|| sim::film::art::Art::load(&format!("{root}web/public/assets"), &[]))); }
