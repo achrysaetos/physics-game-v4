@@ -13,6 +13,11 @@ bool behindWalls(vec3 p) {
   vec3 q = mix(uCam, p, t);
   return t < 0.0 || t > 1.0 || abs(q.z) > 0.5 * uRoom.z || q.y < 0.0 || q.y > uRoom.y;
 }
+/** In a picture about the shop: not in it, not stuck to its front, and not to be seen through its windows either. */
+bool astray(vec3 p) {
+  vec2 h = 0.5 * uRoom.xz;
+  return uOut < 0.5 && (p.x < -h.x - 0.7 || p.x > h.x + 0.35 || abs(p.z) > h.y + 0.35 || p.y > uRoom.y + 0.5) && behindWalls(p);
+}
 /** Stuck to a wall or a house that this picture leaves out. */
 bool unwalled(vec3 p) {
   if (uOut > 0.5) {
@@ -20,6 +25,6 @@ bool unwalled(vec3 p) {
     return false;
   }
   vec2 h = 0.5 * uRoom.xz;
-  if (p.x < -h.x - 0.7 || p.x > h.x + 0.5 || abs(p.z) > h.y + 0.5) return behindWalls(p);
+  if (p.x < -h.x - 0.7 || p.x > h.x + 0.5 || abs(p.z) > h.y + 0.5) return astray(p);
   return shopUnwalled(p);
 }

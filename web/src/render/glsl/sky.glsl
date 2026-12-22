@@ -1,5 +1,6 @@
-/** What the open sky and the far ground show in direction v, exposed. */
+/** What the open sky shows in direction v, exposed. `skyAt` in skylight.ts is the same. Below the horizon lies a dim far ground. */
 vec3 openSky(vec3 v) {
-  vec3 low = vec3(1.25, 1.12, 0.95), high = vec3(0.62, 0.78, 1.05);
-  return uSkyE * mix(low, high, smoothstep(-0.02, 0.45, v.y)) * (v.y < 0.0 ? 0.35 : 1.0);
+  float off = acos(clamp(dot(v, uSunDir), -1.0, 1.0));
+  vec3 c = vec3(0.21, 0.30, 0.53) + vec3(0.50, 0.52, 0.56) * exp(-5.0 * max(v.y, 0.0)) + vec3(7.3, 6.4, 5.5) * exp(-4.8 * off) + vec3(0.70, 0.63, 0.56) * exp(-1.6 * off);
+  return uSkyE * c * (v.y < 0.0 ? 0.22 : 1.0);
 }

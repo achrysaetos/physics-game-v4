@@ -39,6 +39,7 @@ import { ProbeGi } from './gi';
 import { MarkTable } from './marks';
 import { Meter } from './meter';
 import { Outside } from './outside';
+import { StreetPanes } from './panes';
 import { Reflections } from './reflections';
 import { rehearsal } from './rehearse';
 import { Overlay } from './overlay';
@@ -131,7 +132,7 @@ class ShopRenderer implements Renderer {
   private readonly poses = new PoseTable();
   private readonly gi: ProbeGi;
   private readonly factory: SurfaceFactory;
-  private readonly outside = build.outside ? new Outside() : null;
+  private readonly outside = build.outside ? new Outside(this.sun) : null;
   private readonly outsideFactory: SurfaceFactory;
   private readonly shared: Uniforms;
   private readonly lightU: Uniforms;
@@ -218,7 +219,7 @@ class ShopRenderer implements Renderer {
     this.lightU = {
       ...this.shared,
       uSunDepth: u(this.sun.map), uSunGlass: u<THREE.Texture | null>(null), uSunMatrix: u(this.sun.matrix), uSunScale: u(this.sun.scale), uSunRight: u(this.sun.right), uSunUp: u(this.sun.up), uSunE: u(new THREE.Vector3()), uSkyE: u(new THREE.Vector3()),
-      uFlashOn: u(0), uGi: u<THREE.Texture | null>(null), uFlashGi: u<THREE.Texture | null>(null),
+      uFlashOn: u(0), uGi: u<THREE.Texture | null>(null), uFlashGi: u<THREE.Texture | null>(null), ...this.outside?.light,
     };
     const t = () => u<THREE.Texture | null>(null);
     this.tex = { gAlbedo: t(), gNormal: t(), gMotion: t(), gIndirect: t(), gParams: t(), gDepth: t(), uAo: t(), uSun: t(), uRaw: t(), uLit: t(), uSsr: t(), uOcclusion: t(), uAir: t() };
@@ -227,10 +228,11 @@ class ShopRenderer implements Renderer {
     this.lightU.uFlashGi!.value = this.gi.flash.texture;
 
     this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, this.blood.uniforms, this.press);
-    this.outsideFactory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, this.blood.uniforms, this.press, { AREA: '' });
+    this.outsideFactory = new SurfaceFactory({ ...this.shared, ...this.outside?.marks.uniforms }, this.sun.casterUniforms, this.flash.casterUniforms, this.blood.uniforms, this.press, { AREA: '' });
     this.haze = new Air(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.out);
     this.veil = new Veil({ ...this.lightU, ...this.flash.uniforms, ...this.haze.box, ...this.haze.lens }, this.tex, this.out, this.sun.dir);
     this.glass = new Glass(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.sun);
+    if (this.outside) this.outside.panes = new StreetPanes({ ...this.lightU, ...this.tex, ...this.probesU });
     this.occluders = new Occluders(this.lightU, this.tex);
     this.lightU.uSunGlass!.value = this.glass.map.texture;
     const all = { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU, uDebug: this.debug, uOutSize: this.out };
@@ -251,7 +253,7 @@ class ShopRenderer implements Renderer {
       down: new Pass('bloom-down', glsl(bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
       up: new Pass('bloom-up', glsl(bloomUpFs), { ...all, uSource: t(), uWeight: u(0.5) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
       around: new Pass('around', glsl(airborneChunk, aroundFs), { ...all, ...this.tex, ...this.veil.drawn, uSource: t() }),
-      meter: new Pass('meter', glsl(holdChunk, meterFs), { uAround: t(), uWas: t(), uEase: u(1) }),
+      meter: new Pass('meter', glsl(holdChunk, meterFs), { uAround: t(), uWas: t(), uEase: u(1), ...this.outside?.uniforms }),
       tone: new Pass('tone', glsl(postChunk, holdChunk, airborneChunk, toneFs), { ...all, uMeter: t(), uSeen: t(), uNear: t(), uTiles: t(), uBlurs: u(new THREE.Vector2()), ...this.tex, ...this.veil.drawn, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
@@ -389,7 +391,7 @@ class ShopRenderer implements Renderer {
     this.glass.setRoom(room);
     this.pending = Promise.all([loadWorld(world, this.assetsBase, this.factory, this.poses, this.drapery), this.glass.loadFilm(this.assetsBase, this.press), this.outside?.load(world, areas, this.outsideFactory, this.three)]).then(async ([loaded]) => {
       if (this.world !== world) return;
-      this.gi.setBaked(loaded.grid);
+      this.gi.setBaked(loaded.grid); this.gi.setBeside(this.outside?.grid ?? null); if (this.outside) this.mirrors.setStreet(this.outside.probes);
       this.fixed = [...loaded.batches, ...(this.outside?.batches ?? [])]; this.scars.clear(); this.batches = [...this.fixed, ...this.shards.batches()]; this.faces = loaded.faces; this.folds = loaded.folds;
       this.skeletons.setPeople(loaded.specs);
       this.leaning = loaded.leaning;
@@ -484,7 +486,7 @@ class ShopRenderer implements Renderer {
     this.frame++;
     this.exposure(this.outside?.aim(camera, room, options.ev ?? 9.9) ?? options.ev ?? 9.9, room);
     if (frame.time < this.lastTime) this.resetHistory();
-    if (this.mirrorsDirty && this.fixed.length) this.photograph(frame);
+    if (this.mirrorsDirty && this.fixed.length) { this.photograph(frame); this.outside?.aim(camera, room, 0); }
     this.view.update(camera, room, this.w, this.h, this.frame, this.outside?.box);
     this.view.uniforms.uTime!.value = frame.time;
     const paused = frame.paused === true, still = this.view.still && paused && !this.reset;
@@ -493,7 +495,7 @@ class ShopRenderer implements Renderer {
     this.pass.tone.material.uniforms.uLinear!.value = options.debug === 'linear' ? 1 : 0;
     this.cuts(options, frame, camera);
 
-    this.marks.update(frame.marks, frame.scars);
+    this.marks.update(frame.marks, frame.scars); this.outside?.marks.update(frame.marks, frame.scars);
     this.uploadPoses(frame);
     this.skeletons.update(frame.people, paused);
     this.drapery.update(r, frame.people, paused);
@@ -509,15 +511,15 @@ class ShopRenderer implements Renderer {
     const shutter = options.shutter ?? 0.5;
     this.flash.update(frame, this.view.uniforms.uExposure!.value, shutter);
     this.lightU.uFlashOn!.value = this.flash.lit ? 1 : 0;
-    this.haze.update(frame, this.view.camera.position, options.haze ?? 1);
+    this.haze.update(frame, this.view.camera.position, (options.haze ?? 1) * (this.outside?.air ?? 1));
     this.veil.update(frame, this.view.camera.position, this.view.uniforms.uExposure!.value, this.flash.open);
-    this.glass.update(frame, this.view.camera.position);
+    this.glass.update(frame, this.view.camera.position); this.outside?.panes?.update(frame);
     this.rafts.update(frame, this.view.camera.position);
     const lenses = this.lenses.update(frame);
     this.lens(options);
 
     clock.mark('sun map');
-    this.sun.render(r, this.batches, this.marks.holes);
+    if (this.outside) this.outside.shine(r, this.lightU, this.batches, this.marks.holes); else this.sun.render(r, this.batches, this.marks.holes);
     this.glass.renderSun(r);
     clock.mark('flash light');
     if (this.flash.lit) { this.flash.renderShadow(r, this.batches); this.gi.solve(r, 'flash', 2); }
@@ -540,7 +542,7 @@ class ShopRenderer implements Renderer {
     clock.mark('composite');
     this.pass.composite.run(r, this.hdr);
     clock.mark('glass, dust');
-    if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.shards.glass(), ...lenses, this.rafts.mesh, this.glass.mesh, this.haze.grains]);
+    if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.shards.glass(), ...lenses, this.rafts.mesh, ...this.street, this.glass.mesh, this.haze.grains]);
 
     clock.mark('anti-aliasing');
     const [now, last] = this.history;
@@ -609,19 +611,24 @@ class ShopRenderer implements Renderer {
     Object.assign(this.tex.gAlbedo, { value: a }); Object.assign(this.tex.gNormal, { value: n }); Object.assign(this.tex.gMotion, { value: m });
     Object.assign(this.tex.gIndirect, { value: e }); Object.assign(this.tex.gParams, { value: p });
     this.tex.gDepth.value = this.mirrors.depth; this.tex.uAo.value = this.tex.uOcclusion.value = white;
-    this.marks.update(frame.marks, frame.scars); this.uploadPoses(frame); this.glass.update(frame, new THREE.Vector3());
+    this.marks.update(frame.marks, frame.scars); this.outside?.marks.update(frame.marks, frame.scars); this.uploadPoses(frame); this.glass.update(frame, new THREE.Vector3());
     for (const c of Object.values(this.factory.cutPlanes)) c.value.set(0, 1, 0, 100);
     for (const l of this.leaning) l.plane.value.w = 100;
     this.glass.own.uWestCut!.value = 100; this.lightU.uFlashOn!.value = 0; this.debug.value = 0;
-    this.sun.render(r, this.fixed, this.marks.holes); this.glass.renderSun(r);
-    this.settle(r);
-    this.mirrors.capture(r, this.view.uniforms.uExposure!.value as number, (camera, rt, face) => {
-      this.view.borrow(camera, size);
-      draw(r, this.scene, camera, g, this.fixed.filter((b) => b.placement.kind !== 'skinned'), (b) => b.gbuffer, true, 0, 0.002);
-      this.sunlight(r, suns);
-      this.pass.light.run(r, rt, face);
-      this.over(rt, [this.glass.mesh], face);
-    });
+    const things = this.fixed.filter((b) => b.placement.kind !== 'skinned' && !this.outside?.plans.has(b));
+    for (const street of this.outside ? [false, true] : [false]) {
+      this.outside?.whole(street);
+      if (this.outside) this.outside.shine(r, this.lightU, this.fixed, this.marks.holes); else this.sun.render(r, this.fixed, this.marks.holes);
+      this.glass.renderSun(r);
+      this.settle(r);
+      this.mirrors.capture(r, this.view.uniforms.uExposure!.value as number, (camera, rt, face) => {
+        this.view.borrow(camera, size);
+        draw(r, this.scene, camera, g, things, (b) => b.gbuffer, true, 0, 0.002);
+        this.sunlight(r, suns);
+        this.pass.light.run(r, rt, face);
+        this.over(rt, [...this.street, this.glass.mesh], face);
+      }, street);
+    }
     for (const [k, v] of Object.entries(kept)) this.tex[k as keyof typeof this.tex].value = v ?? null;
     g.dispose(); suns.forEach((s) => s.dispose()); white.dispose();
   }
@@ -635,6 +642,8 @@ class ShopRenderer implements Renderer {
     this.haze.lens.uFocus!.value = v.focus;
   }
 
+  /** What transparent things there are in the street. */
+  private get street(): THREE.Mesh[] { return this.outside?.panes ? [this.outside.panes.mesh] : []; }
   /** Draws transparent things on top of a finished picture. */
   private over(rt: THREE.WebGLRenderTarget, meshes: THREE.Mesh[], face = 0): void {
     this.overlay.children = meshes.filter((m) => m.visible);
