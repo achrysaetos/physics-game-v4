@@ -163,7 +163,7 @@ export interface WorldDefs {
 
 export type Vec3 = readonly [number, number, number];
 export type Quat = readonly [number, number, number, number];
-export type CutGroup = 'west' | 'east' | 'north' | 'south' | 'ceiling' | 'partition';
+export type CutGroup = 'west' | 'east' | 'north' | 'south' | 'ceiling' | 'partition' | 'column';
 
 export type PropShape = { pos?: Vec3; quat?: Quat } & ({ box: Vec3 } | { cyl: readonly [number, number] } | { hull: readonly Vec3[] });
 
@@ -172,7 +172,7 @@ export interface RoomSpec {
   sun: { dir: Vec3; lux: number; kelvin: number };
   solids: readonly {
     id: string; mat: string; shape: 'box' | 'hull'; size?: Vec3; pos?: Vec3; quat?: Quat;
-    points?: readonly Vec3[]; thick?: number; cut?: CutGroup | null; grain?: Vec3;
+    points?: readonly Vec3[]; thick?: number; cut?: CutGroup | null; grain?: Vec3; look?: string;
   }[];
   panes: readonly { id: string; mat: string; pos: Vec3; quat: Quat; size: Vec3; cut?: CutGroup | null }[];
   props: readonly { id: string; mesh: string; mat: string; mass: number; pos: Vec3; quat: Quat; shapes?: readonly PropShape[] }[];
@@ -216,7 +216,7 @@ export interface RenderOptions {
   cut?: Partial<Record<CutGroup, number>>;
   /** How far a simplified shape may stray on screen, as a multiple of a quarter of a pixel. 0 always draws every triangle. */
   detail?: number;
-  /** Points the inner wall must not hide. It is cut away while it stands before one of them. */
+  /** Points that the inner wall and the column must not hide. They are cut away while they stand before one of them. */
   keep?: Vec3[];
   /** Development timings. Never for the player's view. */
   perf?: boolean;

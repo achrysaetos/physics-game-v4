@@ -244,6 +244,11 @@ fn going_back_brings_back_the_hand_too() {
         g.seek(*tick);
         assert_eq!(g.world.hash(), *hash, "another world at tick {tick}");
     }
+    // The same a little at a time, as while the picture goes on.
+    for (tick, hash) in film.iter().rev().step_by(11).chain(film.iter().step_by(23)) {
+        while !g.toward(*tick, 25) {}
+        assert_eq!(g.world.hash(), *hash, "another world at tick {tick}");
+    }
 }
 
 #[test]

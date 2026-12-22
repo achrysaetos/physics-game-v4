@@ -1,4 +1,4 @@
-import type { FrameInput, PersonView, RoomSpec, ScarView, ShardDef, WorldDefs } from '../render/frame';
+import type { FrameInput, OverlayItems, PersonView, RoomSpec, ScarView, ShardDef, WorldDefs } from '../render/frame';
 import { STRIDE } from '../render/frame';
 import materialsText from '../../../spec/materials.json?raw';
 import roomText from '../../../spec/room.json?raw';
@@ -9,7 +9,7 @@ const personFile = (id: string) => files[`../../../spec/people/${id}.json`] ?? '
 const AIR = { nx: 48, ny: 13, nz: 30 };
 
 export interface Spot { id: string; at?: readonly [number, number, number]; yaw?: number; limp?: boolean; /** Rounds in the pistol in hand. */ armed?: number; /** Balanced by rule instead of by the learned controller. */ untaught?: boolean }
-export interface Moment { frame: FrameInput; tick: number; head: number; oldest: number; passed: number; ids: Float32Array; overlay: Float32Array | null; cost: number }
+export interface Moment { frame: FrameInput; tick: number; head: number; oldest: number; ids: Float32Array; overlay: OverlayItems | null; cost: number }
 
 /** The learned balance controller, when one has been put in place. */
 export async function brain(base: string): Promise<string | null> {
@@ -31,6 +31,7 @@ export class Game {
   private asked = 0;
   private waiting: { yes: (r: Reply) => void; no: (e: Error) => void } | null = null;
   private last: ArrayBuffer | null = null;
+  private now: Moment | null = null;
 
   private constructor(private readonly worker: Worker, readonly room: RoomSpec, readonly people: readonly Cast[], readonly step: number, readonly props: number[], readonly segments: number[][]) {
     this.kinds = GUNS.map((g) => ({ id: g.id, parts: g.parts.map((p) => p.node) }));
@@ -77,18 +78,28 @@ export class Game {
       this.waiting = { yes, no };
       this.worker.postMessage({ ask } satisfies ToWorker, ask.spare ? [ask.spare] : []);
     });
-    this.spare = this.last;
-    this.last = reply.data;
-    return this.unpack(reply);
+    this.learn(reply);
+    const { tick, head, oldest, cost } = reply, drawn = reply.overlay && sketch(reply.overlay);
+    if (reply.data) {
+      this.spare = this.last;
+      this.last = reply.data;
+      const { frame, ids } = this.unpack(reply, reply.data);
+      return (this.now = { frame, ids, tick, head, oldest, overlay: drawn, cost });
+    }
+    this.spare = reply.spare;
+    const { frame, ids } = this.now!;
+    return (this.now = { frame: { ...frame, paused: true }, ids, tick, head, oldest, overlay: drawn, cost });
   }
 
-  private unpack(r: Reply): Moment {
+  private learn(r: Reply): void {
     this.shapes.push(...r.shapes);
-    if (r.scars) {
-      for (const s of r.scars) if (s.view) this.scars.set(s.name, s.view);
-      this.scarList = r.scars.map((s) => this.scars.get(s.name)!);
-    }
-    const view = (n: ViewName) => { const i = VIEW.indexOf(n), from = i ? r.ends[i - 1]! : 0; return new Float32Array(r.data, from * 4, r.ends[i]! - from); };
+    if (!r.scars) return;
+    for (const s of r.scars) if (s.view) this.scars.set(s.name, s.view);
+    this.scarList = r.scars.map((s) => this.scars.get(s.name)!);
+  }
+
+  private unpack(r: Reply, data: ArrayBuffer): Pick<Moment, 'frame' | 'ids'> {
+    const view = (n: ViewName) => { const i = VIEW.indexOf(n), from = i ? r.ends[i - 1]! : 0; return new Float32Array(data, from * 4, r.ends[i]! - from); };
     const bones = view('bones'), fingers = view('fingers'), face = view('face'), wounds = view('wounds'), guns = view('guns'), haze = view('air'), soft = view('soft');
     let node = 0;
     const mien = face.length / this.world.people.length;
@@ -108,13 +119,21 @@ export class Game {
       i += 2 + n;
     }
     const frame: FrameInput = {
-      time: r.tick * this.step, dt: Math.max(0, r.passed) * this.step, paused: r.passed === 0, world: this.world, bodies: view('bodies'), people,
+      time: r.tick * this.step, dt: r.span * this.step, paused: r.passed === 0, world: this.world, bodies: view('bodies'), people,
       guns: held,
       rounds: view('rounds'), bullets: view('bullets'), shards: view('shards'), marks: view('marks'), scars: this.scarList, grains: view('grains'), light: view('light'), clouds: view('clouds'), glow: view('glow'), events: view('events'),
       air: haze.length ? { ...AIR, density: haze } : null, panes: view('panes'),
     };
-    return { frame, tick: r.tick, head: r.head, oldest: r.oldest, passed: r.passed, ids: view('ids'), overlay: r.overlay, cost: r.cost };
+    return { frame, ids: view('ids') };
   }
+}
+/** Reads what `overlay` in sim/src/view.rs wrote. */
+function sketch(f: Float32Array): OverlayItems {
+  let at = 5;
+  const next = (n: number) => f.subarray(at, (at += n));
+  const [lines, points, arrows, arcs] = [0, 1, 2, 3].map((i) => next(f[i]!)) as [Float32Array, Float32Array, Float32Array, Float32Array];
+  const polygons = Array.from({ length: f[4]! }, () => { const [color, n] = next(2) as unknown as [number, number]; return { color, points: next(3 * n) }; });
+  return { lines, points, arrows, arcs, polygons };
 }
 /** The guns in the order of their kinds in the simulation. Contacts have the same numbers in all of them. */
 const specs = import.meta.glob<GunFile>('../../../spec/{pistol,carbine,shotgun}.json', { import: 'default', eager: true });

@@ -121,7 +121,7 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
   };
 
   function draw(): void {
-    const t = (now.tick - begun) * game.step, view = camera(t), options: RenderOptions = { keep: [view.target], ...take.options, ...(take.overlay && now.overlay ? { overlay: { lines: now.overlay } } : {}) };
+    const t = (now.tick - begun) * game.step, view = camera(t), options: RenderOptions = { keep: [view.target], ...take.options, ...(take.overlay && now.overlay ? { overlay: now.overlay } : {}) };
     if (take.samples) renderer.capture(now.frame, view, { ...options, samples: take.samples });
     else renderer.render(now.frame, view, options);
   }
