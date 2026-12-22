@@ -1239,10 +1239,12 @@ impl Worker {
         let one = 1.0 / (span * self.nb * L) as f32;
         let mut at = vec![];
         for (t, d) in self.tapes.iter_mut().zip(&st) {
-            t.open(); t.seed(d.all, F::of(one * share)); at.push(t.mark());
-            sum[0] += (t.get(d.all)[0].sum() * one) as f64;
-            for (i, p) in d.parts.iter().enumerate() { sum[1 + i % np] += (t.get(*p)[0].sum() * one) as f64; }
-            sum[1 + np] += (t.get(d.style)[0].sum() * one) as f64;
+            // A dream that ran away teaches nothing.
+            let sane = t.get(d.all)[0].abs().lt(F::of(60.0 * span as f32));
+            t.open(); t.seed(d.all, sane.keep(F::of(one * share))); at.push(t.mark());
+            sum[0] += (sane.keep(t.get(d.all)[0]).sum() * one) as f64;
+            for (i, p) in d.parts.iter().enumerate() { sum[1 + i % np] += (sane.keep(t.get(*p)[0]).sum() * one) as f64; }
+            sum[1 + np] += (sane.keep(t.get(d.style)[0]).sum() * one) as f64;
         }
         if let (Some((j, _)), true) = (judge, will) {
             for h in (1..span).rev() {

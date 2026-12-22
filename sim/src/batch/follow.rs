@@ -123,6 +123,8 @@ struct Lane {
     /// When strength starts to go, over how long, what is left of tone and of each joint.
     ebb: (f64, f64, f64, [f32; JOINTS]),
     toll: [f32; 4],
+    /// Struck or weakened beyond what anyone could stand up to.
+    doomed: bool,
 }
 
 pub struct Gym {
@@ -209,7 +211,7 @@ impl Lane {
     fn new(seed: u64) -> Self {
         Lane {
             rng: Rng::new(seed), shape: 0, track: 0, at: 0, turn: 0.0, shift: [0.0; 2], size: 1.0, lift: 0.0, felt: [[0.0; FELT]; RING], yaw: [0.0; RING], root: [V3::ZERO; RING], head: 0, delay: 3, t: 0.0, end: 0.0,
-            next_push: 0.0, push_left: 0.0, push_f: V3::ZERO, push_seg: 3, push_at: V3::ZERO, pushed: V3::ZERO, both: false, held: [0.0; 2], since_push: 9.0, want: [0.0; ACTS], last: [0.0; OUT], last2: [0.0; OUT], strength: [1.0; JOINTS], mu: 0.8, sum: [0.0; INFO], failed: None, ask: Ask::default(), busy: Busy::No, over: [0.0; ACTS], over_to: [0.0; ACTS], bear: [0.0; ACTS], over_next: 0.0, jolt: [0.0; ACTS], jolt_left: 0.0, down: None, wall: None, ebb: (1e9, 1.0, 1.0, [1.0; JOINTS]), toll: [0.0; 4],
+            next_push: 0.0, push_left: 0.0, push_f: V3::ZERO, push_seg: 3, push_at: V3::ZERO, pushed: V3::ZERO, both: false, held: [0.0; 2], since_push: 9.0, want: [0.0; ACTS], last: [0.0; OUT], last2: [0.0; OUT], strength: [1.0; JOINTS], mu: 0.8, sum: [0.0; INFO], failed: None, ask: Ask::default(), busy: Busy::No, over: [0.0; ACTS], over_to: [0.0; ACTS], bear: [0.0; ACTS], over_next: 0.0, jolt: [0.0; ACTS], jolt_left: 0.0, down: None, wall: None, ebb: (1e9, 1.0, 1.0, [1.0; JOINTS]), toll: [0.0; 4], doomed: false,
         }
     }
 
@@ -283,6 +285,7 @@ impl Lane {
         let sn = snap(b, l, s);
         self.wish(sn.o[0], yaw_of(sn.pelvis), sn.v);
         self.down = None;
+        self.doomed = false;
         self.wall = None;
         b.set_plane(l, 1, [0.0; 3], -1e3);
         b.tone.set(l, 1.0);
@@ -409,6 +412,7 @@ impl Lane {
         let k = g.task;
         if self.t > self.ebb.0 && self.t < self.ebb.0 + self.ebb.1 + 0.04 {
             let x = ((self.t - self.ebb.0) / self.ebb.1).min(1.0);
+            self.doomed = true;
             b.tone.set(l, (1.0 + (self.ebb.2 - 1.0) * x) as f32);
             for j in 0..JOINTS { let v = self.strength[j] + (self.ebb.3[j] - self.strength[j]) * x as f32; b.cap[j].set(l, v); if x >= 1.0 { self.strength[j] = v; } }
         }
@@ -417,6 +421,7 @@ impl Lane {
             let m = s.mass as f64 / 75.0;
             let dir = r.range(-PI, PI);
             let hard = r.f() < k.fell;
+            self.doomed |= hard;
             let j = m * if hard { r.range(120.0, 330.0) } else { k.push * r.range(0.05, 1.0) * if r.f() < 0.3 { 0.4 } else { 1.0 } };
             let dur = if r.f() < 0.35 { r.range(0.02, 0.08) } else { r.range(0.1, 0.4) };
             self.push_left = dur;
@@ -457,7 +462,7 @@ impl Lane {
         }
     }
 
-    /// Reward and end of the step: 0 goes on, 1 fell, 2 out of time.
+    /// Reward and end of the step: 0 goes on, 1 fell, 2 out of time, 3 fell from something nobody stands up to, 4 fell while aiming.
     fn after(&mut self, a: &[f32], b: &Batch, l: usize, g: &Shared) -> (f32, u8) {
         let s = &g.shapes[self.shape];
         self.t += 0.02;
@@ -564,7 +569,7 @@ impl Lane {
         }
         if self.down.is_none() { for (i, v) in [rew, dv.length(), ey.abs(), eh.abs(), lean, step as f64, slip as f64, effort as f64, power as f64, rate as f64, jerk as f64, hit as f64, if still { e.length() } else { 0.0 }, 1.0].into_iter().enumerate() { self.sum[i] += v as f32; } }
         let bin = g.tracks[self.track].bin0 + self.at / BIN;
-        if over { self.failed = Some((bin, true)); return (if bad { 0.0 } else { rew.max(0.0) as f32 }, 1); }
+        if over { self.failed = Some((bin, true)); return (if bad { 0.0 } else { rew.max(0.0) as f32 }, if self.doomed { 3 } else if self.busy == Busy::Aiming { 4 } else { 1 }); }
         if self.t >= k.next { self.wish(sn.o[0], self.yaw[h], sn.v); }
         (rew.max(-0.5) as f32, if self.t > self.end { 2 } else { 0 })
     }

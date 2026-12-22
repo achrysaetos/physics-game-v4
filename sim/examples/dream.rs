@@ -91,9 +91,9 @@ mod run {
         if from.is_empty() { mind.nets[0].norm.learn(&blocks_of(&obs, envs)); }
         // Some bodies act cleanly, some with up to a quarter of noise, so the model knows both.
         let noise: Vec<f32> = (0..envs).map(|i| if i % 4 == 0 { 0.0 } else { 0.25 * rng.f() as f32 }).collect();
-        let (mut falls, mut seen, mut ends) = (0usize, 0usize, Vec::<[f32; INFO]>::new());
+        let (mut falls, mut aim_falls, mut seen, mut ends) = (0usize, 0usize, 0usize, Vec::<[f32; INFO]>::new());
         let mut spent = [0f64; 3];
-        let mut live = |k: usize, mind: &Mind, desks: &mut [Worker], past: &mut Past, g: &mut Gym, obs: &mut Vec<f32>, falls: &mut usize, seen: &mut usize, ends: &mut Vec<[f32; INFO]>| {
+        let mut live = |k: usize, mind: &Mind, desks: &mut [Worker], past: &mut Past, g: &mut Gym, obs: &mut Vec<f32>, falls: &mut usize, aim_falls: &mut usize, seen: &mut usize, ends: &mut Vec<[f32; INFO]>| {
             for _ in 0..k {
                 let per = envs / threads;
                 let parts: Vec<std::sync::Mutex<&mut [f32]>> = act.chunks_mut(per * OUT).map(std::sync::Mutex::new).collect();
@@ -102,10 +102,10 @@ mod run {
                 g.step(&act, obs, &mut pri, &mut rew, &mut done, &mut last, &mut info, past.next());
                 past.took();
                 *seen += envs;
-                for (e, d) in done.iter().enumerate() { if *d > 0 { *falls += (*d == 1) as usize; if ends.len() < 20000 { ends.push(info[e * INFO..][..INFO].try_into().unwrap()); } } }
+                for (e, d) in done.iter().enumerate() { if *d > 0 { *falls += (*d == 1 || *d == 4) as usize; *aim_falls += (*d == 4) as usize; if ends.len() < 20000 { ends.push(info[e * INFO..][..INFO].try_into().unwrap()); } } }
             }
         };
-        live(40, &mind, &mut desks, &mut past, &mut g, &mut obs, &mut falls, &mut seen, &mut ends);
+        live(40, &mind, &mut desks, &mut past, &mut g, &mut obs, &mut falls, &mut aim_falls, &mut seen, &mut ends);
         if fresh { for _ in 0..6 { world.measure(&past, &cl, &mut rng); } }
         if a.0.iter().any(|x| x == "--check") { check(&mut desks, &mut world, &mut mind, (style > 0.0).then_some((&judge, style)), &past, &cl, span); return; }
         let (t0, first, mut tick) = (Instant::now(), it, Instant::now());
@@ -114,7 +114,7 @@ mod run {
         let (mut err, mut sum, mut size, mut n, mut m) = (0.0, vec![0.0; 3 + PARTS.len().max(ASKED.len())], 0.0, 0, 0);
         while t0.elapsed().as_secs_f64() < minutes * 60.0 {
             let s = Instant::now();
-            live(every, &mind, &mut desks, &mut past, &mut g, &mut obs, &mut falls, &mut seen, &mut ends);
+            live(every, &mind, &mut desks, &mut past, &mut g, &mut obs, &mut falls, &mut aim_falls, &mut seen, &mut ends);
             if it < 4000 && it % 4 == 0 && mind.kind == Kind::Follow { mind.nets[0].norm.learn(&blocks_of(&obs, envs)); }
             spent[0] += s.elapsed().as_secs_f64();
             let s = Instant::now();
@@ -155,14 +155,15 @@ mod run {
                 let e = e.map(|x| x / c);
                 let pm = falls as f64 / (seen as f64 * 0.02 / 60.0);
                 let ms = spent.map(|x| (x * 10.0).round());
+                let of_aim = 100.0 * aim_falls as f64 / falls.max(1) as f64;
                 let q = n.max(1) as f64;
                 let n5 = if mind.kind == Kind::Will { ["speed", "turn", "high", "lean", "feet"] } else { ["joint", "key", "root", "tilt", "vel"] };
-                let line = format!("{it} {:.1}min {:.0}ms {ms:?} lvl {lvl:.2} falls/min {pm:.2} len {:.1}s rew {:.3} {} {:.2} {} {:.2} {} {:.2} {} {:.2} {} {:.2} slip {:.3} eff {:.2} pow {:.2} rate {:.1} hit {:.2} off {:.1}cm mark {:.2} {:.2} | model {:.2} dream {:.3} size {:.1} {}",
-                    t0.elapsed().as_secs_f64() / 60.0, tick.elapsed().as_secs_f64() * 10.0, e[13] * 0.02, e[0], n5[0], e[1], n5[1], e[2], n5[2], e[3], n5[3], e[4], n5[4], e[5], e[6], e[7], e[8], e[9], e[11], e[12] * 100.0, mark[0] / m as f64 * lessons as f64, mark[1] / m as f64 * lessons as f64, err / m as f64, sum[0] / q, size as f64 / q,
+                let line = format!("{it} {:.1}min {:.0}ms {ms:?} lvl {lvl:.2} falls/min {pm:.2} ({:.0}% aiming) len {:.1}s rew {:.3} {} {:.2} {} {:.2} {} {:.2} {} {:.2} {} {:.2} slip {:.3} eff {:.2} pow {:.2} rate {:.1} hit {:.2} off {:.1}cm mark {:.2} {:.2} | model {:.2} dream {:.3} size {:.1} {}",
+                    t0.elapsed().as_secs_f64() / 60.0, tick.elapsed().as_secs_f64() * 10.0, of_aim, e[13] * 0.02, e[0], n5[0], e[1], n5[1], e[2], n5[2], e[3], n5[3], e[4], n5[4], e[5], e[6], e[7], e[8], e[9], e[11], e[12] * 100.0, mark[0] / m as f64 * lessons as f64, mark[1] / m as f64 * lessons as f64, err / m as f64, sum[0] / q, size as f64 / q,
                     if mind.kind == Kind::Will { ASKED.iter() } else { PARTS.iter() }.map(|p| p.0).chain(["tell", "style"]).enumerate().map(|(i, p)| format!("{p} {:.3}", sum[1 + i] / q)).collect::<Vec<_>>().join(" "));
                 println!("{line}");
                 writeln!(log, "{line}").unwrap();
-                falls = 0; seen = 0; ends.clear(); mark = [0.0; 2]; spent = [0.0; 3]; err = 0.0; sum.fill(0.0); size = 0.0; n = 0; m = 0; tick = Instant::now();
+                falls = 0; aim_falls = 0; seen = 0; ends.clear(); mark = [0.0; 2]; spent = [0.0; 3]; err = 0.0; sum.fill(0.0); size = 0.0; n = 0; m = 0; tick = Instant::now();
                 if pm < 2.5 && it - first > 600 { lvl = (lvl + 0.04).min(1.0); } else if pm > 6.0 { lvl = (lvl - 0.01).max(0.0); }
                 task(&mut g, lvl);
             }
