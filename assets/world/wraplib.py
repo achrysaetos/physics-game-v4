@@ -111,6 +111,10 @@ class Wrap(T.Surf):
         for _ in range(int(length * self.ppm * 2.5 / step)): cur = np.roll(cur, step, 0) * (g * (.75 + .25 * w)); out = np.maximum(out, cur)
         return out
 
+    def level(self, metres, k):
+        """Takes out most of what is lighter or darker over a wide patch: that is the first thing an eye finds again when a picture repeats."""
+        l = blur(lum(self.col), metres * self.ppm); self.col *= ((l.mean() / l) ** k)[..., None]
+
     def slope(self): return tuple((np.roll(self.hgt, -1, i) - np.roll(self.hgt, 1, i)) / 2 * k for i, k in ((0, self.h / self.H), (1, self.w / self.W)))
 
     def normal(self):

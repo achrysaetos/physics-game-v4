@@ -59,7 +59,7 @@ def s_stock():
     S = Wrap(4.05, 4.05, 2048 / 4.05, 101); o = brickwork(S, STOCK, 'flemish', 11, (.208, .164, .094), (.205, .184, .150), sat=.68, con=1.0, vary=.18, soot=.95, recess=.0034, flush=.45)
     mend(S, o, (.235, .222, .195), 1.5); fixings(S, 12, 26)
     # salts drawn out of the wall, thin and white, strongest at the edges of the bricks
-    e = smooth(1.3, 2.4, S.n(.35, 13) + .4 * S.n(.04, 14, 1.2)) * (.35 + .65 * np.exp(-(o['ed'] / .006).clip(0) ** 2)); S.lay((.52, .50, .45), .95, mask=e * .38); S.save('s_stock', (78, 80, 70))
+    e = smooth(1.3, 2.4, S.n(.35, 13) + .4 * S.n(.04, 14, 1.2)) * (.35 + .65 * np.exp(-(o['ed'] / .006).clip(0) ** 2)); S.lay((.52, .50, .45), .95, mask=e * .30); S.level(.24, .8); S.save('s_stock', (78, 80, 70))
 
 
 @job
@@ -219,7 +219,7 @@ def s_yard():
     R = np.random.default_rng(15); cr = S.draw(lambda p: [p.line(wander(a, b, .16, 129, R), .0035) for a, b in (((0, 1.35), (1.55, 1.75)), ((1.55, 1.75), (4.0, 1.2)), ((2.5, 1.52), (2.9, 4.0)), ((.9, 4.0), (1.3, 2.9)))]); S.hgt -= .003 * cr; shade(S, cr, .6); shade(S, blur(cr, 5).clip(0, .3), .5)
     # oil, old and new
     for seed, n_, big, k, rg in ((16, 7, .16, .52, .72), (20, 60, .020, .62, .6), (24, 6, .30, .30, .85), (28, 26, .05, .5, .7)): S.lay((.045, .041, .036), rg, mask=stain(S, spots(S, n_, big, seed), big, seed, .5) * k)
-    S.lay((.21, .105, .05), .92, mask=smooth(1.6, 2.6, S.n(.22, 19) + .5 * w2) * .30); S.lay((.045, .058, .022), .97, None, .002, mask=smooth(.7, 1.3, S.n(.4, 20) + .5 * S.n(.05, 21, 1.1)) * smooth(.05, .0, d + .02 * S.n(.05, 22)) * .8); S.save('s_yard', (80, 82, 70))
+    S.lay((.21, .105, .05), .92, mask=smooth(1.6, 2.6, S.n(.22, 19) + .5 * w2) * .30); S.lay((.045, .058, .022), .97, None, .002, mask=smooth(.7, 1.3, S.n(.4, 20) + .5 * S.n(.05, 21, 1.1)) * smooth(.05, .0, d + .02 * S.n(.05, 22)) * .8); S.level(.30, .45); S.save('s_yard', (80, 82, 70))
 
 
 # --- fronts -----------------------------------------------------------------------------------------------------------------------------
@@ -253,16 +253,26 @@ def crackle(S, cell, seed, bend=.35, wide=.0012):
     R = np.random.default_rng(seed); p = R.random((max(8, int(S.W * S.H / cell ** 2)), 2)) * (S.W, S.H); d, i = S.nearest(p, 2, np.stack([S.n(cell * .8, seed, 1.5), S.n(cell * .8, seed + 1, 1.5)], -1) * cell * bend * .5); return np.exp(-((d[..., 1] - d[..., 0]) / wide) ** 2), i[..., 0]
 
 
+def flakes(S, q, at, cell, seed, loose=.35):
+    """Where a brittle skin has come away: whole pieces between fine cracks, each gone or not."""
+    i = crackle(S, cell, seed, .6)[1]; n = i.max() + 1; m = np.bincount(i.ravel(), q.ravel(), n) / np.maximum(np.bincount(i.ravel(), minlength=n), 1) + np.random.default_rng(seed).normal(0, loose, n); return smooth(.3, .7, blur(per(i, (m > at).astype(f32)), .6))
+
+
 @job
 def s_stucco():
     S = Wrap(3.6, 3.6, 1024 / 3.6, 122); c, n, r = S.hexed('white_stucco', 2.0, 1); c2, n2, r2 = S.hexed('painted_plaster_wall', 2.0, 2); w, w2 = S.wear('concrete_wall_007', 2.2, 3), S.wear('plaster_grey_04', 2.4, 4)
     S.lay(tone(c, (.600, .565, .475), .4, 1.6), .74, n * 1.2); S.lay(tone(c2, (.615, .582, .495), .4, 1.5), .68, n2, mask=smooth(-.3, .7, w2) * .7); S.col *= (1 + .035 * w + .02 * S.n(.4, 5))[..., None]; S.hgt += .0009 * S.n(.35, 6, 2.6) + .00020 * S.n(.007, 7, .6, 3)
     br = S.n((.10, .012), 8, .8, 4); S.hgt += .00010 * br; S.col *= (1 + .012 * br)[..., None]
     # filled and painted over: smoother, a shade off, with a trowelled edge
-    R = np.random.default_rng(9); p = [(R.uniform(0, 3.6), R.uniform(0, 3.6), a, a * R.uniform(.4, 1.3)) for a in R.gamma(3, .055, 9)]; f = smooth(.30, .56, blur(S.draw(lambda q: [q.disc(*k) for k in p]), .03 * S.ppm) + .14 * S.n(.18, 10, 1.6)); S.hgt = S.hgt * (1 - .7 * f) + .0007 * f; S.nor *= (1 - .7 * f)[..., None]; S.lay((.625, .598, .52), .64, mask=f * .6)
-    # hair cracks: a wide net, only parts of it open, dirt washed into them and a little below
-    k1, _ = crackle(S, .62, 11, .9, .0020); k2, _ = crackle(S, .085, 13, .6, .0016); k = np.maximum(k1 * smooth(-.35, .25, S.n(.8, 15)), k2 * smooth(1.0, 1.5, S.n(.6, 16) + .3 * w)); S.hgt -= .0010 * k; shade(S, k, .52); S.lay((.34, .315, .265), .85, mask=(S.run(k * .5, .030, 17, .008) * .5 * smooth(-.4, 1, S.n(.3, 18))).clip(0, .5))
-    q = S.n(.28, 19, 1.5) + .6 * S.n(.03, 20, 1.0) + .5 * k1; a, b = smooth(2.0, 2.1, q), smooth(2.35, 2.45, q); lip = (blur(a, 1.5) - a).clip(0, 1); shade(S, lip, .5); S.lay((.52, .455, .33), .85, None, -.0005, mask=a); g, gn, _ = S.hexed('granular_concrete', 1.0, 21); S.lay(tone(g, (.30, .28, .245), .4, 1.5), .95, gn * 1.4, -.0012, mask=b)
+    R = np.random.default_rng(9); p = [(R.uniform(0, 3.6), R.uniform(0, 3.6), a, a * R.uniform(.4, 1.3)) for a in R.gamma(3, .055, 9)]; f = smooth(.30, .56, blur(S.draw(lambda q: [q.disc(*k) for k in p]), .03 * S.ppm) + .30 * S.n(.18, 10, 1.6)); S.hgt = S.hgt * (1 - .7 * f) + .0007 * f; S.nor *= (1 - .7 * f)[..., None]; S.lay((.625, .598, .52), .64, mask=f * .6)
+    # hair cracks: long ones that wander and fork, a fine net in places, dirt washed into them and a little below
+    def split(q):
+        for _ in range(15):
+            a = np.array([R.uniform(0, 3.6), R.uniform(0, 3.6)]); t = R.choice([1.57, .75, 2.4]) + R.normal(0, .25); l = R.gamma(4, .24); b = a + l * np.array([math.cos(t), math.sin(t)]); way = wander(a, b, l * .06, 65, R); q.line(way, .0032, 255)
+            for f in R.uniform(.2, .9, R.integers(0, 4)): c_ = np.array(way[int(f * 64)]); u = t + R.choice([-1, 1]) * R.uniform(.5, 1.2); e = R.gamma(3, .09); q.line(wander(c_, c_ + e * np.array([math.cos(u), math.sin(u)]), e * .08, 17, R), .0022, 230)
+    k1 = S.draw(split); k2, _ = crackle(S, .10, 13, .45, .0030); k = np.maximum(k1 * smooth(-1.6, -.4, S.n(.12, 15)), k2 * smooth(1.0, 1.5, S.n(.6, 16) + .3 * w) * .7); S.hgt -= .0014 * k; shade(S, k, .72); S.lay((.34, .315, .265), .85, mask=(S.run(k * .5, .030, 17, .008) * .5 * smooth(-.4, 1, S.n(.3, 18))).clip(0, .5))
+    # the skin comes off in the pieces the fine cracks cut it into, so what is gone has corners
+    q = S.n(.22, 19, 1.5) + .25 * w + .9 * blur(k1, 3); a = flakes(S, q, 2.15, .034, 20); b = flakes(S, q, 2.85, .034, 20); lip = (blur(a, 1.5) - a).clip(0, 1); shade(S, lip, .5); S.lay((.53, .475, .37), .85, None, -.0005, mask=a); g, gn, _ = S.hexed('granular_concrete', 1.0, 21); S.lay(tone(g, (.30, .28, .245), .4, 1.5), .95, gn * 1.4, -.0012, mask=b)
     S.lay((.40, .375, .315), .88, mask=smooth(.1, 2.2, S.n((.9, .10), 22, 1.5) + .7 * w) * .28); S.save('s_stucco', (84, 90, 76))
 
 
@@ -271,9 +281,9 @@ def s_trim():
     """Painted mouldings, sills and bands, the brush drawn along u."""
     S = Wrap(2.4, 1.2, 1024 / 2.4, 123); c, n, r = S.hexed('white_stucco', 1.2, 1); w = S.wear('plaster_grey_04', 1.4, 2); br = S.n((.0032, .22), 3, .9, 3) + .5 * S.n((.02, .5), 4, 1.2)
     S.lay(tone(c, (.655, .632, .562), .3, 1.3), .52, n * .35); S.col *= (1 + .014 * br + .03 * w)[..., None]; S.hgt += .00018 * br + .0006 * S.n(.12, 5, 2.2); S.rgh += .06 * np.tanh(w) + .02 * br
-    k, _ = crackle(S, .16, 6, .9, .0011); k *= smooth(.1, .7, S.n(.35, 8)); S.hgt -= .0006 * k; shade(S, k, .45)
-    q = S.n((.10, .16), 9, 1.5) + .6 * S.n((.012, .022), 10, 1.0) + .5 * k; a, b = smooth(2.25, 2.34, q), smooth(2.6, 2.7, q); shade(S, (blur(a, 1.4) - a).clip(0, 1), .5); S.lay((.50, .435, .31), .8, None, -.0004, mask=a); g, gn, _ = S.hexed('granular_concrete', .7, 11); S.lay(tone(g, (.36, .335, .285), .5, 1.6), .95, gn, -.0005, mask=b)
-    S.lay((.27, .25, .21), .85, mask=(smooth(.1, 2.0, S.n(.16, 12, 1.4) + .5 * w - .25 * br) * .34)); S.lay((.17, .16, .14), .9, mask=smooth(1.5, 2.6, S.n(.035, 13, 1.2) + .5 * w) * .4); S.save('s_trim', (84, 92, 78))
+    k, _ = crackle(S, .16, 6, .45, .0016); k *= smooth(.1, .7, S.n(.35, 8)); S.hgt -= .0006 * k; shade(S, k, .45)
+    q = S.n((.10, .16), 9, 1.5) + .6 * S.n((.012, .022), 10, 1.0) + .5 * k; a, b = smooth(2.45, 2.54, q), smooth(2.8, 2.9, q); shade(S, (blur(a, 1.4) - a).clip(0, 1), .5); S.lay((.50, .435, .31), .8, None, -.0004, mask=a); g, gn, _ = S.hexed('granular_concrete', .7, 11); S.lay(tone(g, (.36, .335, .285), .5, 1.6), .95, gn, -.0005, mask=b)
+    S.lay((.27, .25, .21), .85, mask=(smooth(.1, 2.0, S.n(.16, 12, 1.4) + .5 * w - .25 * br) * .22)); S.lay((.17, .16, .14), .9, mask=smooth(1.5, 2.6, S.n(.035, 13, 1.2) + .5 * w) * .4); S.save('s_trim', (84, 92, 78))
 
 
 @job
@@ -284,7 +294,7 @@ def s_stone():
     z = S.n((.28, .09), 9, 1.1) + .4 * w; crust = smooth(.3, 1.9, z + .35 * S.n(.02, 10, 1.1)); S.lay((.085, .080, .072), .92, None, .0004, mask=crust * .40); S.lay((.50, .465, .39), .84, mask=smooth(.5, 1.8, -z) * .40)
     for i, (col, dens) in enumerate((((.40, .41, .36), 26), ((.42, .27, .07), 9))):
         R = np.random.default_rng(11 + i); p = [(R.uniform(0, 2), R.uniform(0, 2), a, a * R.uniform(.7, 1.2)) for a in R.gamma(2.2, .0065, int(dens * 4))]; m = stain(S, p, .014, 20 + 5 * i, .5); S.lay(np.array(col, f32) * (1 + .12 * g)[..., None], .96, None, .0003, mask=m * .62)
-    S.save('s_stone', (80, 82, 70))
+    S.level(.25, .6); S.save('s_stone', (80, 82, 70))
 
 
 @job
@@ -292,7 +302,7 @@ def s_slates():
     """Welsh slate, 500 x 250 mm, 200 mm showing. v runs down the roof."""
     S = Wrap(4.0, 4.0, 1024 / 4, 125); ids, lx, ly, ed, size = rows(S, even(S, .25, .20), .20, .004, 1, slack=.0014, r=.001); n = len(size); R = np.random.default_rng(2); c, nr, r = patch(S, ids, lx, ly, 'concrete_wall_007', 1.6, 3); pal = np.array([(.092, .097, .112), (.105, .108, .118), (.098, .090, .104), (.082, .092, .098), (.125, .122, .125)], f32)[R.integers(0, 5, n)] * R.uniform(.82, 1.18, (n, 1)).astype(f32)
     S.lay(tone(c, (1, 1, 1), .25, 1.3) * pal[ids], .62, nr * .8); cl = S.n((.05, .16), 4, 1.3); S.hgt += .0007 * cl; S.nor[..., 1] -= .02; tilt(S, ids, lx, ly, .012, 5, .0010); S.hgt += .0050 * smooth(-.10, .097, ly); foot = np.exp(-((ed - .0) / .005)) * (ly > .06); shade(S, np.exp(-((ly + .1) / .012) ** 2), .45); shade(S, smooth(.0012, -.0008, ed), .7); S.hgt -= .004 * smooth(.001, -.001, ed)
-    S.lay((.30, .30, .26), .95, mask=stain(S, spots(S, 90, .018, 6), .018, 6, .5) * .55); S.lay((.34, .22, .05), .95, mask=stain(S, spots(S, 26, .012, 9), .012, 9, .5) * .6); m = smooth(1.0, 1.6, S.n(.5, 12) + .4 * S.n(.03, 13, 1.0)) * smooth(.012, .0, ed + .006 * S.n(.015, 14, 1.0)); S.lay((.055, .062, .024), .98, None, .003, mask=m * .9); S.lay((.17, .165, .15), .9, mask=smooth(.2, 2, S.n((.8, .15), 15)) * .25); S.save('s_slates', (80, 82, 70))
+    S.lay((.30, .30, .26), .95, mask=stain(S, spots(S, 90, .018, 6), .018, 6, .5) * .55); S.lay((.34, .22, .05), .95, mask=stain(S, spots(S, 26, .012, 9), .012, 9, .5) * .6); m = smooth(1.0, 1.6, S.n(.5, 12) + .4 * S.n(.03, 13, 1.0)) * smooth(.012, .0, ed + .006 * S.n(.015, 14, 1.0)); S.lay((.055, .062, .024), .98, None, .003, mask=m * .9); S.lay((.17, .165, .15), .9, mask=smooth(.2, 2, S.n((.8, .15), 15)) * .25); S.level(.40, .7); S.save('s_slates', (80, 82, 70))
 
 
 def gloss(S, seed, paint, under, wood, chips=0.0, dirt=(.10, .092, .078), drag=1.0, rough=.30, metal=False):
@@ -357,9 +367,9 @@ def s_shutter():
     S.lay(np.array((.325, .335, .335), f32) * (1 + .035 * j + .04 * w2 + .03 * S.n((.02, 1.2), 5))[..., None], .47 + .05 * np.tanh(w)); R = np.random.default_rng(6)
     # rolled over with a grey that did not quite match
     ex, ey = S.near(1.62, 1.02); e = np.maximum(np.abs(ex + .05 * S.n((.25, 9), 7, 1.2)) - .78, np.abs(ey + .035 * S.n((9, .3), 8, 1.2)) - .42); roll = smooth(.012, -.012, e + .02 * S.n((.02, .08), 9, 1.0)); S.lay(np.array((.385, .39, .38), f32) * (1 + .02 * S.n((.25, .04), 10, 1.0))[..., None], .60, mask=roll * (.78 - .35 * hook.clip(0, 1)))
-    g = scan('GraffitiSet001', 'opacity', 2048); g = g[: g.shape[0] // 4, g.shape[1] // 4: g.shape[1] // 2]; t, _ = decal(S, g, 1.60, 1.0, 1.35, .62, -.04); scrub = smooth(-1.1, .7, S.n((.05, .25), 11, 1.2) + .5 * S.n(.03, 12, 1.0)); S.lay((.19, .185, .215), .55, mask=blur(t, 1.3) * (.20 + .34 * scrub)); S.lay((.30, .30, .32), .55, mask=blur(t, 14) * .22)
+    g = scan('GraffitiSet001', 'opacity', 2048); g = g[: g.shape[0] // 4, g.shape[1] // 4: g.shape[1] // 2]; t, _ = decal(S, g, 1.60, 1.0, 1.35, .62, -.04); scrub = smooth(-1.1, .7, S.n((.05, .25), 11, 1.2) + .5 * S.n(.03, 12, 1.0)); S.lay((.19, .185, .215), .55, mask=blur(t, 1.3) * (.28 + .42 * scrub)); S.lay((.30, .30, .32), .55, mask=blur(t, 14) * .22)
     # dirt lies on the upper side of each bow and stands in the hooks, and rain draws it down
-    gr = np.exp(-(y / .10) ** 2) * .9 + np.exp(-((1 - y) / .045) ** 2) + .28 * smooth(.62, .1, y); S.lay((.075, .068, .056), .88, mask=(gr * smooth(-1.6, .9, S.n((.06, .3), 13, 1.4) + .5 * w2) * .62).clip(0, .85)); S.lay((.16, .148, .125), .85, mask=smooth(.1, 2.2, S.n((.9, .035), 14, 1.2) + .7 * w) * .30)
+    gr = np.exp(-(y / .10) ** 2) * .9 + np.exp(-((1 - y) / .045) ** 2) + .28 * smooth(.62, .1, y); S.lay((.075, .068, .056), .88, mask=(gr * smooth(-1.6, .9, S.n((.06, .3), 13, 1.4) + .5 * w2) * .85).clip(0, .92)); S.lay((.16, .148, .125), .85, mask=smooth(.1, 2.2, S.n((.9, .035), 14, 1.2) + .7 * w) * .30)
     q = S.n((.03, .10), 15, 1.2) + .6 * S.n(.008, 16, 1.0) + .5 * hook; a = smooth(3.1, 3.4, q + .5 * w2); S.lay((.17, .072, .032), .92, mask=(np.maximum(a, S.run(a, .05, 17, .004) * .45)).clip(0, .8))
     d = S.draw(lambda k: [k.line([(x, yy), (x + l, yy + R.normal(0, .012))], R.uniform(.0006, .0022), R.uniform(60, 230)) for x, yy, l in ((R.uniform(0, 4.8), R.uniform(0, 2.4), R.gamma(2, .05)) for _ in range(130))]) * smooth(.1, .8, bow); S.lay((.50, .51, .51), .42, None, -.0001, mask=d * .5); S.met = np.maximum(S.met, d * .4); S.save('s_shutter', (82, 88, 76))
 
