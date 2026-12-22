@@ -489,3 +489,34 @@ fn the_spec_lists_the_parts_and_sounds_the_code_uses() {
         }
     }
 }
+
+#[test]
+fn rests_in_a_hand_and_wakes_when_something_happens() {
+    let mut gun = ready(15, 1);
+    let g = DVec3::NEG_Y * 9.81;
+    // A hand that trembles, breathes and walks.
+    let sway = |i: u32| {
+        let t = i as f64 * DT;
+        Inputs { lin: DVec3::new((40.0 * t).sin(), (55.0 * t).cos(), (12.0 * t).sin()) * 0.05, ang: DVec3::new((60.0 * t).sin(), (45.0 * t).cos(), 0.0) * 0.2, finger: 2.0 + 0.05 * (30.0 * t).sin(), ..Inputs::at_rest(g) }
+    };
+    for i in 0..2400 {
+        gun.step(&sway(i));
+    }
+    let before = gun.clone();
+    let awake = (2400..8400).filter(|&i| { gun.step(&sway(i)); !gun.is_asleep() }).count();
+    assert!(awake < 60, "worked out in {awake} of 6000 steps");
+    for (name, touch) in [
+        ("trigger", Inputs { finger: 6.0, ..sway(8400) }),
+        ("slide", Inputs { slide: Some((DVec3::NEG_Z * 20.0, DVec3::new(0.0, 0.01, -0.02))), ..sway(8400) }),
+        ("knock", Inputs { lin: DVec3::X * 1.0, ..sway(8400) }),
+    ] {
+        let mut gun = gun.clone();
+        gun.step(&touch);
+        assert!(!gun.is_asleep(), "{name} does not wake it");
+    }
+    for &p in gun.parts() {
+        if let (Some(a), Some(b)) = (gun.part_pose(p), before.part_pose(p)) {
+            assert!((a.0 - b.0).length() < 1.0e-4, "{} has crept", p.name());
+        }
+    }
+}
