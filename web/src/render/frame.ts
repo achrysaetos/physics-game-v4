@@ -70,8 +70,10 @@ export const AIR_FULL = 2.0;
 export interface FrameInput {
   /** World time in simulated seconds. */
   time: number;
-  /** Simulated seconds covered since the last frame that was drawn. 0 while paused. */
+  /** Simulated seconds covered since the last frame that was drawn. */
   dt: number;
+  /** The same moment as the last frame. Send that frame again, unchanged, and the picture sharpens instead of moving. */
+  paused?: boolean;
   world: WorldDefs;
   bodies: Float32Array;
   people: readonly PersonView[];

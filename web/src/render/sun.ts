@@ -16,13 +16,15 @@ export class SunShadow {
   readonly casterUniforms: Uniforms = { uShadowViewProj: u(this.viewProj) };
   readonly matrix = new THREE.Matrix4();
   readonly scale = new THREE.Vector4();
+  readonly right = new THREE.Vector3();
+  readonly up = new THREE.Vector3();
 
   constructor() { this.scene.matrixWorldAutoUpdate = false; }
 
   fit(room: RoomSpec): void {
     const travel = new THREE.Vector3(...room.sun.dir).normalize();
     this.dir.copy(travel).negate();
-    const right = new THREE.Vector3(0, 1, 0).cross(this.dir).normalize(), up = this.dir.clone().cross(right);
+    const right = this.right.set(0, 1, 0).cross(this.dir).normalize(), up = this.up.copy(this.dir).cross(right);
     const lo = new THREE.Vector2(Infinity, Infinity), hi = new THREE.Vector2(-Infinity, -Infinity);
     const grow = (p: THREE.Vector3) => { const v = new THREE.Vector2(p.dot(right), p.dot(up)); lo.min(v); hi.max(v); };
     const fronts = room.panes.filter((p) => p.pos[0] < -room.size[0] / 2);

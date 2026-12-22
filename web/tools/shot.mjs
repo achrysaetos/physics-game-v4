@@ -38,7 +38,7 @@ try {
   });
   page.on('pageerror', (e) => { failed = true; console.log('[pageerror]', e.message, e.stack?.slice(0, 1200)); });
   const t0 = Date.now();
-  await page.goto(`${server.resolvedUrls.local[0]}render.html?${query}`);
+  await page.goto(`${server.resolvedUrls.local[0]}render.html?${query}`, { waitUntil: 'commit' });
   const shots = await page.waitForFunction(() => window.__shots, null, { timeout: 900_000, polling: 200 });
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const list = await shots.jsonValue();

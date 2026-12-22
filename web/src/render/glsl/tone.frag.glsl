@@ -25,7 +25,7 @@ void main() {
   vec3 c = textureLod(uSource, vUv, 0.0).rgb;
   if (uSquashed > 0.5) c = unsquash(c);
   if (uDebug == 0) {
-    c = mix(c, textureLod(uBloom, vUv, 0.0).rgb, 0.035);
+    c = mix(c, textureLod(uBloom, vUv, 0.0).rgb * 0.5, 0.05);
     vec2 q = (vUv - 0.5) * vec2(uOutSize.x / uOutSize.y, 1.0);
     c *= 1.0 / sq(1.0 + 0.10 * dot(q, q));
     c = srgb(agx(c));

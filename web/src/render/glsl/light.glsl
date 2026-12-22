@@ -4,6 +4,7 @@ uniform sampler2D uSunGlass;   // depth of the innermost pane, what it lets thro
 uniform mat4 uSunMatrix;       // world to [0,1]^3 of the shadow map
 uniform vec4 uSunScale;        // uv per metre x, y; metres of depth; texel in metres
 uniform vec3 uSunDir;          // toward the sun
+uniform vec3 uSunRight, uSunUp;
 uniform vec3 uSunE;            // exposed irradiance on a surface facing the sun, after the shop front's glass
 
 uniform sampler2D uGi;         // probe atlas: nx*ny by nz*3; rows of R, G, B; texel = SH L0, L1xyz
@@ -52,27 +53,30 @@ float sunHard(vec3 p) {
 }
 /** Penumbra from the sun's disc: it widens with the distance to whatever blocks it. */
 float sunSoft(vec3 p, vec3 n, vec2 px, int taps) {
-  float nl = dot(n, uSunDir);
-  p += n * (0.0012 + 0.004 * (1.0 - saturate(nl)));
+  // `n` is the face's own normal: across the filter the surface itself recedes along the light by `slope`.
+  vec3 nl = vec3(dot(n, uSunRight), dot(n, uSunUp), -dot(n, uSunDir));
+  vec2 slope = clamp(-nl.xy / min(nl.z, -0.03), vec2(-14.0), vec2(14.0));
+  p += n * 0.0015;
   vec3 c = sunCoord(p);
   if (any(lessThan(c.xy, vec2(-0.01))) || any(greaterThan(c.xy, vec2(1.01)))) return 0.0;
   float phi = ign(px, uFrame) * 6.2831853;
   float wide = min(c.z * uSunScale.z, 12.0) * SUN_TAN;
   float sum = 0.0, count = 0.0;
   for (int i = 0; i < 12; i++) {
-    float d = textureLod(uSunDepth, c.xy + vogel(i, 12, phi) * wide * uSunScale.xy, 0.0).r;
-    float gap = (c.z - d) * uSunScale.z - 0.004;
+    vec2 o = vogel(i, 12, phi) * wide;
+    float d = textureLod(uSunDepth, c.xy + o * uSunScale.xy, 0.0).r;
+    float gap = (c.z - d) * uSunScale.z + min(dot(slope, o), 0.0) - 0.004 - 0.0016 * (abs(slope.x) + abs(slope.y));
     // Only what lies inside the cone of the disc can cover it.
     if (gap > 0.0) { sum += gap; count += 1.0; }
   }
   if (count < 0.5) return sunGlass(c);
   float radius = max(sum / count * SUN_TAN, uSunScale.w * 1.1);
   float lit = 0.0;
-  float bias = 0.002 / uSunScale.z;
+  float bias = (0.002 + 0.0016 * (abs(slope.x) + abs(slope.y))) / uSunScale.z;
   for (int i = 0; i < taps; i++) {
-    vec2 at = c.xy + vogel(i, taps, phi + 2.4) * radius * uSunScale.xy;
+    vec2 o = vogel(i, taps, phi + 2.4) * radius, at = c.xy + o * uSunScale.xy;
     vec2 inside = step(vec2(0.0), at) * step(at, vec2(1.0));
-    lit += step(c.z - bias, textureLod(uSunDepth, at, 0.0).r) * inside.x * inside.y;
+    lit += step(c.z - bias + min(dot(slope, o), 0.0) / uSunScale.z, textureLod(uSunDepth, at, 0.0).r) * inside.x * inside.y;
   }
   return lit / float(taps) * sunGlass(c);
 }

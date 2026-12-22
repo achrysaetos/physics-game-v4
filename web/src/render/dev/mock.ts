@@ -50,6 +50,8 @@ export const world: WorldDefs = {
   shardDefs: [],
 };
 
+export const scene = new Set<string>();
+
 /** A made-up but steady world: the room at rest, people swaying, a shot now and then. */
 export function mockFrame(time: number, dt: number): FrameInput {
   const bodies = new Float32Array(room.props.length * 8);
@@ -67,9 +69,30 @@ export function mockFrame(time: number, dt: number): FrameInput {
     const a = hash(i) * 6.283;
     rounds.push(1, -4.3 + hash(i + 50) * 1.6, 0.005, 0.5 + hash(i + 90) * 1.8, 0, Math.sin(a / 2), 0, Math.cos(a / 2), i > 37 ? 0.8 : 0);
   }
+  const muzzle = [-4.02, 1.43, 0.1], T0 = 2, light: number[] = [], events: number[] = [], grains: number[] = [], marks: number[] = [];
+  if (time >= T0 && time - dt <= T0 && dt > 0) events.push(4, T0 - (time - dt), 0, 0, 6, 6, ...muzzle, 1, 0.01, 0, 0, 2.6e7, 3.8e-4, 360);
+  const pulse = (t: number) => (t < 0 ? 0 : 1 - Math.exp(-((t / 0.0009) ** 1.5)));
+  const joules = 14 * (pulse(time - T0) - pulse(time - dt - T0));
+  if (joules > 1e-6) light.push(...muzzle, 1, 0.01, 0, joules, 2900);
+  if (scene.has('dust')) for (let i = 0; i < 90; i++) {
+    const s = hash(i + 700), k = i % 3 === 0 ? 1 : i % 3 === 1 ? 4 : 0;
+    const at = k === 1 ? [-3.7 + hash(i + 1) * 0.7, 1.45 + hash(i + 2) * 0.25, 0.1 + (hash(i + 3) - 0.5) * 0.25] : [1.45 - hash(i + 4) * 0.5, 1.3 + (hash(i + 5) - 0.7) * 0.7, 2.0 + (hash(i + 6) - 0.5) * 0.5];
+    grains.push(...at, 0.04 + 0.12 * s, 0.05 + 0.25 * hash(i + 8), k, 0, hash(i + 9));
+  }
+  if (scene.has('marks')) {
+    const mark = (kind: number, p: number[], n: number[], t: number[], size: number, depth: number, i: number) => marks.push(kind, -1, ...p, ...n, ...t, size, depth, hash(i));
+    for (let i = 0; i < 9; i++) {
+      const y = 1.0 + (i % 3) * 0.28 + hash(i) * 0.1, z = 1.95 + Math.floor(i / 3) * 0.14;
+      mark(0, [1.54, y, z], [-1, 0, 0], [0, 1, 0], 0.0055, 0.0125, i); mark(1, [1.5525, y, z], [1, 0, 0], [0, 1, 0], 0.007, 0.0125, i + 20);
+      mark(0, [1.6475, y, z], [-1, 0, 0], [0, 1, 0], 0.0055, 0.0125, i + 40); mark(1, [1.66, y, z], [1, 0, 0], [0, 1, 0], 0.012, 0.0125, i + 60);
+    }
+    for (let i = 0; i < 6; i++) mark(2, [-0.6 + i * 0.5, 0, 0.6 + 0.3 * hash(i)], [0, 1, 0], [1, 0, 0], 0.03 + 0.03 * hash(i + 3), 0.012, i + 80);
+    for (let i = 0; i < 5; i++) mark(6, [-1.4 + i * 0.35, 0, 1.0 + 0.3 * hash(i + 5)], [0, 1, 0], [1, 0, 0], 0.05 + 0.12 * hash(i + 8), 0.0002 + 0.001 * hash(i + 2), i + 90);
+    mark(7, [0.8, 0, 1.0], [0, 1, 0], [0.9, 0, 0.436], 0.12, 0.0002, 99);
+  }
   return {
     time, dt, world, bodies, people, guns: [], rounds: new Float32Array(rounds), bullets: new Float32Array(0), shards: new Float32Array(0),
-    marks: new Float32Array(0), grains: new Float32Array(0), light: new Float32Array(0), events: new Float32Array(0), air: null,
+    marks: new Float32Array(marks), grains: new Float32Array(grains), light: new Float32Array(light), events: new Float32Array(events), air: null,
     panes: new Float32Array(room.panes.length * 8),
   };
 }
@@ -84,5 +107,9 @@ export const views: Record<string, CameraState> = {
   west: orbit([-2, 0.9, 0], 125, 28, 22, 17),
   man: orbit([4.8, 1.0, 0.1], -35, 16, 12, 11),
   bench: orbit([4.9, 0.85, 1.4], -30, 34, 8, 11),
+  flash: orbit([-3.4, 1.4, 0.1], 20, 14, 9, 14),
+  plume: orbit([-3.92, 1.43, 0.1], 15, 10, 4, 6),
+  hole: orbit([1.55, 1.3, 2.1], -70, 12, 4, 9),
+  floor: orbit([0, 0, 0.9], 10, 38, 6, 12),
   port: orbit([-3.7, 0.1, 1.2], -40, 30, 3, 8),
 };

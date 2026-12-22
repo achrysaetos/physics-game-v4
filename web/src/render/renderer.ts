@@ -12,8 +12,15 @@ import taaFs from './glsl/taa.frag.glsl?raw';
 import bloomDownFs from './glsl/bloomdown.frag.glsl?raw';
 import bloomUpFs from './glsl/bloomup.frag.glsl?raw';
 import toneFs from './glsl/tone.frag.glsl?raw';
+import resolveFs from './glsl/resolve.frag.glsl?raw';
+import dofFs from './glsl/dof.frag.glsl?raw';
+import tileFs from './glsl/tilemax.frag.glsl?raw';
+import motionFs from './glsl/motionblur.frag.glsl?raw';
 import type { CameraState, CutGroup, DebugView, FrameInput, PickResult, RenderOptions, RoomSpec, WorldDefs } from './frame';
 import { STRIDE } from './frame';
+
+import { Air } from './air';
+import { Flash } from './flash';
 import { ProbeGi } from './gi';
 import { MarkTable } from './marks';
 import { PoseTable } from './poses';
@@ -33,6 +40,8 @@ export interface Renderer {
   readonly three: THREE.WebGLRenderer;
 }
 
+const TILE = 24;
+const NONE = new Float32Array(0);
 const DEBUG: Record<DebugView, number> = { albedo: 1, normal: 2, rough: 3, irradiance: 4, ao: 5, sun: 6, ssr: 7, velocity: 9, air: 10, flash: 11 };
 
 export function createRenderer(canvas: HTMLCanvasElement, assetsBase: string): Renderer {
@@ -50,6 +59,7 @@ class ShopRenderer implements Renderer {
   private readonly shared: Uniforms;
   private readonly lightU: Uniforms;
   private readonly scene = new THREE.Scene();
+  private readonly overlay = new THREE.Scene();
   private batches: Batch[] = [];
   private world: WorldDefs | null = null;
   private pending: Promise<void> = Promise.resolve();
@@ -62,11 +72,14 @@ class ShopRenderer implements Renderer {
   private lit!: THREE.WebGLRenderTarget; private ssr!: THREE.WebGLRenderTarget; private hdr!: THREE.WebGLRenderTarget;
   private history!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private bloom: THREE.WebGLRenderTarget[] = [];
+  private picture!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
+  private tiles!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private occlusion!: THREE.WebGLRenderTarget; private air!: THREE.WebGLRenderTarget;
 
-  private readonly pass: Record<'ao' | 'aoFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'down' | 'up' | 'tone', Pass>;
+  private readonly pass: Record<'ao' | 'aoFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'resolve' | 'dof' | 'tiles' | 'motion' | 'down' | 'up' | 'tone', Pass>;
   private readonly tex: Record<'gAlbedo' | 'gNormal' | 'gMotion' | 'gIndirect' | 'gParams' | 'gDepth' | 'uAo' | 'uRaw' | 'uLit' | 'uSsr' | 'uOcclusion' | 'uAir', THREE.IUniform<THREE.Texture | null>>;
-  private readonly flashU: Uniforms;
+  private readonly flash: Flash;
+  private readonly haze: Air;
   private readonly probesU: Uniforms;
   private readonly debug = u(0);
   private readonly out = u(new THREE.Vector2());
@@ -84,17 +97,19 @@ class ShopRenderer implements Renderer {
     r.setPixelRatio(1);
     r.setClearColor(0x000000, 0);
     this.three = r;
+    this.scene.matrixWorldAutoUpdate = this.overlay.matrixWorldAutoUpdate = false;
 
     const pixel = (v: number[]) => { const t = new THREE.DataTexture(new Float32Array(v), 1, 1, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; return t; };
     this.shared = { ...this.view.uniforms, ...this.marks.uniforms, uPoses: this.poses.uniform, uBones: u<THREE.Texture | null>(null) };
-    const cube = new THREE.WebGLCubeRenderTarget(1, { type: THREE.HalfFloatType });
-    this.flashU = { uFlashDistance: u(cube.texture), uFlashPos: u(new THREE.Vector3()), uFlashDir: u(new THREE.Vector3(1, 0, 0)), uFlashI: u(new THREE.Vector3()), uFlashSize: u(0.02) };
     this.lightU = {
       ...this.shared,
-      uSunDepth: u(this.sun.map), uSunGlass: u<THREE.Texture>(pixel([2, 1, 0, 0])), uSunMatrix: u(this.sun.matrix), uSunScale: u(this.sun.scale), uSunDir: u(this.sun.dir), uSunE: u(new THREE.Vector3()),
+      uSunDepth: u(this.sun.map), uSunGlass: u<THREE.Texture>(pixel([2, 1, 0, 0])), uSunMatrix: u(this.sun.matrix), uSunScale: u(this.sun.scale), uSunDir: u(this.sun.dir), uSunRight: u(this.sun.right), uSunUp: u(this.sun.up), uSunE: u(new THREE.Vector3()),
       uFlashOn: u(0), uGi: u<THREE.Texture | null>(null), uFlashGi: u<THREE.Texture | null>(null),
     };
-    this.gi = new ProbeGi(this.lightU, this.flashU);
+    const t = () => u<THREE.Texture | null>(null);
+    this.tex = { gAlbedo: t(), gNormal: t(), gMotion: t(), gIndirect: t(), gParams: t(), gDepth: t(), uAo: t(), uRaw: t(), uLit: t(), uSsr: t(), uOcclusion: t(), uAir: t() };
+    this.flash = new Flash(this.lightU, this.tex, this.out);
+    this.gi = new ProbeGi(this.lightU, this.flash.uniforms);
     this.lightU.uGi!.value = this.gi.sun.texture;
     this.lightU.uFlashGi!.value = this.gi.flash.texture;
     this.probesU = {
@@ -104,10 +119,9 @@ class ShopRenderer implements Renderer {
     const empty = new THREE.DataArrayTexture(new Uint8Array(4), 1, 1, 1); empty.needsUpdate = true;
     this.probesU.uProbes!.value = empty;
 
-    this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, {}, () => u<THREE.Texture | null>(this.blank()));
-    const t = () => u<THREE.Texture | null>(null);
-    this.tex = { gAlbedo: t(), gNormal: t(), gMotion: t(), gIndirect: t(), gParams: t(), gDepth: t(), uAo: t(), uRaw: t(), uLit: t(), uSsr: t(), uOcclusion: t(), uAir: t() };
-    const all = { ...this.lightU, ...this.tex, ...this.flashU, ...this.probesU, uDebug: this.debug, uOutSize: this.out };
+    this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, () => u<THREE.Texture | null>(this.blank()));
+    this.haze = new Air(this.lightU, this.tex, this.flash.uniforms, this.out);
+    const all = { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU, uDebug: this.debug, uOutSize: this.out };
     this.pass = {
       ao: new Pass('ao', glsl(aoFs), { ...all, uRadius: u(0.42) }),
       aoFilter: new Pass('ao-filter', glsl(aoFilterFs), all),
@@ -115,9 +129,13 @@ class ShopRenderer implements Renderer {
       ssr: new Pass('ssr', glsl(ssrFs), all),
       composite: new Pass('composite', glsl(lightChunk, probesChunk, compositeFs), all),
       taa: new Pass('taa', glsl(postChunk, taaFs), { ...all, uColor: t(), uHistory: t(), uStill: u(0), uReset: u(1), uHistoryScale: u(1) }),
+      resolve: new Pass('resolve', glsl(postChunk, resolveFs), { ...all, ...this.haze.lens, uHistory: t() }),
+      dof: new Pass('dof', glsl(dofFs), { ...all, uSource: t(), uMaxCoc: u(0) }),
+      tiles: new Pass('tile-max', glsl(tileFs), { ...all, uSource: t(), uStage: u(0), uShutter: u(0.5), uTile: u(TILE) }),
+      motion: new Pass('motion-blur', glsl(motionFs), { ...all, uSource: t(), uTiles: t(), uShutter: u(0.5) }),
       down: new Pass('bloom-down', glsl(bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
       up: new Pass('bloom-up', glsl(bloomUpFs), { ...all, uSource: t(), uWeight: u(0.5) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
-      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, uSource: t(), uBloom: t(), uGrain: u(0.012), uSquashed: u(1) }),
+      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, uSource: t(), uBloom: t(), uGrain: u(0.012), uSquashed: u(0) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
     this.resize(canvas.width || 1280, canvas.height || 800);
@@ -134,7 +152,7 @@ class ShopRenderer implements Renderer {
     if (width === this.outW && height === this.outH && w === this.w && h === this.h) return;
     this.outW = width; this.outH = height; this.w = w; this.h = h;
     this.three.setSize(width, height, false);
-    for (const rt of [this.g, this.aoRaw, this.ao, this.lit, this.ssr, this.hdr, this.occlusion, this.air, ...(this.history ?? []), ...this.bloom]) rt?.dispose();
+    for (const rt of [this.g, this.aoRaw, this.ao, this.lit, this.ssr, this.hdr, this.occlusion, this.air, ...(this.history ?? []), ...(this.picture ?? []), ...(this.tiles ?? []), ...this.bloom]) rt?.dispose();
     const half = THREE.HalfFloatType, near = THREE.NearestFilter, w2 = Math.ceil(w / 2), h2 = Math.ceil(h / 2);
     this.depth = depthTexture(w, h);
     this.g = target(w, h, [
@@ -147,6 +165,9 @@ class ShopRenderer implements Renderer {
     this.ssr = target(w2, h2, [{}]);
     this.hdr = target(w, h, [{}]);
     this.history = [target(width, height, [{}]), target(width, height, [{}])];
+    this.picture = [target(width, height, [{}]), target(width, height, [{}])];
+    const tw = Math.ceil(w / TILE), th = Math.ceil(h / TILE);
+    this.tiles = [target(tw, th, [{ type: half, format: THREE.RGFormat, filter: near }]), target(tw, th, [{ type: half, format: THREE.RGFormat }])];
     this.occlusion = target(w2, h2, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }]);
     this.air = target(w2, h2, [{}]);
     this.bloom = [];
@@ -184,6 +205,7 @@ class ShopRenderer implements Renderer {
       { n: [0, 0, 1], color: [0.5, 0.46, 0.41] }, { n: [0, 0, -1], color: [0.58, 0.55, 0.49] },
     ]);
     this.giDirty = true;
+    this.haze.setRoom(room);
     this.pending = loadWorld(world, this.assetsBase, this.factory, this.poses).then((batches) => {
       if (this.world !== world) return;
       this.batches = batches;
@@ -228,25 +250,34 @@ class ShopRenderer implements Renderer {
     if (frame.time < this.lastTime) this.resetHistory();
     this.view.update(camera, room, this.w, this.h, this.frame);
     this.view.uniforms.uTime!.value = frame.time;
-    const still = this.view.still && frame.dt === 0 && !this.reset;
+    const paused = frame.paused === true, still = this.view.still && paused && !this.reset;
+    if (paused) this.prev = null;
     this.debug.value = options.debug ? DEBUG[options.debug] : 0;
     this.cuts(options);
 
     this.marks.update(frame.marks);
     this.uploadPoses(frame);
 
+    const shutter = options.shutter ?? 0.5;
+    this.flash.update(frame, this.view.uniforms.uExposure!.value, shutter);
+    this.lightU.uFlashOn!.value = this.flash.lit ? 1 : 0;
+    this.haze.update(frame, this.view.camera.position, NONE);
+    this.lens(options);
+
     this.sun.render(r, this.batches);
+    if (this.flash.lit) { this.flash.renderShadow(r, this.batches); this.gi.solve(r, 'flash', 2); }
     if (this.giDirty) { this.gi.solve(r, 'sun', 4); this.giDirty = false; }
 
     draw(r, this.scene, this.view.camera, this.g, this.batches, (b) => b.gbuffer, true);
     this.pass.ao.run(r, this.aoRaw);
     this.pass.aoFilter.run(r, this.ao);
     r.setClearColor(0xffffff, 1); r.setRenderTarget(this.occlusion); r.clear(true, false, false);
-    r.setClearColor(0x000000, 1); r.setRenderTarget(this.air); r.clear(true, false, false);
     r.setClearColor(0x000000, 0);
     this.pass.light.run(r, this.lit);
     this.pass.ssr.run(r, this.ssr);
+    this.haze.pass.run(r, this.air);
     this.pass.composite.run(r, this.hdr);
+    if (this.debug.value === 0) this.over(this.hdr, [this.haze.grains]);
 
     const [now, last] = this.history;
     const tu = this.pass.taa.material.uniforms;
@@ -255,18 +286,57 @@ class ShopRenderer implements Renderer {
     this.pass.taa.run(r, now);
     this.history = [last, now];
 
-    this.post(now.texture);
+    this.post(now.texture, paused ? 0 : shutter);
     this.reset = false;
     this.lastTime = frame.time;
     this.remember(frame);
   }
 
-  private post(source: THREE.Texture): void {
+  private lens(_: RenderOptions): void {
+    const v = this.view;
+    // Thin lens on a 24 mm high sensor: blur circle in pixels = this * |1 - focus / z|.
+    const f = 0.012 / Math.tan(v.fovY / 2);
+    const px = v.fStop > 0 ? ((f * f) / (v.fStop * Math.max(v.focus - f, 0.05)) / 0.024) * this.outH : 0;
+    this.haze.lens.uLens!.value = px;
+    this.haze.lens.uFocus!.value = v.focus;
+  }
+
+  /** Draws transparent things on top of a finished picture. */
+  private over(rt: THREE.WebGLRenderTarget, meshes: THREE.Mesh[]): void {
+    this.overlay.children = meshes.filter((m) => m.visible);
+    if (!this.overlay.children.length) return;
+    this.three.setRenderTarget(rt);
+    this.three.render(this.overlay, this.view.camera);
+  }
+
+  private post(history: THREE.Texture, shutter: number): void {
     const r = this.three, d = this.pass.down.material.uniforms, up = this.pass.up.material.uniforms, t = this.pass.tone.material.uniforms;
-    let from = source;
-    this.bloom.forEach((b, i) => { d.uSource!.value = from; d.uFirst!.value = i === 0 ? 1 : 0; this.pass.down.run(r, b); from = b.texture; });
+    const [a, b] = this.picture;
+    let now = a, spare = b;
+    const swap = () => { [now, spare] = [spare, now]; };
+    this.pass.resolve.material.uniforms.uHistory!.value = history;
+    this.pass.resolve.run(r, now);
+    if (this.debug.value === 0) {
+      const lens = this.haze.lens.uLens!.value as number, focus = this.view.focus;
+      const most = Math.min(40, lens * Math.max(Math.abs(1 - focus / this.view.near), Math.abs(1 - focus / this.view.far)));
+      if (most > 0.8) {
+        const q = this.pass.dof.material.uniforms; q.uSource!.value = now.texture; q.uMaxCoc!.value = most;
+        this.pass.dof.run(r, spare); swap();
+      }
+      if (shutter > 0) {
+        const q = this.pass.tiles.material.uniforms, m = this.pass.motion.material.uniforms;
+        q.uShutter!.value = m.uShutter!.value = shutter;
+        q.uSource!.value = this.tex.gMotion.value; q.uStage!.value = 0; this.pass.tiles.run(r, this.tiles[0]);
+        q.uSource!.value = this.tiles[0].texture; q.uStage!.value = 1; this.pass.tiles.run(r, this.tiles[1]);
+        m.uSource!.value = now.texture; m.uTiles!.value = this.tiles[1].texture;
+        this.pass.motion.run(r, spare); swap();
+      }
+      this.over(now, [this.haze.motes, this.flash.plume, this.flash.embers]);
+    }
+    let from = now.texture;
+    this.bloom.forEach((k, i) => { d.uSource!.value = from; d.uFirst!.value = i === 0 ? 1 : 0; this.pass.down.run(r, k); from = k.texture; });
     for (let i = this.bloom.length - 1; i > 0; i--) { up.uSource!.value = this.bloom[i]!.texture; this.pass.up.run(r, this.bloom[i - 1]!); }
-    t.uSource!.value = source; t.uBloom!.value = this.bloom[0]!.texture;
+    t.uSource!.value = now.texture; t.uBloom!.value = this.bloom[0]!.texture;
     this.pass.tone.run(r, null);
   }
 
@@ -287,7 +357,7 @@ class ShopRenderer implements Renderer {
   capture(frame: FrameInput, camera: CameraState, options: RenderOptions & { samples?: number } = {}): void {
     const { samples = 64, ...rest } = options;
     this.resetHistory();
-    const frozen = { ...frame, dt: 0 };
+    const frozen = { ...frame, paused: true };
     for (let i = 0; i < samples; i++) this.render(frozen, camera, rest);
   }
 

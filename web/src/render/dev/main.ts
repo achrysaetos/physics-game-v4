@@ -1,5 +1,5 @@
 import { createRenderer, type CameraState, type DebugView, type FrameInput, type RenderOptions } from '../index';
-import { mockFrame, views } from './mock';
+import { mockFrame, scene, views } from './mock';
 
 declare global { interface Window { __shots?: { name: string; png: string }[] } }
 
@@ -7,6 +7,7 @@ const q = new URLSearchParams(location.search);
 const num = (k: string, d: number) => (q.has(k) ? Number(q.get(k)) : d);
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const renderer = createRenderer(canvas, './assets/');
+for (const s of (q.get('scene') ?? '').split(',')) scene.add(s);
 const w = innerWidth, h = innerHeight;
 renderer.resize(w, h, num('scale', 1));
 
@@ -20,15 +21,18 @@ if (q.has('live')) {
 } else {
   const names = (q.get('view') ?? 'wide').split(',');
   const t = num('t', 2), samples = num('samples', 8);
-  const frame: FrameInput = mockFrame(t, 1 / 60);
+  const frame: FrameInput = mockFrame(t, num('dt', 1 / 60));
   renderer.render(frame, camera(names[0]!), options);
   await renderer.readyPromise;
   const shots: { name: string; png: string }[] = [];
   for (const name of names) {
     const t0 = performance.now();
-    renderer.capture(frame, camera(name), { ...options, samples });
+    // `warm` plays that many frames up to the moment, as the game would; `samples` then averages the frozen moment.
+    const warm = num('warm', 0), dt = num('dt', 1 / 60);
+    for (let i = warm; i >= 0 && warm; i--) renderer.render(mockFrame(t - i * dt, dt), camera(name), options);
+    if (samples) renderer.capture(frame, camera(name), { ...options, samples });
     shots.push({ name, png: canvas.toDataURL('image/png') });
-    console.log(`${name}: ${((performance.now() - t0) / samples).toFixed(0)} ms a sample, ${renderer.three.info.render.calls} calls, ${renderer.three.info.render.triangles} triangles`);
+    console.log(`${name}: ${((performance.now() - t0) / Math.max(samples, 1)).toFixed(0)} ms a sample, ${renderer.three.info.render.calls} calls, ${renderer.three.info.render.triangles} triangles`);
   }
   window.__shots = shots;
 }
