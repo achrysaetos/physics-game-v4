@@ -208,8 +208,8 @@ class ShopRenderer implements Renderer {
       motion: new Pass('motion-blur', glsl(motionFs), { ...all, uSource: t(), uTiles: t(), uShutter: u(0.5) }),
       down: new Pass('bloom-down', glsl(bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
       up: new Pass('bloom-up', glsl(bloomUpFs), { ...all, uSource: t(), uWeight: u(0.5) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
-      around: new Pass('around', glsl(aroundFs), { ...all, uSource: t() }),
-      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uSquashed: u(0), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
+      around: new Pass('around', glsl(aroundFs), { ...all, ...this.tex, uSource: t() }),
+      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, ...this.tex, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uSquashed: u(0), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
     this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
@@ -231,7 +231,7 @@ class ShopRenderer implements Renderer {
       this.picture = [target(width, height, [{}]), target(width, height, [{}])];
       this.bloom = []; this.around?.dispose();
       for (let i = 0, bw = width, bh = height; i < 6; i++) { bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); this.bloom.push(target(bw, bh, [{}])); }
-      this.around = target(this.bloom[3]!.width, this.bloom[3]!.height, [{ format: THREE.RedFormat, filter: THREE.NearestFilter }]);
+      this.around = target(this.bloom[3]!.width, this.bloom[3]!.height, [{ format: THREE.RGFormat, filter: THREE.NearestFilter }]);
       this.out.value.set(width, height);
       this.reset = true;
     }

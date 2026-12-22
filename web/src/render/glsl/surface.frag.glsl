@@ -87,7 +87,6 @@ void main() {
   Surf s;
   s.p = vPos;
   vec3 ng = normalize(vNormal);
-  vec3 toEye = normalize(uCam - vPos);
   bool cap = false; int cls = uClass;
 #ifdef CAP
   cap = true;
@@ -156,20 +155,18 @@ void main() {
 #endif
 
 #ifdef MARKS_WORLD
-  if (!cap) { uint run = worldMarkRun(vPos); if (run != 0u && !applyMarks(run, s, vPos, toEye)) discard; }
+  if (!cap) { uint run = worldMarkRun(vPos); if (run != 0u && !applyMarks(run, s, vPos)) discard; }
 #endif
 #ifdef MARKS_BODY
   if (vExtra.x > 0.0) {
     // Marks on a body are stored in its own frame.
     Surf l = s; l.n = normalize(vNormalLocal);
-    mat3 toWorld = mat3(normalize(cross(vec3(0.0, 1.0, 0.0), ng) + vec3(1e-5)), vec3(0.0), ng);
     vec3 ln = l.n;
     // Rotation local to world from the normal and the position derivatives.
     vec3 lx = dFdx(vLocal), ly = dFdy(vLocal), wx = dFdx(vPos), wy = dFdy(vPos);
     mat3 L = mat3(lx, ly, cross(lx, ly)), W = mat3(wx, wy, cross(wx, wy));
     mat3 R = W * inverse(L);
-    vec3 eyeL = normalize(transpose(R) * toEye);
-    if (!applyMarks(bodyMarkRun(vExtra.x), l, vLocal, eyeL)) discard;
+    if (!applyMarks(bodyMarkRun(vExtra.x), l, vLocal)) discard;
     if (any(greaterThan(abs(l.n - ln), vec3(1e-4)))) l.n = normalize(R * l.n); else l.n = s.n;
     s = l;
   }

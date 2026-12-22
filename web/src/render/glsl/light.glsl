@@ -28,9 +28,9 @@ vec4 giTexel(sampler2D atlas, vec3 g, float band) {
 }
 vec3 giCoord(vec3 p) {
   vec3 g = clamp((p - uGiMin) * uGiPerMetre, vec3(0.0), uGiCells - 1.0);
-  // Never blend probes that stand on the two sides of the partition.
+  // Probes on the two sides of the partition only blend inside its thickness.
   float w = floor((uGiWall.x - uGiMin.x) * uGiPerMetre);
-  if (p.z > uGiWall.y && floor(g.x) == w) g.x = p.x < uGiWall.x ? w : w + 1.0;
+  if (p.z > uGiWall.y && floor(g.x) == w) g.x = w + smoothstep(-0.06, 0.06, p.x - uGiWall.x);
   return g;
 }
 vec3 giIrradiance(sampler2D atlas, vec3 p, vec3 n) {
