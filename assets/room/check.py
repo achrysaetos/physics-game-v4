@@ -1,6 +1,6 @@
 """Checks spec/room.json: schema, overlaps, loose things resting, clear lane, and where the sun lands.
 
-Usage: check.py [sun_map.png]
+Usage: check.py [--sun [sun_map.png]]
 """
 import json, os, sys
 import numpy as np
@@ -128,31 +128,35 @@ def lit(P):
     return out
 
 
-st = .025
-def grid(u0, u1, v0, v1): return np.meshgrid(np.arange(u0 + st / 2, u1, st), np.arange(v0 + st / 2, v1, st))
-gx, gz = grid(-6, 6, -3.75, 3.75); F = lit(np.stack([gx.ravel(), np.full(gx.size, .002), gz.ravel()], 1)).reshape(gx.shape)
-ez, ey = grid(-3.75, 3.75, 0, 3.2); E = lit(np.stack([np.full(ez.size, 5.998), ey.ravel(), ez.ravel()], 1)).reshape(ez.shape)
-pz, py = grid(1.0, 3.75, 0, 3.2); Pw = lit(np.stack([np.full(pz.size, 1.51), py.ravel(), pz.ravel()], 1)).reshape(pz.shape)
-nx, ny = grid(-6, 6, 0, 3.2); Nw = lit(np.stack([nx.ravel(), ny.ravel(), np.full(nx.size, -3.735)], 1)).reshape(nx.shape)
-A = st * st
-print(f'sunlit: floor {F.sum()*A:.1f} m2, partition {Pw.sum()*A:.2f} m2, east wall {E.sum()*A:.2f} m2, north wall {Nw.sum()*A:.2f} m2')
-print(f'east wall lit up to y = {ey[E].max() if E.any() else 0:.2f} m, z {ez[E].min() if E.any() else 0:.2f}..{ez[E].max() if E.any() else 0:.2f}')
-if not (F.sum() * A > 5 and Pw.sum() * A > .5 and E.sum() * A > .5): bad.append('sun misses a surface it must reach')
-if len(sys.argv) > 1:
-    k = 3; im = Image.new('RGB', (gx.shape[1] * k, (gx.shape[0] + 3 * (E.shape[0] + 4)) * k), (40, 40, 40))
-    def put(M, y, flip):
-        a = np.where(M[..., None], np.uint8([255, 214, 140]), np.uint8([92, 96, 104])).astype(np.uint8)
-        if flip: a = a[::-1]
-        im.paste(Image.fromarray(a).resize((a.shape[1] * k, a.shape[0] * k), 0), (0, y * k))
-    put(F, 0, False); d = ImageDraw.Draw(im)
-    for s in S:
-        if s['hi'][1] > .05 and s['lo'][1] < 2.5 and s['kind'] != 'solid' or (s['kind'] == 'solid' and s['lo'][1] < 1.1 and s['hi'][1] > .02):
-            q = lambda x, z: ((x + 6) / st * k, (z + 3.75) / st * k)
-            d.rectangle([*q(s['lo'][0], s['lo'][2]), *q(s['hi'][0], s['hi'][2])], outline={'solid': (200, 60, 50), 'pane': (60, 160, 255), 'prop': (60, 200, 90)}[s['kind']])
-    d.rectangle([(-4.6 + 6) / st * k, (-.5 + 3.75) / st * k, (4.8 + 6) / st * k, (.7 + 3.75) / st * k], outline=(255, 255, 255))
-    y = gx.shape[0] + 4
-    for M in (E, Pw, Nw): put(M, y, True); y += M.shape[0] + 4
-    im.save(sys.argv[1])
+def sun_report():
+    st = .025
+    def grid(u0, u1, v0, v1): return np.meshgrid(np.arange(u0 + st / 2, u1, st), np.arange(v0 + st / 2, v1, st))
+    gx, gz = grid(-6, 6, -3.75, 3.75); F = lit(np.stack([gx.ravel(), np.full(gx.size, .002), gz.ravel()], 1)).reshape(gx.shape)
+    ez, ey = grid(-3.75, 3.75, 0, 3.2); E = lit(np.stack([np.full(ez.size, 5.998), ey.ravel(), ez.ravel()], 1)).reshape(ez.shape)
+    pz, py = grid(1.0, 3.75, 0, 3.2); Pw = lit(np.stack([np.full(pz.size, 1.51), py.ravel(), pz.ravel()], 1)).reshape(pz.shape)
+    nx, ny = grid(-6, 6, 0, 3.2); Nw = lit(np.stack([nx.ravel(), ny.ravel(), np.full(nx.size, -3.735)], 1)).reshape(nx.shape)
+    A = st * st
+    print(f'sunlit: floor {F.sum()*A:.1f} m2, partition {Pw.sum()*A:.2f} m2, east wall {E.sum()*A:.2f} m2, north wall {Nw.sum()*A:.2f} m2')
+    print(f'east wall lit up to y = {ey[E].max() if E.any() else 0:.2f} m, z {ez[E].min() if E.any() else 0:.2f}..{ez[E].max() if E.any() else 0:.2f}')
+    if not (F.sum() * A > 5 and Pw.sum() * A > .5 and E.sum() * A > .5): bad.append('sun misses a surface it must reach')
+    if len(sys.argv) > 2:
+        k = 3; im = Image.new('RGB', (gx.shape[1] * k, (gx.shape[0] + 3 * (E.shape[0] + 4)) * k), (40, 40, 40))
+        def put(M, y, flip):
+            a = np.where(M[..., None], np.uint8([255, 214, 140]), np.uint8([92, 96, 104])).astype(np.uint8)
+            if flip: a = a[::-1]
+            im.paste(Image.fromarray(a).resize((a.shape[1] * k, a.shape[0] * k), 0), (0, y * k))
+        put(F, 0, False); d = ImageDraw.Draw(im)
+        for s in S:
+            if s['hi'][1] > .05 and s['lo'][1] < 2.5 and s['kind'] != 'solid' or (s['kind'] == 'solid' and s['lo'][1] < 1.1 and s['hi'][1] > .02):
+                q = lambda x, z: ((x + 6) / st * k, (z + 3.75) / st * k)
+                d.rectangle([*q(s['lo'][0], s['lo'][2]), *q(s['hi'][0], s['hi'][2])], outline={'solid': (200, 60, 50), 'pane': (60, 160, 255), 'prop': (60, 200, 90)}[s['kind']])
+        d.rectangle([(-4.6 + 6) / st * k, (-.5 + 3.75) / st * k, (4.8 + 6) / st * k, (.7 + 3.75) / st * k], outline=(255, 255, 255))
+        y = gx.shape[0] + 4
+        for M in (E, Pw, Nw): put(M, y, True); y += M.shape[0] + 4
+        im.save(sys.argv[2])
+
+
+if '--sun' in sys.argv: sun_report()
 for b in bad: print('FAIL', b)
 print('ok' if not bad and not worst else 'problems')
 sys.exit(1 if bad else 0)

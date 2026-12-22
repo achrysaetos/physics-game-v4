@@ -4,7 +4,7 @@ Contract axes (metres, Y up). `build()` returns plain data. The art build, the
 collision file, the checks and the bakes all read it, so they cannot disagree.
 Run this file to write spec/room.json.
 """
-import json, math, os, sys
+import functools, json, math, os, sys
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -62,6 +62,23 @@ Q0 = np.array([0, 0, 0, 1.0])
 CORE = {'concrete': 'core_concrete', 'brick': 'core_brick', 'plaster': 'core_plaster', 'drywall': 'core_gypsum',
         'pine': 'core_endgrain', 'plywood': 'core_plywood', 'steel': 'core_steel', 'aluminium': 'core_aluminium',
         'tile': 'core_tile', 'mineral_wool': 'core_mineral_wool', 'polymer': 'core_polymer', 'rubber': 'core_polymer', 'brass': 'core_steel'}
+
+
+# Unique textures are laid on these planes: origin of the top-left pixel, direction of u, direction of v (down the image), size in metres.
+PLANES = {
+    'floor': ((WX0, 0, ZN - PL - BR), (1, 0, 0), (0, 0, 1), 12.563, 7.966),
+    'plaster_n': ((XW, 3.2125, ZN), (1, 0, 0), (0, -1, 0), 12.0, 3.2125),
+    'brick_n': ((-5.2, 3.2125, ZN), (1, 0, 0), (0, -1, 0), 8.5, 3.2125),
+    'render': ((.40, 2.30, ZN), (1, 0, 0), (0, -1, 0), 2.70, 2.30),
+    'plaster_s': ((XE, 3.2125, ZS), (-1, 0, 0), (0, -1, 0), 12.0, 3.2125),
+    'plaster_e': ((XE, 3.2125, ZN), (0, 0, 1), (0, -1, 0), 7.5, 3.2125),
+    'plaster_w': ((XW, 3.2125, ZS), (0, 0, -1), (0, -1, 0), 7.5, 3.2125),
+    'drywall_w': ((1.54, 3.2125, 1.0), (0, 0, 1), (0, -1, 0), 2.75, 3.2125),
+    'drywall_e': ((1.66, 3.2125, ZS), (0, 0, -1), (0, -1, 0), 2.75, 3.2125),
+    'fire_door': ((6.004, 3.105, -3.47), (0, 0, 1), (0, -1, 0), 1.04, 2.085),
+    'glass_w': ((-6.1225, 2.95, ZS), (0, 0, -1), (0, -1, 0), 7.5, 2.95),
+    'glass_p': ((-3.0, 2.45, 1.70), (0, 0, 1), (0, -1, 0), 2.06, 2.45),
+}
 
 
 class Room:
@@ -131,23 +148,24 @@ def cy(r, h, pos, q=None):
 
 # ---------------------------------------------------------------- walls
 
-def _wob(t, seed):
-    r = np.random.default_rng(seed); s = 0.0
-    for k in range(1, 7):
-        s = s + math.sin(t * (1.7 * k + r.uniform(0, 1.3)) + r.uniform(0, 6.28)) / k ** 0.8
-    return s / 2.2
+@functools.lru_cache(None)
+def _wave(seed):
+    r = np.random.default_rng(seed); return [(1.7 * k + r.uniform(0, 1.3), r.uniform(0, 6.28), k ** -0.8) for k in range(1, 7)]
+
+
+def _wob(t, seed): return sum(np.sin(t * f + p) * a for f, p, a in _wave(seed)) / 2.2
 
 
 def north_plaster(x, y):
-    """Signed margin (metres, positive = old plaster still on the wall) on the north wall."""
-    top = 2.62 + 0.20 * _wob(x * 1.35, 3) + 0.05 * _wob(x * 6, 4) - 0.35 * math.exp(-((x + 2.6) / 0.55) ** 2)
+    """Signed margin (metres, positive = old plaster still on the wall) on the north wall. Takes arrays."""
+    top = 2.62 + 0.20 * _wob(x * 1.35, 3) + 0.05 * _wob(x * 6, 4) - 0.35 * np.exp(-((x + 2.6) / 0.55) ** 2)
     left = -4.62 + 0.20 * _wob(y * 1.9, 5) + 0.045 * _wob(y * 8, 6) + 0.25 * (y / 3.2)
     right = 3.06 + 0.05 * _wob(y * 7, 7)
-    m = max(y - top, left - x, x - right)
+    m = np.maximum(np.maximum(y - top, left - x), x - right)
     for cx, cyy, rx, ry, s in ((-2.05, 1.46, .34, .23, 11), (-3.62, 0.62, .26, .36, 12), (-0.55, 0.34, .30, .22, 13),
                                (-3.35, 1.98, .15, .12, 14), (0.18, 1.72, .13, .20, 15)):
-        dx, dy = (x - cx) / rx, (y - cyy) / ry; a = math.atan2(dy, dx)
-        m = max(m, (1 + 0.30 * _wob(a * 1.0 + s, s) - math.hypot(dx, dy)) * min(rx, ry))
+        dx, dy = (x - cx) / rx, (y - cyy) / ry; a = np.arctan2(dy, dx)
+        m = np.maximum(m, (1 + 0.30 * _wob(a * 1.0 + s, s) - np.hypot(dx, dy)) * min(rx, ry))
     return m
 
 
@@ -483,6 +501,9 @@ def exterior(R):
 
 # ---------------------------------------------------------------- loose things
 
+SCANNED = json.load(open(os.path.join(HERE, 'scan_shapes.json')))['shapes']
+
+
 def props(R):
     rng = np.random.default_rng(11)
     Y = lambda d: quat('y', d)
@@ -509,9 +530,11 @@ def props(R):
         R.prop(f'sawhorse_{i}', 'sawhorse', 'pine', 6.4, [0, .47, 0], s, (x, 0, 2.36), Y(3.0 if i else -2.0))
     R.prop('ply_sheet', 'ply_sheet', 'plywood', 31.6, [0, 0, 0], [bx((2.44, .018, 1.22), (0, 0, 0))], (-.55, .762 + .009 + .0003, 2.36), Y(-1.4))
     py = .762 + .018 + .0004
-    R.prop('handsaw', 'handsaw', 'steel', .62, [0.10, .013, 0], [bx((.47, .003, .10), (-.075, .013, 0)), bx((.14, .026, .13), (.235, .013, 0))], (.02, py, 2.22), Y(158))
+    R.prop('handsaw', 'handsaw', 'steel', .62, [0, .014, .12], SCANNED['handsaw'], (.02, py, 2.22), Y(78))
+    R.prop('gloves', 'gloves', 'cloth', .11, [0, .03, .02], SCANNED['gloves'], (.42, py, 2.55), Y(-35))
+    R.prop('clipboard', 'clipboard', 'pine', .32, [0, .006, 0], SCANNED['clipboard'], (-1.05, py, 2.24), Y(24))
     R.prop('offcut_ply', 'offcut_ply', 'plywood', .85, [0, .009, 0], [bx((.42, .018, .19), (0, .009, 0))], (-1.35, py, 2.62), Y(17))
-    R.prop('thermos', 'thermos', 'steel', .95, [0, .14, 0], [cy(.047, .295, (0, .1475, 0))], (-1.55, py, 2.05), Y(40))
+    R.prop('thermos', 'thermos', 'steel', .95, [.008, .14, 0], SCANNED['thermos'], (-1.55, py, 2.05), Y(40))
 
     # drywall sheets, flat on battens and two leaning on the south wall
     for i, x in enumerate((2.75, 3.6, 4.45)):
@@ -532,7 +555,7 @@ def props(R):
         R.prop(f'stud_{i}', 'stud_long', 'pine', 5.2, [0, .0225, 0], [bx((2.4, .045, .095), (0, .0225, 0))], (-4.55 + dx, y_ + .0003, z), Y(yaw))
 
     # tiling corner
-    R.prop('stepladder', 'stepladder', 'pine', 9.2, [0, .62, 0], ladder_shapes(), (-.35, .0008, -2.95), Y(96))
+    R.prop('stepladder', 'stepladder', 'pine', 9.2, [0, .62, 0], ladder_shapes(), (-.35, .0008, -2.95), Y(6))
     R.prop('adhesive_bucket', 'bucket_adhesive', 'polymer', 11.5, [0, .13, 0], [cy(.135, .30, (0, .150, 0))], (1.78, 0, -2.92), Y(20))
     R.prop('mix_bucket', 'bucket_mix', 'polymer', 2.6, [0, .11, 0], [cy(.150, .285, (0, .1425, 0))], (.62, 0, -2.86), Y(-50))
     for i, (x, z, y_, yaw) in enumerate(((1.18, -3.36, 0, 4), (1.19, -3.35, .1125, -5), (1.62, -3.40, 0, 91))):
@@ -559,48 +582,44 @@ def props(R):
         R.prop(f'chunk_{i:02d}', f'chunk_{i:02d}', 'plaster', round(1300 * 1.9 * (s / 1.2 * .82) ** 2 * t, 5), [0, t / 2, 0], [{'hull': pts}],
                (x, .0002, min(z, -2.45)), Q0, look='chunk', dims=[s, t])
     for i, (x, z, yaw) in enumerate(((-4.05, -3.28, 25), (-3.45, -3.36, 190))):
-        R.prop(f'rubble_bag_{i}', 'rubble_bag', 'plaster', 24.0, [0, .22, 0], [bx((.36, .40, .32), (0, .20, 0)), bx((.14, .14, .12), (0, .47, 0))], (x, .0003, z), Y(yaw))
-    for i, (x, z, y_, yaw) in enumerate(((5.15, -2.95, 0, 4), (5.18, -2.93, .158, -7), (4.55, -3.05, 0, 96))):
-        R.prop(f'cement_bag_{i}', 'cement_bag', 'plaster', 25.0, [0, .078, 0], [bx((.42, .155, .64), (0, .078, 0))], (x, y_ + .0006, z), Y(yaw))
-    R.prop('sledgehammer', 'sledgehammer', 'steel', 4.6, [0, .80, 0],
-           [cy(.017, .90, (0, .45, 0)), bx((.165, .064, .064), (0, .87, 0))], (-2.62, .0063, -3.4215), quat('x', -20.5))
-    R.prop('broom', 'broom', 'pine', 1.1, [0, .32, 0], [bx((.46, .075, .075), (0, .0375, 0)), cy(.0125, 1.32, (0, .74, 0))], (.62, .0082, 3.438), quat('x', 12))
+        R.prop(f'rubble_bag_{i}', 'rubble_bag', 'plaster', 24.0, [0, .20, 0], SCANNED['rubble_bag'], (x, .0003, z), Y(yaw))
+    for i, (x, z, y_, yaw) in enumerate(((5.15, -2.95, 0, 4), (5.18, -2.93, .1672, -7), (4.55, -3.05, 0, 96))):
+        R.prop(f'cement_bag_{i}', 'cement_bag', 'plaster', 25.0, [0, .078, 0], SCANNED['cement_bag'], (x, y_ + .0006, z), Y(yaw))
+    R.prop('sledgehammer', 'sledgehammer', 'steel', 5.4, [0, .85, 0], SCANNED['sledgehammer'], (-2.62, .0085, -3.3715), quat('x', -20.5))
+    R.prop('broom', 'broom', 'pine', 1.1, [0, .32, 0], SCANNED['broom'], (.62, .0120, 3.4325), quat('x', 12))
 
     # draped shop counter in the front corner
     R.prop('draped_counter', 'draped_counter', 'cloth', 62.0, [0, .46, 0], [bx((1.34, .93, .60), (0, .465, 0))], (-5.05, 0, -2.95), Y(3))
     # back area
-    R.prop('work_lamp', 'work_lamp', 'steel', 3.9, [0, .55, 0], lamp_shapes(), (3.05, 0, 1.38), Y(-150))
-    R.prop('cable_reel', 'cable_reel', 'polymer', 5.4, [0, .15, 0], [cy(.135, .19, (0, .150, 0), quat('x', 90)), bx((.30, .02, .20), (0, .01, 0))], (.92, .0003, 1.42), Y(28))
-    R.prop('toolbox', 'toolbox', 'steel', 7.5, [0, .10, 0], [bx((.40, .19, .21), (0, .095, 0))], (4.75, .2495, 1.5), Y(8))
-    R.prop('radio', 'radio', 'polymer', 3.8, [0, .13, 0], [bx((.58, .26, .13), (0, .13, 0))], (5.35, .2495, 1.52), Y(-6))
-    R.prop('extinguisher', 'extinguisher', 'steel', 6.8, [0, .25, 0], [cy(.080, .47, (0, .235, 0)), bx((.10, .08, .06), (.0, .51, 0))], (5.62, 1.0203, -2.37), Y(-70))
-    R.prop('stool', 'stool', 'steel', 5.6, [0, .28, 0],
-           [cy(.165, .032, (0, .44, 0))] + [bx((.02, .432, .02), (.13 * math.cos(a), .216, .13 * math.sin(a)), quat((math.sin(a), 0, -math.cos(a)), -8)) for a in (.785, 2.356, 3.927, 5.498)],
-           (3.62, 0, 2.05), Y(12))
-    R.prop('crowbar', 'crowbar', 'steel', 1.7, [0, .0095, 0], [bx((.52, .019, .019), (0, .0095, 0))], (-1.75, .0002, -2.62), Y(64))
+    R.prop('work_lamp', 'work_lamp', 'steel', 3.9, [0, .75, 0], lamp_shapes(), (3.05, 0, 1.42), Y(-150))
+    R.prop('cable_reel', 'cable_reel', 'polymer', 5.4, [0, .15, 0], [cy(.135, .19, (0, .150, 0), quat('x', 90)), bx((.30, .02, .20), (0, .01, 0)), bx((.03, .03, .13), (0, .3055, 0)), bx((.018, .15, .018), (0, .22, .087)), bx((.018, .15, .018), (0, .22, -.087))], (.92, .0003, 1.42), Y(28))
+    R.prop('toolbox', 'toolbox', 'steel', 7.5, [0, .10, 0], SCANNED['toolbox'], (4.72, .2495, 1.50), Y(8))
+    R.prop('radio', 'radio', 'polymer', 3.8, [0, .13, 0], SCANNED['radio'], (5.36, .2495, 1.46), Y(-6))
+    R.prop('extinguisher', 'extinguisher', 'steel', 6.8, [0, .25, 0], SCANNED['extinguisher'], (5.55, 1.0203, -2.42), Y(-90))
+    R.prop('stool', 'stool', 'steel', 5.6, [0, .30, 0],
+           [cy(.160, .030, (0, .443, 0))] + [bx((.018, .438, .018), (.178 * math.cos(a), .219, .178 * math.sin(a)), align_y((-.08 * math.cos(a), .43, -.08 * math.sin(a)))) for a in np.radians((20, 100, 200, 280))],
+           (3.62, .0015, 2.05), Y(12))
+    R.prop('crowbar', 'crowbar', 'steel', 1.9, [0, .012, .01], SCANNED['crowbar'], (-1.75, .0002, -2.62), Y(64))
     R.prop('compound_bucket', 'bucket_compound', 'polymer', 14.0, [0, .12, 0], [cy(.135, .25, (0, .125, 0))], (1.05, 0, 2.12), Y(80))
-    R.prop('dustpan', 'dustpan', 'steel', .55, [0, .03, .0], [bx((.33, .035, .22), (0, .0175, .06)), bx((.035, .03, .16), (0, .06, -.12))], (-3.12, .0003, -2.45), Y(200))
+    R.prop('dustpan', 'dustpan', 'steel', .55, [0, .03, .03], SCANNED['dustpan'], (-3.12, .0003, -2.45), Y(200))
 
 
 def ladder_shapes():
-    """Open wooden stepladder, 1.33 m, steps facing +Z in its own frame."""
+    """Open wooden stepladder, 1.33 m, steps toward -X in its own frame. Measured on the scan."""
     s = []
-    for sx in (-1, 1):
-        for (zb, zt, w) in ((.42, .085, .065), (-.42, -.05, .04)):
-            a, b = np.array([sx * (.235 if zb > 0 else .20), .008, zb]), np.array([sx * .17, 1.30, zt]); d = b - a; ln = np.linalg.norm(d)
-            s.append(bx((.022, ln, w), (a + b) / 2, align_y(d)))
+    for sz in (-1, 1):
+        for p, q, w in (((-.43, .012, .225), (-.030, 1.29, .205), .075), ((.455, .012, .225), (.030, 1.19, .205), .035)):
+            a, b = np.array(p) * (1, 1, sz), np.array(q) * (1, 1, sz); s.append(bx((w, np.linalg.norm(b - a), .022), (a + b) / 2, align_y(b - a)))
     for k in range(1, 5):
-        t = k * .235 / 1.30
-        s.append(bx((.42 - .11 * t, .020, .085), (0, k * .235, .42 - .335 * t)))
-    s.append(bx((.38, .022, .17), (0, 1.322, .02)))
+        y = k * .235; x = -.43 + .40 * y / 1.29; s.append(bx((.11, .020, .42), (x, y, 0)))
+    s.append(bx((.17, .022, .48), (.02, 1.322, 0)))
     return s
 
 
 def lamp_shapes():
-    s = [cy(.014, 1.02, (0, .72, 0)), bx((.23, .17, .10), (0, 1.27, .0)), bx((.10, .05, .05), (0, 1.17, 0))]
-    for k in range(3):
-        a = 2.094 * k + .5; p, q = np.array([0, .46, 0]), np.array([.40 * math.cos(a), .0065, .40 * math.sin(a)])
-        s.append(cy(.0095, float(np.linalg.norm(p - q)), (p + q) / 2, align_y(p - q)))
+    s = [cy(.014, 1.10, (0, .87, 0)), bx((.25, .19, .16), (0, 1.565, .02))]
+    for k in np.radians((-17, 101, 223)):
+        p, q = np.array([0, .60, 0]), np.array([.41 * math.cos(k), .0085, .41 * math.sin(k)]); s.append(cy(.0095, float(np.linalg.norm(p - q)), (p + q) / 2, align_y(p - q)))
     return s
 
 
@@ -637,22 +656,23 @@ def bench_items(R, rng, bxx, T, bzz):
         for x, z, a in ((4.62, 1.25, 20), (4.66, 1.29, 75), (4.585, 1.21, -35), (4.89, 1.27, 10), (4.92, 1.22, 48), (4.87, 1.33, -60), (4.64, 1.33, 5),
                         (4.95, 1.29, 88), (4.55, 1.30, 52), (4.98, 1.20, -20), (4.70, 1.35, 30), (4.80, 1.36, -10), (4.52, 1.22, 80), (4.93, 1.36, 15)):
             scr(np.array([x, T + r + e, z]), qmul(Y(a), quat('z', 90)))
-    R.prop('drill', 'drill', 'polymer', 1.55, [0, .10, 0], [bx((.085, .055, .125), (0, .0275, -.005)), bx((.040, .080, .050), (0, .092, .0)), bx((.050, .062, .178), (0, .154, .010))],
-           (5.23, T + e, 1.40), Y(-118))
+    R.prop('drill', 'drill', 'polymer', 1.55, [-.01, .10, 0], SCANNED['drill'], (5.23, T + e, 1.40), Y(-28))
     R.prop('claw_hammer', 'claw_hammer', 'steel', .68, [.105, .012, 0], [bx((.26, .022, .030), (-.03, .011, 0)), bx((.032, .024, .128), (.128, .012, .0))], (4.40, T + e, 1.37), Y(68))
-    R.prop('f_clamp', 'f_clamp', 'steel', 1.05, [.05, .016, 0], [bx((.36, .008, .020), (0, .016, 0)), bx((.022, .022, .105), (.172, .016, .050)), bx((.026, .026, .100), (.06, .016, .050)), cy(.016, .105, (.06, .016, .135), quat('x', 90))],
+    R.prop('f_clamp', 'f_clamp', 'steel', 1.05, [.05, .016, 0], [bx((.36, .008, .020), (0, .016, 0)), bx((.022, .022, .105), (.172, .016, .050)), bx((.026, .026, .100), (.06, .016, .050)), cy(.0138, .102, (-.027, .016, .090), quat('z', 90)), cy(.0055, .15, (.075, .016, .090), quat('z', 90))],
            (5.40, T + e, 1.73), Y(176))
     R.prop('paint_tin', 'paint_tin', 'steel', 3.6, [0, .085, 0], [cy(.079, .172, (0, .086, 0))], (5.76, T + e, 1.36), Y(35))
-    R.prop('small_tin', 'small_tin', 'steel', .78, [0, .06, 0], [cy(.0435, .128, (0, .064, 0))], (5.58, T + e, 1.31), Y(-20))
-    R.prop('rusty_can', 'rusty_can', 'steel', .24, [0, .06, 0], [cy(.0615, .148, (0, .074, 0))], (5.79, T + e, 1.60), Y(110))
-    R.prop('tape_measure', 'tape_measure', 'polymer', .34, [0, .034, 0], [bx((.042, .066, .072), (0, .033, 0))], (5.03, T + e, 1.31), Y(24))
+    R.prop('small_tin', 'small_tin', 'steel', .78, [0, .06, 0], SCANNED['small_tin'], (5.58, T + e, 1.31), Y(-20))
+    R.prop('rusty_can', 'rusty_can', 'steel', .24, [0, .06, 0], SCANNED['rusty_can'], (5.79, T + e, 1.60), Y(110))
+    R.prop('pliers', 'pliers', 'steel', .24, [0, .009, -.01], SCANNED['pliers'], (5.42, T + e, 1.52), Y(40))
+    R.prop('spray_can', 'spray_can', 'steel', .31, [0, .10, 0], SCANNED['spray_can'], (5.60, T + e, 1.70), Y(15))
+    R.prop('tape_measure', 'tape_measure', 'polymer', .34, [0, .034, 0], SCANNED['tape_measure'], (5.07, T + e, 1.335), Y(24))
     R.prop('masking_tape', 'masking_tape', 'cloth', .11, [0, .0125, 0], [cy(.052, .025, (0, .0125, 0))], (4.22, T + e, 1.71), Q0)
     R.prop('spirit_level', 'spirit_level', 'aluminium', .52, [0, .025, 0], [bx((.60, .050, .022), (0, .025, 0))], (4.74, T + e, 1.775), Y(-2.5))
     R.prop('pencil', 'pencil', 'pine', .005, [0, .0036, 0], [cy(.0036, .172, (0, .0036, 0), quat('z', 90))], (4.93, T + e, 1.50), Y(-24))
     R.prop('coffee_cup', 'coffee_cup', 'tile', .42, [0, .042, 0], [cy(.041, .095, (0, .0475, 0)), bx((.030, .062, .010), (.055, .049, 0))], (4.205, T + e, 1.27), Y(-35))
     for i, (x, z, yaw, s) in enumerate(((4.42, 1.63, 12, (.21, .045, .095)), (5.06, 1.66, -38, (.12, .045, .070)), (4.62, 1.60, 80, (.09, .022, .045)), (5.10, 1.565, 5, (.055, .045, .045)))):
         R.prop(f'offcut_{i}', f'offcut_{i}', 'pine', round(s[0] * s[1] * s[2] * 510, 4), [0, s[1] / 2, 0], [bx(s, (0, s[1] / 2, 0))], (x, T + e, z), Y(yaw), dims=list(s))
-    R.prop('screwdriver', 'screwdriver', 'steel', .11, [0, .012, 0], [cy(.0125, .100, (-.052, .0125, 0), quat('z', 90)), cy(.0035, .105, (.050, .0125, 0), quat('z', 90))], (4.87, T + e, 1.62), Y(166))
+    R.prop('screwdriver', 'screwdriver', 'steel', .11, [-.02, .013, 0], SCANNED['screwdriver'], (4.87, T + e, 1.62), Y(166))
 
 
 def spawns():
