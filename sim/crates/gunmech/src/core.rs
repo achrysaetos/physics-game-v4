@@ -1,9 +1,10 @@
 //! What every gun shares: a rigid frame, parts with one coordinate each, loose cartridges, and the coupled
 //! solve that keeps the momentum of the whole to the last digit.
 
-use crate::cart::{at_x, p2, turn, zy, Cart, Round};
+use crate::cart::{at_x, p2, zy, Cart, Round};
 use crate::events::{Hit, Hits, H};
-use crate::magazine::{Magazine, MassProps, Rng};
+use crate::guns::AnyMagazine;
+use crate::magazine::{MassProps, Rng};
 use crate::shot::Muzzle;
 use glam::{DMat3, DQuat, DVec2, DVec3};
 
@@ -81,7 +82,7 @@ pub struct Output {
     pub torque: DVec3,
     pub muzzle: Option<Muzzle>,
     pub rounds: Vec<Loose<Round>>,
-    pub magazine: Option<Loose<Magazine>>,
+    pub magazine: Option<Loose<AnyMagazine>>,
 }
 
 /// Which side of a hook the other part is on.
@@ -118,6 +119,8 @@ pub(crate) struct Core<const N: usize> {
     pub d: [f64; N],
     /// Where the mass of a coordinate is, for the pull of a turning gun on it.
     pub at: [DVec2; N],
+    /// Angular momentum about the bore per unit speed, for parts that turn round a lengthwise axis.
+    pub spin: [f64; N],
     /// Coordinates that are in the gun now.
     pub on: [bool; N],
     /// Force along y that a curved path asks of the frame.
@@ -161,6 +164,7 @@ impl<const N: usize> Core<N> {
             u: [Row::ZERO; N],
             d: [1.0; N],
             at: [DVec2::ZERO; N],
+            spin: [0.0; N],
             on: [true; N],
             bend: 0.0,
             hits: Hits::new(),
@@ -208,6 +212,18 @@ impl<const N: usize> Core<N> {
         let n = self.hits.press(hit, pen, -open, meff, pos);
         self.add(a.0, n * a.1);
         self.add(b.0, n * b.1);
+        n
+    }
+
+    /// Contact that several coordinates open or close at once.
+    #[inline]
+    pub fn among<const M: usize>(&mut self, hit: Hit, pen: f64, with: [(usize, f64); M], pos: DVec3) -> f64 {
+        let open: f64 = with.iter().map(|&(i, g)| self.v[i] * g).sum();
+        let inv: f64 = with.iter().map(|&(i, g)| g * g / self.d[i]).sum();
+        let n = self.hits.press(hit, pen, -open, 1.0 / inv, pos);
+        for (i, g) in with {
+            self.tau[i] += n * g;
+        }
         n
     }
 
@@ -368,7 +384,7 @@ pub(crate) trait Works<const N: usize>: Sized {
         let out_y = p2(-w.y * w.z, w.x * w.x + w.z * w.z);
         let mut rhs = k.hand + Row::new(k.ext.0.z, k.ext.0.y - k.bend, -k.ext.1.x);
         for i in (0..N).filter(|&i| k.on[i]) {
-            k.tau[i] += k.u[i].x * out_z.dot(k.at[i]) + k.u[i].y * out_y.dot(k.at[i]);
+            k.tau[i] += k.u[i].x * out_z.dot(k.at[i]) + k.u[i].y * out_y.dot(k.at[i]) - k.spin[i] * k.felt.1.z;
             rhs -= k.u[i] * (k.tau[i] / k.d[i]);
         }
         for c in carts.filter(|c| c.fly.is_none()) {
@@ -382,13 +398,18 @@ pub(crate) trait Works<const N: usize>: Sized {
         let mut moment = DVec3::ZERO;
         let k = self.core_mut();
         let was = k.v;
+        let mut turn = 0.0;
         for i in 0..N {
             if k.on[i] {
                 k.v[i] += (k.tau[i] - k.u[i].dot(acc)) / k.d[i] * H;
                 k.q[i] += k.v[i] * H;
+                turn += k.spin[i] * (k.v[i] - was[i]) / H;
             }
         }
-        for i in (0..N).filter(|&i| self.core().on[i]) {
+        for i in 0..N {
+            if !self.core().on[i] {
+                continue;
+            }
             let k = self.core();
             // Parts that turn or ride a curve change direction, so take the change of
             // momentum itself. It balances to the last digit whatever the step.
@@ -430,7 +451,7 @@ pub(crate) trait Works<const N: usize>: Sized {
             c.integrate();
         }
         let force = k.ext.0 + loose.0 + DVec3::new(0.0, back.y, back.x) - 2.0 * w.cross(momentum);
-        let torque = k.ext.1 + loose.1 - DVec3::X * back.z - 2.0 * moment;
+        let torque = k.ext.1 + loose.1 - DVec3::X * back.z - DVec3::Z * turn - 2.0 * moment;
         (force, torque)
     }
 
@@ -460,11 +481,6 @@ pub(crate) fn lever(mass: f64, inertia: f64, pivot: DVec2, arm: DVec2, way: f64)
     let j = arm.perp() * way;
     let about = inertia - mass * arm.length_squared();
     (Row::new(mass * j.x, mass * j.y, mass * (pivot + arm).perp_dot(j) + about.max(0.0) * way), inertia)
-}
-
-/// Row of a lever drawn at `rest` for coordinate 0 and turned by `q`.
-pub(crate) fn swung(mass: f64, inertia: f64, pivot: DVec2, rest: DVec2, way: f64, q: f64) -> (Row, f64) {
-    lever(mass, inertia, pivot, turn(q * way).rotate(rest), way)
 }
 
 /// Inertia of a point mass about the origin.

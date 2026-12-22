@@ -1,8 +1,8 @@
 //! A gun held by a simple hand, for tests, strips and tuning without the full world.
-//! `Rig::step` is also the reference for how a rigid-body world drives a `Pistol`.
+//! `Rig::step` is also the reference for how a rigid-body world drives a gun.
 
 use crate::core::{Inputs, Output, DT};
-use crate::pistol::Pistol;
+use crate::guns::Mechanism;
 use glam::{DMat3, DQuat, DVec3};
 
 /// Hand flesh between grip and hand, and an arm behind the hand.
@@ -20,6 +20,10 @@ impl Hold {
     pub const LIMP: Hold = Hold { mass: 0.25, flesh: (1200.0, 5.0), twist: (1.2, 0.02), arm: (40.0, 3.0) };
     pub const FREE: Hold = Hold { mass: 0.25, flesh: (0.0, 0.0), twist: (0.0, 0.0), arm: (0.0, 0.0) };
 
+    /// Two hands and a shoulder behind the butt.
+    pub const SHOULDER: Hold = Hold { mass: 4.0, flesh: (45.0e3, 320.0), twist: (420.0, 9.0), arm: (5000.0, 240.0) };
+    pub const HIP: Hold = Hold { mass: 1.6, flesh: (14.0e3, 90.0), twist: (60.0, 1.4), arm: (500.0, 40.0) };
+
     /// Geometric blend, so each step loosens the hold by the same factor.
     pub fn blend(a: Hold, b: Hold, t: f64) -> Hold {
         let m = |x: f64, y: f64| libm::exp(libm::log(x) * (1.0 - t) + libm::log(y) * t);
@@ -36,8 +40,8 @@ pub struct Finger {
 }
 
 #[derive(Clone)]
-pub struct Rig {
-    pub gun: Pistol,
+pub struct Rig<G> {
+    pub gun: G,
     pub hold: Hold,
     pub pos: DVec3,
     pub rot: DQuat,
@@ -53,10 +57,10 @@ pub struct Rig {
     pub given: DVec3,
 }
 
-impl Rig {
-    pub fn new(gun: Pistol, hold: Hold) -> Rig {
+impl<G: Mechanism> Rig<G> {
+    pub fn new(gun: G, hold: Hold) -> Rig<G> {
         let gravity = DVec3::new(0.0, -9.81, 0.0);
-        let grip = Rig::grip(&gun);
+        let grip = Self::grip(&gun);
         Rig {
             gun,
             hold,
@@ -73,13 +77,13 @@ impl Rig {
         }
     }
 
-    fn grip(gun: &Pistol) -> DVec3 {
-        gun.spec.frame.web + gun.spec.frame.grip_axis * 0.035
+    fn grip(gun: &G) -> DVec3 {
+        gun.frame().web + gun.frame().grip_axis * 0.035
     }
 
     /// Trigger pad travel from rest, metres.
     pub fn pad_travel(&self) -> f64 {
-        let t = &self.gun.spec.trigger;
+        let t = self.gun.trigger();
         t.pivot.z + t.pad_r * libm::sin(t.pad_phase) - self.gun.trigger_pad().0.z
     }
 
@@ -96,7 +100,7 @@ impl Rig {
 
         let props = self.gun.mass_props();
         let m = props.mass;
-        let arm = self.rot * Rig::grip(&self.gun);
+        let arm = self.rot * Self::grip(&self.gun);
         let h = self.hold;
         let stretch = self.hand.0 - (self.pos + arm);
         let rate = self.hand.1 - (self.lin + self.ang.cross(arm));
@@ -124,7 +128,7 @@ impl Rig {
         out
     }
 
-    pub fn run(&mut self, seconds: f64, mut see: impl FnMut(&mut Rig, &Output, f64)) {
+    pub fn run(&mut self, seconds: f64, mut see: impl FnMut(&mut Rig<G>, &Output, f64)) {
         let n = (seconds / DT).round() as usize;
         for i in 0..n {
             let out = self.step();

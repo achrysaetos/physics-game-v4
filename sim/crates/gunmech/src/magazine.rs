@@ -4,7 +4,7 @@
 use crate::cart::{p2, pitch, radius, slip, turn, zy, Cart, Rail, Round};
 use crate::core::shifted;
 use crate::events::{Hit, Hits};
-use crate::spec::Spec;
+use crate::spec::{Cartridge, MagazineSpec, Spec};
 use glam::{DMat3, DQuat, DVec2, DVec3};
 
 pub(crate) const MAX: usize = 17;
@@ -34,18 +34,19 @@ pub(crate) struct Column {
     pub front: f64,
 }
 
-pub(crate) const NOSE: (f64, f64) = (0.0271, 0.0026);
-
 impl Column {
     pub fn new(s: &Spec) -> Column {
-        let m = &s.magazine;
+        Column::of(&s.magazine, &s.cartridge)
+    }
+
+    pub fn of(m: &MagazineSpec, ck: &Cartridge) -> Column {
         let down = zy(m.axis).normalize();
         let across = -down.perp();
         let across = if across.x > 0.0 { across } else { -across };
         let a = turn(m.round_tilt);
         let n = a.perp();
         let lip = p2(m.head_z, m.top_y);
-        let r = s.cartridge.rim_r;
+        let r = ck.rim_r;
         Column {
             down,
             across,
@@ -53,7 +54,7 @@ impl Column {
             n,
             lip,
             rear: (lip + n * r).dot(across) - m.rear_gap,
-            front: (lip + a * NOSE.0).dot(across) + NOSE.1 + m.front_gap,
+            front: (lip + a * ck.nose_z).dot(across) + ck.nose_r + m.front_gap,
         }
     }
 
@@ -114,6 +115,11 @@ impl Magazine {
         s.magazine.mass + s.magazine.spring_mass + s.magazine.follower_mass + self.rounds[..self.n].iter().map(|c| c.m).sum::<f64>()
     }
 
+    /// Compression 0 to 1 of its spring.
+    pub fn spring(&self, s: &Spec) -> f64 {
+        s.magazine.squeeze(self.follower)
+    }
+
     /// Mass, centre of mass and inertia about it, in magazine axes with the origin
     /// at `magazine.origin` of the spec.
     pub fn mass_props(&self, s: &Spec) -> MassProps {
@@ -166,15 +172,13 @@ impl Magazine {
 /// Two cartridges lying side by side. They can touch at the rear end of their overlap,
 /// at a case mouth, and near a bullet tip. Returns the push of the tapering side walls
 /// on both, down the tube, for the walls to take back.
-pub(crate) fn pair(s: &Spec, hits: &mut Hits, lo: &mut Cart, up: &mut Cart, down: DVec2, slope: (f64, f64)) -> f64 {
+pub(crate) fn pair(c: &Cartridge, hits: &mut Hits, lo: &mut Cart, up: &mut Cart, down: DVec2, slope: (f64, f64)) -> f64 {
     let mut wedge = 0.0;
-    let c = &s.cartridge;
     let ahead = (up.head() - lo.head()).dot(lo.a);
-    let tip = |k: &Cart| if k.round.spent { c.case_length } else { NOSE.0 };
+    let tip = |k: &Cart| if k.round.spent { c.case_length } else { c.nose_z };
     let last = (ahead + tip(up)).min(tip(lo)) - 5.0e-4;
-    let stations = [ahead.max(0.0) + 5.0e-4, ahead.min(0.0) + c.case_length - 5.0e-4, last];
+    let stations = [ahead.max(0.0) + 5.0e-4, ahead.min(0.0) + c.shoulder_z - 5.0e-4, last];
     let n = up.a.perp();
-    let dx = up.x - lo.x;
     for (i, t) in stations.into_iter().enumerate() {
         if t > last || t < stations[0] || (i > 0 && t < stations[i - 1] + 1.0e-3) {
             continue;
@@ -183,12 +187,15 @@ pub(crate) fn pair(s: &Spec, hits: &mut Hits, lo: &mut Cart, up: &mut Cart, down
         let rel = up.head() - p;
         let dn = rel.dot(n);
         let along = -rel.dot(up.a);
+        let dx = (up.x + up.yaw * (along - up.com)) - (lo.x + lo.yaw * (t - lo.com));
         let dist = (dn * dn + dx * dx).sqrt();
-        let pen = side(c, lo, t) + side(c, up, along) - dist;
+        let reach = side(c, lo, t) + side(c, up, along);
+        let pen = reach - dist;
         if pen <= 0.0 || dist < 1.0e-4 {
             continue;
         }
-        let tilt = dn / dist;
+        // The walls keep them apart sideways, so they bear on each other at the slant they rest at.
+        let tilt = (1.0 - (dx / reach).powi(2)).max(0.0).sqrt();
         let q = p + n * (0.5 * dn);
         let v = up.vel_at(q) - lo.vel_at(q);
         let meff = 1.0 / (up.minv(q, n) + lo.minv(q, n));
@@ -209,15 +216,15 @@ pub(crate) fn pair(s: &Spec, hits: &mut Hits, lo: &mut Cart, up: &mut Cart, down
 
 /// Radius without the extractor groove, for contacts along the whole case.
 #[inline(always)]
-pub(crate) fn hull(c: &crate::spec::Cartridge, spent: bool, t: f64) -> f64 {
+pub(crate) fn hull(c: &Cartridge, spent: bool, t: f64) -> f64 {
     if t < c.groove_z { c.body_r } else { radius(c, spent, t) }
 }
 
 /// Radius against a neighbour. The tube's ribs keep the rounds parallel in spite of
 /// their taper, so the case counts as a plain cylinder here.
 #[inline(always)]
-fn side(c: &crate::spec::Cartridge, k: &Cart, t: f64) -> f64 {
-    if t <= c.case_length { 0.5 * (c.body_r + c.mouth_r) } else { radius(c, k.round.spent, t) }
+pub(crate) fn side(c: &Cartridge, k: &Cart, t: f64) -> f64 {
+    if t <= c.shoulder_z { 0.5 * (c.body_r + c.shoulder_r) } else { radius(c, k.round.spent, t) }
 }
 
 /// The parts of the gun a stack of rounds touches, as velocities and mobilities.
@@ -267,7 +274,7 @@ impl Magazine {
         }
         for i in 1..n {
             let (a, b) = self.rounds.split_at_mut(i);
-            load.mag -= pair(s, hits, &mut a[i - 1], &mut b[0], col.down, (slopes[i - 1], slopes[i]));
+            load.mag -= pair(&s.cartridge, hits, &mut a[i - 1], &mut b[0], col.down, (slopes[i - 1], slopes[i]));
         }
         let inv = tube.inv;
         for c in &mut self.rounds[..n] {
@@ -276,8 +283,7 @@ impl Magazine {
             load.mag -= f.dot(col.down);
             let depth = (c.head() - home).dot(col.down);
             if depth > sm.front_wall_drop && !c.round.spent {
-                let nose = c.at(NOSE.0, 0.0);
-                let p = nose + col.across * NOSE.1;
+                let p = c.at(s.cartridge.nose_z, 0.0) + col.across * s.cartridge.nose_r;
                 let f = c.contact(hits, Hit::RoundRattle, p, -col.across, p.dot(col.across) - col.front, vm, 0.0, 0.14);
                 load.mag -= f.dot(col.down);
             }
@@ -287,7 +293,7 @@ impl Magazine {
             load.mag += wall;
         }
         if n > 0 {
-            load.mag += lips(s, col, hits, &mut self.rounds[n - 1], home, vm, inv);
+            load.mag += lips(&s.cartridge, sm.lip_front, col, hits, &mut self.rounds[n - 1], home, vm, inv);
         }
         load
     }
@@ -301,12 +307,13 @@ impl Magazine {
     }
 }
 
-fn lips(s: &Spec, col: &Column, hits: &mut Hits, c: &mut Cart, home: DVec2, vm: DVec2, inv: f64) -> f64 {
-    let ck = &s.cartridge;
+/// Feed lips over the top round. Returns their load along the tube.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lips(ck: &Cartridge, front: f64, col: &Column, hits: &mut Hits, c: &mut Cart, home: DVec2, vm: DVec2, inv: f64) -> f64 {
     let roof = home + col.n * ck.rim_r;
     let ahead = (c.head() - home).dot(col.a);
     let t0 = (-0.001 - ahead).max(0.0);
-    let t1 = (s.magazine.lip_front - ahead).min(ck.case_length);
+    let t1 = (front - ahead).min(ck.shoulder_z);
     let mut load = 0.0;
     if t1 <= t0 {
         return 0.0;

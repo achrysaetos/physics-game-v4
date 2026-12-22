@@ -26,7 +26,7 @@ struct Shot {
 }
 
 /// Squeeze over 60 ms, then let go.
-fn shoot(rig: &mut Rig, seconds: f64) -> Shot {
+fn shoot(rig: &mut Rig<Pistol>, seconds: f64) -> Shot {
     let mut s = Shot::default();
     let mut at = 0.0;
     rig.run(seconds, |r, o, t| {
@@ -52,7 +52,7 @@ fn shoot(rig: &mut Rig, seconds: f64) -> Shot {
     s
 }
 
-fn string(hold: Hold, seed: u64) -> (usize, Rig, Vec<Shot>) {
+fn string(hold: Hold, seed: u64) -> (usize, Rig<Pistol>, Vec<Shot>) {
     let mut rig = Rig::new(ready(16, seed), hold);
     rig.run(0.05, |_, _, _| {});
     let mut shots = Vec::new();
@@ -126,7 +126,7 @@ fn momentum_of_gun_balances_bullet_and_gas() {
     rig.gravity = DVec3::ZERO;
     rig.run(0.01, |_, _, _| {});
     let s = rig.gun.spec.clone();
-    let centre = |r: &Rig| r.pos + r.rot * r.gun.mass_props().com;
+    let centre = |r: &Rig<Pistol>| r.pos + r.rot * r.gun.mass_props().com;
     let mut was = centre(&rig);
     let mut out: Option<Muzzle> = None;
     let mut pushed = DVec3::ZERO;
@@ -214,7 +214,7 @@ fn a_loose_hold_robs_the_slide() {
 }
 
 fn trail(gun: &Pistol) -> Vec<u64> {
-    let mut v: Vec<u64> = Part::ALL.iter().filter_map(|&p| gun.part_pose(p)).flat_map(|(p, q)| [p.x, p.y, p.z, q.x, q.y, q.z, q.w]).map(f64::to_bits).collect();
+    let mut v: Vec<u64> = Pistol::PARTS.iter().filter_map(|&p| gun.part_pose(p)).flat_map(|(p, q)| [p.x, p.y, p.z, q.x, q.y, q.z, q.w]).map(f64::to_bits).collect();
     v.extend(gun.rounds().flat_map(|(_, p, q)| [p.x, p.y, p.z, q.x]).map(f64::to_bits));
     v
 }
@@ -289,7 +289,7 @@ fn a_held_trigger_fires_once_and_resets_on_release() {
 }
 
 /// Pull the slide back by hand against its spring, then let it go.
-fn rack(rig: &mut Rig) {
+fn rack(rig: &mut Rig<Pistol>) {
     let grab = DVec3::new(0.0, 0.004, -0.045);
     rig.run(0.25, |r, _, _| {
         let (z, v) = r.gun.slide();
@@ -474,12 +474,14 @@ fn the_spec_lists_the_parts_and_sounds_the_code_uses() {
     let s = spec();
     let j = Json::parse(PISTOL_JSON);
     let texts = |list: &str, key: &str| -> Vec<String> { j.list(list).iter().map(|e| e.text(key).to_string()).collect() };
-    assert_eq!(texts("parts", "id"), Part::ALL.iter().map(|p| p.name()).collect::<Vec<_>>());
-    assert_eq!(texts("sounds", "name"), Hit::ALL.iter().map(|h| h.name()).collect::<Vec<_>>());
-    assert_eq!(texts("sounds", "part"), Hit::ALL.iter().map(|h| h.part().name()).collect::<Vec<_>>());
+    assert_eq!(texts("parts", "id"), Pistol::PARTS.iter().map(|p| p.name()).collect::<Vec<_>>());
+    for e in j.list("sounds") {
+        let hit = Hit::ALL[e.num("id") as usize];
+        assert_eq!((hit.name(), hit.part().name()), (e.text("name"), e.text("part")));
+    }
 
     let gun = Pistol::new(s.clone(), 1).with_magazine(Magazine::empty(&s));
-    for (e, &part) in j.list("parts").iter().zip(Part::ALL) {
+    for (e, &part) in j.list("parts").iter().zip(Pistol::PARTS) {
         if e.has("origin") {
             let o = e.nums("origin");
             let at = gun.part_pose(part).unwrap().0;

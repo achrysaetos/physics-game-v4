@@ -69,7 +69,7 @@ def trigger():
     tip = arc(3.4, -28.5, 1.9, 0.6, -2.3, 8)
     blade = rounded(tidy([tuple(q) for q in face] + tip + [tuple(q) for q in back]), -4.8, 4.8, 1.3)
     arm = prism("x", outline([(-3.3, -3.3, 3.2), (3.3, -3.3, 3.2), (2.7, t.bar_r + 2.7, 2.65), (-2.7, t.bar_r + 2.7, 2.65)], 8), -10.7, -8.1, 0.25)
-    s = blade + [rod("x", (0, 0), 4.5, -4.8, 4.8, 0.3, 48), rod("x", (0, 0), 3.9, -10.0, 0, 0.2, 40), arm, rod("x", (0, t.bar_r), 1.5, -13.0, -8.4, 0.3, 28)]
+    s = blade + [rod("x", (0, 0), 4.5, -4.8, 4.8, 0.3, 48), rod("x", (0, 0), 3.3, -10.0, 0, 0.2, 48), arm, rod("x", (0, t.bar_r), 1.5, -13.0, -8.4, 0.3, 28)]
     s = s - rod("x", (0, 0), 1.6, -12, 8, n=28)
     return s.moved(0, py, pz).paint("small")
 

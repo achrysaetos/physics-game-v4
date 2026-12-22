@@ -125,7 +125,7 @@ impl<'a, const M: usize> Tumble<'a, M> {
                         continue;
                     }
                     let mut best = (f64::MAX, DVec3::ZERO);
-                    for (d, n) in [(a.x, DVec3::NEG_X), (b.x, DVec3::X), (b.y, DVec3::Y), (a.z, DVec3::NEG_Z), (b.z, DVec3::Z)] {
+                    for (d, n) in [(a.x, DVec3::NEG_X), (b.x, DVec3::X), (a.y, DVec3::NEG_Y), (b.y, DVec3::Y), (a.z, DVec3::NEG_Z), (b.z, DVec3::Z)] {
                         if d < best.0 {
                             best = (d, n);
                         }

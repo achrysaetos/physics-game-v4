@@ -59,7 +59,7 @@ fn main() {
                     first = false;
                 }
             }
-            let (a, b) = r.gun.springs();
+            let [a, b] = r.gun.springs();
             write!(frames, "}},\"springs\":[{a:.5},{b:.5}],\"rounds\":[").unwrap();
             let back = r.rot.inverse();
             let held = r.gun.rounds().collect::<Vec<_>>();

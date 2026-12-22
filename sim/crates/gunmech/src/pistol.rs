@@ -3,6 +3,7 @@
 use crate::cart::{at_x, p2, pitch, turn, zy, Cart, Round};
 use crate::core::{lever, slider, Coord, Core, Inputs, Loose, Output, Row, Side, Works};
 use crate::events::{Event, Hit, Part};
+use crate::guns::AnyMagazine;
 use crate::magazine::{Accumulator, Column, Magazine, MassProps};
 use crate::shot::Shot;
 use crate::spec::Spec;
@@ -80,6 +81,13 @@ pub struct Pistol {
 }
 
 impl Pistol {
+    /// Parts in the order of `parts` in the spec.
+    pub const PARTS: &'static [Part] = &[
+        Part::Slide, Part::Barrel, Part::RecoilSpring, Part::GuideRod, Part::Hammer, Part::Strut, Part::Sear, Part::Disconnector, Part::Trigger,
+        Part::TriggerBar, Part::FiringPin, Part::Extractor, Part::Ejector, Part::SlideStop, Part::Decocker, Part::MagCatch, Part::Magazine,
+        Part::Follower, Part::MagSpring,
+    ];
+
     /// An empty gun without a magazine, its hammer at rest on the half cock notch. `seed` drives shot to shot variation.
     pub fn new(spec: Arc<Spec>, seed: u64) -> Pistol {
         let col = Arc::new(Column::new(&spec));
@@ -165,25 +173,20 @@ impl Pistol {
     #[allow(clippy::result_large_err)]
     pub fn insert_magazine(&mut self, mag: Magazine, pos: DVec3, rot: DQuat, vel: DVec3) -> Result<(), Magazine> {
         let s = self.spec.clone();
-        let m = &s.magazine;
-        let off = pos - m.origin;
-        let deep = off.dot(m.axis);
-        let aside = (off - m.axis * deep).length();
-        let tilt = 2.0 * libm::acos(rot.w.abs().min(1.0));
-        let at_mouth = deep < m.well_length && deep > m.well_length - 0.02;
-        if self.mag.is_some() || !at_mouth || aside > m.mouth_tolerance || tilt > m.angle_tolerance {
-            return Err(mag);
-        }
+        let deep = match s.magazine.at_mouth(pos, rot) {
+            Some(deep) if self.mag.is_none() => deep,
+            _ => return Err(mag),
+        };
         let mut mag = mag;
         let by = self.col.down * deep;
         mag.shift(by);
         for c in &mut mag.rounds {
             c.rail = crate::cart::Rail::Front;
-            c.v = self.col.down * vel.dot(m.axis);
+            c.v = self.col.down * vel.dot(s.magazine.axis);
         }
         let i = D::Mag as usize;
         self.k.q[i] = deep;
-        self.k.v[i] = vel.dot(m.axis);
+        self.k.v[i] = vel.dot(s.magazine.axis);
         self.k.q[D::Follower as usize] = mag.follower + deep;
         self.k.v[D::Follower as usize] = self.k.v[i];
         self.sides.latch = Side::Past;
@@ -209,15 +212,9 @@ impl Pistol {
 
     /// Trigger pad position in gun axes, and its velocity relative to the frame.
     pub fn trigger_pad(&self) -> (DVec3, DVec3) {
-        let (p, _) = self.pad();
+        let (p, _) = self.spec.trigger.pad(self.k.q[D::Trigger as usize]);
         let r = p - self.spec.trigger.pivot;
         (p, DVec3::new(self.k.v[D::Trigger as usize], 0.0, 0.0).cross(r))
-    }
-
-    fn pad(&self) -> (DVec3, f64) {
-        let t = &self.spec.trigger;
-        let d = turn(t.pad_phase - self.k.q[D::Trigger as usize]);
-        (t.pivot + DVec3::new(0.0, -d.x, d.y) * t.pad_r, t.pad_r * d.x)
     }
 
     /// 0 in battery, negative rearward, and its speed.
@@ -256,6 +253,10 @@ impl Pistol {
         self.mag.as_ref()
     }
 
+    pub fn has_magazine(&self) -> bool {
+        self.mag.is_some()
+    }
+
     /// How far the magazine stands below its seat, its speed out, and whether the catch holds it.
     pub fn magazine_travel(&self) -> Option<(f64, f64, bool)> {
         let i = D::Mag as usize;
@@ -287,11 +288,11 @@ impl Pistol {
     }
 
     /// Compression of the recoil spring and the magazine spring, 0 as installed, 1 at full travel.
-    pub fn springs(&self) -> (f64, f64) {
+    pub fn springs(&self) -> [f64; 2] {
         let s = &self.spec;
         let recoil = -self.k.q[D::Slide as usize] / s.slide.travel;
         let f = self.mag.as_ref().map_or(0.0, |_| self.k.q[D::Follower as usize] - self.k.q[D::Mag as usize]);
-        (recoil, (f + s.magazine.follower_empty_rise) / 0.0900)
+        [recoil, s.magazine.squeeze(f)]
     }
 
     /// Pose of a part in gun axes, `None` for magazine parts when no magazine is in the gun.
@@ -345,6 +346,7 @@ impl Pistol {
                 (p + s.magazine.origin + sunk, r)
             }
             Part::MagSpring => (s.magazine.origin + s.magazine.axis * 0.1130 + sunk, DQuat::IDENTITY),
+            _ => return None,
         })
     }
 
@@ -451,7 +453,7 @@ impl Works<N> for Pistol {
     fn touch(&mut self, inp: &Inputs) {
         let s = self.spec.clone();
         if inp.finger != 0.0 {
-            let (p, arm) = self.pad();
+            let (p, arm) = s.trigger.pad(self.k.q[D::Trigger as usize]);
             self.k.tau[D::Trigger as usize] += inp.finger * arm;
             self.k.external(p, DVec3::NEG_Z * inp.finger);
         }
@@ -543,14 +545,7 @@ impl Works<N> for Pistol {
                 || p.y < s.magazine.origin.y - s.magazine.well_length
                 || p.z > s.slide.z_front + 0.03;
             if clear {
-                let (pos, rot) = c.pose();
-                out.rounds.push(Loose {
-                    what: c.round,
-                    pos,
-                    rot,
-                    vel: inp.lin + inp.ang.cross(p) + f.vel,
-                    ang: inp.ang + f.ang,
-                });
+                out.rounds.push(c.leave(inp));
                 *slot = None;
             }
         }
@@ -568,7 +563,7 @@ impl Works<N> for Pistol {
             let pos = s.magazine.origin + at_x(0.0, by);
             let com = at_x(0.0, zy(s.magazine.com) + by);
             out.magazine = Some(Loose {
-                what: mag,
+                what: AnyMagazine::Pistol(mag, s.clone()),
                 pos,
                 rot: DQuat::IDENTITY,
                 vel: inp.lin + inp.ang.cross(com) + s.magazine.axis * self.k.v[i],

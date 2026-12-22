@@ -177,6 +177,11 @@ impl Shot {
         }
     }
 
+    /// The bullet's base has gone by a point `z` ahead of the breech.
+    pub fn passed(&self, ck: &Cartridge, z: f64) -> bool {
+        !self.in_bore() || self.z + ck.bullet_base > z
+    }
+
     pub fn in_bore(&self) -> bool {
         !matches!(self.phase, Phase::Blowdown(_))
     }
@@ -218,7 +223,7 @@ impl Shot {
             let v = self.v - barrel_v;
             let burn = libm::pow((self.pressure.max(6.0e6)) / b.burn_ref, b.burn_exp) * self.rate;
             let left = 1.0 - self.burnt;
-            self.burnt = (self.burnt + burn * libm::cbrt(left * left) * h).min(1.0);
+            self.burnt = (self.burnt + burn * libm::cbrt(left * left) * (1.0 + b.progress * self.burnt) * h).min(1.0);
             let work = 0.5 * (m + c / 3.0) * v * v * (1.0 + b.heat_loss);
             let volume = b.chamber_volume + b.area * x - c * ((1.0 - self.burnt) / 1600.0 + self.burnt * b.covolume);
             self.pressure = ((c * self.burnt * b.force - (b.gamma - 1.0) * work) / volume).max(1.0e5);
@@ -230,7 +235,8 @@ impl Shot {
             let (force, grip) = if moving { (push - drag, drag) } else { (0.0, push) };
             self.v += force / m * h;
             self.z += self.v * h;
-            sum.breech += push * (1.0 + 0.5 * c / m) / N as f64;
+            // Half of the charge follows the bullet, whatever part of the push the bore takes.
+            sum.breech += (push + 0.5 * c * force / m) / N as f64;
             sum.bullet += force / N as f64;
             sum.barrel += grip / N as f64;
         }

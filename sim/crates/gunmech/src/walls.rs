@@ -114,7 +114,11 @@ impl Walls<'_> {
         let t = rel.dot(c.a);
         if t > 0.0 && t < long {
             let n = c.a.perp() * -way;
-            out.add(corner, p2(n.dot(self.axis), n.dot(self.axis.perp())), hull(t) - rel.dot(c.a.perp()) * way);
+            let pen = hull(t) - rel.dot(c.a.perp()) * way;
+            // Nearer to the flat of the head than to the side, the corner has run into the head.
+            if pen < t {
+                out.add(corner, p2(n.dot(self.axis), n.dot(self.axis.perp())), pen);
+            }
         }
     }
 

@@ -5,7 +5,7 @@ use crate::core::{beside, bristle, Coord, Core, Side};
 use crate::events::Hit;
 use crate::pistol::{cam, Pistol, D};
 use crate::shot::{prime, Shot, Striker};
-use crate::spec::{Hammer, MagCatch, MagazineSpec};
+use crate::spec::{MagCatch, MagazineSpec};
 use glam::DVec3;
 
 impl Pistol {
@@ -176,7 +176,9 @@ impl Pistol {
             }
         }
 
-        let load = sweep(&mut self.k, &s.hammer, D::Hammer, D::Slide, sl.z_rear + sz, sl.channel_y);
+        let hm = &s.hammer;
+        let face = Face { pivot: hm.pivot, offset: hm.face_offset, length: hm.length, strike_r: hm.strike_r };
+        let load = sweep(&mut self.k, &face, D::Hammer, D::Slide, sl.z_rear + sz, sl.channel_y);
         let limit = sl.friction + sl.friction_mu * load;
         let held = bristle(&mut self.rail_grip, sv, limit, sl.mass);
         self.k.add(D::Slide, -held);
@@ -266,16 +268,24 @@ impl Pistol {
     }
 }
 
+/// Striking face of a hammer: `offset` behind the line through its pivot, `length` high.
+pub(crate) struct Face {
+    pub pivot: DVec3,
+    pub offset: f64,
+    pub length: f64,
+    pub strike_r: f64,
+}
+
 /// Hammer against the back of the breech part that sweeps it down, and against its underside.
 /// Returns how hard it presses up on that part.
-pub(crate) fn sweep<const N: usize>(k: &mut Core<N>, hm: &Hammer, hammer: impl Coord, part: impl Coord, rear: f64, belly: f64) -> f64 {
+pub(crate) fn sweep<const N: usize>(k: &mut Core<N>, hm: &Face, hammer: impl Coord, part: impl Coord, rear: f64, belly: f64) -> f64 {
     let (h, _) = k.get(hammer);
     let hp = zy(hm.pivot);
     let fwd = turn(h);
     let up = fwd.perp();
     let mut load = 0.0;
     for u in [hm.strike_r, hm.length] {
-        let p = hp + up * u - fwd * hm.face_offset;
+        let p = hp + up * u - fwd * hm.offset;
         let j = (p - hp).perp();
         let (dz, dy) = (p.x - rear, p.y - belly);
         if dz <= 0.0 || dy <= 0.0 {
@@ -289,7 +299,7 @@ pub(crate) fn sweep<const N: usize>(k: &mut Core<N>, hm: &Hammer, hammer: impl C
     }
     let corner = p2(rear, belly) - hp;
     let along = corner.dot(up);
-    let depth = -(corner.dot(fwd) + hm.face_offset);
+    let depth = -(corner.dot(fwd) + hm.offset);
     if along > 0.0 && along < hm.length && depth > 0.0 && depth < 0.004 {
         // The corner pushes along the hammer's face normal.
         let n = k.between(Hit::HammerSlide, depth, (hammer, along), (part, fwd.x), at_x(0.0, corner + hp));

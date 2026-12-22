@@ -4,7 +4,7 @@ use crate::cart::{at_x, p2, Cart, Hook, Rail};
 use crate::cart::slip;
 use crate::events::{Hit, Hits};
 use crate::flight::{Block, Mover, Tumble};
-use crate::magazine::{hull, pair, Tube, NOSE};
+use crate::magazine::{hull, pair, Tube};
 use crate::core::{Inputs, Output};
 use crate::pistol::{Pistol, D};
 use crate::shot;
@@ -78,8 +78,8 @@ impl Works<'_> {
                     let f = c.contact(hits, Hit::RoundRattle, corner, -DVec2::Y, pen, v, 0.0, 0.13);
                     self.load_slide -= f.x;
                 } else {
-                    let nose = c.at(NOSE.0, 0.0);
-                    let f = c.contact(hits, Hit::RoundRattle, nose, -DVec2::Y, nose.y + NOSE.1 - rail_y, v, 0.0, 0.13);
+                    let nose = c.at(ck.nose_z, 0.0);
+                    let f = c.contact(hits, Hit::RoundRattle, nose, -DVec2::Y, nose.y + ck.nose_r - rail_y, v, 0.0, 0.13);
                     self.load_slide -= f.x;
                 }
             }
@@ -105,7 +105,7 @@ impl Works<'_> {
             ride: Ride { v: self.barrel_v, inv: self.barrel_inv, along: p2(1.0, self.rise), turn: self.swing, about: self.barrel + self.bore * self.s.barrel.cam_z },
             mu: 0.12,
         };
-        let bullet: &[Ball] = if c.round.spent { &[] } else { &[(NOSE.0, 0.0, NOSE.1), (0.0232, 0.0, 0.00405), (0.0200, 0.0, 0.0045)] };
+        let bullet: &[Ball] = if c.round.spent { &[] } else { &[(ck.nose_z, 0.0, ck.nose_r), (0.0232, 0.0, 0.00405), (0.0200, 0.0, 0.0045)] };
         let rim = [(ck.case_length, ck.mouth_r, 0.0), (ck.case_length, -ck.mouth_r, 0.0)];
         let mut all = Presses::new();
         walls.balls(c, bullet.iter().chain(&rim).copied(), &mut all);
@@ -306,7 +306,7 @@ impl Pistol {
                 continue;
             }
             if m.n > 0 {
-                pair(s, hits, &mut m.rounds[m.n - 1], c, col.down, (0.0, 0.0));
+                pair(&s.cartridge, hits, &mut m.rounds[m.n - 1], c, col.down, (0.0, 0.0));
             } else {
                 // Riding over the bare follower.
                 let line = col.lip + col.down * self.k.q[i(D::Follower)] - col.n * s.cartridge.rim_r;
