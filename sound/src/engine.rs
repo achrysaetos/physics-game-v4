@@ -3,18 +3,19 @@
 use crate::dsp::*;
 use crate::ear::Ear;
 use crate::materials::Materials;
-use crate::objects::Known;
+use crate::objects::{Known, What};
 use crate::room::*;
 use crate::space::*;
 use crate::voices::*;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 pub const EVENT: usize = 16;
 pub type Event = [f32; EVENT];
 /// The first emitters are kept for muzzle blasts, which have a direction and deeper reflections.
 const MUZZLES: usize = 3;
 const EMITTERS: usize = 13;
-const MAX_BODIES: usize = 48;
+const MAX_BODIES: usize = 192;
 const MAX_SHOCKS: usize = 96;
 const MAX_BURSTS: usize = 64;
 const MAX_SHOWERS: usize = 14;
@@ -52,6 +53,7 @@ pub struct Engine {
     pub shocks: Vec<Shock>,
     pub bursts: Vec<Burst>,
     pub crackles: Vec<Crackle>,
+    pub presses: Vec<Press>,
     pub bodies: Vec<Body>,
     pub showers: Vec<Shower>,
     pub whines: Vec<Whine>,
@@ -64,6 +66,8 @@ pub struct Engine {
     pub gun_sounds: BTreeMap<(i32, i32), usize>,
     /// Physical output in pascal at the ears: no loudness law, no ear, no room tone.
     pub raw: bool,
+    /// What the sources give off at one metre in open air, all added up, in place of what the ears hear.
+    pub dry: bool,
     pub tone_on: bool,
     /// False leaves the overloaded ear out, so that peaks go past full scale.
     pub ear_on: bool,
@@ -120,6 +124,7 @@ impl Engine {
             shocks: Vec::with_capacity(MAX_SHOCKS),
             bursts: Vec::with_capacity(MAX_BURSTS),
             crackles: Vec::with_capacity(12),
+            presses: Vec::with_capacity(32),
             bodies: Vec::with_capacity(MAX_BODIES),
             showers: Vec::with_capacity(MAX_SHOWERS),
             whines: Vec::with_capacity(6),
@@ -131,6 +136,7 @@ impl Engine {
             persons: BTreeMap::new(),
             gun_sounds: BTreeMap::new(),
             raw: false,
+            dry: false,
             tone_on: true,
             ear_on: true,
             panes_stamp: 0,
@@ -226,6 +232,7 @@ impl Engine {
         self.shocks.clear();
         self.bursts.clear();
         self.crackles.clear();
+        self.presses.clear();
         self.bodies.clear();
         self.showers.clear();
         self.whines.clear();
@@ -296,6 +303,13 @@ impl Engine {
             self.stats.dropped += 1;
         }
     }
+    pub fn add_press(&mut self, s: Press) {
+        if self.presses.len() < 128 {
+            self.presses.push(s);
+        } else {
+            self.stats.dropped += 1;
+        }
+    }
     pub fn add_burst(&mut self, s: Burst) {
         if self.bursts.len() >= MAX_BURSTS {
             let t = self.now;
@@ -321,6 +335,16 @@ impl Engine {
     }
     /// Finds the ringing body for `key` or makes one, evicting the quietest when full.
     pub fn body(&mut self, key: u64, pos: V3, make: impl FnOnce(&Engine, &mut Rng) -> (Vec<Mode>, f32)) -> usize {
+        self.ringing(key, pos, |e, rng, em, seed| {
+            let (modes, hold) = make(e, rng);
+            Body::new(key, em, pos, &modes, hold, e.dt(), seed, e.now)
+        })
+    }
+    /// The same for a thing.
+    pub fn thing(&mut self, key: u64, pos: V3, make: impl FnOnce(&Engine, &mut Rng) -> What) -> usize {
+        self.ringing(key, pos, |e, rng, em, seed| Body::of(key, em, pos, Rc::new(make(e, rng)), e.dt(), seed))
+    }
+    fn ringing(&mut self, key: u64, pos: V3, make: impl FnOnce(&Engine, &mut Rng, usize, u64) -> Body) -> usize {
         let e = self.emitter(pos, None);
         if let Some(i) = self.bodies.iter().position(|b| b.key == key) {
             self.bodies[i].e = e;
@@ -328,15 +352,13 @@ impl Engine {
             return i;
         }
         let seed = mix(self.seed ^ mix(key));
-        let mut rng = Rng::new(seed);
-        let (modes, hold) = make(self, &mut rng);
+        let body = make(self, &mut Rng::new(seed), e, seed);
         if self.bodies.len() >= MAX_BODIES {
             let i = (0..self.bodies.len()).min_by(|a, b| self.bodies[*a].level.total_cmp(&self.bodies[*b].level)).unwrap();
+            self.stats.dropped += self.bodies[i].sounding() as usize;
             self.bodies.swap_remove(i);
-            self.stats.dropped += 1;
         }
-        let dt = self.dt();
-        self.bodies.push(Body::new(key, e, pos, &modes, hold, dt, seed, self.now));
+        self.bodies.push(body);
         self.bodies.len() - 1
     }
 
@@ -383,7 +405,12 @@ impl Engine {
             }
         }
         self.voices(&b);
+        let bare: Option<Vec<f32>> = self.dry.then(|| (0..n).map(|i| self.emitters.iter().map(|e| e.inp[i]).sum()).collect());
         self.hear(&b, l, r);
+        if let Some(x) = bare {
+            l.copy_from_slice(&x);
+            r.copy_from_slice(&x);
+        }
         if !self.raw {
             if self.tone_on {
                 self.tone(&b, l, r);
@@ -408,6 +435,7 @@ impl Engine {
         let held = (self.shocks.iter().map(|v| one(v.e)))
             .chain(self.bursts.iter().map(|v| one(v.e)))
             .chain(self.crackles.iter().map(|v| one(v.e)))
+            .chain(self.presses.iter().map(|v| one(v.e)))
             .chain(self.bodies.iter().map(|v| one(v.e)))
             .chain(self.whines.iter().map(|v| one(v.e)))
             .chain(self.scuffs.iter().map(|v| one(v.e)))
@@ -417,6 +445,7 @@ impl Engine {
         self.shocks.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
         self.bursts.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
         self.crackles.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
+        self.presses.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
         self.bodies.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
         self.whines.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
         self.scuffs.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));

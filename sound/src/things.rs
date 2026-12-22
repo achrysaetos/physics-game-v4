@@ -30,6 +30,7 @@
 
 use std::sync::OnceLock;
 
+#[derive(Clone, Copy)]
 pub struct Mode {
     pub hz: f32,
     /// Loss factor: amplitude falls as exp(-pi hz eta t).

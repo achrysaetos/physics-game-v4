@@ -5,7 +5,7 @@
 //!   "listener": {"pos":[],"fwd":[],"up":[]} | [[t_heard, px,py,pz, fx,fy,fz], ...],
 //!   "raw": false, "tone": true, "ear": true, "people": 2 | [{"id":0,"height":1.8,"mass":80,"female":false}], "panes_broken": [],
 //!   "gun_sounds": ["trigger", ...], "props": [body id of each prop of the room],
-//!   "bodies": [{"id":1,"mat":"steel","mass":1,"half":[],"hollow":false}],
+//!   "bodies": [{"id":1,"mat":"steel","mass":1,"half":[],"hollow":false,"mesh":"screw"}],
 //!   "events": [[kind, t, idA, idB, matA, matB, px,py,pz, nx,ny,nz, p0,p1,p2,p3], ...] }
 //!
 //! Materials may be given by name. `raw` writes pascal at the ears with no ear model; without `ear`
@@ -15,6 +15,7 @@ use sound::engine::{Engine, EVENT};
 use sound::json::Json;
 use sound::objects::{Inside, Known};
 use sound::score::part_class;
+use sound::things::named;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -37,7 +38,8 @@ fn run(from: &str, to: &str) -> Result<(), String> {
         Json::Str(path) => e.set_room(&std::fs::read_to_string(path).map_err(|x| format!("{path}: {x}"))?)?,
         inline => e.set_room(&write(inline))?,
     }
-    e.raw = doc.get("raw").is_true();
+    e.dry = doc.get("dry").is_true();
+    e.raw = e.dry || doc.get("raw").is_true();
     e.tone_on = *doc.get("tone") != Json::Bool(false);
     e.ear_on = *doc.get("ear") != Json::Bool(false);
     let people = doc.get("people");
@@ -67,6 +69,7 @@ fn run(from: &str, to: &str) -> Result<(), String> {
             mass: b.get("mass").f32_or(0.1),
             half: b.get("half").vec3().unwrap_or([0.05; 3]),
             inside: if b.get("hollow").is_true() { Inside::Empty } else { Inside::Solid },
+            thing: named(b.get("mesh").str()),
         };
         e.known.insert(b.get("id").f32_or(0.0) as i32, known);
     }

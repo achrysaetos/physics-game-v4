@@ -1,41 +1,115 @@
 //! Solid things that ring.
 
+use crate::contact::Pulse;
 use crate::dsp::*;
+use crate::objects::What;
 use std::f32::consts::PI;
+use std::rc::Rc;
 
-pub const MODES: usize = 24;
-
-#[derive(Clone, Copy)]
-struct Push {
-    t0: f64,
-    len: f32,
-    j: f32,
-    direct: f32,
-    accel: f32,
-}
+pub const MODES: usize = 64;
+const LANES: usize = MODES / 8;
+const BANDS: usize = 6;
 
 #[derive(Clone, Copy, Default)]
-pub struct Rubbing {
-    pub until: f64,
-    pub force: f32,
-    pub speed: f32,
-    /// Distance between asperity hits, m.
-    pub grain: f32,
-    /// Share of the load that arrives as separate knocks.
-    pub rough: f32,
-    /// Rolling radius, or zero when sliding.
-    pub radius: f32,
-    pub contact: f32,
-    pub direct: f32,
-    pub loud: f32,
-}
-
-#[derive(Clone, Copy)]
 pub struct Mode {
     pub f: f32,
     pub sigma: f32,
-    /// Pressure at one metre per newton second of push, Pa.
+    /// Pressure at one metre per unit of the mode's speed.
     pub gain: f32,
+}
+
+/// Modes too close together to tell apart, as noise that dies away.
+#[derive(Clone, Copy, Default)]
+pub struct Hum {
+    pub f: f32,
+    pub sigma: f32,
+    /// Rms pressure per newton second of a tap without length.
+    pub gain: f32,
+}
+
+/// One touch: a force that drives each mode by its own weight.
+#[derive(Clone)]
+pub struct Push {
+    pub t0: f64,
+    pub pulse: Pulse,
+    /// Per mode, in the order they were given to `Body::new`: speed of the mode per newton second.
+    pub weight: Vec<f32>,
+    /// Pressure per newton, from the ground giving way.
+    pub direct: f32,
+    pub thrown: Thrown,
+    /// What the touch leaves of a ring already there.
+    pub spares: f32,
+}
+
+/// A thing thrown back as a whole pushes the air on one side and pulls it on the other.
+#[derive(Clone, Copy, Default)]
+pub struct Thrown {
+    /// Pressure at one metre per newton a second.
+    pub gain: f32,
+    /// Time sound takes over the radius of a ball of its size: the air slips round the thing for anything slower.
+    pub tau: f32,
+}
+
+impl Push {
+    /// Until the force is over and the air round the thing has settled.
+    fn lasts(&self) -> f64 {
+        (self.pulse.length() + 8.0 * self.thrown.tau) as f64
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Lane {
+    re: [f32; 8],
+    im: [f32; 8],
+    pr: [f32; 8],
+    pi: [f32; 8],
+    out: [f32; 8],
+}
+
+impl Lane {
+    #[inline(always)]
+    fn turn(&mut self) -> f32 {
+        let mut acc = 0.0;
+        for k in 0..8 {
+            let a = self.re[k] * self.pr[k] - self.im[k] * self.pi[k];
+            let b = self.re[k] * self.pi[k] + self.im[k] * self.pr[k];
+            self.re[k] = a;
+            self.im[k] = b;
+            acc += b * self.out[k];
+        }
+        acc
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Band {
+    hum: Hum,
+    svf: Svf,
+    amp: f32,
+    /// What the last touch still has to give, and over how long.
+    due: f32,
+    over: f32,
+}
+
+/// Knocks of a rub within one block, and what each lane takes of them.
+struct Drive {
+    hits: [f32; MAX_BLOCK],
+    kick: [Lanes; LANES],
+}
+type Lanes = [f32; 8];
+
+/// Rubbing or rolling: many small knocks that each last `contact` seconds.
+#[derive(Clone, Default)]
+pub struct Rubbing {
+    pub until: f64,
+    /// Knocks per second and the impulse of a middling one, already at output level.
+    pub rate: f32,
+    pub j: f32,
+    pub contact: f32,
+    /// Turns per second of what rolls, or zero.
+    pub spin: f32,
+    pub direct: f32,
+    pub weight: Vec<f32>,
 }
 
 /// A solid object with its own modes. It keeps ringing between contacts and is driven by
@@ -44,150 +118,398 @@ pub struct Body {
     pub key: u64,
     pub e: usize,
     pub pos: [f32; 3],
-    pub bank: Bank<MODES>,
-    base: [f32; MODES],
-    free: [f32; MODES],
+    /// What it is, for bodies that are things and not just a handful of modes.
+    pub what: Option<Rc<What>>,
+    lanes: [Lane; LANES],
+    /// Sorted by frequency; `order[i]` is where mode i was in the list given to `new`.
+    modes: Vec<Mode>,
+    order: Vec<u8>,
+    /// Hertz by which the two halves of each close pair are pushed apart while the thing turns.
+    apart: f32,
+    bands: Vec<Band>,
     /// Extra decay while something holds the object, 1/s.
     pub hold: f32,
     held: bool,
     pub held_until: f64,
     pushes: Vec<Push>,
-    pub rub: Rubbing,
+    /// The air round the thing while it is being thrown back, and how fast that settles.
+    slip: [f32; 2],
+    settles: f32,
+    rub: Rubbing,
     rub_env: f32,
-    rub_lp: f32,
-    turn: f32,
+    rub_lp: [f32; 2],
+    turned: f32,
     rng: Rng,
+    dt: f64,
+    /// Lanes that can be heard at this speed, and how long the others have not been turned, s.
+    live: usize,
+    behind: f64,
     pub level: f32,
-    pub born: f64,
+}
+
+/// Fades a mode out below the highest frequency the output can carry.
+fn carried(cycles: f32) -> f32 {
+    let u = ((0.49 - cycles) / 0.06).clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
 }
 
 impl Body {
-    pub fn new(key: u64, e: usize, pos: [f32; 3], modes: &[Mode], hold: f32, dt: f64, seed: u64, t: f64) -> Self {
+    /// A handful of modes whose gains are pressures per newton second.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(key: u64, e: usize, pos: [f32; 3], modes: &[Mode], hold: f32, dt: f64, seed: u64, _t: f64) -> Self {
+        Self::build(key, e, pos, modes, &[], hold, dt, seed)
+    }
+    pub fn of(key: u64, e: usize, pos: [f32; 3], what: Rc<What>, dt: f64, seed: u64) -> Self {
+        let mut b = Self::build(key, e, pos, &what.modes(), what.hums(), what.rest, dt, seed);
+        b.what = Some(what);
+        b
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn build(key: u64, e: usize, pos: [f32; 3], modes: &[Mode], hums: &[Hum], hold: f32, dt: f64, seed: u64) -> Self {
+        let mut order: Vec<u8> = (0..modes.len().min(MODES) as u8).collect();
+        order.sort_by(|a, b| modes[*a as usize].f.total_cmp(&modes[*b as usize].f));
         let mut b = Body {
             key,
             e,
             pos,
-            bank: Bank::new(),
-            base: [0.0; MODES],
-            free: [0.0; MODES],
+            what: None,
+            lanes: [Lane::default(); LANES],
+            modes: order.iter().map(|i| modes[*i as usize]).collect(),
+            order,
+            apart: 0.0,
+            bands: hums.iter().take(BANDS).map(|h| Band { hum: *h, ..Band::default() }).collect(),
             hold,
             held: false,
             held_until: 0.0,
-            pushes: Vec::with_capacity(8),
+            pushes: Vec::with_capacity(4),
+            slip: [0.0; 2],
+            settles: 0.0,
             rub: Rubbing::default(),
             rub_env: 0.0,
-            rub_lp: 0.0,
-            turn: 0.0,
+            rub_lp: [0.0; 2],
+            turned: 0.0,
             rng: Rng::new(seed),
+            dt,
+            live: 0,
+            behind: 0.0,
             level: 0.0,
-            born: t,
         };
-        b.bank.tune(dt, true);
-        for (i, m) in modes.iter().take(MODES).enumerate() {
-            b.bank.set_mode(i, m.f, m.sigma);
-            b.base[i] = m.gain;
-            b.free[i] = m.sigma;
-            b.bank.gain[i] = m.gain;
-        }
+        b.tune();
         b
     }
+
+    /// Frequency of mode `i` as heard: a pair that shares one shape beats as the thing turns.
+    fn heard(&self, i: usize) -> f32 {
+        let f = self.modes[i].f;
+        if self.apart <= 0.0 {
+            return f;
+        }
+        let close = |j: usize| self.modes.get(j).is_some_and(|m| (m.f - f).abs() < 0.008 * f);
+        // Pairs are counted from the first mode of a cluster.
+        let mut first = i;
+        while first > 0 && close(first - 1) && i - first < 3 {
+            first -= 1;
+        }
+        let (other, sign) = if (i - first) % 2 == 0 { (i + 1, -1.0) } else { (i - 1, 1.0) };
+        if !close(other) {
+            return f;
+        }
+        let g = self.modes[other].f;
+        0.5 * (f + g) + sign * (0.25 * (f - g) * (f - g) + self.apart * self.apart).sqrt()
+    }
+    fn sigma(&self, i: usize) -> f32 {
+        self.modes[i].sigma + if self.held { self.hold } else { 0.0 }
+    }
+
+    /// Turns the lanes nobody hears to where they would be by now.
+    fn catch_up(&mut self) {
+        if self.behind > 0.0 {
+            for i in self.live * 8..self.modes.len() {
+                let l = &self.lanes[i / 8];
+                let (re, im) = (l.re[i % 8], l.im[i % 8]);
+                if re != 0.0 || im != 0.0 {
+                    let r = (-self.sigma(i) as f64 * self.behind).exp() as f32;
+                    let turns = self.heard(i) as f64 * self.behind;
+                    let (s, c) = (2.0 * PI * (turns - turns.floor()) as f32).sin_cos();
+                    let l = &mut self.lanes[i / 8];
+                    l.re[i % 8] = r * (re * c - im * s);
+                    l.im[i % 8] = r * (re * s + im * c);
+                }
+            }
+        }
+        self.behind = 0.0;
+    }
+    fn poles(&self, dt: f64, more: f32, lanes: &mut [Lane; LANES]) {
+        for i in 0..self.modes.len() {
+            let r = (-(self.sigma(i) + more) * dt as f32).exp();
+            let turns = self.heard(i) as f64 * dt;
+            let (s, c) = (2.0 * PI * (turns - turns.floor()) as f32).sin_cos();
+            lanes[i / 8].pr[i % 8] = r * c;
+            lanes[i / 8].pi[i % 8] = r * s;
+        }
+    }
+    fn tune(&mut self) {
+        self.live = 0;
+        for i in 0..self.modes.len() {
+            let w = carried(self.modes[i].f * self.dt as f32);
+            self.lanes[i / 8].out[i % 8] = w * self.modes[i].gain;
+            if w > 0.0 {
+                self.live = i / 8 + 1;
+            }
+        }
+        let mut lanes = self.lanes;
+        self.poles(self.dt, 0.0, &mut lanes);
+        self.lanes = lanes;
+    }
+
+    /// Pressure at one metre per newton second of a short tap.
     pub fn mode_sum(&self) -> f32 {
-        self.base.iter().map(|g| g * g).sum::<f32>().sqrt()
+        match &self.what {
+            Some(w) => w.loudness(),
+            None => self.modes.iter().map(|m| m.gain * m.gain).sum::<f32>().sqrt(),
+        }
     }
-    /// Pushes the object. `where_` in 0..1 picks the contact point and so the mode mix.
+    /// A push of a given length, for blows whose other side is no solid thing. `place` in 0..1 picks the
+    /// point struck, `tilt` the frequency the blow favours and how sharply, in nepers.
     #[allow(clippy::too_many_arguments)]
-    pub fn strike(&mut self, t0: f64, len: f32, j: f32, direct: f32, accel: f32, where_: f32, tilt: Option<(f32, f32)>) {
-        for i in 0..self.bank.used {
-            let phase = where_ * (i as f32 * 1.7 + 1.0) * 2.4 + i as f32 * 0.9;
-            let mut g = self.base[i] * (0.25 + 0.75 * phase.cos().abs());
-            if i & 1 == 1 {
-                g = -g;
+    pub fn strike(&mut self, t0: f64, len: f32, j: f32, direct: f32, accel: f32, place: f32, tilt: Option<(f32, f32)>) {
+        let mut weight = match &self.what {
+            Some(w) => w.weights(w.point(2.0 * place - 1.0, &mut self.rng), 1.0, 0.5),
+            None => {
+                let at = |i: usize| (place * (i as f32 * 1.7 + 1.0) * 2.4 + i as f32 * 0.9).cos().abs();
+                (0..self.modes.len()).map(|i| (0.25 + 0.75 * at(i)) * if i & 1 == 1 { -1.0 } else { 1.0 }).collect()
             }
-            if let Some((f, w)) = tilt {
-                g *= (-((self.bank.f[i] / f).ln() / w).powi(2) * 0.5).exp();
+        };
+        if let Some((f, w)) = tilt {
+            for (i, o) in self.order.iter().enumerate() {
+                weight[*o as usize] *= (-((self.modes[i].f / f).ln() / w).powi(2) * 0.5).exp();
             }
-            self.bank.gain[i] = g;
         }
-        if self.pushes.len() < 12 {
-            self.pushes.push(Push { t0, len, j, direct, accel });
+        self.push(Push { t0, pulse: Pulse::smooth(len, j), weight, direct, thrown: Thrown { gain: accel, tau: 30e-6 }, spares: 1.0 });
+    }
+    pub fn sounding(&self) -> bool {
+        self.level > 0.0 || !self.pushes.is_empty()
+    }
+    /// How fast the thing turns, in hertz at which its loudest direction sweeps by.
+    pub fn spin(&mut self, apart: f32) {
+        self.catch_up();
+        self.apart = apart;
+        self.tune();
+    }
+    pub fn push(&mut self, mut p: Push) {
+        let given = std::mem::take(&mut p.weight);
+        p.weight = self.order.iter().map(|i| given[*i as usize]).collect();
+        for b in &mut self.bands {
+            let j = p.pulse.reach(b.hum.f) * b.hum.gain;
+            b.due = (b.due * b.due + j * j).sqrt();
+            b.over = p.pulse.length();
+        }
+        self.settles = self.settles.max(p.thrown.tau);
+        self.pushes.push(p);
+    }
+    pub fn rub(&mut self, mut r: Rubbing) {
+        let given = std::mem::take(&mut r.weight);
+        r.weight = self.order.iter().map(|i| given[*i as usize]).collect();
+        self.rub = r;
+    }
+
+    fn free(&mut self, out: &mut [f32], drive: Option<(&Drive, usize)>) {
+        let live = &mut self.lanes[..self.live];
+        if let Some((d, from)) = drive {
+            for (o, x) in out.iter_mut().zip(&d.hits[from..]) {
+                for (l, k) in live.iter_mut().zip(&d.kick) {
+                    *o += l.turn();
+                    for (re, w) in l.re.iter_mut().zip(k) {
+                        *re += x * w;
+                    }
+                }
+            }
+        } else {
+            for o in out.iter_mut() {
+                for l in live.iter_mut() {
+                    *o += l.turn();
+                }
+            }
+        }
+        self.behind += self.dt * out.len() as f64;
+    }
+
+    /// The stretch of a block in which something presses on the thing. Every mode moves, heard or
+    /// not, in steps no longer than those of the finest pulse.
+    fn driven(&mut self, t: f64, out: &mut [f32], drive: Option<(&Drive, usize)>) {
+        self.catch_up();
+        let dt = self.dt;
+        let end = t + dt * out.len() as f64;
+        let finest = self.pushes.iter().filter(|p| p.t0 < end).map(|p| p.pulse.step).fold(f32::MAX, f32::min) as f64;
+        let sub = ((dt / finest).ceil() as usize).clamp(1, 24);
+        let h = dt / sub as f64;
+        let choke = self.pushes.iter().filter(|p| p.t0 < end).map(|p| -p.spares.max(0.05).ln() / p.lasts() as f32).fold(0.0, f32::max);
+        let mut lanes = self.lanes;
+        self.poles(h, choke, &mut lanes);
+        let x = h as f32 / self.settles.max(1e-9);
+        let turn = ((-x).exp() * x.cos(), (-x).exp() * x.sin());
+        let count = self.modes.len().div_ceil(8);
+        let lanes = &mut lanes[..count];
+        for (i, o) in out.iter_mut().enumerate() {
+            let t1 = t + dt * i as f64;
+            for s in 0..sub {
+                let mid = t1 + h * (s as f64 + 0.5);
+                for l in lanes.iter_mut() {
+                    l.turn();
+                }
+                if self.settles > 0.0 {
+                    let [a, b] = self.slip;
+                    self.slip = [a * turn.0 - b * turn.1, a * turn.1 + b * turn.0];
+                }
+                for p in &self.pushes {
+                    let j = p.pulse.at((mid - p.t0) as f32) * h as f32;
+                    if j != 0.0 {
+                        for (l, w) in lanes.iter_mut().zip(p.weight.chunks(8)) {
+                            for (re, w) in l.re.iter_mut().zip(w) {
+                                *re += j * w;
+                            }
+                        }
+                        *o += p.direct * j / dt as f32;
+                        // The slope of the force through a ball's two poles at 1 / tau.
+                        let kick = 2.0 * j * p.thrown.gain / (self.settles * self.settles).max(1e-14);
+                        self.slip[0] -= kick;
+                        self.slip[1] += kick;
+                    }
+                }
+                *o += self.slip[1] / sub as f32;
+            }
+            if let Some((d, from)) = drive {
+                for (l, k) in lanes.iter_mut().zip(&d.kick) {
+                    for (re, w) in l.re.iter_mut().zip(k) {
+                        *re += d.hits[from + i] * w;
+                    }
+                }
+            }
+            for l in lanes.iter() {
+                *o += (0..8).map(|k| l.im[k] * l.out[k]).sum::<f32>();
+            }
+        }
+        for (l, m) in self.lanes.iter_mut().zip(lanes.iter()) {
+            l.re = m.re;
+            l.im = m.im;
         }
     }
+
     pub fn render(&mut self, b: &Block, out: &mut [f32]) -> bool {
-        self.bank.tune(b.dt, false);
         let hold = b.t < self.held_until;
-        if hold != self.held {
+        if hold != self.held || (b.dt - self.dt).abs() > b.dt * 1e-6 {
+            self.catch_up();
             self.held = hold;
-            for i in 0..self.bank.used {
-                let s = self.free[i] + if hold { self.hold } else { 0.0 };
-                self.bank.set_mode(i, self.bank.f[i], s);
-            }
+            self.dt = b.dt;
+            self.tune();
         }
-        let dt = b.dt as f32;
-        let mut x = [0.0f32; MAX_BLOCK];
         let n = b.n;
-        for p in &self.pushes {
-            let cdf = |t: f64| {
-                let u = (t / p.len as f64).clamp(0.0, 1.0);
-                u - (2.0 * std::f64::consts::PI * u).sin() / (2.0 * std::f64::consts::PI)
-            };
-            let first = (((p.t0 - b.t) / b.dt).floor().max(0.0) as usize).min(n);
-            let last = ((((p.t0 + p.len as f64 - b.t) / b.dt).ceil().max(0.0) as usize) + 1).min(n);
-            let mut c0 = cdf(b.t + b.dt * first as f64 - p.t0);
-            let mut before = if first == 0 { (c0 - cdf(b.t - b.dt - p.t0)) as f32 } else { 0.0 };
-            for i in first..last {
-                let c1 = cdf(b.t + b.dt * (i + 1) as f64 - p.t0);
-                let d = (c1 - c0) as f32;
-                x[i] += p.j * d;
-                out[i] += p.j * (p.direct * d / dt + p.accel * (d - before) / (dt * dt));
-                before = d;
-                c0 = c1;
-            }
+        let on = b.t < self.rub.until && self.rub.j > 0.0;
+        let drive = if on || self.rub_env > 1e-4 { Some(self.rubbed(b, on, out)) } else { None };
+        let drive = |from: usize| drive.as_ref().map(|d| (d, from));
+        let span = |p: &Push| {
+            let a = ((p.t0 - b.t) / b.dt).floor().clamp(0.0, n as f64) as usize;
+            let z = ((p.t0 + p.lasts() - b.t) / b.dt).ceil().clamp(0.0, n as f64) as usize;
+            (a, z)
+        };
+        let (from, to) = self.pushes.iter().map(span).filter(|s| s.1 > s.0).fold((n, 0), |s, p| (s.0.min(p.0), s.1.max(p.1)));
+        if to > from {
+            self.free(&mut out[..from], drive(0));
+            self.driven(b.t + b.dt * from as f64, &mut out[from..to], drive(from));
+            self.free(&mut out[to..], drive(to));
+        } else {
+            self.free(out, drive(0));
         }
-        self.pushes.retain(|p| p.t0 + (p.len as f64) + b.dt > b.end());
-        let r = self.rub;
-        let on = b.t < r.until && r.speed > 1e-3;
-        if on || self.rub_env > 1e-4 {
-            let target = if on { 1.0 } else { 0.0 };
-            let ke = 1.0 - (-dt / 0.004).exp();
-            let rate = (r.speed / r.grain).min(9000.0);
-            let chance = rate * dt;
-            let j = r.rough * r.force / rate.max(1.0) * r.loud;
-            let kl = pole(0.6 / r.contact, dt);
-            let spin = if r.radius > 0.0 { r.speed / r.radius } else { 0.0 };
-            let env0 = self.rub_env;
-            self.rub_env = target + (env0 - target) * (1.0 - ke).powi(n as i32);
-            let slope = (self.rub_env - env0) / n as f32;
-            let mut hits = [0.0f32; MAX_BLOCK];
-            let mut at = 0.0f32;
-            loop {
-                at += self.rng.expo() / chance.max(1e-9);
-                if at >= n as f32 {
-                    break;
-                }
-                let u = self.rng.uni();
-                let mut a = 0.25 + 2.0 * u * u * u * u;
-                if spin > 0.0 {
-                    let turn = self.turn + spin * dt * at;
-                    a *= 0.55 + 0.45 * turn.cos() + 0.3 * (2.0 * turn + 1.0).cos();
-                }
-                let sign = if self.rng.next() & 3 == 0 { -1.0 } else { 1.0 };
-                hits[at as usize] += sign * j * a * (env0 + slope * at);
-            }
-            self.turn += spin * dt * n as f32;
-            let mut lp = self.rub_lp;
-            let direct = r.direct / dt;
-            for i in 0..n {
-                lp += kl * (hits[i] - lp) + 1e-20;
-                x[i] += lp;
-                out[i] += lp * direct;
-            }
-            self.rub_lp = if lp.abs() < 1e-15 { 0.0 } else { lp };
-            if self.turn > 2.0 * PI {
-                self.turn -= 2.0 * PI * (self.turn / (2.0 * PI)).floor();
-            }
+        self.pushes.retain(|p| p.t0 + p.lasts() > b.end());
+        if self.pushes.is_empty() {
+            self.slip = [0.0; 2];
         }
-        self.bank.drive(&x[..n], out);
-        self.level = self.bank.level();
-        self.level > 2e-6 || !self.pushes.is_empty() || on || self.rub_env > 1e-3
+        let haze = self.haze(b, out);
+
+        self.level = haze;
+        for (i, m) in self.modes.iter().enumerate() {
+            let l = &mut self.lanes[i / 8];
+            let size = (l.re[i % 8] * l.re[i % 8] + l.im[i % 8] * l.im[i % 8]).sqrt();
+            if size < 1e-14 {
+                l.re[i % 8] = 0.0;
+                l.im[i % 8] = 0.0;
+            }
+            self.level += size * m.gain * if i / 8 < self.live { 1.0 } else { (-m.sigma * self.behind as f32).exp() };
+        }
+        self.level > 1e-6 || !self.pushes.is_empty() || on || self.rub_env > 1e-3
+    }
+
+    fn haze(&mut self, b: &Block, out: &mut [f32]) -> f32 {
+        let dt = b.dt as f32;
+        let held = if self.held { self.hold } else { 0.0 };
+        let mut sum = 0.0;
+        for h in &mut self.bands {
+            if h.amp + h.due < 1e-7 || h.hum.f * dt > 0.49 {
+                let keep = (-(h.hum.sigma + held) * dt * b.n as f32).exp();
+                h.amp = (h.amp + h.due) * keep;
+                h.due = 0.0;
+                continue;
+            }
+            h.svf.set(h.hum.f, 1.2, dt);
+            let a = band_noise_amp(h.hum.f, 1.2, b.rate()) * carried(h.hum.f * dt);
+            let keep = (-(h.hum.sigma + held) * dt).exp();
+            let rise = 1.0 - (-3.0 * dt / h.over.max(1e-6)).exp();
+            for o in out.iter_mut() {
+                let d = h.due * rise;
+                h.due -= d;
+                h.amp = (h.amp + d) * keep;
+                *o += h.svf.band(self.rng.white() * a * h.amp);
+            }
+            sum += h.amp + h.due;
+        }
+        sum
+    }
+
+    fn rubbed(&mut self, b: &Block, on: bool, out: &mut [f32]) -> Drive {
+        let dt = b.dt as f32;
+        let r = &self.rub;
+        let ke = 1.0 - (-dt / 0.004).exp();
+        let chance = r.rate.min(1.2e5) * dt;
+        // Two poles give a knock its length once that is longer than a sample; before that the modes'
+        // weights carry what the length takes away.
+        let kl = pole(0.45 / r.contact, dt);
+        let env0 = self.rub_env;
+        let target = if on { 1.0 } else { 0.0 };
+        self.rub_env = target + (env0 - target) * (1.0 - ke).powi(b.n as i32);
+        let slope = (self.rub_env - env0) / b.n as f32;
+        let mut hits = [0.0f32; MAX_BLOCK];
+        let mut at = 0.0f32;
+        loop {
+            at += self.rng.expo() / chance.max(1e-9);
+            if at >= b.n as f32 {
+                break;
+            }
+            let u = self.rng.uni();
+            let mut a = 0.25 + 2.0 * u * u * u * u;
+            if r.spin > 0.0 {
+                let turn = 2.0 * PI * (self.turned + r.spin * dt * at);
+                a *= 0.55 + 0.45 * turn.cos() + 0.3 * (2.0 * turn + 1.0).cos();
+            }
+            hits[at as usize] += r.j * a * (env0 + slope * at);
+        }
+        self.turned = (self.turned + r.spin * dt * b.n as f32).fract();
+        let [mut l0, mut l1] = self.rub_lp;
+        for x in &mut hits[..b.n] {
+            l0 += kl * (*x - l0) + 1e-20;
+            l1 += kl * (l0 - l1);
+            *x = l1;
+        }
+        self.rub_lp = [l0, l1];
+        let mut kick = [[0.0f32; 8]; LANES];
+        for (i, w) in r.weight.iter().enumerate() {
+            let (f, c) = (self.modes[i].f, r.contact);
+            let analog = 1.0 / (1.0 + (f * c / 0.45).powi(2));
+            let digital = 1.0 / (1.0 + ((1.0 - kl) / kl * 2.0 * (PI * f * dt).sin().abs()).powi(2));
+            kick[i / 8][i % 8] = w * (analog / digital).min(1.0);
+        }
+        for (o, x) in out.iter_mut().zip(&hits[..b.n]) {
+            *o += x * r.direct / dt;
+        }
+        Drive { hits, kick }
     }
 }

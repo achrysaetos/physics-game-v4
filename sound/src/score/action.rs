@@ -65,10 +65,10 @@ impl Engine {
             return;
         }
         let long = self.known.get(&gun).map(|k| k.mass > 1.6).unwrap_or(class == 10);
-        let i = self.body(key(GUN, gun), at, |e, rng| {
+        let i = self.thing(key(GUN, gun), at, |e, rng| {
             let steel = e.mats.list[e.mats.id("steel")];
             let mass = if long { 3.2 } else { 0.9 };
-            (modes(Kind::Gun { long }, &steel, mass, rng), 0.0)
+            What::new(Ring::Made(std::rc::Rc::new(made(Kind::Gun { long }, &steel, mass, rng))), 1e-4, rng)
         });
         // Harder knocks are shorter and brighter.
         let bright = (speed / 2.0).clamp(0.05, 6.0).powf(0.2);
