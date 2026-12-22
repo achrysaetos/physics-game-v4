@@ -196,7 +196,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   const faces = world.people.map(() => u([0, 0, 0, 0, 0, 0, 0, 0]));
   world.people.forEach((name, person) => {
     const root = art.get(name), spec = specs[person];
-    if (root) { const list: BloodMesh[] = []; blood.set(person, list); batches.push(...skinned(root, person, factory, id, faces[person]!, list, films, folds, detail, drapery, hangs.get(name) ?? null, creases)); }
+    if (root) { const list: BloodMesh[] = []; blood.set(person, list); batches.push(...skinned(root, person, factory, id, faces[person]!, list, films, folds, detail, drapery, hangs.get(name) ?? null, creases, spec?.joints ?? null)); }
     else if (spec) batches.push(factory.batch(hullPerson(spec), { mat: id('cloth'), ...blockoutLook('cloth'), cls: Cls.Cloth, sheen: 0.4 }, { kind: 'skinned', person }));
   });
 
@@ -213,10 +213,22 @@ const SUNK = 0.02;
 /** m the ends of trousers are drawn in front of the boots. */
 const BOOT_OVER = 0.012;
 const NONE: Ramp = [0, -1, 0];
+/** m the skin of a forearm is drawn farther away inside of its sleeve, which lies on it. */
+const SLEEVED = 0.012;
 
-function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], folds: Loaded['folds'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>, drapery: Drapery, hang: Hang | null, creases: THREE.Texture | null): Batch[] {
-  const shirt = hang?.sheets.find((s) => s.over > 0) && meshes(root).find((o) => o.name === 'top');
-  const hem = shirt && lowest((shirt as THREE.Mesh).geometry.getAttribute('position'));
+/** Where that is: from the elbow to a little before the end of the cuff. */
+function sleeved(top: THREE.Mesh, joints: PersonSpec['joints']): Pick<Surface, 'over' | 'along'> {
+  const [elbow, wrist] = [joints.farm_l!, joints.hand_l!].map((j) => new THREE.Vector3(...j)) as [THREE.Vector3, THREE.Vector3];
+  const along = wrist.clone().sub(elbow).normalize(), p = top.geometry.getAttribute('position'), q = new THREE.Vector3();
+  let end = -Infinity;
+  for (let v = 0; v < p.count; v++) if (q.set(Math.abs(p.getX(v)), p.getY(v), p.getZ(v)).distanceTo(wrist) < 0.12) end = Math.max(end, q.dot(along));
+  const from = elbow.dot(along);
+  return { along: along.toArray(), over: [[-SLEEVED, end - 0.01, end - 0.03], [SLEEVED, from + 0.03, from]] };
+}
+
+function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], folds: Loaded['folds'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>, drapery: Drapery, hang: Hang | null, creases: THREE.Texture | null, joints: PersonSpec['joints'] | null): Batch[] {
+  const top = meshes(root).find((o) => o.name === 'top') as THREE.Mesh | undefined, shirt = hang?.sheets.find((s) => s.over > 0) && top;
+  const hem = shirt && lowest(shirt.geometry.getAttribute('position'));
   return meshes(root).flatMap((o) => {
     const m = o as THREE.SkinnedMesh, material = Array.isArray(m.material) ? m.material[0]! : m.material;
     const cls = classify(`${material.name} ${m.name}`), g = m.geometry;
@@ -242,6 +254,7 @@ function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, 
       if (m.name === 'legs') surface.over = [hem === undefined ? NONE : [-SUNK, hem - 0.1, hem], [BOOT_OVER, 0.25, 0.15]];
       else if (cls === Cls.Cloth) surface.over = [[over, -1, 0], NONE];
     } else if (m.name === 'vest') surface.over = [[VEST_OVER, -1, 0], NONE];
+    if (m.name === 'skin' && top && joints) Object.assign(surface, sleeved(top, joints));
     const drive = m.userData.drive as FoldDrive | undefined;
     if (drive) {
       const weights: number[] = new Array(16).fill(0);

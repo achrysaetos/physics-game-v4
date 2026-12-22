@@ -49,6 +49,8 @@ pub struct Pane {
     pub corners: Option<[[f64; 2]; 4]>,
     #[serde(default)]
     pub film: bool,
+    #[serde(default = "framed")]
+    pub held: [bool; 4],
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -134,6 +136,7 @@ impl Room {
 }
 
 fn unit() -> [f64; 4] { [0.0, 0.0, 0.0, 1.0] }
+fn framed() -> [bool; 4] { [true; 4] }
 pub fn quat(q: [f64; 4]) -> Q { Q::from_xyzw(q[0], q[1], q[2], q[3]).normalize() }
 
 /// Collider ids of what was placed, in file order, so ballistics and breakage can find them.

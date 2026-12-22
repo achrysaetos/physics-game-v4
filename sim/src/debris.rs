@@ -116,7 +116,12 @@ pub struct Debris {
     pub landed: Vec<(u32, f64)>,
 }
 
-fn column(p: V3) -> u32 { let f = |x: f64| ((x + 40.0) / 0.25).clamp(0.0, 511.0) as u32; f(p.x) * 512 + f(p.z) }
+/// Which strip of the ground a piece lies in. With the shop alone all that is far from it counts as one.
+fn column(w: &World, p: V3) -> u32 {
+    let (lo, hi) = if w.out.is_some() { (0.0, 511.0) } else { (120.0, 375.0) };
+    let f = |x: f64| ((x + 40.0) / 0.25).clamp(lo, hi) as u32;
+    f(p.x) * 512 + f(p.z)
+}
 
 impl Debris {
     pub fn moving(&self) -> usize { self.moving.iter().map(|m| m.len()).sum() }
@@ -254,7 +259,10 @@ impl Debris {
             for v in c.verts.iter() {
                 let r = rot * *v;
                 let (d, n) = col.surface(centre + back * r);
-                if d < slack && d > -0.03 { add(r, pose.rotation * n, d, col.body, mu, c); }
+                if d >= slack || d <= -0.03 { continue; }
+                // A piece starts inside the thin thing it broke off. The far side of that must not hold it in.
+                let n = pose.rotation * n;
+                if n.dot(r) < 0.0 { add(r, n, d, col.body, mu, c); }
             }
         }
         if heap {
@@ -331,7 +339,7 @@ impl Debris {
                 } }
             }
         }
-        self.asleep.push((column(c.x), id));
+        self.asleep.push((column(w, c.x), id));
         self.sorted = false;
         if under != 0 {
             let r = w.kin[under as usize].q.inverse();
@@ -359,7 +367,7 @@ impl Debris {
                 if m.y - r > top { continue; }
                 for cx in 0..=((2.0 * r / 0.25) as i32 + 1) {
                     let x = m.x - r + cx as f64 * 0.25;
-                    let (a, z) = (column(v3(x, 0.0, m.z - r)), column(v3(x, 0.0, m.z + r)));
+                    let (a, z) = (column(w, v3(x, 0.0, m.z - r)), column(w, v3(x, 0.0, m.z + r)));
                     let from = self.asleep.partition_point(|s| s.0 < a);
                     for &(_, id) in self.asleep[from..].iter().take_while(|s| s.0 <= z) {
                         let ch = &self.chips[id as usize];

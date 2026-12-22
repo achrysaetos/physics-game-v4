@@ -12,7 +12,7 @@ Everything outdoors stands behind `build.outside`, which shaders see as `OUTSIDE
 |---|---|
 | `outside.ts` | what is open, where the lens stands, which houses are lowered |
 | `area.ts`, `looks.ts` | the area's meshes, with their pictures in arrays, one draw a house |
-| `far.ts` | the sky's two bands and the houses beyond, `far/far.json` |
+| `backdrop.ts` | the sky's two bands and the houses beyond, `far/far.json` |
 | `skylight.ts`, `glsl/sky.glsl` | the clear sky, the picture of the sky, the sun's disc |
 | `beam.ts` | the sun's second map |
 | `panes.ts`, `glsl/streetpane.*` | windows of the houses and cars |
@@ -31,7 +31,7 @@ Ten people, 1280 x 800, the whole frame, steady: views of the street 350 to 460 
 1. The road of the side street is painted across instead of along: its tar joints run from kerb to kerb and shine as white stripes against the sun. Turn the asphalt a quarter there.
 2. `light/light.json` is missing beside `grid.bin`, and so is `lightmap.exr`, so the baked light is not read yet.
 3. In `far/houses.webp` the front `w3` has a black strip down its right edge, seen at the north and south ends of the street.
-4. `far.py`: the even colours are pointed at by their left edge (1, 12, 24, 36). Point at 6, 18, 30, 42. `far.ts` moves them until then, and does no harm after.
+4. `far.py`: the even colours are pointed at by their left edge (1, 12, 24, 36). Point at 6, 18, 30, 42. `backdrop.ts` moves them until then, and does no harm after.
 5. Ground past the built street is one plain colour, with no footways.
 6. Walls between houses are missing in the mesh; the renderer fills them with plain brick.
 

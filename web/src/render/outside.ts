@@ -3,7 +3,7 @@ import type { Area } from '../world/area';
 import { loadArea, outline, planOf, type House, type LoadedArea } from './area';
 import { loadBake } from './art';
 import { StreetSun } from './beam';
-import { loadFar, type Far } from './far';
+import { loadFar, type Far } from './backdrop';
 import type { CameraState, RoomSpec, Vec3, WorldDefs } from './frame';
 import { u, type Uniforms } from './gl';
 import { MarkTable, STREET_CELLS } from './marks';

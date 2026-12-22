@@ -1,45 +1,36 @@
 import * as THREE from 'three';
-import { bake, loadGlb, loadTexture, meshes } from './art';
-import { u } from './gl';
-import { Cls, type Batch, type SurfaceFactory } from './surfaces';
 
-/** Share of the rows of the sky's picture that its upper, coarse part gets. SKY_SPLIT in outside.glsl. */
-const SPLIT = 0.2;
+/** Pictures one order may serve, and how far the eye may move meanwhile, m. Neighbours that swap places in between cannot be told apart. */
+const LASTS = 12, STRAYS = 0.1;
 
-/** What is seen past the built street. Its pictures hold their own light: the fourth root of radiance / 12, as the sky behind the shop's panes does. */
-export interface Far {
-  /** Blocks with house fronts on them. Nothing shines on them and they shade nothing. */
-  houses: Batch | null;
-  /** Keeps what lies beyond what the lens looks at, so that they never stand before it. */
-  plane: THREE.IUniform<THREE.Vector4>;
-  /** The sky all round, the sun's azimuth in the middle, and the degrees of elevation of its finer, lower part. */
-  sky: THREE.Texture | null; band: readonly [number, number];
-}
-interface Index { houses?: string; /** From the lowest up. */ sky?: { file: string; elevation: [number, number] }[] }
+/** Which of many small see-through things to draw first. Thousands of them lie still most of the time, so an order is kept for a while. */
+export class FarFirst {
+  /** Rows, the farthest first. Only the first `count` hold. */
+  order = new Uint32Array(0);
+  count = 0;
+  private keys = new Float64Array(0);
+  private was = new Uint32Array(0);
+  private readonly eye = new THREE.Vector3(Infinity, 0, 0);
+  private age = 0;
 
-export async function loadFar(base: string, factory: SurfaceFactory): Promise<Far | null> {
-  const index = await fetch(`${base}far.json`).then((r) => (r.ok ? (r.json() as Promise<Index>) : null)).catch(() => null);
-  if (!index) return null;
-  const [low, high] = index.sky ?? [], [sky, map, root] = await Promise.all([low && high ? skyOf(base + low.file, base + high.file) : null, index.houses ? loadTexture(`${base}houses.webp`, false) : null, index.houses ? loadGlb(base + index.houses) : null]);
-  const mesh = root && map ? meshes(root)[0] : null, plane = u(new THREE.Vector4(0, 1, 0, 1e3));
-  let houses: Batch | null = null;
-  if (mesh) {
-    const g = bake(mesh, root!); g.deleteAttribute('color');
-    // The even colours in the last rows are pointed at by their left edge, where half of the black beside them mixes in.
-    const uv = g.getAttribute('uv') as THREE.BufferAttribute;
-    for (let i = 0; i < uv.count; i++) if (uv.getY(i) > 1 - 12 / 2048) uv.setX(i, uv.getX(i) + 5 / 2048);
-    houses = factory.batch(g, { mat: 0, map: map!, rough: 1, cls: Cls.Far, cutPlane: plane }, { kind: 'static' }, { sun: false, cube: false });
+  /** `picks` holds the rows to draw in its first `n` places, and the place of a row starts at its number `x`. */
+  sort(picks: Uint32Array, n: number, data: Float32Array, stride: number, x: number, cam: THREE.Vector3): void {
+    let same = n === this.count && ++this.age < LASTS && cam.distanceTo(this.eye) < STRAYS;
+    for (let k = 0; same && k < n; k++) same = this.was[k] === picks[k];
+    if (same) return;
+    if (this.keys.length < n) { this.keys = new Float64Array(n * 2); this.order = new Uint32Array(n * 2); this.was = new Uint32Array(n * 2); }
+    for (let k = 0; k < n; k++) this.was[k] = picks[k]!;
+    const keys = this.keys.subarray(0, n);
+    for (let k = 0; k < n; k++) {
+      const o = picks[k]! * stride + x, dx = data[o]! - cam.x, dy = data[o + 1]! - cam.y, dz = data[o + 2]! - cam.z;
+      // The row rides in the low bits, so that plain numbers can be sorted.
+      keys[k] = Math.floor((dx * dx + dy * dy + dz * dz) * 4096) * 2 ** 20 + picks[k]!;
+    }
+    keys.sort();
+    for (let k = 0; k < n; k++) this.order[k] = keys[n - 1 - k]! % 2 ** 20;
+    this.count = n; this.age = 0; this.eye.copy(cam);
   }
-  return { houses, plane, sky, band: sky ? low!.elevation : [0, 0] };
 }
 
-/** Both parts of the sky in one picture, because shaders are short of places for more. */
-async function skyOf(low: string, high: string): Promise<THREE.Texture> {
-  const [a, b] = await Promise.all([low, high].map(async (url) => createImageBitmap(await (await fetch(url)).blob())));
-  const top = Math.round((a!.height * SPLIT) / (1 - SPLIT)), c = new OffscreenCanvas(a!.width, a!.height + top), d = c.getContext('2d')!;
-  d.drawImage(b!, 0, 0, a!.width, top); d.drawImage(a!, 0, top);
-  const t = new THREE.Texture(await createImageBitmap(c));
-  t.name = 'sky'; t.wrapS = THREE.RepeatWrapping; t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.flipY = false; t.needsUpdate = true;
-  a!.close(); b!.close();
-  return t;
-}
+/** Sends the first `length` numbers of an attribute. */
+export function send(a: THREE.BufferAttribute, length: number): void { a.clearUpdateRanges(); a.addUpdateRange(0, length); a.needsUpdate = true; }

@@ -79,9 +79,11 @@ impl Job<'_, '_> {
         let s = self.stretch();
         let e = self.cx.lost * if self.cx.skipped { 0.6 } else { 1.0 };
         let cal = self.cx.before.calibre;
-        // A corner has nothing beside it to hold it, and lets go of more.
-        let corner = self.cx.hit.edges.iter().flatten().any(|e| e.dist < 0.02);
-        let radius = (reach * m::cbrt(e) * self.rng.spread(0.16) * if corner { 1.3 } else if self.cx.skipped { 0.65 } else { 1.0 }).max(cal * 0.7);
+        // A corner has nothing beside it to hold it, and lets go of more, most of it along the edge.
+        let h = self.cx.hit;
+        let along = h.edges.iter().flatten().find(|e| e.dist < 0.02).map_or(h.arris, |e| e.normal.cross(h.normal));
+        let corner = along != DVec3::ZERO && !self.cx.skipped;
+        let radius = (reach * m::cbrt(e) * self.rng.spread(0.16) * if corner { 1.4 } else if self.cx.skipped { 0.65 } else { 1.0 }).max(cal * 0.7);
         let coat = self.cx.coat;
         let bonded = coat < self.cx.thick;
         let limit = self.cx.thick * if self.through() { 0.42 } else { 0.9 };
@@ -99,7 +101,7 @@ impl Job<'_, '_> {
             depth,
             pit: DVec2::new(cal * self.rng.range(0.55, 0.78), pit_deep),
             drift: slope,
-            stretch: self.tangent.normalize_or_zero() * (s - 1.0),
+            stretch: if corner { self.cx.frame.dir_to_local(along).truncate().normalize_or_zero() * self.rng.range(0.2, 0.39) } else { self.tangent.normalize_or_zero() * (s - 1.0) },
             scoops: self.rng.int(5, 9) as u8,
             bumps: bumps * m::smooth(0.0, 0.02, radius).max(0.25),
             lip: f64::min(if skim.is_some() { 0.3e-3 } else { 0.5e-3 }, 0.3 * depth),

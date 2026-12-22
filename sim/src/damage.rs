@@ -164,6 +164,10 @@ impl World {
     fn edges(&self, c: u32, at: V3, h: &mut Hit) {
         if !stony(self.colliders[c as usize].mat) || h.material == Stuff::Tile { return; }
         let f = Frame::on(at, h.normal, V3::Y.cross(h.normal));
+        for (d, along) in [(f.u, f.v), (f.v, f.u)] {
+            let bevel = |d: V3| self.ray_out(c, at - h.normal * 1e-3, d).is_some_and(|(t, n)| t < 0.03 && (0.1..0.98).contains(&n.dot(h.normal)));
+            if bevel(d) && bevel(-d) { h.arris = along; }
+        }
         let mut n = 0;
         for d in [f.u, -f.u, f.v, -f.v] {
             // Past a bevel, if the edge was given one.
@@ -207,7 +211,7 @@ impl Damage {
         let q = c.local.rotation;
         let frame = Frame { o: c.local.translation, u: q * V3::X, v: q * V3::Y, n: q * V3::Z };
         let size = crate::math::arr(p.size);
-        let spec = PaneSpec { corners: p.corners.map(|c| c.map(|c| c.into())), film: p.film, ..PaneSpec::new(frame, size.truncate(), size.z, stuff(c.mat)) };
+        let spec = PaneSpec { held: p.held, corners: p.corners.map(|c| c.map(|c| c.into())), film: p.film, ..PaneSpec::new(frame, size.truncate(), size.z, stuff(c.mat)) };
         self.panes.push(Sheet { pane: Arc::new(Pane::new(spec, 7919 * (id as u32 + 1))), collider, defs: vec![], standing: vec![], crazed_at: 0.0, crazed: 0.0, told: false });
     }
 
@@ -359,9 +363,7 @@ impl Damage {
         self.apply(w, &f, &r, body, mat, normal, speed);
         if let Some(c) = collider { if !inside { self.scar(w, &r.scar, body, c, mat, f.left); } }
         if w.bodies[body as usize].wrap == Some(failure::Wrap::Paper) { self.leak(w, body, b.pos, normal, &mut rng); }
-        // Out of doors a broken tile starts clear of its bed, or it would hang there held by what is behind it.
-        let bed = if stuff(mat) == Stuff::Tile && w.outside(b.pos).is_some() { collider.and_then(|c| w.colliders[c as usize].half).map_or(V3::ZERO, |e| normal * (2.0 * e.min_element() + 0.002)) } else { V3::ZERO };
-        for p in &r.pieces { if bed != V3::ZERO && p.material == Stuff::Tile { self.piece(w, &failure::Piece { pos: p.pos + bed, vel: p.vel + normal * (0.4 - p.vel.dot(normal)).max(0.0), ..p.clone() }, r.scar.frame, body, &mut rng); } else { self.piece(w, p, r.scar.frame, body, &mut rng); } }
+        for p in &r.pieces { self.piece(w, p, r.scar.frame, body, &mut rng); }
         crate::gas::settle(w, &r.grains, normal, &mut rng);
         for x in &r.fragments { if x.vel.length() > 25.0 && x.mass > 3e-5 { self.flying.push(Flying { b: x.clone(), wait: 0.0, id: f.id | 0x8000_0000, left: None }); } }
         self.rng = Some(rng);

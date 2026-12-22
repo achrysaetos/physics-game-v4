@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Pass, glsl, u, type Uniforms } from './gl';
+import { FarFirst, send } from './far';
 import { GRAIN, STRIDE, type AirGrid, type FrameInput, type RoomSpec } from './frame';
 import holdChunk from './glsl/hold.glsl?raw';
 import lightChunk from './glsl/light.glsl?raw';
@@ -29,27 +30,34 @@ class Sprites {
   readonly mesh: THREE.Mesh;
   private pos = new Float32Array(0);
   private look = new Float32Array(0);
+  private readonly far = new FarFirst();
 
   constructor(material: THREE.Material) { this.mesh = new THREE.Mesh(quad(), material); this.mesh.frustumCulled = false; }
 
-  /** `order` holds the rows to draw. */
-  update(rows: Float32Array, order: number[], cam: THREE.Vector3): void {
+  /** `picks` holds the rows to draw in its first `n` places. */
+  update(rows: Float32Array, picks: Uint32Array, n: number, cam: THREE.Vector3): void {
     const S = STRIDE.grains, g = this.mesh.geometry as THREE.InstancedBufferGeometry;
-    if (this.pos.length < order.length * 4) {
-      const size = Math.max(256, order.length * 2) * 4;
+    if (this.pos.length < n * 4) {
+      const size = Math.max(256, n * 2) * 4;
       this.pos = new Float32Array(size); this.look = new Float32Array(size);
       // Otherwise three goes on drawing no more than the first size held.
       g.dispose();
       g.setAttribute('aPos', new THREE.InstancedBufferAttribute(this.pos, 4).setUsage(THREE.DynamicDrawUsage));
       g.setAttribute('aLook', new THREE.InstancedBufferAttribute(this.look, 4).setUsage(THREE.DynamicDrawUsage));
     }
-    g.instanceCount = order.length;
-    this.mesh.visible = order.length > 0;
-    if (!order.length) return;
-    const far = (i: number) => (rows[i * S]! - cam.x) ** 2 + (rows[i * S + 1]! - cam.y) ** 2 + (rows[i * S + 2]! - cam.z) ** 2;
-    const sorted = order.map((i) => [far(i), i] as const).sort((a, b) => b[0] - a[0]);
-    sorted.forEach(([, i], j) => { this.pos.set(rows.subarray(i * S, i * S + 4), j * 4); this.look.set(rows.subarray(i * S + 4, i * S + 8), j * 4); });
-    g.getAttribute('aPos').needsUpdate = g.getAttribute('aLook').needsUpdate = true;
+    g.instanceCount = n;
+    this.mesh.visible = n > 0;
+    if (!n) return;
+    this.far.sort(picks, n, rows, S, 0, cam);
+    const { pos, look } = this, { order } = this.far;
+    let moved = false, changed = false;
+    for (let j = 0; j < n; j++) for (let k = 0, o = order[j]! * S, d = j * 4; k < 4; k++) {
+      const a = rows[o + k]!, b = rows[o + 4 + k]!;
+      if (pos[d + k] !== a) { pos[d + k] = a; moved = true; }
+      if (look[d + k] !== b) { look[d + k] = b; changed = true; }
+    }
+    if (moved) send(g.getAttribute('aPos') as THREE.BufferAttribute, n * 4);
+    if (changed) send(g.getAttribute('aLook') as THREE.BufferAttribute, n * 4);
   }
 }
 const CHIPS: ReadonlySet<number> = new Set([GRAIN.crumb, GRAIN.splinter, GRAIN.fibre]);
@@ -59,6 +67,7 @@ export class Air {
   readonly pass: Pass;
   readonly motes: THREE.Mesh;
   private readonly chips: Sprites;
+  private picks = new Uint32Array(0);
   private readonly grid = u<THREE.Data3DTexture>(emptyGrid());
   /** What the shaders need to know about the haze. */
   readonly box: Uniforms;
@@ -84,12 +93,14 @@ export class Air {
   update(f: FrameInput, cam: THREE.Vector3, haze: number): void {
     this.setGrid(f.air);
     this.box.uHaze!.value = HAZE * haze;
-    const S = STRIDE.grains, chips: number[] = [];
-    for (let i = 0; i < f.grains.length / S; i++) {
+    const S = STRIDE.grains, all = f.grains.length / S;
+    if (this.picks.length < all) this.picks = new Uint32Array(all * 2);
+    let n = 0;
+    for (let i = 0; i < all; i++) {
       const kind = f.grains[i * S + 5]! & 15;
-      if (CHIPS.has(kind) || (kind === GRAIN.mist && f.grains[i * S + 3]! <= 0.004)) chips.push(i);
+      if (CHIPS.has(kind) || (kind === GRAIN.mist && f.grains[i * S + 3]! <= 0.004)) this.picks[n++] = i;
     }
-    this.chips.update(f.grains, chips, cam);
+    this.chips.update(f.grains, this.picks, n, cam);
   }
 
   /** The solid pieces; `Veil` draws the clouds around them. */

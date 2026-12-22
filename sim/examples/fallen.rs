@@ -33,15 +33,18 @@ fn main() {
         let trip = r.f() < 0.35;
         let push = v3(sin(d), 0.0, cos(d)) * if trip { r.range(50.0, 100.0) } else { r.range(120.0, 230.0) } / 0.2;
         let on: &[usize] = if trip { &[FOOT_L, FOOT_R] } else if r.f() < 0.3 { &[PELVIS] } else { &[CHEST] };
-        let (mut got, mut fell, mut stood, mut tale) = (vec![], None, 0.0, String::new());
+        let mut last = 0.0;
+        let (mut got, mut fell, mut began, mut stood, mut tale) = (vec![], None, None, 0.0, String::new());
         for i in 0..(secs * hz) as u64 {
             let t = i as f64 / hz;
+            last = t;
             if t > from + 0.3 { w.people[p].cmd.vel = [0.0; 2]; }
             for &s in on { let b = w.people[p].seg[s] as usize; w.kin[b].f = if t >= from && t < from + 0.2 { push } else { V3::ZERO }; }
             w.step();
             let q = &w.people[p];
             let high = w.origin(q.seg[PELVIS]).y / q.leg;
             if fell.is_none() && t > from && high < 0.4 { fell = Some(t); }
+            if began.is_none() && fell.is_some() && q.life.as_ref().is_some_and(|l| l.rises()) { began = Some(t); }
             stood = if fell.is_some() && high > 0.9 { stood + 1.0 / hz } else { 0.0 };
             if talk && i % hz as u64 == 0 { let k = w.kin[q.seg[PELVIS] as usize].q * V3::Z; let u = w.kin[q.seg[PELVIS] as usize].q * V3::Y; tale += &format!(" {high:.1}{}", if u.y > 0.6 { '|' } else if k.y > 0.5 { '^' } else if k.y < -0.5 { 'v' } else { '>' }); }
             if stood > 1.0 { ups.fetch_add(1, Ordering::Relaxed); break; }
@@ -53,7 +56,7 @@ fn main() {
                 got.extend(q.act.iter().map(|&(j, x)| w.joints[q.joint[j] as usize].c[x] as f32));
             }
         }
-        if let (true, Some(f)) = (talk, fell) { println!("{k:3} {who:8} fell {f:.1} {} {tale}", if stood > 1.0 { "up  " } else { "DOWN" }); }
+        if let (true, Some(f)) = (talk, fell) { println!("{k:3} {who:8} fell {f:.1} {} {tale}", if stood > 1.0 { format!("up in {:.1} s", last - 1.0 - began.unwrap()) } else { "DOWN".into() }); }
         downs.fetch_add(fell.is_some() as usize, Ordering::Relaxed);
         rows.lock().unwrap().extend(got);
     }); });

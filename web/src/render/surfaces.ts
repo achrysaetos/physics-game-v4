@@ -19,7 +19,7 @@ import type { TexturePress } from './press';
 export const enum Cls { Std, Skin, Hair, Cloth, Eye, Coat, Aniso, Far = 8 }
 export const enum Kind { Room, Prop, Person, Gun, Round, Shard, Pane }
 
-/** Metres that a garment is drawn nearer to the eye than it is, and between which two heights at rest that sets in. */
+/** Metres that a garment is drawn nearer to the eye than it is, and between which two places at rest that sets in. */
 export type Ramp = readonly [number, number, number];
 
 /** What a surface is made of, whichever file it came from. */
@@ -56,8 +56,9 @@ export interface Surface {
   detail?: { map: THREE.Texture; repeat: readonly [number, number]; strength: number };
   morph?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
   /** Blend targets of clothes: eight weights for the left half, eight for the right; normals follow positions in the texture. */
-  /** Clothes, which are worn over others or under them. */
+  /** Clothes, which are worn over others or under them, and the skin inside of sleeves. Its places are heights, or lie `along` a way that both sides of the body share. */
   over?: readonly [Ramp, Ramp];
+  along?: readonly [number, number, number];
   /** Its place in the textures of `Drapery`. */
   soft?: { row: number; on: THREE.IUniform<number>; crease: THREE.Texture; tiles: readonly [number, number] };
   folds?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
@@ -163,7 +164,7 @@ export class SurfaceFactory {
       uIndex: u(placement.kind === 'static' ? placement.id ?? 0 : 0), ...this.blood,
       ...s.looks?.uniforms,
       ...(s.folds ? { uFolds: u(s.folds.texture), uFoldRows: u(s.folds.rows), uFoldWeight: s.folds.weights } : {}),
-      ...(s.over ? { uOver: u(s.over.map((r) => new THREE.Vector3(...r))) } : {}),
+      ...(s.over ? { uOver: u(s.over.map((r) => new THREE.Vector3(...r))), uAlong: u(new THREE.Vector3(...(s.along ?? [0, 1, 0]))) } : {}),
       ...(s.soft ? { uSoftRow: u(s.soft.row), uSoftOn: s.soft.on, uCrease: u(s.soft.crease), uCreaseScale: u(new THREE.Vector2(...s.soft.tiles)) } : {}),
       uMorph: u(s.morph?.texture ?? null), uMorphRows: u(s.morph?.rows ?? 0), uMorphWeight: s.morph?.weights ?? u([0, 0, 0, 0, 0, 0, 0, 0]),
       ...(s.cutPlane ? { uCut: s.cutPlane, uCutWith: s.cutPlane } : s.cut ? { uCut: this.cutPlanes[s.cut], uCutWith: this.cutPlanes[s.cutWith ?? s.cut] } : {}),
