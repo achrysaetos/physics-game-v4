@@ -44,7 +44,8 @@ fn main() {
             g.input(Input { kind: 2, a: [0.0, 5.6, 1.5, if t < 2.0 { -1.3 } else { -0.2 }, 1.0, 0.0, 0.0, 0.0] });
             for (f, v) in [(0, 1.0), (6, 0.0)] { if [30, 50, 90, 110, 130, 150].contains(&(k as i64 - f)) { g.input(Input { kind: 3, a: [0.0, v, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }); } }
         }
-        let c = std::time::Instant::now(); if k + 60 >= (secs * 60.0) as u64 { last_second(&mut g, n) } else { g.run(n) } ms.push(c.elapsed().as_secs_f64() * 1e3);
+        let c = std::time::Instant::now(); let shot = (30..156).contains(&k) && [30, 50, 90, 110, 130, 150].iter().any(|s| (*s..s + 5).contains(&k));
+        if if std::env::var("SHOTS").is_ok() { shot } else { k + 60 >= (secs * 60.0) as u64 } { last_second(&mut g, n) } else { g.run(n) } ms.push(c.elapsed().as_secs_f64() * 1e3);
         if k % 60 == 59 { let w = &g.world; let mut kinds = [0; 12]; for s in &w.specks.all { if s.size > 0.0 && !s.resting() { kinds[(s.kind as usize).min(11)] += 1; } } println!("{} s: specks {} of kinds {kinds:?}, pieces {}", k / 60 + 1, w.specks.moving(), w.debris.moving()); }
     }
     for (i, s) in ms.chunks(60).enumerate() { let mut s = s.to_vec(); s.sort_by(f64::total_cmp); println!("{i} s  middle {:.1}  one in ten {:.1}  worst {:.1}", s[s.len() / 2], s[s.len() * 9 / 10], s[s.len() - 1]); }
