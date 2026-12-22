@@ -844,6 +844,12 @@ impl Mind {
     }
     /// More senses for the will, unused until it learns to.
     pub fn grow(&mut self) { if self.kind == Kind::Will { self.nets[0].grow(SELF + ASK); } }
+    /// Reads what `export` wrote.
+    pub fn import(b: &[u8]) -> Self {
+        let mut b = b.strip_prefix(b"PGS1").expect("a file of three networks");
+        let nets = (0..3).map(|_| { let n = u32::from_le_bytes(b[..4].try_into().unwrap()) as usize; let x = Net::import(&b[4..4 + n], 3e7); b = &b[4 + n..]; x }).collect();
+        Mind { kind: Kind::Will, nets }
+    }
     /// A will to train on top of learned skills.
     pub fn will(mut self, r: &mut Rng) -> Self {
         let mut n = Net::new(&[SELF + ASK, 512, 384, 256, Z], 0.01, 3e7, r);

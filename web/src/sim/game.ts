@@ -8,7 +8,7 @@ const files = import.meta.glob<string>('../../../spec/people/*.json', { query: '
 const personFile = (id: string) => files[`../../../spec/people/${id}.json`] ?? '';
 const AIR = { nx: 48, ny: 13, nz: 30 };
 
-export interface Spot { id: string; at?: readonly [number, number, number]; yaw?: number; limp?: boolean; /** Rounds in the pistol in hand. */ armed?: number }
+export interface Spot { id: string; at?: readonly [number, number, number]; yaw?: number; limp?: boolean; /** Rounds in the pistol in hand. */ armed?: number; /** Balanced by rule instead of by the learned controller. */ untaught?: boolean }
 export interface Moment { frame: FrameInput; tick: number; head: number; oldest: number; passed: number; ids: Float32Array; overlay: Float32Array | null; cost: number }
 
 /** The learned balance controller, when one has been put in place. */
@@ -52,8 +52,8 @@ export class Game {
   static async start(base: string, spots: readonly Spot[] | null, settle = 1.2, brain: string | null = null): Promise<Game> {
     const room = JSON.parse(roomText) as RoomSpec & { spawns: { shooter: Spawn; people: Spawn[] } };
     const { shooter, people } = room.spawns;
-    const all: readonly Spot[] = spots ?? [{ id: 'p01', at: shooter.pos, yaw: shooter.yaw, armed: 15 }, ...people.slice(0, 1).map((s, i) => ({ id: `p0${i + 2}`, at: s.pos, yaw: s.yaw }))];
-    const cast = all.map(({ id, at = [0, 0, 0], yaw = 0, limp, armed }): Cast => ({ id, def: personFile(id), x: at[0], y: at[1], z: at[2], yaw, limp, armed }));
+    const all: readonly Spot[] = spots ?? [{ id: 'shooter', at: shooter.pos, yaw: shooter.yaw, armed: 15 }, ...people.slice(0, 4).map((s, i) => ({ id: `p0${i + 1}`, at: s.pos, yaw: s.yaw }))];
+    const cast = all.map(({ id, at = [0, 0, 0], yaw = 0, limp, armed, untaught }): Cast => ({ id, def: personFile(id), x: at[0], y: at[1], z: at[2], yaw, limp, armed, untaught }));
     const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
     const setup: Setup = { wasm: new URL(`${base}sim.wasm`, document.baseURI).href, materials: materialsText, room: roomText, people: cast, brain: brain && new URL(brain, document.baseURI).href, settle };
     const ready = await new Promise<{ step: number; props: number[]; segments: number[][] }>((yes, no) => {
