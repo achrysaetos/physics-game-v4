@@ -25,7 +25,7 @@ fn main() {
         }) }).collect::<Vec<_>>().into_iter().map(|h| h.join().unwrap()).collect());
         for i in 0..4 { t[i] += q.iter().map(|x| x[i]).sum::<f64>() / nt as f64; }
         let a = Instant::now();
-        net.learn(&gs, 1e-4, 1.0);
+        net.learn(&gs.iter().collect::<Vec<_>>(), 1e-4, 1.0);
         t[4] += a.elapsed().as_secs_f64();
     }
     println!("ms: fill {:.2} forward {:.2} ({:.0} GMAC/s) backward {:.2} slopes {:.2} ({:.0}) adam {:.2}", t[0] / 0.03, t[1] / 0.03, macs * 30.0 / t[1], t[2] / 0.03, t[3] / 0.03, macs * 30.0 / t[3], t[4] / 0.03);

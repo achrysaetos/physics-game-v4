@@ -9,7 +9,7 @@ interface Exports {
   sim_add_person(h: number, p: number, n: number, kind: number, x: number, y: number, z: number, yaw: number): number;
   sim_person_brain(h: number, person: number, p: number, n: number): number;
   sim_person_tone(h: number, person: number, tone: number): void;
-  sim_arm(h: number, person: number, rounds: number): void;
+  sim_arm(h: number, person: number, rounds: number, kind: number): void;
   play_new(h: number, settle: number): number;
   play_input(p: number, kind: number, a: number, b: number, c: number, d: number, e: number, f: number, g: number): void;
   play_run(p: number, ticks: number): void; play_seek(p: number, tick: number): void;
@@ -63,7 +63,7 @@ export class Engine {
       const i = this.lend(text(p.def), (d, n) => x.sim_add_person(world, d, n, 0, p.x, p.y, p.z, p.yaw));
       if (brain && !this.lend(brain, (b, n) => x.sim_person_brain(world, i, b, n))) throw new Error('unreadable balance controller');
       if (p.limp) x.sim_person_tone(world, i, 0);
-      if (p.armed !== undefined) x.sim_arm(world, i, p.armed);
+      if (p.armed !== undefined) x.sim_arm(world, i, p.armed, 0);
     }
     this.play = x.play_new(world, s.settle);
     this.shown = this.tick;

@@ -521,14 +521,14 @@ pub fn teach(a: Plan) {
             for b in 0..a.batches {
                 let (rm, rs) = (m.rm, m.rs);
                 let e: f64 = crew(&mut ws, &mut gv, |w, g| w.judge(&m.vf, b, a.batches, part, rm, rs, g)).iter().sum();
-                m.vf.learn(&gv, 7e-4, 1.0);
+                m.vf.learn(&gv.iter().collect::<Vec<_>>(), 7e-4, 1.0);
                 e2.push(e / part as f64);
                 if stop { continue; }
                 let std: Vec<f32> = m.std.iter().map(|x| x.exp()).collect();
                 let kl: f64 = crew(&mut ws, &mut gp, |w, g| w.improve(&m.pi, &std, &std0, b, a.batches, part, am, asd, &mirror, g)).iter().sum::<f64>() / part as f64;
                 kls.push(kl as f32);
                 if kl as f32 > 2.5 * a.kl { stop = true; continue; }
-                m.pi.learn(&gp, m.lr, 1.0);
+                m.pi.learn(&gp.iter().collect::<Vec<_>>(), m.lr, 1.0);
                 let g: Vec<f32> = (0..ORDERS).map(|j| ws.iter().map(|w| w.slope[j]).sum::<f32>() - a.entropy).collect();
                 m.spread(&g, a.least);
             }
@@ -540,7 +540,7 @@ pub fn teach(a: Plan) {
         if ws.iter().all(|w| w.replay.len() > 200) { for _ in 0..3 {
             let r = crew(&mut ws, &mut gd, |w, g| w.compare(&m.disc, &prior, &mirror, a.threads, g));
             for i in 0..2 { d[i] = r.iter().map(|x| x[i]).sum::<f64>() / (NB * L * a.threads) as f64; }
-            m.disc.learn(&gd, 1e-4, 1e9);
+            m.disc.learn(&gd.iter().collect::<Vec<_>>(), 1e-4, 1e9);
         } }
         laps.push(tick.elapsed().as_secs_f64());
         notice(&mut m.pi, &ws, |w| &w.o, OBS);
