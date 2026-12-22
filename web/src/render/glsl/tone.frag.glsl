@@ -6,7 +6,8 @@ uniform vec2 uOutSize;
 uniform float uGrain;
 uniform mat3 uWhite;       // white balance
 uniform int uDebug;
-uniform float uSquashed, uLinear;
+uniform float uLinear;
+uniform sampler2D uFilmGrain;
 // AgX (Troy Sobotka) worked in Rec. 2020 as Blender does, after Benjamin Wrensch's polynomial fit.
 vec3 agx(vec3 v) {
   v = mat3(0.6274, 0.0691, 0.0164, 0.3293, 0.9195, 0.0880, 0.0433, 0.0113, 0.8956) * v;
@@ -38,11 +39,11 @@ float held(vec3 c) {
     if (i == 0) own = a;
     lo = min(lo, y - a); hi = max(hi, y - a);
   }
-  vec2 size = vec2(textureSize(uAround, 0)), at = vUv * size - 0.5, f = fract(at); ivec2 b = ivec2(floor(at)), last = ivec2(size) - 1;
-  vec2 sum = vec2(y - own, own) * 0.02; float w = 0.02;
-  for (int j = -1; j <= 2; j++) for (int i = -1; i <= 2; i++) {
-    vec2 a = texelFetch(uAround, clamp(b + ivec2(i, j), ivec2(0), last), 0).rg;
-    vec2 d = vec2(i, j) - f; float k = exp(-0.7 * dot(d, d) - sq((a.x - clamp(a.x, lo, hi)) / 1.1)); sum += a * k; w += k;
+  vec2 size = vec2(textureSize(uAround, 0)), at = vUv * size - 0.5, f = smoothstep(0.0, 1.0, fract(at)); ivec2 b = ivec2(floor(at)), last = ivec2(size) - 1;
+  vec2 sum = vec2(y - own, own) * 0.004; float w = 0.004;
+  for (int i = 0; i < 4; i++) {
+    ivec2 o = ivec2(i & 1, i >> 1); vec2 a = texelFetch(uAround, clamp(b + o, ivec2(0), last), 0).rg, g = mix(1.0 - f, f, vec2(o));
+    float k = g.x * g.y * exp(-sq((a.x - clamp(a.x, lo, hi)) / 1.1)); sum += a * k; w += k;
   }
   sum /= w;
   float over = min(log2(1.0 + exp2(3.0 * (sum.x - KNEE))) / 3.0, 3.6);   // whatever outshines plaster in the sun is a light, and stays one
@@ -52,19 +53,15 @@ float held(vec3 c) {
 vec3 srgb(vec3 c) { return mix(12.92 * c, 1.055 * pow(max(c, vec3(1e-6)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
 void main() {
   vec3 c = textureLod(uSource, vUv, 0.0).rgb;
-  if (uSquashed > 0.5) c = unsquash(c);
   if (uLinear > 0.5) { o = vec4((log2(max(c, 1e-6)) + 10.0) / 16.0, 1.0); return; }
   if (uDebug == 0) {
-    c = mix(c, textureLod(uBloom, vUv, 0.0).rgb * 0.5, 0.05);
-    c *= held(textureLod(uSource, vUv, 0.0).rgb);
+    vec3 seen = c; c = mix(c, textureLod(uBloom, vUv, 0.0).rgb * 0.5, 0.05);
+    c *= held(seen);
     vec2 q = (vUv - 0.5) * vec2(uOutSize.x / uOutSize.y, 1.0);
     c *= 1.0 / sq(1.0 + 0.10 * dot(q, q));
     c = srgb(agx(max(uWhite * c, vec3(0.0))));
     // Sensor grain: strongest in the lower mid-tones, soft over about a pixel.
-    ivec2 px = ivec2(gl_FragCoord.xy);
-    float g = 0.0;
-    g += hashi(ivec3(px, uFrame & 1023)).x + hashi(ivec3(px, uFrame & 1023)).y - 1.0;
-    g += 0.5 * (hashi(ivec3(px + ivec2(1, 0), uFrame & 1023)).x + hashi(ivec3(px + ivec2(0, 1), uFrame & 1023)).x - 1.0);
+    float g = texelFetch(uFilmGrain, (ivec2(gl_FragCoord.xy) + ivec2(hashi(ivec3(uFrame, 3, 5)).xy * 256.0)) & 255, 0).r * 3.0 - 1.5;
     float y = luma(c);
     c += g * uGrain * (0.35 + 1.3 * sqrt(saturate(y)) * (1.0 - y));
   } else c = srgb(saturate(c * 2.0));

@@ -920,5 +920,10 @@ impl Pose {
         low
     }
 
+    /// Lowest point of the whole body.
+    pub fn lowest(&self, s: &Shape) -> f64 {
+        (0..SEGS).fold(f64::INFINITY, |low, i| { let c = com_of(self, s, i); s.hull[i].iter().fold(low, |a, h| a.min((c + self.q[i] * d3(*h)).y)) })
+    }
+
     pub fn lift(&mut self, dy: f64) { for o in self.o.iter_mut() { o.y += dy; } }
 }

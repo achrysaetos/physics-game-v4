@@ -27,7 +27,7 @@ void main() {
   float coc = uLens * abs(1.0 - uFocus / c.w);
   float px = sqrt(sq(2.0 * r * pxPerM) + sq(coc) + sq(1.5));
   vec3 l = uSunE * sunHard(p) * dustPhase(dot(v, uSunDir));
-  if (uFlashOn > 0.0) l = airLight(p, v);
+  if (uFlashOn > 0.0) l = airGlow(p) + airBeam(p, v);
   vL = l * twinkle * 2.2 * PI * sq(2.0 * r * pxPerM) / (px * px) * 4.0;
   if (luma(vL) < 0.0004) return;
   gl_Position = vec4(c.xy + position.xy * px * 1.2 / uOutSize * 2.0 * c.w * 0.5, 0.0, c.w);

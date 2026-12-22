@@ -134,6 +134,15 @@ impl Wish {
     }
 }
 
+/// How far someone has let go of the muscles, from the last beat's value. `lain` is how long they have been on the
+/// floor with nothing to do there, `pace` how fast the body still moves.
+pub fn let_go(slack: f64, lain: f64, pace: f64) -> f64 {
+    (slack + if lain > 0.35 && (pace < 0.9 || lain > 1.2) { BEAT / 0.6 } else { -BEAT / 0.3 }).clamp(0.0, 1.0)
+}
+
+/// A muscle that has let go follows the joint, with a faint pull towards lying straight.
+pub fn slacken(want: f32, slack: f64, c: f32, rest: f32) -> f32 { want + (c + 0.12 * (rest - c) - want) * slack as f32 }
+
 fn twin(s: usize) -> usize { match s { 6..=9 | 14..=17 => s + 4, 10..=13 | 18..=21 => s - 4, _ => s } }
 
 /// For each active axis, which one is its mirror image and with what sign.
@@ -220,10 +229,43 @@ pub struct Life {
     pub asleep: bool,
     /// For how long it has been down.
     lain: f64,
+    /// For how long it has had nothing to do there, and how far the muscles have let go.
+    idle: f64,
+    slack: f64,
+    /// Whether these weights know how to get up.
+    pub rises: bool,
+    /// What the body has made of the wishes so far: velocity, facing, crouch.
+    eased: Option<([f64; 2], f64, f64)>,
+}
+
+/// What the present weights can follow without falling (`examples/player.rs`): m/s², rad/s, how far ahead of the hips a
+/// new facing may run, speed ahead, speed sideways or backwards, crouch and how fast it comes. Widen them as training does.
+const GAIN: f64 = 3.0;
+const TURN: f64 = 3.0;
+const LEAD: f64 = 0.6;
+const AHEAD: f64 = 1.3;
+const ASIDE: f64 = 0.7;
+const LOW: f64 = 0.5;
+const SINK: f64 = 1.5;
+
+/// Nobody can be asked for a step change: speed builds and fades, the hips turn at a rate, and going sideways or
+/// backwards is slower than going ahead. Everything starts on the very next beat.
+fn ease(was: ([f64; 2], f64, f64), vel: [f64; 2], heading: f64, crouch: f64, yaw: f64) -> ([f64; 2], f64, f64) {
+    let near = |a: f64| sin(a).atan2(cos(a));
+    let turn = near(heading - was.1).clamp(-TURN * BEAT, TURN * BEAT);
+    let face = yaw + near(was.1 + turn - yaw).clamp(-LEAD, LEAD);
+    let v = vel[0].hypot(vel[1]);
+    let off = if v > 0.0 { near(vel[0].atan2(vel[1]) - face).abs() } else { 0.0 };
+    let most = (AHEAD + (ASIDE - AHEAD) * ((off - 0.5) / 0.6).clamp(0.0, 1.0)) * (1.0 - 0.4 * was.2);
+    let to = vel.map(|x| if v > most { x * most / v } else { x });
+    let d = [to[0] - was.0[0], to[1] - was.0[1]];
+    let k = (GAIN * BEAT / d[0].hypot(d[1]).max(1e-9)).min(1.0);
+    let low = crouch.min(LOW);
+    ([was.0[0] + d[0] * k, was.0[1] + d[1] * k], face, was.2 + (low - was.2).clamp(-SINK * BEAT, SINK * BEAT))
 }
 
 impl Life {
-    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, unarmed: false, asleep: false, lain: 0.0 } }
+    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, unarmed: false, asleep: false, lain: 0.0, idle: 0.0, slack: 0.0, rises: false, eased: None } }
 
     /// Wakes or sleeps with what the hands hold. True while asleep.
     pub fn rests(&mut self, p: &mut Person) -> bool {
@@ -263,24 +305,31 @@ impl Life {
         let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { p.cmd.vel } else { [0.0; 2] };
         let high = (s.o[0].y - s.floor) / p.leg;
         self.down = floored(self.down, high);
-        let mut wish = Wish { vel, heading: p.cmd.heading, crouch: p.cmd.crouch, anchor: p.cmd.anchor, busy, wall: p.drives.wall, down: self.down, held };
+        let (vel, heading, crouch) = ease(self.eased.unwrap_or(([0.0; 2], *yaw, 0.0)), vel, p.cmd.heading, p.cmd.crouch, *yaw);
+        self.eased = Some((vel, heading, crouch));
+        // Coming to a stop, the place to stand is wherever that ends.
+        if vel != [0.0; 2] { p.cmd.anchor = [root.x + vel[0] * 0.2, root.z + vel[1] * 0.2]; }
+        let mut wish = Wish { vel, heading, crouch, anchor: p.cmd.anchor, busy, wall: p.drives.wall, down: self.down, held };
         self.lain = if self.down { self.lain + BEAT } else { 0.0 };
         if self.down {
             let leg = |r: std::ops::Range<usize>| strength[r].iter().fold(1.0, |a: f32, b| a.min(*b)) as f64;
-            let able = 0.5 * (leg(13..16) + leg(17..20)) * p.tone > 0.65 && p.cmd.crouch < 0.5;
+            let able = 0.5 * (leg(13..16) + leg(17..20)) * p.tone > 0.65 && p.cmd.crouch < 0.5 && self.rises;
             // The shock has to pass first, sooner for some than for others.
             wish.on_floor(able && self.lain > 0.7 + 1.3 * (p.def.mass * 0.37).fract(), *root, *yaw);
             // Where it ends up is where it will want to stand.
             p.cmd.anchor = wish.anchor;
         }
+        self.idle = if self.down && wish.crouch == 1.0 && wish.vel == [0.0; 2] { self.idle + BEAT } else { 0.0 };
+        self.slack = let_go(self.slack, self.idle, s.com_v.length());
         asked(&wish, *root, *yaw, &mut o[SELF..]);
         for x in &mut o { *x = x.clamp(-10.0, 10.0); }
         let a = self.net.decide(&o);
         for (i, &(j, k)) in p.act.iter().enumerate() {
             let r = &w.joints[p.joint[j] as usize];
-            p.muscles[j].want[k] = (p.rest_c[i] + p.scale[i] * a[i] as f64).clamp(r.lo[k] - 0.4, r.hi[k] + 0.4);
+            let want = (p.rest_c[i] + p.scale[i] * a[i] as f64).clamp(r.lo[k] - 0.4, r.hi[k] + 0.4);
+            p.muscles[j].want[k] = slacken(want as f32, self.slack, s.c[i], p.rest_c[i] as f32) as f64;
         }
-        for (g, i) in [0, 1, 2, 0].into_iter().enumerate() { p.brace[g] = brace(a[ACTS + i]) as f64; }
+        for (g, i) in [0, 1, 2, 0].into_iter().enumerate() { p.brace[g] = brace(a[ACTS + i]) as f64 * (1.0 - self.slack) + 0.5 * self.slack; }
         p.action = a;
     }
 

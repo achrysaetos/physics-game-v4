@@ -362,7 +362,7 @@ def coil(length, turns, mean, wire, ends=1.25, n=26):
 
 
 def _font():
-    return bpy.data.fonts.load(str(Path(__file__).with_name("barlow-semibold.ttf")), check_existing=True)
+    return bpy.data.fonts.load(str(Path(__file__).with_name("roboto-condensed-bold.ttf")), check_existing=True)
 
 
 def text(s, size, depth):
@@ -395,6 +395,28 @@ def text(s, size, depth):
 
 # ---------- finishing ----------
 
+HAIR = 0.005  # mm; a triangle flatter than this only shows as a row of odd pixels
+
+
+def height(f):
+    """Of a triangle, over its longest side."""
+    return 2 * f.calc_area() / max(e.calc_length() for e in f.edges)
+
+
+def comb(bm):
+    """Triangles for the faces of more than four corners, and none of them thin as a hair: a corner that lies on the
+    long side of such a triangle becomes a corner of the face beyond. The few that resist are left out, since a gap that
+    narrow never shows and the triangle does."""
+    for turn in range(4):
+        bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if len(e.link_faces) == 1], sides=0)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=HAIR if turn else 1e-3)
+        bmesh.ops.dissolve_degenerate(bm, edges=bm.edges, dist=HAIR if turn else 5e-4)
+        flat = [f for f in bm.faces if len(f.verts) == 4 and any(l.calc_angle() > 3.1 for l in f.loops)]
+        bmesh.ops.triangulate(bm, faces=flat + [f for f in bm.faces if len(f.verts) > 4], quad_method="BEAUTY", ngon_method="BEAUTY")
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if len(f.verts) == 3 and height(f) < HAIR], context="FACES")
+    bmesh.ops.delete(bm, geom=[e for e in bm.edges if not e.link_faces], context="EDGES")
+
+
 FIELDS = {}  # what the bodies made so far came from, a list for every node
 
 
@@ -420,9 +442,7 @@ def finish(s, name, bevel=0.25, angle=40, segments=2, sharp=32):
     settle(ob)
     bm = bmesh.new()
     bm.from_mesh(ob.data)
-    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-3)
-    bmesh.ops.dissolve_degenerate(bm, edges=bm.edges, dist=5e-4)
-    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4], quad_method="BEAUTY", ngon_method="BEAUTY")
+    comb(bm)
     bm.to_mesh(ob.data)
     bm.free()
     me = ob.data

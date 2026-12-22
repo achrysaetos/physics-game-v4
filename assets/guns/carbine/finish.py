@@ -12,7 +12,7 @@ ANODIZE = np.array([0.070, 0.069, 0.071], np.float32)  # hard coat over aluminiu
 BARE = np.array([0.62, 0.615, 0.60], np.float32)
 NITRIDE = np.array([0.105, 0.105, 0.109], np.float32)
 EARTH = np.array([0.158, 0.118, 0.074], np.float32)
-PEBBLE = 0.62  # pebbles per mm
+PEBBLE = 0.80  # pebbles per mm
 BRASS_RUB = [0.50, 0.38, 0.19]
 
 
@@ -169,7 +169,7 @@ def small(s):
     s.wear(0.75, WORN, 0.22)
     s.scratch((0, 0.3, 1), 0.35, NITRIDE * 2.6, 0.26, spacing=2.4, length=10, keep=0.74)
     s.lay(s.named("trigger") * step(0.2, 0.8, s.n[:, 2]) * step(-8, -18, y) * 0.6, NITRIDE * 1.9, 0.18)
-    s.lay((s.named("safety") + s.named("bolt_catch")) * step(0.5, 0.9, s.n[:, 0]) * step(0.35, 0.65, s.cloud) * 0.45, NITRIDE * 2.2, 0.24)
+    s.lay((s.named("safety") + s.named("bolt_catch")) * step(0.5, 0.9, s.n[:, 0]) * step(0.30, 0.75, s.broad) * 0.30, NITRIDE * 1.9, 0.28)
     s.lay(s.named("mag_catch") * step(-0.5, -0.9, s.n[:, 0]) * 0.4, NITRIDE * 2.2, 0.24)
     s.rub((0, 0, 1), s.named("cover") * (s.n[:, 0] > 0.6) * 0.5, WORN, 0.25, 0.5, 0.72, across=1.2, length=30)
     s.film(s.named("cover") * (s.n[:, 0] > 0.6) * 0.5, CARBON * 1.6, 0.55, 0.5)
@@ -239,10 +239,10 @@ def furniture(s):
     field = step(0.7, 1.3, rim)
     c, t = PEBBLE * math.cos(fu.TILT), PEBBLE * math.sin(fu.TILT)
     peb = pebbles(s.p @ np.array([[PEBBLE, 0, 0], [0, c, -t], [0, t, c]], np.float32).T)
-    s.h += field * 0.20 * (peb - 1)
-    s.shade *= 1 - field * 0.30 * (1 - peb)
-    s.lay(field * step(0.75, 1.0, peb) * (0.25 + 0.4 * step(0.4, 0.7, s.broad)), EARTH * 1.12, 0.40)
-    s.lay(field * (1 - peb) * 0.4, EARTH * 0.45, 0.75)
+    s.h += field * 0.12 * (peb - 1)
+    s.shade *= 1 - field * 0.22 * (1 - peb)
+    s.lay(field * step(0.75, 1.0, peb) * (0.15 + 0.35 * step(0.4, 0.7, s.broad)), EARTH * 1.12, 0.42)
+    s.lay(field * (1 - peb) * 0.25, EARTH * 0.45, 0.75)
     # Edges burnished paler, long scuffs, and grey rub-off from the aluminium.
     s.wear(0.65, EARTH * 1.45, 0.42, 0.05)
     s.scratch((0, 0.4, 1), 0.5, EARTH * 1.6, 0.6, spacing=4.0, length=14, keep=0.74, width=0.07)
