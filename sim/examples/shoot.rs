@@ -38,7 +38,8 @@ fn main() {
     let mut w = World::new(serde_json::from_str(include_str!("../../spec/materials.json")).unwrap());
     let c = w.mat("concrete");
     w.add_static_box(v3(6.0, 0.1, 6.0), v3(0.0, -0.1, 0.0), Q::IDENTITY, c);
-    let def: PersonDef = serde_json::from_slice(&std::fs::read(format!("{root}/../spec/people/p01.json")).unwrap()).unwrap();
+    let who = std::env::var("WHO").unwrap_or("shooter".into());
+    let def: PersonDef = serde_json::from_slice(&std::fs::read(format!("{root}/../spec/people/{}.json", who)).unwrap()).unwrap();
     let id = person::spawn(&mut w, Arc::new(def), V3::ZERO, 0.0);
     let s = Arc::new(gunmech::Spec::pistol());
     let mech = gunmech::Pistol::new(s.clone(), 1).with_magazine(gunmech::Magazine::loaded(&s, drill(&a[1]).rounds, 1)).with_chambered(gunmech::Round::live(0.3)).with_hammer_cocked();
@@ -55,7 +56,7 @@ fn main() {
     let fps = env("FPS", 60.0);
     let every = (hz / (fps * slow)).round().max(1.0) as u64;
     let (from, to) = (env("FROM", 0.0), env("TO", d.end));
-    let art = film.then(|| Art::load(&format!("{root}/../web/public/assets"), &["p01"]));
+    let art = film.then(|| Art::load(&format!("{root}/../web/public/assets"), &[&who]));
     let mut out = film.then(|| std::process::Command::new("ffmpeg").args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{cw}x{ch}"), "-r", &fps.to_string(), "-i", "-", "-pix_fmt", "yuv420p", "-crf", "20", &format!("{}.mp4", a[2])]).stdin(std::process::Stdio::piped()).spawn().unwrap());
     let csv = if film { format!("{}.csv", a[2]) } else { std::env::var("CSV").unwrap_or("/tmp/shoot.csv".into()) };
     let mut csv = std::io::BufWriter::new(std::fs::File::create(csv).unwrap());
