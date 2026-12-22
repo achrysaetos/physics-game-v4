@@ -13,6 +13,7 @@ from looks import LOOKS
 
 OUT = os.path.join(LY.REPO, 'web', 'public', 'assets', 'room', 'light'); TMP = '/tmp/room/build'
 CELLS, ORIGIN, STEP = (24, 7, 15), (-5.75, .12, -3.5), .5      # the renderer's own grid
+REACH = .024 * 2.9      # how far apart in metres texels may lie that are averaged, two texels of the coarsest chart
 FAST = '--fast' in sys.argv; Q = .1 if FAST else 1
 
 
@@ -82,7 +83,7 @@ def smooth(e, ok, P, N):
         a = out[-1]; la = a @ np.array([.2126, .7152, .0722], np.float32); s, w = np.zeros_like(a), np.zeros(ok.shape, np.float32); m1, m2 = np.zeros_like(w), np.zeros_like(w)
         for dy, ky in zip(range(-2, 3), (1, 4, 6, 4, 1)):
             for dx, kx in zip(range(-2, 3), (1, 4, 6, 4, 1)):
-                r = lambda q: np.roll(q, (dy * hop, dx * hop), (0, 1)); d = r(P) - P; k = ky * kx * r(ok) * ((r(N) * N).sum(-1) > .9) * np.exp(-((d * N).sum(-1) / .006) ** 2) * ((d * d).sum(-1) < (.024 * hop * 2.9) ** 2)
+                r = lambda q: np.roll(q, (dy * hop, dx * hop), (0, 1)); d = r(P) - P; k = ky * kx * r(ok) * ((r(N) * N).sum(-1) > .9) * np.exp(-((d * N).sum(-1) / .006) ** 2) * ((d * d).sum(-1) < (REACH * hop) ** 2)
                 if rough is not None: k = k * np.exp(-(np.log((r(la) + 1e-3) / (la + 1e-3)) / (.18 + 1.5 * rough)) ** 2)      # a step in the light, as from one side of a wall to the other, stays a step
                 k = k.astype(np.float32); s += r(a) * k[..., None]; w += k
                 if rough is None: m1 += r(lum) * k; m2 += r(lum) ** 2 * k
