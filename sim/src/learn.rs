@@ -13,22 +13,22 @@ const KEEP: usize = 7;
 /// Coordinates of hands and forearm roll are left out: the captures are poor there.
 const STILL: usize = 65;
 pub const STYLE: usize = AGO.len() * STILL + 3;
+/// Where a style row says that it ought to be calm.
+pub const CALM: usize = STYLE - 3;
 pub const EXTRA: usize = 48;
 pub const PRIV: usize = OBS + FRAME + EXTRA;
-pub const INFO: usize = 20;
-pub const KNOBS: usize = 24;
+/// Places in the diary of a life: how many decisions it had, and what it did while asked to walk or while down.
+pub const COUNT: usize = 19;
+pub const GOING: usize = 20;
+pub const INFO: usize = GOING + 6;
 
-#[derive(Clone, Copy, Debug)]
-pub struct Task {
-    pub push: f64, pub speed: f64, pub turn: f64, pub crouch: f64, pub hurt: f64, pub vary: f64, pub play_falls: f64, pub load: f64, pub still: f64, pub effort: f64,
-    pub clip_start: f64, pub smooth: f64, pub slip: f64, pub calm: f64, pub care: f64, pub arms: f64, pub wall: f64, pub limp: f64, pub drives: f64, pub down: f64, pub jolt: f64, pub run: f64, pub guide: f64, pub lead: f64,
-}
-impl Task {
-    fn from(k: &[f32]) -> Self {
-        let f = |i: usize| k[i] as f64;
-        Task { push: f(0), speed: f(1), turn: f(2), crouch: f(3), hurt: f(4), vary: f(5), play_falls: f(6), load: f(7), still: f(8), effort: f(9), clip_start: f(10), smooth: f(11), slip: f(12), calm: f(13), care: f(14), arms: f(15), wall: f(16), limp: f(17), drives: f(18), down: f(19), jolt: f(20), run: f(21), guide: f(22), lead: f(23) }
-    }
-}
+macro_rules! knobs { ($($k:ident),*) => {
+    /// What a lesson asks for: how often things happen, how hard, and what they cost.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct Task { $(pub $k: f64),* }
+    impl Task { pub fn set(&mut self, name: &str, x: f64) { match name { $(stringify!($k) => self.$k = x,)* _ => panic!("no knob called {name}") } } }
+} }
+knobs!(push, speed, turn, crouch, hurt, vary, play_falls, load, still, effort, clip_start, smooth, slip, calm, care, arms, wall, limp, drives, down, jolt, run, guide, lead);
 
 /// A pose as the motion prior sees it.
 #[derive(Clone)]
@@ -161,7 +161,7 @@ impl Clips {
     }
 }
 
-struct Body { shape: Shape, build: Build }
+pub struct Body { shape: Shape, build: Build }
 
 struct Shove { left: f64, force: V3, seg: usize, at: V3 }
 
@@ -262,7 +262,8 @@ impl Env {
     fn gap(&self) -> f64 { self.wall.map_or(9.0, |(n, d)| d - self.snap.o[0].dot(n)) }
 }
 
-struct Pod { b: Box<Batch>, env: Vec<Env> }
+/// Sixteen people in one solver.
+pub struct Pod { b: Box<Batch>, env: Vec<Env> }
 
 pub struct School {
     pods: Vec<Pod>,
@@ -270,7 +271,6 @@ pub struct School {
     clips: Clips,
     seen: Vec<(usize, usize)>,
     pub task: Task,
-    threads: usize,
     ticks: usize,
 }
 
@@ -646,8 +646,18 @@ fn lowest(p: &Pose, s: &Shape, all: bool) -> f64 {
 }
 
 impl Pod {
+    pub fn start(&mut self, school: &School, obs: &mut [f32], pri: &mut [f32]) {
+        for (l, e) in self.env.iter_mut().enumerate() {
+            e.reset(&mut self.b, l, &school.bodies, &school.clips, &school.task);
+            e.end = e.rng.range(0.5, 14.0);
+            e.observe(&self.b, l, &school.bodies, &mut obs[l * OBS..(l + 1) * OBS], &mut pri[l * PRIV..(l + 1) * PRIV]);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
-    fn step(&mut self, bodies: &[Body], clips: &Clips, seen: &[(usize, usize)], k: &Task, ticks: usize, act: &[f32], obs: &mut [f32], pri: &mut [f32], rew: &mut [f32], done: &mut [u8], sty: &mut [f32], ok: &mut [u8], last: &mut [f32], info: &mut [f32]) {
+    pub fn step(&mut self, school: &School, act: &[f32], obs: &mut [f32], pri: &mut [f32], rew: &mut [f32], done: &mut [u8], sty: &mut [f32], ok: &mut [u8], last: &mut [f32], info: &mut [f32]) {
+        let School { bodies, clips, seen, task: k, ticks, .. } = school;
+        let ticks = *ticks;
         let b = &mut self.b;
         let dt = 1.0 / THINK_HZ;
         let mut sent = [[0f32; ORDERS]; L];
@@ -789,9 +799,10 @@ impl Pod {
             }
             // Standing still when asked to walk must not be a safe way to live.
             let along = if still { 1.0 } else { (e.drift.x * e.d.vel[0] + e.drift.z * e.d.vel[1]) / (speed * speed) };
-            let deaf = whole && e.guide.is_none() && !e.fallen && e.since_push > 1.5 && ((e.since_cmd > 1.2 && along < 0.25) || (e.since_cmd > 2.0 && eh > 0.3));
+            let going = !still && !e.fallen && e.since_cmd > 0.8;
+            let deaf = whole && !e.fallen && e.since_push > 1.5 && ((e.since_cmd > 1.2 && along < 0.25) || (e.since_cmd > 2.0 && eh > 0.3));
             e.idle = if deaf { e.idle + dt } else { (e.idle - dt).max(0.0) };
-            let heed = if whole && e.guide.is_none() && e.d.fear == 0.0 && e.since_push > 1.5 && e.since_cmd > 0.8 { 0.3 + 0.7 * r_vel.clamp(0.0, 1.0) * r_head } else { 1.0 };
+            let heed = if whole && e.d.fear == 0.0 && e.since_push > 1.5 && e.since_cmd > 0.8 { 0.3 + 0.7 * r_vel.clamp(0.0, 1.0) * r_head } else { 1.0 };
             let mut r;
             if !e.fallen {
                 let r_vel = r_vel * (1.0 - e.d.fear) + e.d.fear * (away / 1.3).clamp(-0.5, 1.0);
@@ -813,7 +824,7 @@ impl Pod {
             if broken { r = -2.0; }
             let end = broken || e.idle > 1.2 || (e.fallen && (k.play_falls < 0.5 || e.down > if e.d.fear > 0.0 { 7.0 } else { 3.5 }));
             let cut = !end && e.t > e.end;
-            for (i, x) in [r, r_vel, r_head, r_h, r_up, slip[l], effort[l], power[l], rate, jerk, bang, steps, lifted, foot_v, over, calm as u8 as f64, led, e.guide.is_some() as u8 as f64, h, 1.0].into_iter().enumerate() { if !broken { e.sum[i] += x as f32; } }
+            for (i, x) in [r, r_vel, r_head, r_h, r_up, slip[l], effort[l], power[l], rate, jerk, bang, steps, lifted, foot_v, over, calm as u8 as f64, led, e.guide.is_some() as u8 as f64, h, 1.0, going as u8 as f64, if going { r_vel } else { 0.0 }, if going { along } else { 0.0 }, e.fallen as u8 as f64, (blow[l][HEAD] > 0.0) as u8 as f64, blow[l][HEAD]].into_iter().enumerate() { if !broken { e.sum[i] += x as f32; } }
             rew[l] = r as f32;
             done[l] = if end { 1 } else if cut { 2 } else { 0 };
             ok[l] = (e.ago >= KEEP && !e.fallen && !broken && whole) as u8 + if e.since_push < 1.5 { 2 } else { 0 };
@@ -832,87 +843,23 @@ impl Pod {
 }
 
 impl School {
-    pub fn new(n: usize, threads: usize, hz: f64, seed: u64, mats: Vec<Material>, raw: &[f32], len: &[u32], kind: &[u32]) -> Self {
+    pub fn new(n: usize, hz: f64, seed: u64, mats: Vec<Material>, raw: &[f32], len: &[u32], kind: &[u32]) -> Self {
         let mut rng = Rng::new(seed);
         let bodies = cast(&mut rng, &mats, 160);
         let clips = Clips::read(raw, len, kind, &bodies[0].shape);
-        let mut task = Task::from(&[0.0; KNOBS]);
-        task.still = 1.0;
         let pods = (0..n / L).map(|i| Pod { b: Batch::new(batch::Rates::at(hz)), env: (0..L).map(|l| Env::new(seed.wrapping_mul(7919).wrapping_add((i * L + l) as u64 * 104_729))).collect() }).collect();
-        School { pods, seen: judged(&bodies[0].build.act), bodies, clips, task, threads, ticks: (hz / SENSE_HZ).round() as usize }
+        School { pods, seen: judged(&bodies[0].build.act), bodies, clips, task: Task::default(), ticks: (hz / SENSE_HZ).round() as usize }
     }
-
-    pub fn start(&mut self, obs: &mut [f32], pri: &mut [f32]) {
-        for (i, p) in self.pods.iter_mut().enumerate() { for l in 0..L {
-            let e = &mut p.env[l];
-            e.reset(&mut p.b, l, &self.bodies, &self.clips, &self.task);
-            e.end = e.rng.range(0.5, 14.0);
-            let n = i * L + l;
-            e.observe(&p.b, l, &self.bodies, &mut obs[n * OBS..(n + 1) * OBS], &mut pri[n * PRIV..(n + 1) * PRIV]);
-        } }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn step(&mut self, act: &[f32], obs: &mut [f32], pri: &mut [f32], rew: &mut [f32], done: &mut [u8], sty: &mut [f32], ok: &mut [u8], last: &mut [f32], info: &mut [f32]) {
-        let per = self.pods.len().div_ceil(self.threads);
-        let (bodies, clips, seen, task, ticks) = (&self.bodies, &self.clips, &self.seen[..], &self.task, self.ticks);
-        let mut work: Vec<_> = self.pods.iter_mut().zip(act.chunks(L * ORDERS)).zip(obs.chunks_mut(L * OBS)).zip(pri.chunks_mut(L * PRIV)).zip(rew.chunks_mut(L)).zip(done.chunks_mut(L)).zip(sty.chunks_mut(L * STYLE)).zip(ok.chunks_mut(L)).zip(last.chunks_mut(L * PRIV)).zip(info.chunks_mut(L * (INFO + 1))).collect();
-        std::thread::scope(|s| {
-            for part in work.chunks_mut(per) {
-                s.spawn(move || for (((((((((p, a), o), v), r), d), y), k), l), i) in part.iter_mut() { p.step(bodies, clips, seen, task, ticks, a, o, v, r, d, y, k, l, i); });
-            }
-        });
-    }
-}
-
-mod abi {
-    use super::*;
-    use std::slice::{from_raw_parts as rd, from_raw_parts_mut as wr};
-
-    #[no_mangle]
-    pub unsafe extern "C" fn school_new(n: usize, threads: usize, hz: f64, seed: u64, mats: *const u8, mlen: usize, raw: *const f32, frames: usize, len: *const u32, kind: *const u32, clips: usize) -> *mut School {
-        let m = serde_json::from_slice(rd(mats, mlen)).expect("materials.json");
-        Box::into_raw(Box::new(School::new(n, threads, hz, seed, m, rd(raw, frames * 70), rd(len, clips), rd(kind, clips))))
-    }
-    /// Observation, critic input, orders, style, info, knobs, first wish, usable upright frames, usable floor frames.
-    #[no_mangle]
-    pub unsafe extern "C" fn school_dims(g: *const School, out: *mut usize) {
-        let g = &*g;
-        wr(out, 9).copy_from_slice(&[OBS, PRIV, ORDERS, STYLE, INFO + 1, KNOBS, WISH_AT, g.clips.usable[0].len(), g.clips.usable[1].len()]);
-    }
-    #[no_mangle]
-    pub unsafe extern "C" fn school_task(g: *mut School, k: *const f32) { (*g).task = Task::from(rd(k, KNOBS)); }
-    /// The task as the school understood it, to catch a caller that lost it on the way.
-    #[no_mangle]
-    pub unsafe extern "C" fn school_task_now(g: *const School, k: *mut f32) {
-        let t = &(*g).task;
-        wr(k, KNOBS).copy_from_slice(&[t.push, t.speed, t.turn, t.crouch, t.hurt, t.vary, t.play_falls, t.load, t.still, t.effort, t.clip_start, t.smooth, t.slip, t.calm, t.care, t.arms, t.wall, t.limp, t.drives, t.down, t.jolt, t.run, t.guide, t.lead].map(|x| x as f32));
-    }
-    #[no_mangle]
-    pub unsafe extern "C" fn school_levels(g: *mut School, lo: f64, hi: f64) { for p in (*g).pods.iter_mut() { for e in p.env.iter_mut() { e.lvl = e.rng.range(lo, hi); } } }
-    #[no_mangle]
-    pub unsafe extern "C" fn school_start(g: *mut School, obs: *mut f32, pri: *mut f32) { let g = &mut *g; let n = g.pods.len() * L; g.start(wr(obs, n * OBS), wr(pri, n * PRIV)); }
-    #[no_mangle]
-    pub unsafe extern "C" fn school_step(g: *mut School, act: *const f32, obs: *mut f32, pri: *mut f32, rew: *mut f32, done: *mut u8, sty: *mut f32, ok: *mut u8, last: *mut f32, info: *mut f32) {
-        let g = &mut *g;
-        let n = g.pods.len() * L;
-        g.step(rd(act, n * ORDERS), wr(obs, n * OBS), wr(pri, n * PRIV), wr(rew, n), wr(done, n), wr(sty, n * STYLE), wr(ok, n), wr(last, n * PRIV), wr(info, n * (INFO + 1)));
-    }
-    /// Which numbers of a style row belong to the arms.
-    #[no_mangle]
-    pub unsafe extern "C" fn school_style_arms(g: *const School, out: *mut u8) { for (i, x) in style_arms(&(*g).seen).into_iter().enumerate() { *out.add(i) = x as u8; } }
-    /// The prior's examples: one row for every usable upright frame.
-    #[no_mangle]
-    pub unsafe extern "C" fn school_examples(g: *const School, out: *mut f32, frame: *mut u32) {
-        let g = &*g;
-        let u = &g.clips.usable[0];
-        for (i, &f) in u.iter().enumerate() { g.clips.style(f as usize, &g.seen, wr(out.add(i * STYLE), STYLE)); *frame.add(i) = f; }
-    }
-    /// Index and sign arrays that mirror observations, orders and style rows left to right.
-    #[no_mangle]
-    pub unsafe extern "C" fn school_mirrors(g: *const School, oi: *mut i64, os: *mut f32, ai: *mut i64, asg: *mut f32, si: *mut i64, ss: *mut f32) {
-        let g = &*g;
-        let (o, a) = mirrors(&g.bodies[0].build.act);
-        for (v, i, s) in [(o, oi, os), (a, ai, asg), (style_mirror(&g.seen), si, ss)] { for (k, (x, y)) in v.iter().enumerate() { *i.add(k) = *x as i64; *s.add(k) = *y; } }
+    /// The pods, to be practised with by whoever has a core to spare.
+    pub fn take(&mut self) -> Vec<Pod> { std::mem::take(&mut self.pods) }
+    /// Everyone's share of the hardest shoves, from here on moved by how they cope.
+    pub fn levels(&mut self, lo: f64, hi: f64) { for p in &mut self.pods { for e in &mut p.env { e.lvl = e.rng.range(lo, hi); } } }
+    pub fn act(&self) -> &[(usize, usize)] { &self.bodies[0].build.act }
+    pub fn style_mirror(&self) -> Vec<(usize, f32)> { style_mirror(&self.seen) }
+    pub fn style_arms(&self) -> Vec<bool> { style_arms(&self.seen) }
+    /// The prior's examples, one for every usable upright frame, with that frame and whether it is calm.
+    pub fn examples(&self) -> (Vec<[f32; STYLE]>, Vec<u32>, Vec<bool>) {
+        let u = &self.clips.usable[0];
+        (u.iter().map(|&f| { let mut x = [0.0; STYLE]; self.clips.style(f as usize, &self.seen, &mut x); x }).collect(), u.clone(), u.iter().map(|&f| self.clips.calm[f as usize]).collect())
     }
 }

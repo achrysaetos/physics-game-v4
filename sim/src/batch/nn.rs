@@ -31,11 +31,19 @@ pub fn ready() {
 }
 
 /// c[r][q] = sum over k of a[r][k] b[q][k], all in tiles; nr and nq even. `c` gives each result tile's place.
-unsafe fn mult(nr: usize, nq: usize, nk: usize, a: *const Tile, b: *const Tile, c: impl Fn(usize, usize) -> *mut f32, stride: usize) {
+/// With `more`, on top of what is there.
+#[inline(always)]
+unsafe fn mult(nr: usize, nq: usize, nk: usize, a: *const Tile, b: *const Tile, c: impl Fn(usize, usize) -> *mut f32, stride: usize, more: bool) {
     for r in (0..nr).step_by(2) {
         for q in (0..nq).step_by(2) {
+            if more {
+                asm!(
+                    "tileloadd tmm0, [{c0} + {s}]", "tileloadd tmm1, [{c1} + {s}]", "tileloadd tmm2, [{c2} + {s}]", "tileloadd tmm3, [{c3} + {s}]",
+                    c0 = in(reg) c(r, q), c1 = in(reg) c(r, q + 1), c2 = in(reg) c(r + 1, q), c3 = in(reg) c(r + 1, q + 1), s = in(reg) stride,
+                    out("tmm0") _, out("tmm1") _, out("tmm2") _, out("tmm3") _,
+                );
+            } else { asm!("tilezero tmm0", "tilezero tmm1", "tilezero tmm2", "tilezero tmm3", out("tmm0") _, out("tmm1") _, out("tmm2") _, out("tmm3") _); }
             asm!(
-                "tilezero tmm0", "tilezero tmm1", "tilezero tmm2", "tilezero tmm3",
                 "2:",
                 "tileloadd tmm4, [{a0} + {s}]", "tileloadd tmm6, [{b0} + {s}]", "tdpbf16ps tmm0, tmm4, tmm6",
                 "tileloadd tmm7, [{b1} + {s}]", "tdpbf16ps tmm1, tmm4, tmm7",
@@ -144,6 +152,8 @@ pub struct Memo { nb: usize, x: Vec<Vec<F>>, dy: Vec<Vec<F>>, dx: Vec<F>, tiles:
 pub struct Grad { w: Vec<Vec<f32>>, b: Vec<Vec<f32>> }
 
 const EDGE: f32 = 6.0;
+/// Pairs of blocks whose slopes are summed in one go.
+const PART: usize = 16;
 
 impl Net {
     pub fn new(dims: &[usize], gain: f32, cap: f64, r: &mut crate::math::Rng) -> Self {
@@ -212,7 +222,7 @@ impl Net {
             unsafe {
                 for q in 0..nb { pairs(&x[q * pi..][..pi], &mut m.tiles[q * k..][..k]); }
                 let p = y.as_mut_ptr() as *mut f32;
-                mult(po / 16, nb, k, l.fwd.as_ptr(), m.tiles.as_ptr(), |r, q| p.add((q * po + r * 16) * 16), 64);
+                mult(po / 16, nb, k, l.fwd.as_ptr(), m.tiles.as_ptr(), |r, q| p.add((q * po + r * 16) * 16), 64, false);
             }
             let last = i + 1 == self.l.len();
             for q in 0..nb { for o in 0..po { let v = &mut y[q * po + o]; let s = *v + F::of(l.b[o]); *v = if last { s } else { elu(s) }; } }
@@ -230,7 +240,7 @@ impl Net {
                 let d = &m.dy[i][h * nb * po..][..nb * po];
                 for q in 0..nb { pairs(&d[q * po..][..po], &mut m.tiles[q * k..][..k]); }
                 let p = m.dx.as_mut_ptr() as *mut f32;
-                mult(pi / 16, nb, k, l.bwd.as_ptr(), m.tiles.as_ptr(), |r, q| p.add((q * pi + r * 16) * 16), 64);
+                mult(pi / 16, nb, k, l.bwd.as_ptr(), m.tiles.as_ptr(), |r, q| p.add((q * pi + r * 16) * 16), 64, false);
             }
             if i > 0 {
                 let x = &m.x[i][h * nb * pi..][..nb * pi];
@@ -243,28 +253,45 @@ impl Net {
     /// Slopes of the weights over the first `steps` steps, written over `g`.
     pub fn slopes(&self, m: &mut Memo, steps: usize, g: &mut Grad) {
         let nb = m.nb;
-        let n = steps * nb / 2;
+        let all = steps * nb / 2;
         for (i, l) in self.l.iter().enumerate() {
             let (pi, po) = (l.pi, l.po);
             let (x, d) = (&m.x[i], &m.dy[i]);
-            unsafe {
-                for s in 0..n {
-                    let (d0, d1) = (&d[2 * s * po..][..po], &d[(2 * s + 1) * po..][..po]);
-                    for t in 0..po / 16 { let o = &mut m.a[t * n + s]; for r in 0..16 { _mm512_store_si512(o.0.as_mut_ptr().add(r * 32) as *mut __m512i, join(d0[t * 16 + r], d1[t * 16 + r])); } }
-                    let (x0, x1) = (&x[2 * s * pi..][..pi], &x[(2 * s + 1) * pi..][..pi]);
-                    for t in 0..pi / 16 {
-                        let mut r = [_mm512_setzero_si512(); 16];
-                        for j in 0..16 { r[j] = join(x0[t * 16 + j], x1[t * 16 + j]); }
-                        flip(&mut r);
-                        let o = &mut m.b[t * n + s];
-                        for j in 0..16 { _mm512_store_si512(o.0.as_mut_ptr().add(j * 32) as *mut __m512i, r[j]); }
+            // A stretch at a time, so that all of it stays in the core's own cache.
+            for from in (0..all).step_by(PART) {
+                let n = PART.min(all - from);
+                unsafe {
+                    for s in 0..n {
+                        let at = from + s;
+                        let (d0, d1) = (&d[2 * at * po..][..po], &d[(2 * at + 1) * po..][..po]);
+                        for t in 0..po / 16 { let o = &mut m.a[t * n + s]; for r in 0..16 { _mm512_store_si512(o.0.as_mut_ptr().add(r * 32) as *mut __m512i, join(d0[t * 16 + r], d1[t * 16 + r])); } }
+                        let (x0, x1) = (&x[2 * at * pi..][..pi], &x[(2 * at + 1) * pi..][..pi]);
+                        for t in 0..pi / 16 {
+                            let mut r = [_mm512_setzero_si512(); 16];
+                            for j in 0..16 { r[j] = join(x0[t * 16 + j], x1[t * 16 + j]); }
+                            flip(&mut r);
+                            let o = &mut m.b[t * n + s];
+                            for j in 0..16 { _mm512_store_si512(o.0.as_mut_ptr().add(j * 32) as *mut __m512i, r[j]); }
+                        }
                     }
+                    let p = g.w[i].as_mut_ptr();
+                    mult(po / 16, pi / 16, n, m.a.as_ptr(), m.b.as_ptr(), |r, q| p.add(r * 16 * pi + q * 16), pi * 4, from > 0);
                 }
-                let p = g.w[i].as_mut_ptr();
-                mult(po / 16, pi / 16, n, m.a.as_ptr(), m.b.as_ptr(), |r, q| p.add(r * 16 * pi + q * 16), pi * 4);
             }
-            for o in 0..po { let mut s = F::ZERO; for k in 0..2 * n { s += d[k * po + o]; } g.b[i][o] = s.sum(); }
+            for o in 0..po { let mut s = F::ZERO; for k in 0..2 * all { s += d[k * po + o]; } g.b[i][o] = s.sum(); }
         }
+    }
+
+    /// Weights of one layer, a row for every output, and its offsets.
+    pub fn layer(&self, i: usize) -> (Vec<f32>, Vec<f32>) { let l = &self.l[i]; ((0..l.no).flat_map(|o| l.w[o * l.pi..][..l.ni].to_vec()).collect(), l.b[..l.no].to_vec()) }
+
+    /// Inputs that never moved have weights nobody trained. Silences those, for a lesson in which they start to move.
+    pub fn revive(&mut self, name: &str) {
+        let l = &mut self.l[0];
+        let mut n = 0;
+        for i in 0..l.ni { if self.norm.var[i] < 1e-9 { n += 1; for o in 0..l.no { for a in [&mut l.w, &mut l.m, &mut l.v] { a[o * l.pi + i] = 0.0; } } } }
+        if n > 0 { println!("{name}: {n} inputs start from nothing"); }
+        self.pack();
     }
 
     pub fn nudge(&mut self, j: usize, d: f32) { self.l.last_mut().unwrap().b[j] += d; }

@@ -11,6 +11,8 @@ pub mod gun;
 pub mod joint;
 #[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))]
 pub mod learn;
+#[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))]
+pub mod teach;
 pub mod math;
 pub mod person;
 #[cfg(not(target_arch = "wasm32"))]
