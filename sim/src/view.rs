@@ -150,13 +150,14 @@ impl Views {
         // What moved while the shutter was open is smeared along its way.
         let open = 0.5 * (w.tick - since.min(w.tick)) as f64 * h;
         for c in &w.gas.clouds {
-            let mut s = c.spread;
+            let (at, mut s) = c.now(w.tick, h);
             let way = c.v * open.min(((w.tick - c.first) as f64 + 1.0) * h);
             s.along(way.clamp_length_max(0.35), 1.0 / 12.0);
-            vec(&mut of[id::CLOUDS], c.now(w));
+            vec(&mut of[id::CLOUDS], at);
             put(&mut of[id::CLOUDS], &s.0);
             put(&mut of[id::CLOUDS], &[c.area, if c.of == crate::gas::SMOKE { -1.0 } else { c.of as f64 }]);
         }
+        w.gas.shine(w.tick, h);
         // All the burning gas of one shot as one lamp. The share of a glow that eyes see grows about as the seventh power
         // of its temperature.
         for f in w.gas.flashes.clone() {
