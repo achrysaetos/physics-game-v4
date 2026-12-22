@@ -702,7 +702,7 @@ impl Instinct {
                 let k = &w.kin[x.body as usize];
                 let gone = (k.x + k.q * x.at - w.origin(p.seg[[7, 11][i]])).length() > 0.42 * p.def.height;
                 let held = w.tick.saturating_sub(self.arm[i].from) as f64 * w.rates.h;
-                if gone || x.short > 0.2 || backed && held > 0.5 || since > 0.7 + 0.5 * i as f64 || self.down || self.posture.lowers() == Some(i) {
+                if gone || x.short > 0.2 || x.over() || backed && held > 0.5 || since > 0.7 + 0.5 * i as f64 || self.down || self.posture.lowers() == Some(i) {
                     self.arm[i].task = Task::Free;
                     self.arm[i].from = soon;
                     // After one try it is a while before the next.

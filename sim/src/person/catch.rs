@@ -31,7 +31,7 @@ pub struct Catch {
     hooked: bool,
     /// What is left of the fingers' strength, 1 when they close.
     left: f64,
-    /// For how long the arm has fallen short of it, s.
+    /// For how long the arm has fallen short of it, or the body has moved away from it, s.
     pub short: f64,
 }
 
@@ -101,7 +101,7 @@ impl Reach<'_> {
         // Behind the back an arm keeps to its own side and low.
         let chest = w.origin(p.seg[CHEST]);
         // The floor is for whoever has gone down.
-        let own = |at: V3| at.y > p.balance.floor + 0.3 && { let x = side(ck.conjugate() * (at - chest), self.i == 0); x.z > 0.05 || x.x > 0.12 && at.y < s.y - 0.15 };
+        let own = |at: V3| at.y > p.balance.floor + 0.3 && { let x = side(ck.conjugate() * (at - chest), self.i == 0); x.z > 0.05 || x.x > 0.12 && at.y < s.y - 0.32 };
         spots.into_iter().filter(|x| own(x.3)).take(8).find_map(|(_, body, collider, at, n)| {
             // On a table it lies as it comes. On a wall in front the fingers point up, on one behind the back down or out.
             let out = side(V3::X, self.i == 0);
@@ -120,6 +120,9 @@ impl Reach<'_> {
 impl Catch {
     /// The spot in the room, and the way its surface faces.
     pub fn spot(&self, w: &World) -> (V3, V3) { let k = &w.kin[self.body as usize]; (k.x + k.q * self.at, k.q * self.n) }
+
+    /// Whether the grip has given out.
+    pub fn over(&self) -> bool { self.met && self.left <= 0.0 }
 
     /// How hard it holds, N.
     pub fn pull(&self, w: &World) -> f64 { self.hold.map_or(0.0, |h| w.holds[h as usize].force(w.rates.h).length()) }
@@ -156,12 +159,12 @@ impl Catch {
         // On a table something loose may lie between.
         let touches = high < if n.y > 0.7 { 0.16 } else { 0.09 } && r.p.load_now(w, [HAND_L, HAND_R][r.i]) > 5.0;
         // Wherever it strikes the surface it was sent to, there it stays.
-        if !self.met && (high.abs() < 0.03 && apart.length() < 0.12 || touches && high > -0.03 && apart.length() < 0.35) { 
+        if !self.met && (high.abs() < 0.03 && apart.length() < 0.12 || touches && high > -0.03 && apart.length() < 0.35) {
             self.slide(r, w, palm);
             let (at, n) = self.spot(w);
             self.met = (palm - at - n * (palm - at).dot(n)).length() < 0.05;
         }
-        if self.slim && self.met { self.short = 0.0; } else if self.met {
+        if self.met && !self.slim {
             // It stays where it came down for as long as friction and fingers keep it there.
             if apart.length() > 0.02 { self.slide(r, w, palm - apart.normalize() * 0.02); }
         } else {
@@ -170,9 +173,9 @@ impl Catch {
             if miss.length() > 0.05 && (told - at).length() < 0.08 {
                 self.short += dt;
                 let mut to = at + (miss - n * miss.dot(n)) * (dt / 0.05).min(1.0);
-                to.y = to.y.min(w.origin(r.p.seg[[7, 11][r.i]]).y.max(at.y));
+                to.y = to.y.min(at.y.max(w.origin(r.p.seg[[7, 11][r.i]]).y - 0.1));
                 self.slide(r, w, to);
-            } else { self.short = 0.0; }
+            } else { self.short = (self.short - 2.0 * dt).max(0.0); }
         }
         let (at, n) = self.spot(w);
         let along = w.kin[self.body as usize].q * self.along;
@@ -197,7 +200,10 @@ impl Catch {
         let pads_at = w.kin[hand].x + hq * pads;
         let (at, n) = self.spot(w);
         let able = r.p.muscles[[7, 11][r.i]].cap_pos.x * r.p.vigor * r.p.tone;
-        if !wanted { self.left -= dt / 0.12; }
+        // Nobody holds on to what they are walking away from.
+        let leaves = w.kin[r.p.seg[CHEST] as usize].v.dot(n) > 0.25 && n.y < 0.5;
+        if leaves && !self.met { self.short += dt; }
+        if !wanted || leaves && !self.slim { self.left -= dt / 0.12; }
         let near = (pads_at - at).dot(n);
         if self.hold.is_none() && wanted && self.met && self.left > 0.2 && near.abs() < 0.05 {
             let k = &w.kin[self.body as usize];
