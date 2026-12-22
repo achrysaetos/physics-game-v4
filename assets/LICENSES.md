@@ -93,3 +93,10 @@ Every picture on the people is painted by `assets/people/build/` from these. Hai
 | Name | Source | License | Used for |
 |---|---|---|---|
 | Roboto Condensed Bold | https://www.npmjs.com/package/roboto-fontface (0.10.0, unpacked to TTF) | Apache 2.0, Copyright 2011 Google Inc. | guns: engraved lettering, `assets/guns/common/roboto-condensed-bold.ttf` |
+
+## Code that ships in the page
+
+| Name | Source | License | Used for |
+|---|---|---|---|
+| three 0.188 | https://github.com/mrdoob/three.js | MIT | WebGL2 layer |
+| meshoptimizer 1.1.1 | https://github.com/zeux/meshoptimizer | MIT | simpler shapes for things far away |

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { depthTexture, glsl, Pass, target, u, type Uniforms } from './gl';
+import { depthTexture, target, u, type Uniforms } from './gl';
 import type { RoomSpec } from './frame';
 import { levelsOf, pickLevel } from './lod';
 import { Kind, type Batch } from './surfaces';
@@ -15,7 +15,6 @@ export class SunShadow {
   readonly map = depthTexture(WIDE, HIGH, THREE.UnsignedShortType);
   private readonly rt = target(WIDE, HIGH, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }], this.map);
   private readonly stillRt = target(WIDE, HIGH, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }], depthTexture(WIDE, HIGH, THREE.UnsignedShortType));
-  private readonly restore = new Pass('sun-still', glsl('uniform sampler2D uStill;\nout vec4 oColor;\nvoid main() { gl_FragDepth = texelFetch(uStill, ivec2(gl_FragCoord.xy), 0).r; oColor = vec4(0.0); }'), { uStill: u(this.stillRt.depthTexture) }, { depthTest: true, depthWrite: true, depthFunc: THREE.AlwaysDepth });
   private kept = new Set<Batch>();
   private age = 0;
   private holes = -1;
@@ -63,7 +62,14 @@ export class SunShadow {
     this.camera.projectionMatrixInverse.copy(this.viewProj).invert();
   }
 
-  compile(r: THREE.WebGLRenderer): Promise<unknown> { return this.restore.compile(r); }
+  private restore(r: THREE.WebGLRenderer): void {
+    const gl = r.getContext() as WebGL2RenderingContext;
+    // Asking for a framebuffer may build it, which binds it: both first, then the bindings.
+    const from = framebuffer(r, this.stillRt), to = framebuffer(r, this.rt);
+    r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, from); r.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to);
+    gl.blitFramebuffer(0, 0, WIDE, HIGH, 0, 0, WIDE, HIGH, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+  }
 
   /** The room and whatever lies still in it are drawn once and kept; only what moves is drawn every frame. */
   render(r: THREE.WebGLRenderer, batches: readonly Batch[], holes: number): void {
@@ -74,11 +80,15 @@ export class SunShadow {
       this.kept = new Set(still); this.holes = holes; this.age = 0;
     }
     this.age++;
-    r.setRenderTarget(this.rt); r.clear(true, true, false);
-    this.restore.run(r, this.rt);
+    this.restore(r);
     draw(r, this.scene, this.camera, this.rt, batches.filter((b) => !this.kept.has(b)), sun, false);
   }
 }
+
+const framebuffer = (r: THREE.WebGLRenderer, rt: THREE.WebGLRenderTarget) => {
+  r.initRenderTarget(rt);
+  return (r.properties.get(rt) as { __webglFramebuffer: WebGLFramebuffer }).__webglFramebuffer;
+};
 
 const FRUSTUM = new THREE.Frustum(), CLIP = new THREE.Matrix4();
 

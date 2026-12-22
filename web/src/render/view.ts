@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { u, type Uniforms } from './gl';
 import type { CameraState, RoomSpec } from './frame';
+import { FINEST } from './quality';
 
 const halton = (i: number, b: number): number => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 
@@ -23,7 +24,7 @@ export class View {
     uViewProj: u(this.viewProj), uInvViewProj: u(new THREE.Matrix4()), uViewProjNJ: u(this.viewProjNJ),
     uPrevViewProjNJ: u(this.prevViewProjNJ), uView: u(new THREE.Matrix4()), uRes: u(new THREE.Vector4()),
     uProjInfo: u(new THREE.Vector4()), uCam: u(new THREE.Vector3()), uCamFwd: u(new THREE.Vector3()),
-    uJitter: u(new THREE.Vector2()), uTime: u(0), uExposure: u(1), uFrame: u(0), uRoom: u(new THREE.Vector3()),
+    uJitter: u(new THREE.Vector2()), uTime: u(0), uExposure: u(1), uFrame: u(0), uEffort: u(new THREE.Vector4(...FINEST.effort)), uRoom: u(new THREE.Vector3()),
   };
 
   reset(): void { this.fresh = true; }
