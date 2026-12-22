@@ -340,8 +340,6 @@ fn heed(p: &Person, w: &World, vel: [f64; 2]) -> [f64; 2] {
 impl Life {
     pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, lain: 0.0, idle: 0.0, slack: 0.0, low: 0.0, tumble: Default::default(), eased: None } }
 
-    /// The velocity it is after at this moment.
-    pub fn going(&self) -> [f64; 2] { self.eased.map_or([0.0; 2], |e| e.0) }
     /// On the way up from the floor, or crawling.
     pub fn rises(&self) -> bool { self.low > 0.3 }
     /// Lying there or on the way up from it.
