@@ -54,7 +54,7 @@ def action(t, gun, at, rng):
             part(0.42, "pump_rear_stop", 2.2, 2.6), part(0.43, "case_ejector", 0.05, 2.5), part(0.60, "round_chamber", 0.3, 1.5), part(0.63, "pump_forward_lock", 2.4, 2.4)]
 
 
-def drop(t, body, mat, mass, floor, at, h, e=0.45, radius=0.005, ident=100, rng=None, stop=0.12, spin=1.0):
+def drop(t, body, mat, mass, floor, at, h, e=0.55, radius=0.005, ident=100, rng=None, stop=0.12, spin=1.0):
     """A thing falling from h and bouncing to rest, as the solver would report it."""
     rng = rng or np.random.default_rng(1)
     out = []

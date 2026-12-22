@@ -20,11 +20,6 @@ const MAX_BURSTS: usize = 40;
 const MAX_SHOWERS: usize = 14;
 const MAX_QUEUE: usize = 6000;
 
-/// Loudness law: a source of `p` pascal at one metre is drawn at K p^GAMMA of full scale, so
-/// a breath and a rifle fit one output while each waveform stays linear.
-const GAMMA: f32 = 0.435;
-const K: f32 = 0.172;
-
 pub struct Engine {
     pub mats: Materials,
     pub room: Room,
@@ -224,7 +219,7 @@ impl Engine {
     }
 
     pub fn loud(&self, pa: f32) -> f32 {
-        if self.raw { 1.0 } else { K * pa.max(1e-5).powf(GAMMA - 1.0) }
+        if self.raw { 1.0 } else { law(pa) }
     }
 
     pub fn dt(&self) -> f64 {
@@ -456,8 +451,8 @@ impl Engine {
         let u = (t.car.0 / t.car.1 - 0.5) * t.car.1 / 1.7;
         let car = t.car.2 * (-u * u).exp();
         t.sway += (t.rng.bi() - t.sway) * (0.4 * dt * b.n as f32).min(1.0);
-        let street = 1.35e-3 * (1.0 + 0.5 * t.sway) * (1.0 + 2.2 * car);
-        let wind = 0.55e-3;
+        let street = 0.85e-3 * (1.0 + 0.5 * t.sway) * (1.0 + 2.2 * car);
+        let wind = 0.40e-3;
         let (fl, fh) = (115.0, (420.0 + 500.0 * car).min(b.top()));
         t.svf[0].set(fl, 0.6, dt);
         t.svf[1].set(fl, 0.6, dt);
@@ -472,7 +467,7 @@ impl Engine {
             let (p, q) = (0.8 * c + 0.6 * x, 0.8 * c + 0.6 * y);
             t.phase += 50.0 * dt;
             let w = 2.0 * std::f32::consts::PI * t.phase;
-            let hum = 2.6e-4 * ((2.0 * w).sin() + 0.35 * (4.0 * w).sin() + 0.22 * (6.0 * w + 0.7).sin() + 0.08 * (12.0 * w).sin());
+            let hum = 1.8e-4 * ((2.0 * w).sin() + 0.35 * (4.0 * w).sin() + 0.22 * (6.0 * w + 0.7).sin() + 0.08 * (12.0 * w).sin());
             t.lp[0] += ka * (t.rng.white() * aa - t.lp[0]);
             t.lp[1] += ka * (t.rng.white() * aa - t.lp[1]);
             l[i] += (t.svf[0].band(p * al) + t.svf[2].band(p * ah)) * gl + hum + t.lp[0];

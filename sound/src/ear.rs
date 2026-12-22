@@ -8,6 +8,7 @@ pub struct Ear {
     dull: f32,
     lp: [[f32; 2]; 2],
     hp: [[f32; 2]; 2],
+    level: [f32; 2],
     phase: [f32; 3],
     pub bypass: bool,
 }
@@ -27,7 +28,7 @@ fn bend(x: f32) -> f32 {
 
 impl Ear {
     pub fn new(sr: f32) -> Self {
-        Ear { sr, dose: 0.0, dull: 0.0, lp: [[0.0; 2]; 2], hp: [[0.0; 2]; 2], phase: [0.0; 3], bypass: false }
+        Ear { sr, dose: 0.0, dull: 0.0, lp: [[0.0; 2]; 2], hp: [[0.0; 2]; 2], level: [0.0; 2], phase: [0.0; 3], bypass: false }
     }
     pub fn clear(&mut self) {
         let keep = self.bypass;
@@ -41,7 +42,8 @@ impl Ear {
     pub fn run(&mut self, l: &mut [f32], r: &mut [f32], scale: f32, volume: f32) {
         let n = l.len();
         let dt = 1.0 / self.sr;
-        let kh = 1.0 - (-2.0 * PI * 16.0 * dt).exp();
+        // Slowed sound piles up below hearing, where it would only push the speaker cone.
+        let kh = 1.0 - (-2.0 * PI * 16.0 * scale.max(1e-3).powf(-0.25).min(3.2) * dt).exp();
         if self.bypass {
             return;
         }
@@ -58,6 +60,7 @@ impl Ear {
         let kl = 1.0 - (-2.0 * PI * fc.min(0.45 * self.sr) * dt).exp();
         let open = (1.0 - self.dull * 6.0).max(0.0);
         let ring = 0.0075 * self.dull * self.dull;
+        let hold = (-dt / 0.03).exp();
         for i in 0..n {
             let d = before + (self.dull - before) * i as f32 / n as f32;
             let g = 1.0 - 0.72 * d;
@@ -66,15 +69,19 @@ impl Ear {
             self.phase[2] += 3940.0 * dt;
             let t: f32 = [0.6, 0.45, 0.3].iter().zip(&self.phase).map(|(a, p)| a * (2.0 * PI * p).sin()).sum();
             for (e, x) in [&mut l[i], &mut r[i]].into_iter().enumerate() {
+                // Recruitment: a deafened ear loses quiet sounds and still hears loud ones as loud.
+                let env = &mut self.level[e];
+                *env = x.abs().max(*env * hold);
+                let heard = 0.8 * *env / (*env + 0.25);
                 let z = &mut self.lp[e];
                 z[0] += kl * (*x - z[0]);
                 z[1] += kl * (z[0] - z[1]);
-                let y = z[1] + (*x - z[1]) * open;
+                let y = z[1] + (*x - z[1]) * open.max(heard);
                 let h = &mut self.hp[e];
                 h[0] += kh * (y - h[0]);
                 let y = y - h[0];
                 h[1] += kh * (y - h[1]);
-                let y = (y - h[1]) * g + ring * t * if e == 0 { 1.0 } else { 0.8 };
+                let y = (y - h[1]) * (g + (1.0 - g) * heard) + ring * t * if e == 0 { 1.0 } else { 0.8 };
                 *x = bend(y) * volume;
             }
         }

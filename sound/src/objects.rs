@@ -97,7 +97,7 @@ impl Maker<'_> {
             return;
         }
         let ka = 2.0 * PI * f / 344.0 * self.size;
-        let chi = self.chi * ka * ka / (1.0 + ka * ka);
+        let chi = self.chi * ka / (1.0 + ka * ka).sqrt();
         let gain = AIR * 2.0 * PI * f * self.area * chi / (4.0 * PI * self.mass * 0.25) * weight * self.rng.range(0.6, 1.3);
         let sigma = PI * f * self.eta * self.rng.range(0.75, 1.35);
         self.out.push(Mode { f, sigma, gain });
@@ -120,18 +120,22 @@ pub fn modes(kind: Kind, m: &Mat, mass: f32, rng: &mut Rng) -> Vec<Mode> {
         Kind::Case { r, len, wall, full } => {
             k.area = 2.0 * PI * r * len;
             k.size = r;
-            k.chi = 0.030;
+            k.chi = 0.110;
             k.eta = if full { 0.02 } else { 0.0021 };
             let drop = if full { 0.72 } else { 1.0 };
             let ring = |n: f32, w: f32| {
                 w * c / (2.0 * PI * (12.0f32 * (1.0 - m.nu * m.nu)).sqrt() * r * r) * n * (n * n - 1.0) / (n * n + 1.0).sqrt()
             };
-            for n in 2..6 {
-                for (w, s, a) in [(0.80, 1.0, 0.8), (1.0, 1.06, 1.0), (1.45, 1.10, 0.5)] {
-                    let f = ring(n as f32, wall * w) * s * drop;
-                    k.put(f, a / (n as f32 - 1.0));
-                    k.put(f * 1.012, 0.8 * a / (n as f32 - 1.0));
-                }
+            // Mouth, waist and web flex at different heights along the shell; each pair splits
+            // a little because no fired case is round, and the split beats.
+            for (w, a) in [(0.62, 0.45), (0.80, 0.9), (1.0, 1.0), (1.24, 0.75), (1.55, 0.6), (1.95, 0.5)] {
+                let f = ring(2.0, wall * w) * drop;
+                k.put(f, a);
+                let split = k.rng.range(1.006, 1.02);
+                k.put(f * split, 0.8 * a);
+            }
+            for (w, a) in [(0.66, 0.5), (0.85, 0.5), (1.1, 0.4)] {
+                k.put(ring(3.0, wall * w) * drop, a);
             }
             k.put(3.56 / (len * len) * c * r * 0.707 * drop, 0.6);
         }
@@ -150,6 +154,7 @@ pub fn modes(kind: Kind, m: &Mat, mass: f32, rng: &mut Rng) -> Vec<Mode> {
         Kind::Bar { len, r } => {
             k.area = 2.0 * PI * r * len;
             k.size = r.max(0.25 * len);
+            k.eta = m.eta.max(if len < 0.08 { 0.008 } else { 0.004 });
             let f1 = 3.56 / (len * len) * c * r * 0.5;
             for (i, a) in [1.0, 2.757, 5.404, 8.933, 13.34, 18.64].iter().enumerate() {
                 k.put(f1 * a, 1.0 / (1.0 + 0.35 * i as f32));
@@ -170,8 +175,8 @@ pub fn modes(kind: Kind, m: &Mat, mass: f32, rng: &mut Rng) -> Vec<Mode> {
         Kind::Gun { long } => {
             k.area = if long { 0.10 } else { 0.03 };
             k.size = if long { 0.12 } else { 0.06 };
-            k.chi = 0.008;
-            k.eta = 0.014;
+            k.chi = 0.013;
+            k.eta = 0.013;
             let set: &[f32] = if long {
                 &[310.0, 540.0, 905.0, 1340.0, 1980.0, 2670.0, 3480.0, 4600.0, 5900.0, 7600.0, 9900.0, 12_900.0, 16_800.0]
             } else {
@@ -235,7 +240,8 @@ pub fn contact_time(m: f32, r: f32, stiff: f32, v: f32) -> f32 {
 /// Mass per square metre that a wall or top shows to a sudden push.
 pub fn backing(m: &Mat, thick: f32) -> f32 {
     match m.family {
-        Family::Stone => 480.0,
+        Family::Stone => 1600.0,
+        Family::Metal => 90.0,
         _ => (m.rho * thick).clamp(4.0, 480.0),
     }
 }

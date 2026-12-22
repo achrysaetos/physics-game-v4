@@ -7,6 +7,14 @@ use std::f32::consts::PI;
 pub const MODES: usize = 24;
 pub const GRAINS: usize = 48;
 
+/// Loudness law: a source of `pa` pascal at one metre is drawn at K pa^GAMMA of full scale, so
+/// a breath and a rifle fit one output while each waveform stays linear.
+pub fn law(pa: f32) -> f32 {
+    const GAMMA: f32 = 0.435;
+    const K: f32 = 0.25;
+    K * pa.max(1e-5).powf(GAMMA - 1.0)
+}
+
 #[derive(Clone, Copy)]
 pub enum Wave {
     /// Blast wave: positive phase `t`, decay `b`, then suction.
@@ -569,12 +577,12 @@ pub struct Breath {
     gurgle_goal: f32,
     wander: f32,
     rng: Rng,
-    pub loud: f32,
+    pub raw: bool,
 }
 
 const NOSE: [(f32, f32, f32); 5] = [(300.0, 0.55, 1.6), (980.0, 0.75, 1.8), (2150.0, 0.45, 2.2), (3300.0, 0.18, 2.5), (5200.0, 0.10, 1.0)];
-const MOUTH_OUT: [(f32, f32, f32); 5] = [(640.0, 0.60, 2.2), (1280.0, 0.75, 2.8), (2500.0, 0.50, 3.5), (3550.0, 0.32, 3.5), (5600.0, 0.18, 0.9)];
-const MOUTH_IN: [(f32, f32, f32); 5] = [(520.0, 0.28, 2.0), (1650.0, 0.70, 2.8), (2800.0, 0.62, 3.2), (3900.0, 0.42, 3.0), (6400.0, 0.30, 0.9)];
+const MOUTH_OUT: [(f32, f32, f32); 5] = [(640.0, 0.60, 2.2), (1280.0, 0.75, 2.8), (2500.0, 0.50, 3.5), (3550.0, 0.22, 3.5), (5600.0, 0.10, 0.9)];
+const MOUTH_IN: [(f32, f32, f32); 5] = [(520.0, 0.28, 2.0), (1650.0, 0.70, 2.8), (2800.0, 0.48, 3.2), (3900.0, 0.26, 3.0), (6400.0, 0.15, 0.9)];
 
 impl Breath {
     pub fn new(key: u64, e: usize, size: f32, female: bool, seed: u64) -> Self {
@@ -601,7 +609,7 @@ impl Breath {
             gurgle_goal: 0.0,
             wander,
             rng,
-            loud: 1.0,
+            raw: false,
         }
     }
     pub fn render(&mut self, b: &Block, out: &mut [f32]) -> bool {
@@ -644,13 +652,16 @@ impl Breath {
             self.air[i].set(f, q, dt);
             amp[i] = r * band_noise_amp(f, q, b.rate());
         }
-        let vowel = [(470.0, 6.0, 1.0), (1120.0, 8.0, 0.35), (2450.0, 9.0, 0.10)];
+        let vowel = [(480.0, 3.5, 1.0), (1120.0, 6.0, 0.45), (2450.0, 8.0, 0.14)];
         for i in 0..3 {
             self.vow[i].set((vowel[i].0 * k_len).min(b.top()), vowel[i].1, dt);
         }
         let f0 = if self.female { 195.0 } else { 104.0 } * k_len * self.pitch * (1.0 + 0.35 * blow) * (1.0 - 0.22 * (self.out_t / 0.8).min(1.0));
-        let turb = 1.5e-3 * u.powf(1.56) * (1.0 + 0.5 * pain) * self.loud;
-        let voice = 0.026 * self.moan * self.loud;
+        // Turbulent noise from 22 dB at rest to about 55 dB SPL when panting, at one metre.
+        let hiss = 1.5e-3 * u.powf(1.56) * (1.0 + 0.5 * pain);
+        let loud = if self.raw { 1.0 } else { law(4.0 * hiss.max(4e-4)) };
+        let turb = hiss * loud;
+        let voice = 0.019 * (self.moan + blow) * loud;
         self.bubbles.tune(b.dt, false);
         if wet > 0.03 && u > 0.05 {
             let rate = 55.0 * wet * (u / 0.6).min(2.0);
@@ -658,7 +669,7 @@ impl Breath {
                 let i = (self.rng.next() % 8) as usize;
                 let f = self.rng.log_range(260.0, 1500.0);
                 self.bubbles.set_mode(i, f, PI * f * self.rng.range(0.05, 0.12));
-                self.bubbles.re[i] = 0.006 * wet * (u / 0.6).min(1.6) * self.rng.spread(0.7) * self.loud;
+                self.bubbles.re[i] = 0.0022 * wet * (u / 0.6).min(1.6) * self.rng.spread(0.55) * loud;
                 self.bubbles.im[i] = 0.0;
             }
             if self.rng.uni() < 42.0 * span {

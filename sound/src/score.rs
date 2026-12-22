@@ -15,14 +15,17 @@ struct Gun {
     bullet_len: f32,
     /// Peak of the escaping gas noise, Hz.
     jet: f32,
-    /// How readily the leftover powder burns outside the muzzle.
+    /// Level of that noise against the shock.
+    hiss: f32,
+    /// Centre of the rumble from gas burning outside the muzzle, Hz, and its level.
+    boom: f32,
     flash: f32,
 }
 
 const GUNS: [Gun; 3] = [
-    Gun { bore: 6.36e-5, barrel: 0.102, calibre: 9.0e-3, bullet_len: 0.0155, jet: 2600.0, flash: 0.20 },
-    Gun { bore: 2.55e-5, barrel: 0.368, calibre: 5.7e-3, bullet_len: 0.0230, jet: 3400.0, flash: 0.42 },
-    Gun { bore: 2.69e-4, barrel: 0.470, calibre: 18.5e-3, bullet_len: 0.0250, jet: 1150.0, flash: 0.30 },
+    Gun { bore: 6.36e-5, barrel: 0.102, calibre: 9.0e-3, bullet_len: 0.0155, jet: 1900.0, hiss: 0.13, boom: 520.0, flash: 0.24 },
+    Gun { bore: 2.55e-5, barrel: 0.368, calibre: 5.7e-3, bullet_len: 0.0230, jet: 3900.0, hiss: 0.40, boom: 400.0, flash: 0.30 },
+    Gun { bore: 2.69e-4, barrel: 0.470, calibre: 18.5e-3, bullet_len: 0.0250, jet: 950.0, hiss: 0.15, boom: 165.0, flash: 0.62 },
 ];
 
 struct Part {
@@ -134,7 +137,9 @@ impl Engine {
         }
         let stiff = pair_stiffness(&ma, &mb);
         let tip = if radius > 1e-4 { radius.min(0.05) } else { 1.5e-3 };
-        let len = contact_time(mass, tip, stiff, v) * rng.range(0.88, 1.15);
+        // Grit and paste crush before stone bites, so rough floors give longer, duller contacts than tile.
+        let crush = |m: &Mat, id: usize| if m.family == Family::Stone && self.mats.name(id) != "tile" { 1.7 } else { 1.0 };
+        let len = contact_time(mass, tip, stiff, v) * rng.range(0.88, 1.15) * crush(&ma, mats.0) * crush(&mb, mats.1);
 
         let tiny = |m: &Mat, id: i32| id > 0 && (mass < 0.0022 || (matches!(m.family, Family::Glass | Family::Stone | Family::Board) && mass < 0.09));
         if tiny(&ma, ids.0) || tiny(&mb, ids.1) {
@@ -210,7 +215,8 @@ impl Engine {
             let g = self.loud(push);
             let e = self.emitter(at, None);
             self.add_shock(Shock { e, t0: t, p: push * g, wave: Wave::Push { t: len } });
-            let grit = Burst::new(e, t, len * 0.5, len * 3.0 + 0.0004, rng.range(3500.0, 6500.0), 0.6, push * g * 0.22, *rng);
+            // Grains crushed under the contact, which is what makes concrete sound dry.
+            let grit = Burst::new(e, t, len * 0.4, len * 2.0 + 0.0006, rng.range(2600.0, 5200.0), 0.5, push * g * 0.55, *rng);
             self.add_burst(grit);
             return;
         }
@@ -221,7 +227,7 @@ impl Engine {
         }
         let g = self.loud(pa);
         let slow = if matches!(m.family, Family::Wood | Family::Board) { 1.5 } else { 1.0 };
-        self.bodies[i].strike(t, len * slow, j * g, direct, 0.0, hash_place(at), None);
+        self.bodies[i].strike(t, len * slow, j * g, direct * 0.5, 0.0, hash_place(at), None);
     }
 
     fn fixed_body(&mut self, id: i32, mat: usize, dims: V3, at: V3) -> usize {
@@ -232,7 +238,7 @@ impl Engine {
                     let (a, b, h) = (dims[0].max(0.2), dims[1].max(0.03), dims[2].min(0.006).max(0.0012));
                     (Kind::Sheet { a, b, h }, m.rho * a * b * h * 1.6)
                 }
-                Family::Stone => (Kind::Sheet { a: 0.3, b: 0.2, h: 0.009 }, 1.2),
+                Family::Stone => (Kind::Sheet { a: 0.17, b: 0.11, h: 0.009 }, 0.12),
                 _ => {
                     let (a, b, h) = (dims[0].clamp(0.2, 2.4), dims[1].clamp(0.04, 0.8), dims[2].clamp(0.004, 0.05));
                     (Kind::Sheet { a, b, h }, m.rho * a * b * h)
@@ -292,9 +298,9 @@ impl Engine {
         let e = self.emitter(at, None);
         let len = if foot { rng.range(0.0035, 0.0055) } else { (0.010 * heavy.powf(0.25) / v.max(0.3).powf(0.3)).clamp(0.004, 0.03) };
         let set: &[(f32, f32, f32)] = if foot {
-            &[(92.0, 60.0, 0.8), (175.0, 75.0, 1.0), (300.0, 100.0, 0.9), (560.0, 170.0, 0.7), (1050.0, 320.0, 0.5), (1900.0, 600.0, 0.35)]
+            &[(92.0, 60.0, 0.55), (175.0, 75.0, 0.8), (300.0, 100.0, 1.0), (560.0, 170.0, 1.1), (1050.0, 320.0, 0.9), (1900.0, 600.0, 0.7)]
         } else {
-            &[(58.0, 34.0, 1.0), (96.0, 42.0, 1.0), (152.0, 60.0, 0.8), (235.0, 85.0, 0.65), (380.0, 130.0, 0.5), (640.0, 230.0, 0.3)]
+            &[(62.0, 36.0, 0.55), (98.0, 44.0, 0.75), (152.0, 60.0, 1.0), (235.0, 85.0, 1.0), (380.0, 130.0, 0.9), (640.0, 230.0, 0.6)]
         };
         let low = if foot { 1.0 } else { heavy.powf(-0.16) };
         let list: Vec<Mode> = set
@@ -304,18 +310,18 @@ impl Engine {
         let dt = self.dt();
         let k = key(PAIR, (rng.next() >> 1) as i32) ^ t.to_bits();
         let mut body = Body::new(k, e, at, &list, 0.0, dt, rng.next() as u64, t);
-        let edge = if foot { len * 0.35 } else { len };
+        let edge = if foot { len * 0.22 } else { len * 0.45 };
         body.strike(t, edge, pa * g * 0.75, 0.0, 0.0, rng.uni(), None);
         self.bodies.push(body);
 
         let slap = pa * g * (v / 3.0).clamp(0.1, 1.6);
         if flesh {
-            self.add_burst(Burst::new(e, t, 0.0012, 0.011 * heavy.powf(0.2), rng.range(420.0, 800.0), 0.6, slap * 0.55, *rng).low());
+            self.add_burst(Burst::new(e, t, 0.0012, 0.011 * heavy.powf(0.2), rng.range(420.0, 800.0), 0.6, slap * 0.80, *rng).low());
             let r = Rng::new(rng.next() as u64);
-            self.add_burst(Burst::new(e, t, 0.004, rng.range(0.04, 0.09), rng.range(1900.0, 3000.0), 0.5, slap * 0.07, r));
+            self.add_burst(Burst::new(e, t, 0.004, rng.range(0.04, 0.09), rng.range(1900.0, 3000.0), 0.5, slap * 0.09, r));
         } else if foot {
             let bright = if hard { 1.0 } else { 0.3 };
-            self.add_burst(Burst::new(e, t, 0.0004, 0.0035, rng.range(1100.0, 1900.0), 0.7, pa * g * 0.30 * bright, *rng));
+            self.add_burst(Burst::new(e, t, 0.0004, 0.0035, rng.range(900.0, 1700.0), 0.6, pa * g * 0.50 * bright, *rng));
             if other.family == Family::Stone {
                 let r = Rng::new(rng.next() as u64);
                 let n = (4.0 + 9.0 * j).min(38.0) * rng.range(0.6, 1.4);
@@ -343,7 +349,7 @@ impl Engine {
         let until = t + (dur.clamp(0.0, 0.1) as f64 * 1.6).max(0.006);
         if soft(&ma) || soft(&mb) {
             let sole = [mats.0, mats.1].iter().any(|m| matches!(self.mats.name(*m), "sole" | "rubber"));
-            let pa = if sole { 0.0032 } else { 0.0020 } * (force / 50.0).powf(0.4) * speed.min(4.0).powf(0.9);
+            let pa = if sole { 0.0022 } else { 0.0011 } * (force / 50.0).powf(0.4) * speed.min(4.0).powf(0.9);
             if self.lost(at, pa * 2.0) {
                 return;
             }
@@ -362,7 +368,7 @@ impl Engine {
         let mass = force / 9.81;
         let grain = (ma.grain + mb.grain) * if radius > 0.0 { 3.2 } else { 1.3 };
         let len = contact_time(mass.max(2e-4), 1.0e-3, pair_stiffness(&ma, &mb), (0.12 * speed).max(0.02));
-        let rough = (speed / 0.9).powf(1.1).min(1.0) * if radius > 0.0 { 0.16 } else { 0.42 };
+        let rough = (speed / 0.6).powf(1.1).min(1.0) * if radius > 0.0 { 0.85 } else { 0.42 };
         for (id, m, mat) in [(ids.0, ma, mats.0), (ids.1, mb, mats.1)] {
             let i = if id > 0 {
                 let known = self.known.get(&id).copied();
@@ -416,7 +422,8 @@ impl Engine {
         let side = 0.626 * reach;
         let ps = 2.05e4 * side.powf(1.25) * rng.range(0.93, 1.07);
         let r0 = (gas * 2.0e6 / 101_325.0).cbrt();
-        let plus = (0.30 * r0 / 344.0 + 0.35 * g.barrel / 1000.0) * rng.range(0.92, 1.08);
+        let slow = g.barrel / (pe / 7.0e7).powf(0.25).clamp(0.4, 1.2) / 1000.0;
+        let plus = (0.32 * r0 / 344.0 + 0.35 * slow) * rng.range(0.92, 1.08);
         let empty = gas * 0.4 / (pe / 330_000.0 * 0.6 * g.bore * 900.0);
         let e = self.emitter(at, Some(axis));
         let k = self.loud(ps);
@@ -437,11 +444,10 @@ impl Engine {
         }
         let mut child = |s: u64| Rng::new(mix(rng.next() as u64 ^ s));
         let (r1, r2, r3, r4) = (child(1), child(2), child(3), child(4));
-        self.add_burst(Burst::new(e, t0, 0.00012, 0.0009 + 1.5 * empty, g.jet * rng.range(0.85, 1.2), 0.42, ps * 0.24, r1));
-        self.add_burst(Burst::new(e, t0, 0.0006, 0.0035 + 3.0 * empty, g.jet * 0.42 * rng.range(0.85, 1.2), 0.5, ps * 0.09, r2));
+        self.add_burst(Burst::new(e, t0, 0.00012, 0.0009 + 1.5 * empty, g.jet * rng.range(0.85, 1.2), 0.42, ps * g.hiss, r1));
+        self.add_burst(Burst::new(e, t0, 0.0006, 0.0035 + 3.0 * empty, g.jet * 0.42 * rng.range(0.85, 1.2), 0.5, ps * g.hiss * 0.4, r2));
         let flash = g.flash * rng.spread(0.35);
-        let boom = (0.16 / plus.max(1e-4)).clamp(170.0, 520.0);
-        self.add_burst(Burst::new(e, t0, 0.0011, 0.0065 + 6.0 * plus, boom * rng.range(0.85, 1.2), 0.8, ps * (0.10 + 0.35 * flash), r3).low());
+        self.add_burst(Burst::new(e, t0, 0.0011, 0.0065 + 6.0 * plus, g.boom * rng.range(0.85, 1.2), 0.8, ps * 0.6 * flash, r3).low());
         self.add_burst(Burst::new(e, t0, 0.004, 0.030, 700.0, 0.4, ps * 0.0035, r4));
 
         let m = v / 344.0;
@@ -557,13 +563,13 @@ impl Engine {
                     "tile" => 1.25,
                     _ => 1.0,
                 };
-                let pa = 24.0 * hit * hard;
+                let pa = 60.0 * hit * hard;
                 let k = self.loud(pa);
                 self.add_shock(Shock { e, t0: t, p: pa * k, wave: Wave::Blast { t: 45e-6 / hard, b: 1.2 } });
-                self.add_burst(Burst::new(e, t, 0.00004, 0.0011, 3600.0 * hard * rng.range(0.85, 1.2), 0.5, pa * k * 0.45, r1));
+                self.add_burst(Burst::new(e, t, 0.00004, 0.0011, 3600.0 * hard * rng.range(0.85, 1.2), 0.5, pa * k * 0.62, r1));
                 self.add_burst(Burst::new(e, t, 0.0003, 0.006, 900.0 * hard * rng.range(0.85, 1.2), 0.6, pa * k * 0.10, r2));
-                self.add_burst(Burst::new(e, t, 0.0005, 0.005, 260.0, 0.9, pa * k * 0.12, r3).low());
-                self.rain(t + 0.02, e, at, up, 46.0 * hit * hard, (2400.0 * hard, 10_500.0), 0.05 / hard, 0.050, r4);
+                self.add_burst(Burst::new(e, t, 0.0005, 0.005, 260.0, 0.9, pa * k * 0.045, r3).low());
+                self.rain(t + 0.02, e, at, up, 46.0 * hit * hard, (2400.0 * hard, 10_500.0), 0.05 / hard, 0.16, r4);
                 if name == "tile" {
                     let i = self.fixed_body(1000 + mat as i32, mat, default_dims(&m), at);
                     let g = self.bodies[i].mode_sum() * j * 0.25;
@@ -572,7 +578,7 @@ impl Engine {
                 }
             }
             (Family::Board | Family::Paper, _) => {
-                let pa = 7.0 * hit.powf(0.7);
+                let pa = 16.0 * hit.powf(0.7);
                 let k = self.loud(pa);
                 self.add_shock(Shock { e, t0: t, p: pa * k, wave: Wave::Push { t: 0.0011 * rng.range(0.85, 1.2) } });
                 self.add_burst(Burst::new(e, t, 0.00025, 0.0038, rng.range(620.0, 860.0), 0.7, pa * k * 0.50, r1));
@@ -582,12 +588,12 @@ impl Engine {
                 let g = self.bodies[i].mode_sum() * j * 0.6;
                 let k = self.loud(g.max(1.0));
                 self.bodies[i].strike(t, 0.0011, j * k, 0.0, 0.0, rng.uni(), None);
-                self.rain(t + 0.01, e, at, up, 70.0 * hit, (650.0, 3600.0), 0.35, 0.016, r3);
+                self.rain(t + 0.01, e, at, up, 70.0 * hit, (650.0, 3600.0), 0.35, 0.05, r3);
             }
             (Family::Metal, _) => {
                 let (id, dims) = self.room.solid_at(at, mat).map(|(i, s)| (i as i32, s.dims())).unwrap_or((1000 + mat as i32, default_dims(&m)));
                 let i = self.fixed_body(id, mat, dims, at);
-                let pa = 30.0 * hit;
+                let pa = 70.0 * hit;
                 let g = self.bodies[i].mode_sum() * j * 0.5 + pa;
                 let k = self.loud(g);
                 self.bodies[i].strike(t, 85e-6 * rng.range(0.85, 1.2), j * k, 0.0, 0.0, rng.uni(), None);
@@ -596,7 +602,7 @@ impl Engine {
                 self.rain(t + 0.01, e, at, up, 9.0 * hit, (5200.0, 14_000.0), 0.006, 0.02, r2);
             }
             (Family::Wood, _) => {
-                let pa = 14.0 * hit;
+                let pa = 30.0 * hit;
                 let k = self.loud(pa);
                 self.add_shock(Shock { e, t0: t, p: pa * k, wave: Wave::Push { t: 0.00055 * rng.range(0.85, 1.2) } });
                 self.add_burst(Burst::new(e, t, 0.0001, 0.0024, rng.range(900.0, 1500.0), 0.7, pa * k * 0.35, r1));
@@ -606,16 +612,21 @@ impl Engine {
                 let k2 = self.loud(g);
                 self.bodies[i].strike(t, 0.00055, j * k2, 0.0, 0.0, rng.uni(), None);
                 self.split(t, e, 5.0 * hit, pa * k * 0.30, 0.009, (900.0, 4200.0), 0.10, r2);
-                self.rain(t + 0.02, e, at, up, 12.0 * hit, (1400.0, 5000.0), 0.10, 0.014, r3);
+                self.rain(t + 0.02, e, at, up, 12.0 * hit, (1400.0, 5000.0), 0.10, 0.05, r3);
             }
             (Family::Glass, _) => {
                 let pa = 18.0 * hit.max(0.4);
                 let k = self.loud(pa);
                 self.add_shock(Shock { e, t0: t, p: pa * k, wave: Wave::Blast { t: 35e-6, b: 1.2 } });
-                self.add_burst(Burst::new(e, t, 0.00003, 0.0012, 7200.0 * rng.range(0.85, 1.2), 0.5, pa * k * 0.35, r1));
+                self.add_burst(Burst::new(e, t, 0.00003, 0.0012, 7200.0 * rng.range(0.85, 1.2), 0.4, pa * k * 0.75, r1));
+                let (id, dims) = self.room.solid_at(at, mat).map(|(i, s)| (i as i32, s.dims())).unwrap_or((1000 + mat as i32, default_dims(&m)));
+                let i = self.fixed_body(id, mat, dims, at);
+                let g = self.bodies[i].mode_sum() * j * 0.6;
+                let k2 = self.loud(g.max(1.0));
+                self.bodies[i].strike(t, 0.0003, j * k2, 0.0, 0.0, rng.uni(), None);
                 if name == "glass_annealed" {
-                    self.split(t, e, 26.0 * hit, pa * k * 0.35, 0.012, (3000.0, 14_000.0), 0.012, r2);
-                    self.rain(t + 0.01, e, at, up, 30.0 * hit, (3200.0, 14_000.0), 0.012, 0.06, r3);
+                    self.split(t, e, 60.0 * hit, pa * k * 0.30, 0.010, (2600.0, 15_000.0), 0.05, r2);
+                    self.rain(t + 0.01, e, at, up, 45.0 * hit, (3200.0, 14_000.0), 0.03, 0.12, r3);
                 }
             }
             (Family::Plastic, _) => {
@@ -671,12 +682,12 @@ impl Engine {
         let e = self.emitter(at, None);
         // Cracks run through toughened glass at about 1500 m/s and branch every centimetre.
         let run = (0.75 * area.sqrt() / 1500.0).max(0.0004);
-        let pa = 7.0 * area.sqrt();
-        let k = self.loud(pa);
+        let pa = 5.0 * area.sqrt();
+        let k = self.loud(pa) * 0.55;
         let r = Rng::new(rng.next() as u64);
         self.add_burst(Burst::new(e, t, run * 0.8, run * 1.6, 8200.0, 0.5, pa * k * 0.5, r));
         let r = Rng::new(rng.next() as u64);
-        self.add_shower(Shower { e: [e; 3], t0: t, rain: Rain::Front { t: run * 3.0, after: 0.045 }, count: 160.0 * area, f: (3800.0, 17_000.0), loss: 0.02, amp: pa * k * 0.16, spread: 0.8, rng: r });
+        self.add_shower(Shower { e: [e; 3], t0: t, rain: Rain::Front { t: run * 3.0, after: 0.045 }, count: 90.0 * area, f: (3800.0, 17_000.0), loss: 0.09, amp: pa * k * 0.22, spread: 1.0, rng: r });
         let mat = self.mats.id("glass_tempered");
         let dims = self.room.panes.get(pane.max(0) as usize).map(|s| s.dims()).unwrap_or([area.sqrt(), area.sqrt(), 0.01]);
         let i = self.fixed_body(900 + pane.max(0), mat, dims, at);
@@ -704,13 +715,13 @@ impl Engine {
         }
         let dice = (pieces.max(area * 700.0)).min(9000.0);
         let (h0, h1) = ((mid[1] - half).max(0.02), mid[1] + half);
-        let pa = 1.5 * area.sqrt();
-        let k = self.loud(pa);
+        let pa = 0.9 * area.sqrt();
+        let k = self.loud(pa) * 0.5;
         let mut kid = || Rng::new(mix(rng.next() as u64));
         let (r1, r2, r3, r4, r5) = (kid(), kid(), kid(), kid(), kid());
         // Dice, then the lumps still holding together, which ring lower and hit harder.
-        self.add_shower(Shower { e, t0: t, rain: Rain::Fall { h0, h1, settle: 0.22 }, count: dice, f: (4200.0, 19_000.0), loss: 0.030, amp: pa * k * 0.16, spread: 0.9, rng: r1 });
-        self.add_shower(Shower { e, t0: t, rain: Rain::Fall { h0, h1, settle: 0.16 }, count: 55.0 * area, f: (1500.0, 7000.0), loss: 0.014, amp: pa * k * 0.42, spread: 0.7, rng: r2 });
+        self.add_shower(Shower { e, t0: t, rain: Rain::Fall { h0, h1, settle: 0.22 }, count: dice, f: (4200.0, 19_000.0), loss: 0.045, amp: pa * k * 0.17, spread: 0.9, rng: r1 });
+        self.add_shower(Shower { e, t0: t, rain: Rain::Fall { h0, h1, settle: 0.16 }, count: 80.0 * area, f: (1900.0, 8000.0), loss: 0.032, amp: pa * k * 0.36, spread: 0.6, rng: r2 });
         self.add_shower(Shower { e, t0: t, rain: Rain::Fade { tau: 0.55 }, count: 26.0 * area, f: (5000.0, 16_000.0), loss: 0.02, amp: pa * k * 0.07, spread: 1.0, rng: r5 });
         let fall = (2.0 * h1 / 9.81f32).sqrt();
         self.add_burst(Burst::new(e[1], t, 0.010, 0.05, 6500.0, 0.4, pa * k * 0.22, r3));
@@ -739,18 +750,17 @@ impl Engine {
                 self.breaths.len() - 1
             }
         };
-        let rms = 1.5e-3 * p[0].abs().max(0.25).powf(1.56);
-        let g = self.loud(rms * 3.5);
+        let raw = self.raw;
         let v = &mut self.breaths[i];
         v.e = e;
         v.goal = [p[0].clamp(-12.0, 12.0), p[1].clamp(0.0, 1.0), p[2].clamp(0.0, 1.0), p[3].clamp(0.0, 1.0)];
         v.heard = b.t;
-        v.loud += 0.15 * (g - v.loud) + if v.loud == 1.0 { 0.85 * (g - v.loud) } else { 0.0 };
+        v.raw = raw;
     }
 
     fn cloth(&mut self, id: i32, at: V3, p: [f32; 4], b: &Block) {
         let (v, area, pull) = (p[0].abs().min(6.0), p[1].clamp(0.0, 2.0), p[2].clamp(0.0, 1.0));
-        let pa = 0.0024 * v.powf(1.1) * (area / 0.1).max(0.0).powf(0.4);
+        let pa = 0.0007 * v.powf(1.1) * (area / 0.1).max(0.0).powf(0.4);
         if self.lost(at, pa * 2.0) {
             return;
         }
