@@ -49,7 +49,7 @@ pub struct Flying {
 pub struct Mark3 { pub name: u64, pub scar: Scar, pub body: i32, pub prop: i32, pub mat: u16, pub geometry: failure::Geometry }
 
 #[derive(Debug)]
-pub enum Look { Mesh(failure::Mesh), Raft(Shard) }
+pub enum Look { Mesh(failure::Mesh), Raft(Shard), Wad }
 /// The look of a loose piece.
 #[derive(Debug)]
 pub struct Def { pub name: u64, pub mat: u16, pub look: Look }
@@ -292,7 +292,7 @@ impl Damage {
     }
 
     fn define(&mut self, tick: u64, mat: u16, look: Look) {
-        let at = match &look { Look::Mesh(m) => m.pos.first().map_or(V3::ZERO, |p| v3(p[0] as f64, p[1] as f64, p[2] as f64)), Look::Raft(s) => s.centre.extend(s.area) };
+        let at = match &look { Look::Mesh(m) => m.pos.first().map_or(V3::ZERO, |p| v3(p[0] as f64, p[1] as f64, p[2] as f64)), Look::Raft(s) => s.centre.extend(s.area), Look::Wad => V3::ZERO };
         self.defs.push(Arc::new(Def { name: name(tick, self.defs.len(), at, mat as u64), mat, look }));
     }
 
@@ -329,22 +329,11 @@ impl Damage {
 
     /// The wad of a shotgun shell on its way down: a plastic plug in front, four petals open behind it.
     fn wad(&mut self, w: &mut World, b: &Bullet) {
-        let ring = |r: f64, n: usize| (0..n).map(move |i| { let a = 2.0 * PI * i as f64 / n as f64; glam2(r * cos(a), r * sin(a)) }).collect::<Vec<_>>();
-        let plug = failure::Convex::prism(&ring(0.0092, 12), 0.007);
-        let petal = failure::Convex::cuboid(v3(0.0058, 0.0004, 0.0135));
-        let mut mesh = failure::Mesh::default();
-        let mut pts: Vec<V3> = ring(0.0092, 5).iter().map(|p| p.extend(0.0195)).collect();
-        mesh.add_convex(&plug, v3(0.0, 0.0, 0.0125), Q::IDENTITY, failure::Layer::Broken);
-        for i in 0..4 {
-            let q = Q::from_rotation_z(0.5 * PI * i as f64);
-            let (at, lean) = (q * v3(0.0, 0.0143, -0.0065), q * rot_x(0.45));
-            mesh.add_convex(&petal, at, lean, failure::Layer::Broken);
-            pts.extend([-1.0, 1.0].map(|s| at + lean * v3(0.0058 * s, 0.0, -0.0135)));
-        }
-        let mat = Stuff::Shell as u16;
-        self.define(w.tick, mat, Look::Mesh(mesh.finish()));
+        let ring = |n: usize, r: f64, z: f64| (0..n).map(move |i| { let a = 2.0 * PI * i as f64 / n as f64; v3(r * cos(a), r * sin(a), z) });
+        let pts: Vec<V3> = ring(5, 0.0092, 0.0195).chain(ring(8, 0.0202, -0.0187)).collect();
+        self.define(w.tick, Stuff::Shell as u16, Look::Wad);
         let def = self.defs.len() as u32 - 1;
-        w.debris.add(w.tick, def, &pts, b.mass, mat, (b.pos, Q::from_rotation_arc(V3::Z, b.axis())), (b.vel, b.yaw_dir.cross(b.axis()) * b.yaw_rate.clamp(-300.0, 300.0)), None);
+        w.debris.add(w.tick, def, &pts, b.mass, Stuff::Shell as u16, (b.pos, Q::from_rotation_arc(V3::Z, b.axis())), (b.vel, b.yaw_dir.cross(b.axis()) * b.yaw_rate.clamp(-300.0, 300.0)), None);
     }
 
     /// A bullet that has lost its speed becomes a lump of metal that falls and rolls.

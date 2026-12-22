@@ -51,6 +51,9 @@ fn vec(o: &mut Vec<f32>, v: V3) { put(o, &[v.x, v.y, v.z]); }
 /// What stands for a gun part that is not there.
 const GONE: [f32; 7] = [0.0; 7];
 
+/// Stands among the rounds where their guns are 0 to 2.
+const WAD: usize = 3;
+
 /// `kind` as in `AnyGun::kind`.
 fn round(o: &mut Vec<f32>, kind: usize, spent: bool, x: V3, q: Q, heat: f64) {
     o.push((2 * kind + spent as usize) as f32);
@@ -134,6 +137,7 @@ impl Views {
         for (i, c) in w.debris.chips.iter().enumerate() {
             if !c.alive { continue; }
             let (x, q) = c.pose(w, w.debris.lag(w, i as u32));
+            if let Look::Wad = w.damage.defs[c.def as usize].look { round(&mut of[id::ROUNDS], WAD, false, x, q, 0.0); continue; }
             of[id::SHARDS].push(c.def as f32);
             pose(&mut of[id::SHARDS], x, q);
         }
@@ -227,6 +231,8 @@ pub fn def(o: &mut Vec<f32>, d: &crate::damage::Def) {
     o.push(d.mat as f32);
     match &d.look {
         Look::Mesh(m) => { o.push(0.0); mesh(o, m); }
+        // Drawn from the model, as the shells are.
+        Look::Wad => { o.push(0.0); mesh(o, &failure::Mesh::default()); }
         Look::Raft(s) => {
             o.push(1.0);
             put(o, &[s.centre.x, s.centre.y, s.thick, s.dice.pitch, s.dice.origin.x, s.dice.origin.y, (s.dice.seed & 0xffff) as f64]);

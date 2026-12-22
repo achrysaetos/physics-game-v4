@@ -61,7 +61,7 @@ def blued(s):
     s.lay(low * step(0.25, 0.7, s.cloud) * 0.6, STEEL, 0.2)
     # The fore-end's sleeve has drawn its lines on the tube, the bars and the bolt theirs inside.
     way = frame & (z > 16) & (z < 400) & (rt < 13.2)
-    s.rub((0, 0, 1), way * step(300, 292, z) * (0.35 + 0.65 * (np.abs(n[:, 0]) > 0.72)) * 0.85, STEEL * 0.95, 0.17, 0.46, 0.68, across=0.9, length=90)
+    s.rub((0, 0, 1), way * step(300, 292, z) * (0.35 + 0.65 * (np.abs(n[:, 0]) > 0.72)) * 0.65, STEEL * 0.95, 0.20, 0.46, 0.68, across=0.9, length=90)
     s.rub((0, 0, 1), inner * box * 0.75, STEEL * 0.8, 0.22, 0.44, 0.68, across=0.9, length=70)
     s.scratch((0, 0.05, 1), 0.30 * ~inner, PLUM * 2.0, 0.24, spacing=4.2, keep=0.78, length=34, width=0.13)
     s.scratch((0, 1.0, 0.5), 0.26 * ~inner, STEEL * 0.6, 0.22, spacing=7.5, keep=0.84, length=9, width=0.12)
@@ -303,13 +303,13 @@ def checkered(s, pitch=1.55, deep=0.26):
 
 def rubber(s):
     s.base([0.052, 0.030, 0.021], 0.62, 0.0, 0.06)
-    s.blast(0.014)
+    s.blast(0.006)
     s.lay(step(0.3, 0.9, s.edge) * 0.4, [0.095, 0.062, 0.046], 0.5)
-    s.lay(step(0.55, 0.72, s.cloud) * 0.3, DUST * 0.45, 0.85)
+    s.lay(step(0.25, 0.95, 0.5 * (s.cloud + s.broad)) * 0.35, DUST * 0.35, 0.8)
     s.metal[:] = 0
     s.grime(0.4)
     s.metal[:] = 0
-    s.dust(0.9)
+    s.dust(0.35)
     s.metal[:] = 0
 
 
