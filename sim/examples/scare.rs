@@ -61,7 +61,7 @@ fn main() {
     let secs: f64 = a.get(3).map_or(8.0, |x| x.parse().unwrap());
     let (next, out) = (AtomicUsize::new(0), Mutex::new(vec![]));
     std::thread::scope(|s| for _ in 0..4 { s.spawn(|| loop {
-        let k = next.fetch_add(1, Ordering::Relaxed);
+        let k = next.fetch_add(1, Ordering::Relaxed); if std::env::var("LOOK").is_ok_and(|x| x != k.to_string()) && k < runs { continue; }
         if k >= runs { break; }
         let r = play(&brain, k, secs);
         out.lock().unwrap().push((k, r));

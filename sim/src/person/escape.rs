@@ -57,7 +57,7 @@ fn ground(w: &World, floor: f64, others: &[Other]) -> Vec<f64> {
         if !c.alive || c.ghost || matches!(b.tag, Tag::Segment { .. }) || (c.body != 0 && b.m < 2.5) { continue; }
         let bb = c.shape.compute_aabb(&w.collider_pose(c));
         if bb.mins.y > floor + 1.75 || bb.maxs.y < floor + 0.05 { continue; }
-        // What lies about is stepped over if need be.
+        // What lies about is stepped over if need be, a stack of boards hardly ever.
         let low = bb.maxs.y < floor + 0.22;
         let wide = if low { 0.18 } else { GIRTH + 0.16 };
         let (lo, hi) = (cell(bb.mins - v3(wide, 0.0, wide)), cell(bb.maxs + v3(wide, 0.0, wide)));
@@ -65,7 +65,7 @@ fn ground(w: &World, floor: f64, others: &[Other]) -> Vec<f64> {
             let p = centre(x + NX * z);
             let d = v3((bb.mins.x - p.x).max(p.x - bb.maxs.x).max(0.0), 0.0, (bb.mins.z - p.z).max(p.z - bb.maxs.z).max(0.0));
             let k = &mut ok[x + NX * z];
-            if low { if d.length() < wide { *k = k.max(3.0); } }
+            if low { if d.length() < wide { *k = k.max(if b.m > 15.0 { 15.0 } else { 3.0 }); } }
             else if d.length() < GIRTH { *k = f64::INFINITY; }
             else if d.length() < wide { *k = k.max(1.8); }
         } }
@@ -109,6 +109,9 @@ pub fn escape(w: &World, at: V3, threat: V3, floor: f64, nerve: f64, others: &[O
     let mut best = (f64::NEG_INFINITY, start);
     for i in (0..NX * NZ).filter(|i| (i % NX + i / NX * 2) % 3 == 0) {
         if !cost[i].is_finite() { continue; }
+        // Nobody cowers with a stack of boards at the heels.
+        let (x, z) = ((i % NX) as isize, (i / NX) as isize);
+        if (-2..=2).any(|a| (-2..=2).any(|b| { let (u, v) = (x + a, z + b); u >= 0 && v >= 0 && u < NX as isize && v < NZ as isize && { let k = ok[u as usize + NX * v as usize]; k >= 3.0 && k.is_finite() } })) { continue; }
         let p = centre(i);
         let far = flat(p - threat).length();
         let hid = [0.55, 1.05].map(|h| !seen(w, eye, p + v3(0.0, floor + h, 0.0)) as u8 as f64);
