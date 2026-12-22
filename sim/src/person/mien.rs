@@ -62,6 +62,9 @@ impl Mien {
         std::array::from_fn(|i| self.was[i] + (self.now[i] - self.was[i]) * t)
     }
 
+    /// How hard a wave of pain is just now.
+    pub fn pang(&self, tick: u64, h: f64) -> f64 { self.wave.as_ref().map_or(0.0, |x| x.at(tick, h)) }
+
     pub fn dart(&self) -> (f64, f64) { self.dart }
 
     /// Something loud or painful: the face shuts within 40 ms and lets go again within a third of a second.

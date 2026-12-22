@@ -130,6 +130,8 @@ pub struct Instinct {
     /// When the last loud thing reaches the face, and how loud it was.
     pub bang: (u64, f64),
     mood: Mood,
+    /// Time to the next shuffle of a sore person, what is left of this one, and which way it goes.
+    reel: (f64, f64, [f64; 2]),
     /// When fright turns into a decision.
     decide: Option<u64>,
     way: Way,
@@ -156,7 +158,7 @@ impl Instinct {
             chain: [[5, 6, 7, 8], [9, 10, 11, 12]].map(|j| Chain::new(p, w, CHEST, &j)), shape: [p.def.hand(0), p.def.hand(1)],
             front: std::array::from_fn(|s| p.def.hulls[NAMES[s]].iter().map(|x| x[2]).fold(f64::NEG_INFINITY, f64::max) - p.def.joint(s).z), arm: [still.clone(), still],
             jolts: vec![], sore: None, fold: [V3::ZERO; JOINTS], low: 0.0, giving: None, posture: Posture::new(&mut rng), other: Task::Hang, wounds: 0, heard: 0, used: 0.0, fear: 0.0, threat: None, look: None, gaze: (0.0, 0.0), turn: (0.0, 0.0), looking: 0.0, felt: vec![], lean: V3::ZERO, unsteady: 0, falling: 0.0, down: false,
-            bold: rng.f(), bang: (0, 0.0), mood: Mood::Calm, decide: None, way: Way::default(), mark: (V3::ZERO, 0), glance: rng.range(0.0, 20000.0) as u64, faces: vec![], aimed: None, covered: 0.0, rng,
+            bold: rng.f(), bang: (0, 0.0), mood: Mood::Calm, reel: (0.8, 0.0, [0.0; 2]), decide: None, way: Way::default(), mark: (V3::ZERO, 0), glance: rng.range(0.0, 20000.0) as u64, faces: vec![], aimed: None, covered: 0.0, rng,
         }
     }
 
@@ -209,7 +211,8 @@ impl Instinct {
             let breath = p.harm.fill / 0.5;
             // Someone with a wall at the back leans on it instead of folding.
             let leans = self.mood == Mood::Wall && p.drives.wall[2] < 0.45;
-            let k = if leans { -0.15 } else { 1.0 + 0.45 * self.failing(w) };
+            let pang = p.mien.pang(tick, h) * awake;
+            let k = if leans { -0.15 } else { 1.0 + 0.45 * self.failing(w) + 0.35 * pang };
             let at = self.sore.map(|s| s.0);
             let cowers = at.is_none() && self.mood == Mood::Hide && self.fear > 0.2 && !self.down;
             let fold = if at.is_some() { Some(self.fold.map(|b| b * k)) } else if cowers { Some(cower(self.fear)) } else { None };
@@ -403,7 +406,8 @@ impl Instinct {
             return;
         }
         // The knees go soft before they give.
-        let low = if self.sore.is_some() { self.low + 0.22 * self.failing(w) } else { 0.0 };
+        let pang = p.mien.pang(w.tick, w.rates.h);
+        let low = if self.sore.is_some() { self.low + 0.22 * self.failing(w) + 0.10 * pang } else { 0.0 };
         let legs = [13, 14, 17, 18].iter().map(|&j| p.muscles[j].cap_neg.x.min(p.muscles[j].cap_pos.x)).fold(1.0, f64::min) * p.vigor.min(1.0);
         if self.decide.map_or(false, |t| w.tick >= t) {
             self.decide = None;
@@ -465,7 +469,19 @@ impl Instinct {
                 }
             }
             Mood::Hide => {
-                p.cmd.vel = [0.0; 2];
+                // Pain does not let anyone stand still: every so often a foot is moved.
+                if sore > 0.15 && !self.down {
+                    self.reel.0 -= dt;
+                    if self.reel.0 < 0.0 {
+                        let (a, v) = (self.rng.range(-PI, PI), self.rng.range(0.22, 0.42));
+                        self.reel = (self.rng.range(0.9, 2.6), self.rng.range(0.35, 0.7), [v * sin(a), v * cos(a)]);
+                        p.cmd.heading += self.rng.range(-0.28, 0.28);
+                    }
+                    self.reel.1 -= dt;
+                }
+                let goes = if sore > 0.15 && !self.down && self.reel.1 > 0.0 { self.reel.2 } else { [0.0; 2] };
+                if goes == [0.0; 2] && p.cmd.vel != goes { p.cmd.anchor = [at.x, at.z]; }
+                p.cmd.vel = goes;
                 p.cmd.crouch = ease(p.cmd.crouch, if sore > 0.0 { low } else if self.fear > 0.2 { 0.25 + 0.3 * self.fear } else { 0.0 }, 1.5);
                 // The bold keep an eye on the danger, the others turn from it.
                 if let Some(t) = self.threat.filter(|_| sore == 0.0) {

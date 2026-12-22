@@ -141,7 +141,7 @@ impl Posture {
             }
             _ => {
                 let mut g = fold.unwrap_or([V3::ZERO; JOINTS]);
-                for j in TRUNK { g[j] *= 1.0 + wave(j, 0.16); g[j].x += 0.018 * breath; }
+                for j in TRUNK { g[j] *= 1.0 + wave(j, 0.16); g[j].x += 0.03 * breath; }
                 (g, if fold.is_some() && !down { 0.62 } else { 0.0 }, 1.0, 3.0)
             }
         };
