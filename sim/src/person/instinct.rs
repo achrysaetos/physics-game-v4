@@ -274,6 +274,7 @@ impl Instinct {
 
     /// Each breath lifts the shoulders and opens the chest, more so in someone who has to fight for it.
     fn breathe(&self, p: &mut Person) {
+        p.harm.fright = self.fear;
         if p.shooter.is_some() { return; }
         let k = (p.harm.fill / 0.5).clamp(-0.6, 2.4) * (0.6 + 0.8 * p.harm.effort) * PI / 180.0;
         for (j, x) in [(0, 0.7), (1, -1.8), (2, -2.2), (3, 2.2), (5, 5.5), (9, 5.5)] { p.muscles[j].bias.x = x * k; }
