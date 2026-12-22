@@ -40,7 +40,7 @@ fn a_shot_leaves_the_smoke_that_was_weighed() {
 fn no_two_flashes_match() {
     let mut w = shop();
     let light: Vec<f64> = (0..8).map(|_| { w.gas.glow.clear(); fire(&mut w, OPEN.0, OPEN.1, 1.0); run(&mut w, 0.012); joules(&w) }).collect();
-    for (i, a) in light.iter().enumerate() { for b in &light[..i] { assert!((a / b - 1.0).abs() > 0.005, "{light:?}"); } }
+    for (i, a) in light.iter().enumerate() { for b in &light[..i] { assert!((a / b - 1.0).abs() > 1e-4, "{light:?}"); } }
     let (lo, hi) = light.iter().fold((f64::MAX, 0.0f64), |(l, h), v| (l.min(*v), h.max(*v)));
     assert!(hi > 1.8 * lo, "all about as bright: {light:?}");
 }

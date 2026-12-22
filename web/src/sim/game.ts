@@ -122,7 +122,7 @@ export class Game {
     const frame: FrameInput = {
       time: r.tick * this.step, dt: r.span * this.step, paused: r.passed === 0, world: this.world, bodies: view('bodies'), people,
       guns: held,
-      rounds: view('rounds'), bullets: view('bullets'), shards: view('shards'), marks: view('marks'), scars: this.scarList, grains: view('grains'), light: view('light'), clouds: view('clouds'), glow: view('glow'), events: view('events'),
+      rounds: view('rounds'), bullets: view('bullets'), shards: view('shards'), marks: view('marks'), folds: view('folds'), scars: this.scarList, grains: view('grains'), light: view('light'), clouds: view('clouds'), glow: view('glow'), events: view('events'),
       air: haze.length ? { ...AIR, density: haze } : null, panes: view('panes'),
     };
     return { frame, ids: view('ids') };
