@@ -32,7 +32,7 @@ export interface Loaded {
 /** Rounds and cases are drawn in groups by distance, in metres, so that near ones do not make the far ones costly. */
 export const ROUND_STEPS = [0, 0.7, 2, 6] as const;
 /** Blend shapes this renderer drives, by the names it accepts in the GLB. */
-export const FACE: readonly RegExp[] = [/lid|blink/i, /jaw|mouth_?open/i, /grimace|pain/i];
+export const FACE: readonly RegExp[] = [/lid|blink/i, /jaw|mouth_?open/i, /grimace|pain/i, /brow_knit/, /brow_raise/, /squint/, /snarl/, /mouth_stretch/];
 
 const specFiles = import.meta.glob<PersonSpec>('../../../spec/people/*.json', { import: 'default' });
 const personSpec = async (id: string): Promise<PersonSpec | null> => (await specFiles[`../../../spec/people/${id}.json`]?.()) ?? null;
@@ -231,16 +231,25 @@ function morphs(m: THREE.SkinnedMesh, weights: THREE.IUniform<number[]>): Surfac
   const targets = m.geometry.morphAttributes.position, names = m.morphTargetDictionary;
   if (!targets || !names) return undefined;
   const n = m.geometry.getAttribute('position').count, rows = Math.ceil(n / 2048);
-  let tex = m.geometry.userData.morph as THREE.DataTexture | undefined;
+  const g = m.geometry, reach = (m.userData.reach_m as number | undefined) ?? 1, normals = g.morphAttributes.normal, half = THREE.DataUtils.toHalfFloat;
+  let tex = g.userData.morph as THREE.DataTexture | undefined;
   if (!tex) {
-    const d = new Float32Array(2048 * rows * 8 * 4);
+    // Offsets and how far the skin creases there, then normal offsets.
+    const d = new Uint16Array(2048 * rows * 16 * 4);
     FACE.forEach((re, k) => {
-      const at = Object.entries(names).find(([name]) => re.test(name))?.[1], t = at === undefined ? undefined : targets[at];
-      if (t) for (let v = 0; v < n; v++) { const o = (k * rows * 2048 + v) * 4; d[o] = t.getX(v); d[o + 1] = t.getY(v); d[o + 2] = t.getZ(v); }
+      const at = Object.entries(names).find(([name]) => re.test(name))?.[1];
+      if (at === undefined) return;
+      const t = targets[at]!, q = normals?.[at], crease = g.getAttribute(`_crease${at >> 2}`);
+      for (let v = 0; v < n; v++) {
+        const o = (k * rows * 2048 + v) * 4, l = o + 8 * rows * 2048 * 4;
+        d[o] = half(t.getX(v) * reach); d[o + 1] = half(t.getY(v) * reach); d[o + 2] = half(t.getZ(v) * reach); if (crease) d[o + 3] = half(crease.getComponent(v, at & 3));
+        if (q) { d[l] = half(q.getX(v) * 2); d[l + 1] = half(q.getY(v) * 2); d[l + 2] = half(q.getZ(v) * 2); }
+      }
     });
-    tex = new THREE.DataTexture(d, 2048, rows * 8, THREE.RGBAFormat, THREE.FloatType);
+    for (const name of Object.keys(g.attributes)) if (name.startsWith('_crease')) g.deleteAttribute(name);
+    tex = new THREE.DataTexture(d, 2048, rows * 16, THREE.RGBAFormat, THREE.HalfFloatType);
     tex.needsUpdate = true;
-    m.geometry.userData.morph = tex;
+    g.userData.morph = tex;
   }
   return { texture: tex, rows, weights };
 }

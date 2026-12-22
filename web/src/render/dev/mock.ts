@@ -59,8 +59,8 @@ export const world: WorldDefs = {
 };
 
 export const scene = new Set<string>();
-/** Puts one person from `assets/people/poses.json` in a chosen spot: `pose=slump&at=-3.4,1.2,-90` (x, z, yaw in degrees). */
-export const model: { pose: string | null; at: [number, number, number] } = { pose: null, at: [4.8, 0.1, -90] };
+/** Puts one person from `assets/people/poses.json` in a chosen spot: `pose=slump&at=-3.4,1.2,-90` (x, z, yaw in degrees), `face=` in place of the pose's own look. */
+export const model: { pose: string | null; at: [number, number, number]; face: number[] | null } = { pose: null, at: [4.8, 0.1, -90], face: null };
 function posed(person: string): PersonView {
   const p = (poses as Record<string, Record<string, { bones: number[]; fingers: number[]; face: number[] }>>)[model.pose!]![person]!;
   const [x, z, deg] = model.at, turn = ax(0, 1, 0, (deg * Math.PI) / 180), bones = new Float32Array(p.bones);
@@ -68,7 +68,7 @@ function posed(person: string): PersonView {
     const v = rot(turn, [...bones.slice(o, o + 3)]), q = mul(turn, [...bones.slice(o + 3, o + 7)] as Q);
     bones.set([v[0] + x, v[1], v[2] + z, ...q], o);
   }
-  return { bones, fingers: bends(p.fingers), face: new Float32Array(p.face) };
+  return { bones, fingers: bends(p.fingers), face: new Float32Array(model.face ?? p.face) };
 }
 /** Real scars and glass from `tools/damage`, when the page has loaded them. */
 export const fixture: { scars: ScarView[]; glass: Float32Array; gun: { index: number; view: Float32Array; rounds: number[] } | null } = { scars: [], glass: new Float32Array(0), gun: null };

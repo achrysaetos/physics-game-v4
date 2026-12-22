@@ -13,6 +13,7 @@ import body as B
 import clothes as Cl
 import clothpaint as C
 import fit
+import faces
 import flesh as Fl
 import foldmap as Fm
 import folds as Fo
@@ -110,9 +111,9 @@ def skin_stage(P):
     ao = S.occlusion(sk["hi"], sk["hi_n"], [(sk["hi"], sk["hi_t"])], .035, 24)
     R, m = A.raster(sk["hi_uv"], ao[sk["hi_t"]][..., None], Fl.RES)
     ao = A.grow(R, m, 12)[..., 0] * pt["ao"]
-    im = P.images("skin", dict(color=pt["color"], normal=nm, orm=np.stack([ao, pt["rough"], 0 * ao], -1)), (92, 87, 85))
+    im = P.images("skin", dict(color=pt["color"], normal=nm, orm=np.stack([ao, pt["rough"], pt["crease"]], -1)), (92, 87, 85))
     W = Fl.from_body(sk, P.Wb)[low["src"]]
-    P.put("skin_cut", [dict(name="skin", material="skin", v=low["P"], n=low["N"], uv=low["UV"], t=low["T"], W=W, morph={k: d[low["src"]] for k, d in sk["morph"].items()}, images=im, extras=dict(detail=["skin", 30, 30, .20]))])
+    P.put("skin_cut", [dict(name="skin", material="skin", v=low["P"], n=low["N"], uv=low["UV"], t=low["T"], W=W, morph={k: (p[low["src"]], n[low["src"]]) for k, (p, n) in sk["morph"].items()}, crease=np.stack([faces.opening(k, low["P"], f) for k in sk["morph"]], 1), images=im, extras=dict(detail=["skin", 30, 30, .20]))])
     pickle.dump(sk, open(f"{P.dir}/flesh.pkl", "wb"))
 
 
@@ -172,20 +173,21 @@ def clothes_stage(P):
             part = layers.pinned(layers.only(part, keep), worn_over)
             parts = [part, worn_over]
         P.put(name, parts)
-        if name == "legs":
-            P.put("legs_cut", parts)
+        P.put(f"{name}_cut", parts)
         print(f"{name}: {len(low['t'])} triangles, atlas {width:.2f} m, {width / c.size * 1e3:.2f} mm a pixel, {time.time() - t0:.0f} s", flush=True)
 
 
 def layer_stage(P):
     """What lies beneath gives way: skin at the neck, a T-shirt under the shirt, trousers under a shirt worn loose."""
-    shirt = P.get("top")[0]
+    shirt, *over = P.get("top_cut")
+    shirt = layers.cuffed(shirt, P.get("skin_cut")[0], [P.form.J[f"hand_{s}"] for s in "lr"])
+    P.put("top", [shirt, *over])
     tee = [layers.ride(p, np.ones(len(p["v"]), bool), shirt, np.ones(len(shirt["v"]), bool), .012, .050) for p in P.get("under_cut")]
     P.put("skin", [layers.shrunk(p, shirt, P.form.J["thorax"][1]) for p in P.get("skin_cut")])
     P.put("under", [layers.under_hem(p, shirt, .010, .012, .012, way=A.unit(p["v"] * [4, 0, 0] + [0, .3, 1])) for p in tee])
     if P.look["top"]["drape"].get("tucked", True):
         return
-    P.put("legs", [layers.under_hem(p, P.get("top")[0]) for p in P.get("legs_cut")])
+    P.put("legs", [layers.under_hem(p, shirt) for p in P.get("legs_cut")])
 
 
 def detail(look, width):
@@ -284,7 +286,37 @@ def eyes_stage(P):
         else:
             d |= dict(material="cornea" if name == "corneas" else "eye_wet", factor=(1, 1, 1, .06), rough=.03, alpha="BLEND", extras=dict(clear=True))
         out.append(d)
-    P.put("eyes", out)
+    P.put("eyes", out + [teeth(P)])
+
+
+def teeth(P):
+    """Teeth and gums, moved by the same shapes as the lips and jaw."""
+    import body as B, mhclo
+    f, src = P.form, "/tmp/dl/people/mh/sys/teeth/teeth_base/teeth_base.mhclo"
+    fit_to = lambda move: mhclo.load(src, f.F["v"] + move)
+    v, vt, q, qt = fit_to(0)
+    q, qt = np.array(q), np.array(qt)
+    # what lies behind the canines is never seen
+    show = v[q][..., 2].mean(1) > v[:, 2].max() - .030 * f.k
+    q, qt = q[show], qt[show]
+    t = Fl.tri(q)
+    n = Fl.normals(v, t)
+    corner = np.unique(np.c_[q.reshape(-1), qt.reshape(-1)], axis=0, return_inverse=True)
+    at, uv, t = corner[0][:, 0], vt[corner[0][:, 1]] * [1, -1] + [0, 1], Fl.tri(corner[1].reshape(q.shape))
+    im = A.load(os.path.dirname(src) + "/teeth.png", lin=True)[..., :3]
+    im = im[: im.shape[0] // 4 * 4, : im.shape[1] // 4 * 4]
+    im = im.reshape(im.shape[0] // 4, 4, im.shape[1] // 4, 4, 3).mean((1, 3))
+    R, m = A.raster(uv[t], v[at][t][..., 2:], im.shape[0])
+    deep = A.grow(R, m, 4)[..., 0] - v[:, 2].max()
+    im = im * np.array([1.0, .90, .74]) * (.10 + .90 * T.smooth(deep, -.026, -.004))[..., None]
+    A.save(f"{P.dir}/teeth_color.jpg", A.srgb(im), 90)
+    morph = {}
+    for name, units in faces.UNITS.items():
+        to = fit_to(B.offsets(units, len(f.F["v"])) * f.k)[0]
+        morph[name] = (to - v)[at], (Fl.normals(to, Fl.tri(q)) - n)[at]
+    W = np.zeros((len(at), len(Wt.JOINTS)))
+    W[:, Wt.IX["head"]] = 1
+    return dict(name="teeth", material="teeth", v=v[at], n=n[at], uv=uv, t=t, W=W, images=dict(color=f"{P.dir}/teeth_color.jpg"), rough=.22, extras=dict(coat=1), morph=morph)
 
 
 def glb_stage(P, path=None):
@@ -299,7 +331,7 @@ def glb_stage(P, path=None):
                 mats[key] = g.material(d["material"], im.get("color"), im.get("normal"), im.get("orm"), d.get("factor", (1, 1, 1, 1)), d.get("rough", 1.0),
                                        d.get("metal", 1.0 if d["material"] == "boot" else 0.0), d.get("double", d["material"].startswith("cloth")), d.get("alpha"), d.get("extras") or None, d.get("cutoff", .5))
             i, w = Wt.top4(d["W"])
-            g.mesh(d["name"], mats[key], d["v"], d["n"], d["uv"], d["t"], i, w, morph=d.get("morph"), fold=d.get("fold"), drive=d.get("drive"))
+            g.mesh(d["name"], mats[key], d["v"], d["n"], d["uv"], d["t"], i, w, morph=d.get("morph"), crease=d.get("crease"), fold=d.get("fold"), drive=d.get("drive"))
             tri += len(d["t"])
     path = path or f"{ROOT}/web/public/assets/people/{P.id}.glb"
     os.makedirs(os.path.dirname(path), exist_ok=True)

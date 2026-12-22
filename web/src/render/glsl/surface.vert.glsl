@@ -46,7 +46,7 @@ vec3 bonePoint(int b, vec3 p, bool prev) {
   return qrot(texelFetch(uBones, ivec2(x, uPerson), 0), p) + texelFetch(uBones, ivec2(x + 1, uPerson), 0).xyz;
 }
 #ifdef MORPH
-uniform sampler2D uMorph;    // rows: target; columns wrap at 2048
+uniform sampler2D uMorph;    // rows: target, offsets and how far skin creases, then normal offsets; columns wrap at 2048
 uniform float uMorphWeight[8];
 uniform int uMorphRows;
 #endif
@@ -72,6 +72,9 @@ out vec4 vClip;
 out vec4 vPrevClip;
 flat out ivec2 vId;
 flat out vec4 vExtra;
+#ifdef MORPH
+out float vCrease;
+#endif
 #else
 out vec2 vUv;
 out vec3 vPos;
@@ -113,8 +116,16 @@ void main() {
   #endif
 #elif defined(SKINNED)
   #ifdef MORPH
-  for (int k = 0; k < 8; k++) if (uMorphWeight[k] != 0.0)
-    p += uMorphWeight[k] * texelFetch(uMorph, ivec2(gl_VertexID & 2047, (gl_VertexID >> 11) + k * uMorphRows), 0).xyz;
+  float crease = 0.0;
+  for (int k = 0; k < 8; k++) if (uMorphWeight[k] != 0.0) {
+    ivec2 at = ivec2(gl_VertexID & 2047, (gl_VertexID >> 11) + k * uMorphRows);
+    vec4 move = texelFetch(uMorph, at, 0);
+    p += uMorphWeight[k] * move.xyz; crease = max(crease, uMorphWeight[k] * move.w);
+    n += uMorphWeight[k] * texelFetch(uMorph, at + ivec2(0, 8 * uMorphRows), 0).xyz;
+  }
+  #ifndef SHADOW
+  vCrease = min(crease, 1.2);
+  #endif
   #endif
   #ifdef FOLDS
   float left = smoothstep(-0.03, 0.03, position.x);

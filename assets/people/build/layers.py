@@ -58,13 +58,13 @@ def under_hem(inner, outer, give=.020, rim=.11, ramp=.054, way=None):
     return only(out, ~(inside > rim)[inner["t"]].all(1))
 
 
-def ride(part, who, shirt, on, near=.008, far=.030):
+def ride(part, who, shirt, on, near=.008, far=.030, share=None):
     """Where vertices `who` of a part lie close to vertices `on` of the shirt they move as those do, so neither sinks into the other."""
     who, on = np.flatnonzero(who), np.flatnonzero(on)
     d, i = cKDTree(shirt["v"][on]).query(part["v"][who], k=6)
     w = 1 / (d + .002) ** 2
     w = (w / w.sum(1, keepdims=True))[..., None]
-    s = 1 - smooth(d[:, :1], near, far)
+    s = (1 - smooth(d[:, :1], near, far)) * (1 if share is None else share[who][:, None])
     def carry(a, b):
         out = a.copy()
         out[who] = (1 - s) * a[who] + s * (b[on][i] * w).sum(1)
@@ -75,12 +75,17 @@ def ride(part, who, shirt, on, near=.008, far=.030):
     return part | dict(W=carry(part["W"], shirt["W"]), fold=fold, drive=shirt["drive"])
 
 
-def pinned(inner, outer):
-    """Cloth held under a strap or panel moves with it, and comes free a few centimetres past its edge."""
+def pinned(inner, outer, near=.014, far=.045, share=None):
+    """Cloth held under a strap, or lying on skin, moves with it and comes free a few centimetres past its edge."""
     still = np.zeros(outer["v"].shape, np.float32)
     stiff = outer | dict(fold={k: (still, still) for k in inner["fold"]}, drive=inner["drive"])
-    every = lambda part: np.ones(len(part["v"]), bool)
-    return ride(inner, every(inner), stiff, every(outer), .014, .045)
+    return ride(inner, np.ones(len(inner["v"]), bool), stiff, np.ones(len(outer["v"]), bool), near, far, share)
+
+
+def cuffed(shirt, skin, wrists):
+    """Cuffs move with the wrist and the heel of the hand, which would otherwise come through them when the hand bends back."""
+    at = np.min([np.linalg.norm(shirt["v"] - w, axis=1) for w in wrists], 0)
+    return pinned(shirt, skin, .012, .040, 1 - smooth(at, .050, .160))
 
 
 def shrunk(skin, shirt, above, give=.012):

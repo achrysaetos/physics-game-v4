@@ -9,6 +9,9 @@ in vec4 vClip;
 in vec4 vPrevClip;
 flat in ivec2 vId;
 flat in vec4 vExtra;
+#ifdef MORPH
+in float vCrease;            // how far the face has creased here
+#endif
 #ifdef HAS_COLOR
 in vec4 vColor;
 #endif
@@ -97,7 +100,8 @@ void main() {
   if (dot(uCut.xyz, vPos) > uCut.w) discard;
 #endif
 #ifdef TWO_SIDED
-  if (!gl_FrontFacing) ng = -ng;
+  // A strip of hair is lit like the scalp it grows from, whichever side of it shows.
+  if (!gl_FrontFacing && uClass != CLASS_HAIR) ng = -ng;
 #endif
 #ifdef STATIC
   if (strayStreet(vPos, ng)) discard;
@@ -139,6 +143,20 @@ void main() {
   #endif
   // Green points up the picture in glTF, against v.
   nt.xy *= vec2(uNormalScale, -uNormalScale);
+  #if defined(MORPH) && defined(ORM)
+  // Blue holds where this face folds, up to CREASE deep; a shape opens the folds near it.
+  const float CREASE = 0.0012;
+  vec2 texels = vec2(textureSize(uOrm, 0)), ux = dFdx(vUv * texels), uy = dFdy(vUv * texels);
+  float across = max(0.5 * (length(ux) + length(uy)), 1e-4), metres = 0.5 * (length(dFdx(vPos)) + length(dFdy(vPos))) / across;
+  if (vCrease > 0.004) {
+    float reach = 1.5 * max(across, 1.0), lod = log2(max(across, 1.0)), deep = min(orm.b * vCrease, 1.0);
+    vec2 e = reach / texels;
+    vec2 slope = vec2(textureLod(uOrm, vUv + vec2(e.x, 0.0), lod).b - textureLod(uOrm, vUv - vec2(e.x, 0.0), lod).b,
+                      textureLod(uOrm, vUv + vec2(0.0, e.y), lod).b - textureLod(uOrm, vUv - vec2(0.0, e.y), lod).b);
+    nt.xy += nt.z * slope * vCrease * CREASE / (2.0 * reach * metres);
+    s.ao *= 1.0 - 0.5 * deep; s.albedo *= 1.0 - deep * vec3(0.22, 0.30, 0.32);
+  }
+  #endif
   s.n = normalize(tbn * nt);
   #endif
 #endif

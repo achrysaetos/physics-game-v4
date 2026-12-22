@@ -83,7 +83,7 @@ def row_at(s, metres, from_bottom=False):
 
 def jeans(form, g, knee=False, pocket=dict(width=.150, height=.155, tip=.022, taper=.014), wide=.036):
     """Sheets of a pair of five-pocket trousers and what the painter needs to know about the cut."""
-    k = form.k
+    k, g = form.k, S.calmed(g)
     base = S.from_garment(g, "leg")
     info = dict(g.pieces[0].info, k=k, yk=form.J["shank_l"][1], half=abs(base["leg_l"].flat[0, -1, 0]))
     out, groups = [], []

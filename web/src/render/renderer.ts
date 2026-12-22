@@ -68,6 +68,8 @@ export interface Renderer {
 }
 
 const TILE = 24;
+/** Where in `PersonView.face` the weight of each blend shape of `FACE` stands. */
+const PULLS = [0, 1, 2, 6, 7, 8, 9, 10] as const;
 /** Anything wider than this many metres from its middle is a wall, a floor or the street. */
 const BROAD = 2.2;
 /** The camera is set for midday daylight, so the low sun stays warm and the sky a little blue. */
@@ -432,7 +434,7 @@ class ShopRenderer implements Renderer {
     this.simplify(options.detail ?? 1);
     this.occluders.update(frame);
     this.blood.update(r, frame);
-    frame.people.forEach((p, i) => { const f = this.faces[i]; if (f) for (let k = 0; k < 3; k++) f.value[k] = p.face[k] ?? 0; });
+    frame.people.forEach((p, i) => { const f = this.faces[i]; if (f) PULLS.forEach((at, k) => { f.value[k] = p.face[at] ?? 0; }); });
 
     for (const f of this.folds) { const p = frame.people[f.person]; if (p) foldWeights(p.bones, f.drive, f.weights); }
 
