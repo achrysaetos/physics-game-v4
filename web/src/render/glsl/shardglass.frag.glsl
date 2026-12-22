@@ -19,5 +19,12 @@ void main() {
   vec3 glint = uSunE * sun * (pow(saturate(dot(r, uSunDir)), 400.0) * 40.0 * F + pow(saturate(dot(refract(v, n, 0.72), uSunDir)), 30.0) * 0.12);
   vec3 bent = probeRadiance(vPos, t, 0.1);
   vec3 L = probeRadiance(vPos, r, 0.05) * F + bent * vec3(0.62, 0.78, 0.71) * 0.55 + giIrradiance(uGi, vPos, n) / PI * 0.10 + glint;
+#ifdef OUTSIDE
+  // A flat piece of window is as clear as the window was; only its edges gather light.
+  if (outdoors(vPos) && abs(dot(n, qrot(vTurn, vec3(0.0, 0.0, 1.0)))) > 0.9) {
+    F = 2.0 * F / (1.0 + F);
+    o = vec4(probeRadiance(vPos + n * 0.05, r, 0.03) * F + giIrradiance(uGi, vPos, n) / PI * 0.03 + uSunE * sun * pow(saturate(dot(r, uSunDir)), 400.0) * 40.0 * F, 0.1 + 0.9 * F); return;
+  }
+#endif
   o = vec4(L, 0.55 + 0.4 * F);
 }
