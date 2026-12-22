@@ -26,7 +26,7 @@ pub struct Speck {
     born: u64,
     next: u64,
     /// Lying on this body, `pos` then being in its space. 0 is the room, u32::MAX is still flying.
-    on: u32,
+    pub on: u32,
     hit: Option<(V3, u32)>,
 }
 const FLYING: u32 = u32::MAX;
@@ -120,7 +120,8 @@ fn fall(s: &mut Speck, w: &mut World) -> bool {
         s.seed = (s.seed * 1.618 + 0.137).fract();
         if n.y > 0.45 && vn.abs() < 0.45 && (s.vel - under).length() < 0.35 {
             s.on = body;
-            if body == 0 && s.pos.y < 0.05 { s.pos.y += w.debris.litter.at(s.pos.x, s.pos.z); }
+            if body == 0 && w.outside(s.pos).is_some() { if let Some(t) = w.debris.litter.top(w, s.pos).filter(|t| (s.pos.y..s.pos.y + 0.13).contains(t)) { s.pos.y = t; } }
+            else if body == 0 && s.pos.y < 0.05 { s.pos.y += w.debris.litter.at(s.pos.x, s.pos.z); }
             if body != 0 { s.pos = w.kin[body as usize].q.inverse() * (s.pos - w.origin(body)); }
             s.vel = V3::ZERO;
             return false;

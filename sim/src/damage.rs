@@ -10,7 +10,7 @@ use crate::world::*;
 use failure::glass::{Pane, PaneSpec, Shard, Shed};
 use failure::{Bullet, Exit, Frame, Hit, Kind, Material as Stuff, Outcome, Response, Scar};
 use parry3d_f64::shape::SharedShape;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub const PERSON_MARK: i32 = 100_000;
@@ -78,6 +78,8 @@ pub struct Damage {
     /// Scars by collider, so that a second bullet finds the first one's hole.
     holes: BTreeMap<u32, Vec<u32>>,
     pub panes: Vec<Sheet>,
+    /// The panes that are cracking or shedding now.
+    restless: BTreeSet<usize>,
     pub defs: Vec<Arc<Def>>,
     pub marks: Vec<Mark>,
     /// Paths of recent bullets for the physics overlay: bullet id, from, to.
@@ -120,7 +122,7 @@ pub fn stuff(mat: u16) -> Stuff { Stuff::from_index(mat as u32).expect("material
 pub fn frame_in(f: &Frame, x: V3, q: Q) -> Frame { let r = q.inverse(); Frame { o: r * (f.o - x), u: r * f.u, v: r * f.v, n: r * f.n } }
 
 impl Damage {
-    pub fn idle(&self) -> bool { self.flying.is_empty() && self.panes.iter().all(|p| p.pane.settled()) }
+    pub fn idle(&self) -> bool { self.flying.is_empty() && self.restless.is_empty() }
 
     pub fn add_pane(&mut self, w: &World, id: usize, collider: u32) {
         let c = &w.colliders[collider as usize];
@@ -137,7 +139,12 @@ impl Damage {
         if self.idle() { return; }
         let now = std::mem::take(&mut self.flying);
         for f in now { self.fly(w, f, h); }
-        for i in 0..self.panes.len() { if !self.panes[i].pane.settled() { self.relax(w, i, h); } }
+        let mut from = 0;
+        while let Some(&i) = self.restless.range(from..).next() {
+            if !self.panes[i].pane.settled() { self.relax(w, i, h); }
+            if self.panes[i].pane.settled() { self.restless.remove(&i); }
+            from = i + 1;
+        }
     }
 
     fn fly(&mut self, w: &mut World, mut f: Flying, dt: f64) {
@@ -251,7 +258,11 @@ impl Damage {
                             // The two broad edges of the tile, whichever way it was laid.
                             let mut ax = [(e.x, V3::X), (e.y, V3::Y), (e.z, V3::Z)];
                             ax.sort_by(|a, b| b.0.total_cmp(&a.0));
-                            h.cell = Some(failure::Cell { centre: at, u: q * ax[0].1, v: q * ax[1].1, size: glam2(2.0 * ax[0].0, 2.0 * ax[1].0) });
+                            let (u, v) = (q * ax[0].1, q * ax[1].1);
+                            // A sheet too wide for one tile is a wall of them, about 150 mm square, a whole number each way.
+                            let of = |e: f64, x: f64| { if e < 0.2 { return (0.0, 2.0 * e); } let n = (2.0 * e / 0.15).round(); let t = 2.0 * e / n; ((((x + e) / t).floor().clamp(0.0, n - 1.0) + 0.5) * t - e, t) };
+                            let ((a, l), (b, m)) = if ax[0].0 < 0.2 { ((0.0, 2.0 * ax[0].0), (0.0, 2.0 * ax[1].0)) } else { (of(ax[0].0, (b.pos - at).dot(u)), of(ax[1].0, (b.pos - at).dot(v))) };
+                            h.cell = Some(failure::Cell { centre: if ax[0].0 < 0.2 { at } else { at + u * a + v * b }, u, v, size: glam2(l, m) });
                         }
                     }
                     let r = { let w = &*w; failure::hit(b, &h, &|o, d| w.exit(c, o, d), &mut rng) };
@@ -261,7 +272,9 @@ impl Damage {
         };
         self.apply(w, &f, &r, body, mat, normal, speed);
         if let Some(c) = collider { if !inside { self.scar(w, &r.scar, body, c, mat); } }
-        for p in &r.pieces { self.piece(w, p, &mut rng); }
+        // Out of doors a broken tile starts clear of its bed, or it would hang there held by what is behind it.
+        let bed = if stuff(mat) == Stuff::Tile && w.outside(b.pos).is_some() { collider.and_then(|c| w.colliders[c as usize].half).map_or(V3::ZERO, |e| normal * (2.0 * e.min_element() + 0.002)) } else { V3::ZERO };
+        for p in &r.pieces { if bed != V3::ZERO && p.material == Stuff::Tile { self.piece(w, &failure::Piece { pos: p.pos + bed, vel: p.vel + normal * (0.4 - p.vel.dot(normal)).max(0.0), ..p.clone() }, &mut rng); } else { self.piece(w, p, &mut rng); } }
         crate::gas::settle(w, &r.grains, normal, &mut rng);
         for x in &r.fragments { if x.vel.length() > 25.0 && x.mass > 3e-5 { self.flying.push(Flying { b: x.clone(), wait: 0.0, id: f.id | 0x8000_0000 }); } }
         self.rng = Some(rng);
@@ -372,6 +385,7 @@ impl Damage {
     #[allow(clippy::too_many_arguments)]
     fn crack(&mut self, w: &mut World, i: usize, at: V3, push: V3, hole: f64, energy: f64, rng: &mut failure::Rng) {
         let first = self.panes[i].pane.whole();
+        self.restless.insert(i);
         let shed = Arc::make_mut(&mut self.panes[i].pane).strike(at, push, hole, energy, rng);
         let s = &mut self.panes[i];
         if first {
@@ -403,6 +417,7 @@ impl Damage {
         let s = &mut self.panes[i];
         let gone: Vec<u32> = s.standing.iter().filter(|(k, _)| !s.pane.is_standing(*k)).map(|x| x.1).collect();
         s.standing.retain(|(k, _)| s.pane.is_standing(*k));
+        if w.out.is_some() && !gone.is_empty() { let f = &s.pane.spec; w.debris.rouse(f.frame.o, 0.5 * f.size.length()); }
         for c in gone { w.remove_collider(c); }
         for k in 0..s.pane.shards.len() {
             if !s.pane.is_standing(k) || s.pane.shards[k].area < 4e-4 || s.standing.iter().any(|x| x.0 == k) { continue; }

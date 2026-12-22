@@ -263,7 +263,7 @@ impl Shard {
     /// shard's own frame. The number of rigid bodies stays bounded however often it is called.
     pub fn shatter(&self, energy: f64, rng: &mut Rng) -> Option<Broken> {
         let tempered = self.material == Material::GlassTempered;
-        let need = if tempered { 0.02 + 0.4 * self.mass() } else { 0.08 + 9.0 * self.thick * self.thick * 1e3 };
+        let need = if tempered { 0.02 + 0.4 * self.mass() } else { 0.08 + 9.0 * self.thick * self.thick * 1e3 + if self.thick > 0.0065 { 1.5 * self.mass() } else { 0.0 } };
         if energy < need || self.area < if tempered { 3.5e-4 } else { 6e-4 } {
             return None;
         }
@@ -746,6 +746,8 @@ impl Pane {
             (false, true) => 260.0,
             (false, false) => 12.0,
         };
+        // Beads and interlock are no stronger round heavy plate, whose pieces weigh more and prise themselves out of them.
+        let grip = if tempered { grip } else { grip * (0.0065 / self.spec.thick).min(1.0).powi(2) };
         let k = (0.11 * light / (H * H)).min(1.2e5);
         self.bonds.push(Bond { a, b, n, len, span, k, damp: 0.35 * m::sqrt(k * light), hold: grip * rng.range(0.35, 1.6), slip: DVec2::ZERO, broken: false });
     }
@@ -834,6 +836,7 @@ impl Pane {
         let tempered = self.spec.tempered();
         let (t, thick) = (self.time, self.spec.thick);
         let fade = m::exp(-H / 0.26);
+        let heavy = if tempered { 0.0 } else { m::smooth(0.0065, 0.0095, thick) };
         let mut force = vec![DVec3::ZERO; self.nodes.len()];
         for b in &mut self.bonds {
             let i = b.a as usize;
@@ -858,7 +861,8 @@ impl Pane {
             let mut f = DVec3::ZERO;
             let mut grip = if b.broken { 0.0 } else { b.hold * b.len };
             // As the interlock goes the pieces ride on a few points and roll, so little friction is left.
-            let worn = if tempered && nb.is_some() { (b.hold / 60.0).min(1.0) } else { 1.0 };
+            // So do the long clean edges of heavy plate, which carry its weight from piece to piece.
+            let worn = if tempered && nb.is_some() { (b.hold / 60.0).min(1.0) } else if tempered { 1.0 } else { 1.0 - heavy };
             let rub = 0.03 + 0.32 * worn;
             if gap < 0.0 {
                 let push = (b.k * -gap + damp * closing).max(0.0);
