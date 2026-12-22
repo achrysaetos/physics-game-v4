@@ -1,7 +1,7 @@
 //! render_wav events.json out.wav
 //!
 //! { "duration": 3, "rate": 48000, "seed": 1, "scale": 1 | [[t_heard, scale], ...],
-//!   "room": null | "path.json" | {...},
+//!   "room": null | "path.json" | {...}, "areas": ["web/areas/street/area.json" | {...}, ...],
 //!   "listener": {"pos":[],"fwd":[],"up":[]} | [[t_heard, px,py,pz, fx,fy,fz], ...],
 //!   "raw": false, "tone": true, "ear": true, "people": 2 | [{"id":0,"height":1.8,"mass":80,"female":false}], "panes_broken": [],
 //!   "gun_sounds": ["trigger", ...], "props": [body id of each prop of the room],
@@ -37,6 +37,12 @@ fn run(from: &str, to: &str) -> Result<(), String> {
         Json::Str(path) => e.set_room(&std::fs::read_to_string(path).map_err(|x| format!("{path}: {x}"))?)?,
         inline => e.set_room(&write(inline))?,
     }
+    for (slot, area) in doc.get("areas").arr().iter().enumerate() {
+        match area {
+            Json::Str(path) => e.set_area(slot, &std::fs::read_to_string(path).map_err(|x| format!("{path}: {x}"))?)?,
+            inline => e.set_area(slot, &write(inline))?,
+        }
+    }
     e.raw = doc.get("raw").is_true();
     e.tone_on = *doc.get("tone") != Json::Bool(false);
     e.ear_on = *doc.get("ear") != Json::Bool(false);
@@ -57,8 +63,8 @@ fn run(from: &str, to: &str) -> Result<(), String> {
         e.set_pane(i as usize, true);
     }
     for (i, id) in doc.get("props").floats().into_iter().enumerate() {
-        if let Some(k) = e.room.props.get(i) {
-            e.known.insert(id as i32, *k);
+        if let Some(k) = e.prop(i).copied() {
+            e.known.insert(id as i32, k);
         }
     }
     for b in doc.get("bodies").arr() {

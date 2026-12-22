@@ -42,7 +42,7 @@ pub struct Slab {
 }
 
 impl Slab {
-    fn local(&self, p: V3) -> V3 {
+    pub(crate) fn local(&self, p: V3) -> V3 {
         let d = sub(p, self.c);
         [dot(d, self.ax[0]), dot(d, self.ax[1]), dot(d, self.ax[2])]
     }
@@ -53,7 +53,7 @@ impl Slab {
         }
         p
     }
-    fn hit(&self, a: V3, b: V3) -> Option<(f32, f32)> {
+    pub(crate) fn hit(&self, a: V3, b: V3) -> Option<(f32, f32)> {
         let (mut t0, mut t1) = (1e-4f32, 1.0f32 - 1e-4);
         for i in 0..3 {
             let d = b[i] - a[i];
@@ -92,7 +92,12 @@ impl Slab {
         let h = self.h;
         8.0 * (h[0] * h[1] + h[1] * h[2] + h[0] * h[2])
     }
-    fn thin_axis(&self) -> usize {
+    /// The world axis its thin side faces.
+    pub(crate) fn thin_axis_world(&self) -> usize {
+        let n = self.ax[self.thin_axis()];
+        (0..3).max_by(|&a, &b| n[a].abs().total_cmp(&n[b].abs())).unwrap()
+    }
+    pub(crate) fn thin_axis(&self) -> usize {
         (0..3).min_by(|&a, &b| self.h[a].total_cmp(&self.h[b])).unwrap()
     }
 }
@@ -116,6 +121,7 @@ pub struct Room {
     pub volume: f32,
     pub surface: f32,
     walls: [[f32; 7]; 6],
+    whole: [[f32; 7]; 6],
     loose_area: [f32; 7],
     pub blockers: Vec<Slab>,
     pub solids: Vec<Slab>,
@@ -139,14 +145,17 @@ impl Room {
     }
 
     pub fn from_json(text: &str, m: &Materials) -> Result<Room, String> {
-        let j = Json::parse(text)?;
+        Room::read(&Json::parse(text)?, None, m)
+    }
+
+    /// `air` is the box of a place beside the shop, whose faces are read elsewhere. The shop is centred on the origin.
+    pub fn read(j: &Json, air: Option<(V3, V3)>, m: &Materials) -> Result<Room, String> {
         let open = j.get("open").is_true();
-        let size = j.get("size").vec3().unwrap_or([12.0, 3.2, 7.5]);
+        let size = air.map(|(lo, hi)| sub(hi, lo)).or(j.get("size").vec3()).unwrap_or([12.0, 3.2, 7.5]);
         if size.iter().any(|s| !(*s > 0.5)) {
             return Err("room size must be positive metres".into());
         }
-        let lo = [-size[0] / 2.0, 0.0, -size[2] / 2.0];
-        let hi = [size[0] / 2.0, size[1], size[2] / 2.0];
+        let (lo, hi) = air.unwrap_or(([-size[0] / 2.0, 0.0, -size[2] / 2.0], [size[0] / 2.0, size[1], size[2] / 2.0]));
         let mut solids = Vec::new();
         for s in j.get("solids").arr() {
             if let Some(b) = read_solid(s, m) {
@@ -172,7 +181,7 @@ impl Room {
             (0..6).map(|i| w.get(i).map(|v| v.str().to_string()).filter(|s| !s.is_empty()).unwrap_or(d[i].into())).collect()
         };
         let mut walls = [[0.0; 7]; 6];
-        for (i, wall) in walls.iter_mut().enumerate() {
+        for (i, wall) in walls.iter_mut().enumerate().filter(|_| air.is_none()) {
             *wall = wall_absorption(i, lo, hi, &solids, &panes, m, m.id(&defaults[i]));
         }
         let inside = |s: &Slab| (0..3).all(|k| s.c[k] > lo[k] + 0.15 && s.c[k] < hi[k] - 0.15);
@@ -220,6 +229,7 @@ impl Room {
             volume: s[0] * s[1] * s[2],
             surface: 2.0 * (s[0] * s[1] + s[1] * s[2] + s[0] * s[2]),
             walls,
+            whole: walls,
             loose_area,
             blockers,
             solids,
@@ -253,6 +263,20 @@ impl Room {
         let mean = (a / self.surface).min(0.95);
         let eyring = -self.surface * (1.0 - mean).ln();
         0.161 * self.volume / (eyring + 4.0 * air_db_per_m(f) / 4.343 * self.volume)
+    }
+
+    /// What goes out through a broken pane in an outer wall does not come back. Only asked for when there is an outside.
+    pub fn vent(&mut self, m: &Materials) {
+        self.walls = self.whole;
+        let areas = self.wall_areas();
+        for (p, _) in self.panes.iter().zip(&self.broken).filter(|t| *t.1) {
+            let i = 2 * p.thin_axis_world();
+            let Some(w) = [i, i + 1].into_iter().find(|w| (p.c[w / 2] - if w % 2 == 0 { self.lo } else { self.hi }[w / 2]).abs() < 0.4) else { continue };
+            let d = p.dims();
+            for (a, shut) in self.walls[w].iter_mut().zip(&m.list[p.mat].absorb) {
+                *a += d[0] * d[1] / areas[w] * (1.0 - shut);
+            }
+        }
     }
 
     pub fn mean_free_path(&self) -> f32 {

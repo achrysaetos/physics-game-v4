@@ -11,6 +11,9 @@ use crate::dsp::*;
 use crate::materials::{air_db_per_m, Materials};
 use crate::room::*;
 
+mod outside;
+pub use outside::*;
+
 const EDGES: [f32; 3] = [350.0, 1400.0, 5600.0];
 const CENTRES: [f32; 4] = [170.0, 700.0, 2800.0, 10_000.0];
 const RING: usize = 1 << 17;
@@ -94,6 +97,14 @@ pub struct Emitter {
     fade: usize,
     /// Gain into the tail, per lobe and band.
     pub send: [[f32; 4]; LOBES],
+    /// The same for the tail outdoors, when a place outside is open.
+    pub send_out: [[f32; 4]; LOBES],
+    /// When and how strongly its sound first reaches house fronts that scatter it, s after the direct sound.
+    scatter: Vec<(f64, f32)>,
+    /// Longest path counted, s.
+    pub reach: f64,
+    /// Frames before this one were never written since it woke.
+    born: u64,
     pub live: bool,
     pub held: bool,
     pub last_loud: f64,
@@ -113,6 +124,7 @@ pub struct Scene<'a> {
     pub sr: f32,
     pub panes: u32,
     pub tail: f32,
+    pub outside: Option<&'a Outside>,
 }
 
 impl Emitter {
@@ -129,6 +141,10 @@ impl Emitter {
             next: Vec::with_capacity(100),
             fade: 0,
             send: [[0.0; 4]; LOBES],
+            send_out: [[0.0; 4]; LOBES],
+            scatter: Vec::new(),
+            reach: REACH,
+            born: 0,
             live: false,
             held: false,
             last_loud: 0.0,
@@ -142,14 +158,18 @@ impl Emitter {
     }
 
     pub fn wake(&mut self, pos: V3, bore: Option<Bore>, map: &TimeMap, t: f64) {
+        let size = self.size();
         let from = map.index(t - REACH) as u64;
-        let count = (map.w.saturating_sub(from) as usize + 8).min(RING);
+        // A long ring is only cleared where a block may still straddle its start; older frames are not read.
+        let most = if size > RING { 4 * MAX_BLOCK } else { size };
+        let count = (map.w.saturating_sub(from) as usize + 8).min(most);
         for ring in &mut self.rings {
             for k in 0..count {
-                ring[(map.w as usize).wrapping_sub(k + 1) & (RING - 1)] = [0.0; 4];
+                ring[(map.w as usize).wrapping_sub(k + 1) & (size - 1)] = [0.0; 4];
             }
-            ring.copy_within(..MAX_BLOCK, RING);
+            ring.copy_within(..MAX_BLOCK, size);
         }
+        self.born = if size > RING { map.w } else { 0 };
         self.lp = [[0.0; 3]; LOBES + 1];
         self.pos = pos;
         self.bore = bore;
@@ -162,6 +182,9 @@ impl Emitter {
         self.notch = [[0.0; 7]; 2];
     }
 
+    fn size(&self) -> usize {
+        self.rings[0].len() - MAX_BLOCK
+    }
     /// Takes the block the voices wrote, and leaves the inputs empty.
     pub fn write(&mut self, b: &Block, map: &TimeMap, k: &[f32; 3]) {
         let split = |x: f32, lp: &mut [f32; 3]| {
@@ -170,7 +193,8 @@ impl Emitter {
             }
             [lp[0], lp[1] - lp[0], lp[2] - lp[1], x - lp[2]]
         };
-        let at = |i: usize| (map.w as usize + i) & (RING - 1);
+        let size = self.size();
+        let at = |i: usize| (map.w as usize + i) & (size - 1);
         let mut peak = 0.0f32;
         let muzzle = self.rings.len() > 1;
         for i in 0..b.n {
@@ -230,6 +254,9 @@ impl Emitter {
     }
 
     fn taps(&mut self, s: &Scene) -> Vec<Tap> {
+        if let Some(t) = s.outside.and_then(|o| o.taps(self, s)) {
+            return t;
+        }
         let room = s.room;
         let f: [f32; 4] = CENTRES.map(|c| c / s.scale);
         let air: [f32; 4] = f.map(|f| air_db_per_m(f) * 0.115_13);
@@ -414,13 +441,13 @@ impl Emitter {
     /// Adds this emitter at both ears and feeds the tail.
     pub fn hear(&mut self, b: &Block, map: &TimeMap, acc: &mut [[[f32; 4]; MAX_BLOCK]; 2], near: &mut [[[f32; 4]; MAX_BLOCK]; 2], sr: f32) {
         if self.fade == 0 {
-            read_taps(&self.rings, map, b, &self.now, sr, near, acc);
+            read_taps(&self.rings, self.born, map, b, &self.now, sr, near, acc);
             return;
         }
         for (taps, w0, dw) in [(&self.now, self.fade as f32 / FADE as f32, -1.0 / FADE as f32), (&self.next, 1.0 - self.fade as f32 / FADE as f32, 1.0 / FADE as f32)] {
             let mut first = [[[0.0f32; 4]; MAX_BLOCK]; 2];
             let mut rest = [[[0.0f32; 4]; MAX_BLOCK]; 2];
-            read_taps(&self.rings, map, b, taps, sr, &mut first, &mut rest);
+            read_taps(&self.rings, self.born, map, b, taps, sr, &mut first, &mut rest);
             for (from, to) in [(&first, &mut *near), (&rest, &mut *acc)] {
                 for e in 0..2 {
                     for (i, (o, x)) in to[e][..b.n].iter_mut().zip(&from[e]).enumerate() {
@@ -468,13 +495,16 @@ impl Emitter {
     }
 
     pub fn feed(&self, b: &Block, map: &TimeMap, wait: f64, out: &mut [f32; MAX_BLOCK]) {
+        self.feed_by(&self.send, b, map, wait, out);
+    }
+    fn feed_by(&self, send: &[[f32; 4]; LOBES], b: &Block, map: &TimeMap, wait: f64, out: &mut [f32; MAX_BLOCK]) {
         let d = self.now.first().map(|t| t.delay).unwrap_or(0.0) + wait;
         for (q, ring) in self.rings.iter().enumerate() {
             // Apart in time, so that lobes that carry the same wave add as energy.
             let s = map.span(b, d + 0.0021 * q as f64);
-            let send = &self.send[q];
+            let send = &send[q];
             for i in 0..b.n {
-                let k = (s.i0 + s.step * i as f64) as usize & (RING - 1);
+                let k = (s.i0 + s.step * i as f64) as usize & (self.size() - 1);
                 let v = &ring[k];
                 out[i] += v[0] * send[0] + v[1] * send[1] + v[2] * send[2] + v[3] * send[3];
             }
@@ -492,17 +522,19 @@ impl Emitter {
 type Ears = [[[f32; 4]; MAX_BLOCK]; 2];
 
 /// Adds what every tap reads. The first tap is the direct sound and is kept apart.
-fn read_taps(rings: &[Vec<[f32; 4]>], map: &TimeMap, b: &Block, taps: &[Tap], sr: f32, near: &mut Ears, acc: &mut Ears) {
+#[allow(clippy::too_many_arguments)]
+fn read_taps(rings: &[Vec<[f32; 4]>], born: u64, map: &TimeMap, b: &Block, taps: &[Tap], sr: f32, near: &mut Ears, acc: &mut Ears) {
     let Some((direct, rest)) = taps.split_first() else { return };
+    let size = rings[0].len() - MAX_BLOCK;
     for e in 0..2 {
         let place = |t: &Tap| {
             let s = map.span(b, t.delay);
             let i0 = s.i0 - (t.lag[e] * sr).round() as f64;
-            let heard = map.w as f64 - i0 <= (RING - 2 * MAX_BLOCK) as f64;
+            let heard = map.w as f64 - i0 <= (size - 2 * MAX_BLOCK) as f64 && i0 + 2.0 * MAX_BLOCK as f64 >= born as f64;
             heard.then_some((i0, s, t.gain[e]))
         };
         let slice = |i0: f64, lobe: usize| {
-            let at = i0 as usize & (RING - 1);
+            let at = i0 as usize & (size - 1);
             &rings[lobe][at..at + b.n]
         };
         if let Some((i0, s, g)) = place(direct) {
@@ -557,6 +589,7 @@ fn add_four(dst: &mut [[f32; 4]], src: [&[[f32; 4]]; 4], g: &[[f32; 4]; 4]) {
 
 #[inline(always)]
 fn add_between(dst: &mut [[f32; 4]], ring: &[[f32; 4]], i0: f64, step: f64, g: &[f32; 4]) {
+    let mask = ring.len() - MAX_BLOCK - 1;
     let base = i0.floor();
     let at = base as usize;
     let lead = i0 - base;
@@ -564,7 +597,7 @@ fn add_between(dst: &mut [[f32; 4]], ring: &[[f32; 4]], i0: f64, step: f64, g: &
         let p = lead + step * n as f64;
         let i = p as usize;
         let f = (p - i as f64) as f32;
-        let (a, c) = (&ring[(at + i) & (RING - 1)], &ring[(at + i + 1) & (RING - 1)]);
+        let (a, c) = (&ring[(at + i) & mask], &ring[(at + i + 1) & mask]);
         for k in 0..4 {
             o[k] += (a[k] + (c[k] - a[k]) * f) * g[k];
         }
@@ -620,7 +653,7 @@ impl Tail {
         self.lp = [[0.0; LINES]; 3];
         self.side_lp = 0.0;
     }
-    pub fn run(&mut self, b: &Block, map: &TimeMap, room: &Room, scale: f32, k: &[f32; 3], inp: &[f32; MAX_BLOCK], sr: f32, out: &mut [[f32; MAX_BLOCK]; 2]) {
+    pub fn run(&mut self, b: &Block, map: &TimeMap, decay: &dyn Fn(f32) -> f32, scale: f32, k: &[f32; 3], inp: &[f32; MAX_BLOCK], sr: f32, out: &mut [[f32; MAX_BLOCK]; 2]) {
         if (self.scale / scale - 1.0).abs() > 0.03 {
             self.scale = scale;
             let room_for = (LINE_RING - 4 * MAX_BLOCK) as f64 * b.dt;
@@ -629,7 +662,7 @@ impl Tail {
                 self.tau[i] = self.full[i] / folds;
             }
             for q in 0..4 {
-                let t60 = room.rt60(CENTRES[q] / scale) as f64;
+                let t60 = decay(CENTRES[q] / scale) as f64;
                 for i in 0..LINES {
                     self.g[q][i] = 10f64.powf(-3.0 * self.tau[i] / t60) as f32;
                 }
