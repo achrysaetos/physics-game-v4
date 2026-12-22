@@ -52,10 +52,13 @@ impl Other {
 /// furniture and walls.
 fn ground(w: &World, floor: f64, others: &[Other]) -> Vec<f64> {
     let mut ok = vec![1.0f64; NX * NZ];
+    // Up on a landing there is only what it is made of to stand on.
+    let mut held = vec![floor < 0.1; NX * NZ];
     for c in &w.colliders {
         let b = &w.bodies[c.body as usize];
         if !c.alive || c.ghost || matches!(b.tag, Tag::Segment { .. }) || (c.body != 0 && b.m < 2.5) { continue; }
         let bb = c.shape.compute_aabb(&w.collider_pose(c));
+        if (bb.maxs.y - floor).abs() < 0.04 { for (i, k) in held.iter_mut().enumerate() { let p = centre(i); *k |= p.x > bb.mins.x && p.x < bb.maxs.x && p.z > bb.mins.z && p.z < bb.maxs.z; } }
         if bb.mins.y > floor + 1.75 || bb.maxs.y < floor + 0.05 { continue; }
         // What lies about is stepped over if need be, a stack of boards hardly ever.
         let low = bb.maxs.y < floor + 0.22;
@@ -70,6 +73,7 @@ fn ground(w: &World, floor: f64, others: &[Other]) -> Vec<f64> {
             else if d.length() < wide { *k = k.max(1.8); }
         } }
     }
+    for (i, k) in ok.iter_mut().enumerate() { if ![0, 1, -1, NX as isize, -(NX as isize)].iter().all(|d| held.get((i as isize + d) as usize) == Some(&true)) { *k = f64::INFINITY; } }
     for o in others {
         for (i, k) in ok.iter_mut().enumerate() {
             let d = o.near(centre(i));
