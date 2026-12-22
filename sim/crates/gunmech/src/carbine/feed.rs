@@ -9,8 +9,39 @@ use crate::feed::{Claw, SOLID};
 use crate::flight::{Block, Mover, Tumble, Well, SPOKES};
 use crate::magazine::{hull, lips, pair, ribs, side};
 use crate::shot;
-use crate::walls::{throat, Ball, Presses, Ride, Walls};
+use crate::walls::{throat, Ball, Clear, Line, Presses, Ride, Walls};
 use glam::{DVec2, DVec3};
+
+/// The walls a round meets on its way, each in the axes of the part that carries it.
+pub(super) struct Shape {
+    /// Bolt head from top to bottom: lip, recess with the face, lip, and the belly that runs over the magazine.
+    face: Line<8>,
+    /// Barrel extension with its ramp, chamber, shoulder and neck.
+    floor: Line<5>,
+    roof: Line<6>,
+}
+
+impl Shape {
+    pub fn new(s: &super::CarbineSpec) -> Shape {
+        let (bolt, ch) = (&s.bolt, &s.chamber);
+        let (r, lip) = (bolt.recess_r, bolt.lip);
+        let ease = 0.0009;
+        Shape {
+            face: Line::new(&[
+                p2(lip, bolt.lug_r), p2(lip, r + ease), p2(lip - ease, r), p2(0.0, r), p2(0.0, -r), p2(lip - ease, -r), p2(lip, -r - ease),
+                p2(lip, -bolt.lug_r), p2(-0.17, bolt.belly),
+            ]),
+            floor: Line::new(&[
+                p2(ch.ramp_z0, ch.ramp_y0 - 0.014), p2(ch.ramp_z0, ch.ramp_y0), p2(ch.face_z, -ch.r_mouth), p2(ch.shoulder_z0, -ch.r_shoulder),
+                p2(ch.shoulder_z1, -ch.r_neck), p2(ch.z_end, -ch.r_neck),
+            ]),
+            roof: Line::new(&[
+                p2(ch.z_end, ch.r_neck), p2(ch.shoulder_z1, ch.r_neck), p2(ch.shoulder_z0, ch.r_shoulder), p2(ch.face_z, ch.r_mouth),
+                p2(ch.face_z - 0.004, ch.cavity_r), p2(ch.ext_z, ch.cavity_r), p2(ch.ext_z, ch.cavity_r + 0.004),
+            ]),
+        }
+    }
+}
 
 impl Carbine {
     /// The column of rounds between follower and lips.
@@ -73,7 +104,7 @@ impl Carbine {
             let push = top.contact(&mut k.hits, spot::REAR, Hit::RoundRattle, heel, DVec2::X, self.col.rear - heel.x, vm, 0.0, 0.14);
             on_mag -= push.dot(-DVec2::Y);
             ribs(&mut k.hits, top, DVec2::X, home.y - top.head().y, g.front_wall_drop);
-            throat(&mut k.hits, top, ck, &self.col, deep);
+            throat(&mut k.hits, top, ck, &self.col, deep, &mut Clear::default());
             let wall = slip((top.v - vm).dot(-DVec2::Y), 0.015 * top.lat, top.m);
             top.f += DVec2::Y * wall;
             k.tau[m] += on_mag + wall;
@@ -122,24 +153,9 @@ impl Carbine {
         let (b, bv) = self.k.get(D::Bolt);
         let inv = self.k.inv(D::Bolt);
 
-        // Bolt head from top to bottom: lip, recess with the face, lip, and the belly that runs over the magazine.
-        let (r, lip) = (bolt.recess_r, bolt.lip);
-        let ease = 0.0009;
-        let face = [
-            p2(lip, bolt.lug_r), p2(lip, r + ease), p2(lip - ease, r), p2(0.0, r), p2(0.0, -r), p2(lip - ease, -r), p2(lip, -r - ease),
-            p2(lip, -bolt.lug_r), p2(-0.17, bolt.belly),
-        ];
-        let head = Walls { origin: p2(b, 0.0), axis: DVec2::X, lines: &[&face], ride: Ride::slides(bv, inv), mu: 0.12 };
-        // Barrel extension with its ramp, chamber, shoulder and neck.
-        let floor = [
-            p2(ch.ramp_z0, ch.ramp_y0 - 0.014), p2(ch.ramp_z0, ch.ramp_y0), p2(ch.face_z, -ch.r_mouth), p2(ch.shoulder_z0, -ch.r_shoulder),
-            p2(ch.shoulder_z1, -ch.r_neck), p2(ch.z_end, -ch.r_neck),
-        ];
-        let roof = [
-            p2(ch.z_end, ch.r_neck), p2(ch.shoulder_z1, ch.r_neck), p2(ch.shoulder_z0, ch.r_shoulder), p2(ch.face_z, ch.r_mouth),
-            p2(ch.face_z - 0.004, ch.cavity_r), p2(ch.ext_z, ch.cavity_r), p2(ch.ext_z, ch.cavity_r + 0.004),
-        ];
-        let barrel = Walls { origin: DVec2::ZERO, axis: DVec2::X, lines: &[&floor, &roof], ride: Ride::FIXED, mu: 0.1 };
+        let shape = &*self.shape;
+        let head = Walls { origin: p2(b, 0.0), axis: DVec2::X, lines: &[shape.face.all()], ride: Ride::slides(bv, inv), mu: 0.12 };
+        let barrel = Walls { origin: DVec2::ZERO, axis: DVec2::X, lines: &[shape.floor.all(), shape.roof.all()], ride: Ride::FIXED, mu: 0.1 };
 
         let mut on_bolt = 0.0;
         let hits = &mut self.k.hits;
@@ -154,10 +170,10 @@ impl Carbine {
             let mut all = Presses::new();
             let tip: &[Ball] = if spent { &[] } else { &bullet[..1] };
             // The lugs push on the head wherever they reach over it.
-            let lugs = [-0.5, 0.5].map(|h| (EDGE, h * (bolt.lug_r + r) - c.head().y, EDGE)).into_iter().filter(|l| l.1.abs() < ck.rim_r - 2.0 * EDGE);
+            let lugs = [-0.5, 0.5].map(|h| (EDGE, h * (bolt.lug_r + bolt.recess_r) - c.head().y, EDGE)).into_iter().filter(|l| l.1.abs() < ck.rim_r - 2.0 * EDGE);
             head.balls(c, rims.iter().chain(&backs).chain(tip).copied().chain(lugs), &mut all);
-            if c.head().x < b + lip {
-                head.edge(60, c, face[7], 1.0, long, side, &mut all);
+            if c.head().x < b + bolt.lip {
+                head.edge(60, c, shape.face.corner(7), 1.0, long, side, &mut all);
             }
             on_bolt += head.press(hits, spot::BOLT, c, &all, |_| Hit::RimPickup);
 
@@ -168,8 +184,8 @@ impl Carbine {
                     (ck.case_length, ck.mouth_r, 0.0), (ck.case_length, -ck.mouth_r, 0.0), (ck.shoulder_z, ck.shoulder_r, 0.0), (ck.shoulder_z, -ck.shoulder_r, 0.0),
                 ];
                 barrel.balls(c, ogive.iter().chain(&case).copied(), &mut all);
-                barrel.edge(61, c, floor[2], -1.0, ck.shoulder_z, side, &mut all);
-                barrel.edge(62, c, roof[3], 1.0, ck.shoulder_z, side, &mut all);
+                barrel.edge(61, c, shape.floor.corner(2), -1.0, ck.shoulder_z, side, &mut all);
+                barrel.edge(62, c, shape.roof.corner(3), 1.0, ck.shoulder_z, side, &mut all);
                 let shoulder = c.at(ck.shoulder_z, 0.0);
                 if shoulder.y.abs() < 0.0012 {
                     all.add(63, shoulder, -DVec2::X, shoulder.x - ck.shoulder_z - ch.seat);
@@ -201,7 +217,7 @@ impl Carbine {
         let sunk = if self.mag { self.k.q[D::Mag.at()] } else { 0.0 };
         for c in self.loose.iter_mut().flatten().filter(|c| c.fly.is_none()) {
             claw.press(hits, c);
-            throat(hits, c, ck, &self.col, sunk);
+            throat(hits, c, ck, &self.col, sunk, &mut Clear::default());
             let h = c.head();
             if (h.y - s.ejector.y).abs() < 0.8 * ck.rim_r && h.x > b - 0.001 {
                 let f = c.contact(hits, spot::EJECTOR, Hit::CaseEjector, p2(h.x, s.ejector.y), DVec2::X, e - h.x, p2(ev, 0.0), e_inv, 0.1);
