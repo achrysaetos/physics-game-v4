@@ -453,7 +453,11 @@ fn miss(t: &mut Tape, ax: &Axes, m: &Body, cost: X, f: &Frame, was: &Frame, a: X
     let zero = t.all(0.0, 1);
     let flat = t.row(&[d.at(0, 1), zero, d.at(2, 1)]);
     p.push(far(t, flat, 0.08));
-    p.push(soft(t, d.at(1, 1), 0.03));
+    // Getting the hips off the floor is what getting up is about.
+    let low = t.get(f.p)[1].lt(F::of(0.7)).keep(F::of(1.5)) + F::ONE;
+    let low = t.put(&[low]);
+    let y = soft(t, d.at(1, 1), 0.03);
+    p.push(t.mul(y, low));
     let u = t.turn(m.up, m.h, -1.0);
     let u = t.sub(u, f.up);
     p.push(far(t, u, 0.08));
