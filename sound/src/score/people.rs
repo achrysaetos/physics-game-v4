@@ -160,6 +160,100 @@ struct Contact {
     other_id: i32,
 }
 
+/// How a contact is pressed and dragged during one report.
+struct How {
+    t: f64,
+    at: V3,
+    load: f32,
+    /// Newtons gained, or lost, that it has not carried of late.
+    more: f32,
+    slip: f32,
+    /// Against something hard, rather than cloth or skin.
+    bare: bool,
+    edge: f32,
+    patch: f32,
+    rough: f32,
+    grit: f32,
+}
+
+impl How {
+    /// How fast weight arrives, N/s. Weight taken off is far quieter.
+    fn speed(&self) -> f32 {
+        self.more.abs() * 240.0 * if self.more > 0.0 { 1.0 } else { 0.2 }
+    }
+}
+
+/// What that sounds like, in pascal at a metre: knocks are a frequency and a level.
+struct Heard {
+    work: Work,
+    knocks: Vec<(f32, f32)>,
+    squeak: Option<Squeak>,
+}
+
+fn step(how: &How, shoe: &Shoe, rng: &mut Rng) -> Heard {
+    let How { t, at, load, more, slip, bare, edge, patch, rough, grit } = *how;
+    let speed = how.speed();
+    let mut heard = Heard { work: Work::none(), knocks: Vec::new(), squeak: None };
+    let r = speed / 65_000.0;
+    let hard = if bare { shoe.hard } else { 0.1 };
+    let heel = 0.020 * if bare { 1.0 } else { 0.35 };
+    // Fine crackle hardly grows with the blow, but the slightest pressing makes none.
+    let faint = 20.0 * (r / (r + 0.025)).max(1e-4).log10();
+    let mut tilt = SOLE_LOAD;
+    for (j, d) in tilt.iter_mut().enumerate() {
+        let bright = ((hard - 0.5) * 3.0 + 4.0 * edge) * ((j as f32 - 3.0) / 2.0).clamp(-1.0, 1.5);
+        *d += bright + shoe.tilt[j % 3] + 20.0 * SOLE_GROWS[j] * r.max(1e-6).log10() + faint;
+    }
+    add_work(&mut heard.work, &tilt, heel, 0.7, |f| speed / (45_000.0 / f).clamp(4.0, 500.0) + 0.08 * (f - 1000.0).max(0.0));
+    if more > 0.0 {
+        for _ in 0..poisson(more / 420.0, rng) {
+            let f = rng.spread(0.4) * (190.0 + 200.0 * hard);
+            heard.knocks.push((f, heel * 1.3 * r.powf(0.85) * pareto(rng)));
+        }
+    }
+    if slip > 0.0 {
+        let rub = 0.0065 * patch * (load.min(600.0) / 300.0).powf(0.6) * slip.powf(0.9) / 0.55 * rough;
+        add_work(&mut heard.work, &SOLE_SLIP, rub, (1.0 - 0.4 * grit).min(0.95), |f| 0.35 * f * (load / 100.0).clamp(0.1, 1.0));
+    }
+    heard.work.creep = (0.9, 0.26);
+    // Rubber grips a clean smooth floor and lets go hundreds of times a second.
+    if grit < 0.5 && bare && shoe.hard < 0.6 && load > 120.0 && slip > 0.08 && rng.uni() < 1.6 * WINDOW as f32 {
+        let f = rng.log_range(700.0, 2200.0);
+        let (end, len) = (rng.range(0.62, 1.03), rng.log_range(0.02, 0.18));
+        heard.squeak = Some(Squeak { t0: t, f, end, len, pa: 0.012 * (load / 300.0).sqrt() * rng.spread(0.5) });
+    }
+    // Grit lies in patches.
+    let grit = grit * (0.3 + 1.4 * hash_place([at[0] * 0.12, 0.0, at[2] * 0.12]));
+    for _ in 0..poisson(grit * (more.abs() / 40.0 + load * slip / 500.0).min(5.0), rng) {
+        heard.knocks.push((rng.log_range(700.0, 13_000.0), 0.0028 * (load / 300.0).clamp(0.02, 2.0).powf(0.4) * pareto(rng)));
+    }
+    heard
+}
+
+fn flesh(how: &How, skin: bool, rng: &mut Rng) -> Heard {
+    let How { load, more, slip, bare, edge, patch, rough, grit, .. } = *how;
+    let speed = how.speed();
+    let mut heard = Heard { work: Work::none(), knocks: Vec::new(), squeak: None };
+    let r = speed / 1.0e6;
+    let grown = |tilt: &Tilt, grows: f32| tilt.map(|d| d + 20.0 * grows * r.max(1e-6).log10());
+    // A back lands dull, an open hand or a flat forearm smacks.
+    let smack = from_db(if skin { 5.0 } else { 0.0 } - 9.0 + 5.0 * edge);
+    let given = if bare { 1.0 } else { 0.1 };
+    add_work(&mut heard.work, &grown(&FLESH_LOAD, 0.9), 0.5 * given, 0.0, |f| speed / (250_000.0 / f).clamp(10.0, 2500.0));
+    add_work(&mut heard.work, &grown(&FLESH_SLAP, 0.8), 0.5 * smack * given, 0.0, |f| speed / (400_000.0 / f).clamp(20.0, 2500.0));
+    heard.work.creep = (0.03, 0.05);
+    if more > 0.0 && bare {
+        for _ in 0..poisson(more / 2500.0, rng) {
+            heard.knocks.push((rng.spread(0.45) * 130.0, 0.5 * r.powf(0.9) * pareto(rng)));
+        }
+    }
+    if slip > 0.0 {
+        let rub = 0.006 * patch * (load / 100.0).powf(0.5) * slip.powf(0.9) * if bare { rough } else { 0.4 };
+        add_work(&mut heard.work, &CLOTH_SLIP, rub, 0.97 - 0.2 * grit, |f| 0.1 * f);
+    }
+    heard
+}
+
 impl Engine {
     fn contact(&self, ids: (i32, i32), mats: (usize, usize)) -> Contact {
         let (ma, mb) = (self.mats.list[mats.0], self.mats.list[mats.1]);
@@ -180,7 +274,6 @@ impl Engine {
         let slip = p[1].abs().min(8.0);
         let slip = slip * slip / (slip + 0.6);
         let who = self.people.owner(body, at);
-        let shoe = Shoe::of(self.seed ^ who as u64);
         let k = key(PAIR, ids.0.wrapping_mul(7919) ^ ids.1);
         let touch = self.people.touches.entry(k).or_default();
         if load - more < 1.0 {
@@ -192,88 +285,33 @@ impl Engine {
         if rng.uni() < slip * WINDOW as f32 / 0.015 {
             touch.patch = 3.0 * rng.gauss().clamp(-2.0, 2.0);
         }
-        let (edge, patch) = (touch.edge, from_db(touch.patch));
         let more = touch.news(t, load, more, slip);
-        let speed = more.abs() * 240.0 * if more > 0.0 { 1.0 } else { 0.2 };
-        let (rough, grit) = (rough(self.mats.name(other_mat)), grit(self.mats.name(other_mat)));
-
-        let mut w = Work::none();
-        let mut knocks: Vec<(f32, f32)> = Vec::new();
-        let mut squeak = None;
-        if foot {
-            let first = self.people.foot.entry(who).or_insert(body);
-            *first = (*first).min(body);
-            let r = speed / 65_000.0;
-            let hard = if bare { shoe.hard } else { 0.1 };
-            let heel = 0.020 * if bare { 1.0 } else { 0.35 };
-            // Fine crackle hardly grows with the blow, but the slightest pressing makes none.
-            let faint = 20.0 * (r / (r + 0.025)).max(1e-4).log10();
-            let mut tilt = SOLE_LOAD;
-            for (j, d) in tilt.iter_mut().enumerate() {
-                let bright = ((hard - 0.5) * 3.0 + 4.0 * edge) * ((j as f32 - 3.0) / 2.0).clamp(-1.0, 1.5);
-                *d += bright + shoe.tilt[j % 3] + 20.0 * SOLE_GROWS[j] * r.max(1e-6).log10() + faint;
+        let name = self.mats.name(other_mat);
+        let how = How { t, at, load, more, slip, bare, edge: touch.edge, patch: from_db(touch.patch), rough: rough(name), grit: grit(name) };
+        let shoe = foot.then(|| Shoe::of(self.seed ^ who as u64));
+        let Heard { mut work, knocks, squeak } = match &shoe {
+            Some(shoe) => {
+                let first = self.people.foot.entry(who).or_insert(body);
+                *first = (*first).min(body);
+                step(&how, shoe, rng)
             }
-            add_work(&mut w, &tilt, heel, 0.7, |f| speed / (45_000.0 / f).clamp(4.0, 500.0) + 0.08 * (f - 1000.0).max(0.0));
-            if more > 0.0 {
-                let n = poisson(more / 420.0, rng);
-                for _ in 0..n {
-                    let f = rng.spread(0.4) * (190.0 + 200.0 * hard);
-                    knocks.push((f, heel * 1.3 * r.powf(0.85) * pareto(rng)));
+            None => {
+                if more > 0.0 && bare {
+                    self.winded(t, who, body, more, rng);
                 }
+                flesh(&how, self.mats.name(mine) == "skin", rng)
             }
-            if slip > 0.0 {
-                let rub = 0.0065 * patch * (load.min(600.0) / 300.0).powf(0.6) * slip.powf(0.9) / 0.55 * rough;
-                add_work(&mut w, &SOLE_SLIP, rub, (1.0 - 0.4 * grit).min(0.95), |f| 0.35 * f * (load / 100.0).clamp(0.1, 1.0));
-            }
-            w.creep = (0.9, 0.26);
-            // Rubber grips a clean smooth floor and lets go hundreds of times a second.
-            if grit < 0.5 && bare && shoe.hard < 0.6 && load > 120.0 && slip > 0.08 && rng.uni() < 1.6 * WINDOW as f32 {
-                let f = rng.log_range(700.0, 2200.0);
-                squeak = Some(Squeak { t0: t, f, end: rng.range(0.62, 1.03), len: rng.log_range(0.02, 0.18), pa: 0.012 * (load / 300.0).sqrt() * rng.spread(0.5) });
-            }
-            // Grit lies in patches.
-            let grit = grit * (0.3 + 1.4 * hash_place([at[0] * 0.12, 0.0, at[2] * 0.12]));
-            let n = poisson(grit * (more.abs() / 40.0 + load * slip / 500.0).min(5.0), rng);
-            for _ in 0..n {
-                knocks.push((rng.log_range(700.0, 13_000.0), 0.0028 * (load / 300.0).clamp(0.02, 2.0).powf(0.4) * pareto(rng)));
-            }
-        } else {
-            if more > 0.0 && bare {
-                self.winded(t, who, body, more, rng);
-            }
-            let r = speed / 1.0e6;
-            let press = |tilt: &Tilt, grows: f32| {
-                let mut t = *tilt;
-                t.iter_mut().for_each(|d| *d += 20.0 * grows * r.max(1e-6).log10());
-                t
-            };
-            let bare_skin = if self.mats.name(mine) == "skin" { 5.0 } else { 0.0 };
-            // A back lands dull, an open hand or a flat forearm smacks.
-            let smack = from_db(bare_skin - 9.0 + 5.0 * edge);
-            let given = if bare { 1.0 } else { 0.1 };
-            add_work(&mut w, &press(&FLESH_LOAD, 0.9), 0.5 * given, 0.0, |f| speed / (250_000.0 / f).clamp(10.0, 2500.0));
-            add_work(&mut w, &press(&FLESH_SLAP, 0.8), 0.5 * smack * given, 0.0, |f| speed / (400_000.0 / f).clamp(20.0, 2500.0));
-            w.creep = (0.03, 0.05);
-            if more > 0.0 && bare {
-                for _ in 0..poisson(more / 2500.0, rng) {
-                    knocks.push((rng.spread(0.45) * 130.0, 0.5 * r.powf(0.9) * pareto(rng)));
-                }
-            }
-            if slip > 0.0 {
-                let rub = 0.006 * patch * (load / 100.0).powf(0.5) * slip.powf(0.9) * if bare { rough } else { 0.4 };
-                add_work(&mut w, &CLOTH_SLIP, rub, 0.97 - 0.2 * grit, |f| 0.1 * f);
-            }
-        }
-        let peak = 3.0 * w.level.iter().fold(0.0f32, |a, b| a.max(*b)) + knocks.iter().fold(0.0f32, |a, k| a.max(k.1));
+        };
+        let peak = 3.0 * work.level.iter().fold(0.0f32, |a, b| a.max(*b)) + knocks.iter().fold(0.0f32, |a, k| a.max(k.1));
         if self.lost(at, peak) {
             return;
         }
         let g = self.drawn(k, t, peak);
         let e = self.emitter(at, None);
-        let i = self.press_voice(k, e, foot, &shoe, rng);
-        w.level.iter_mut().for_each(|l| *l *= g);
+        let i = self.press_voice(k, e, shoe.as_ref(), rng);
+        work.level.iter_mut().for_each(|l| *l *= g);
         let v = &mut self.people.presses[i];
-        v.report(t, w, *rng);
+        v.report(t, work, *rng);
         if let Some(q) = squeak {
             v.squeak(Squeak { pa: q.pa * g, ..q });
         }
@@ -322,7 +360,7 @@ impl Engine {
         self.loud(h)
     }
 
-    fn press_voice(&mut self, k: u64, e: usize, foot: bool, shoe: &Shoe, rng: &mut Rng) -> usize {
+    fn press_voice(&mut self, k: u64, e: usize, shoe: Option<&Shoe>, rng: &mut Rng) -> usize {
         let list = &mut self.people.presses;
         if let Some(i) = list.iter().position(|v| v.key == k) {
             list[i].e = e;
@@ -332,23 +370,24 @@ impl Engine {
             let i = (0..list.len()).min_by(|a, b| list[*a].level().total_cmp(&list[*b].level())).unwrap();
             list.swap_remove(i);
         }
-        let shell: Vec<(f32, f32, f32)> = if foot {
-            [(90.0, 0.9), (130.0, 0.8), (260.0, 0.6), (500.0, 0.5)].iter().zip(shoe.f).map(|((s, g), f)| (f, *s, *g)).collect()
-        } else {
-            vec![(rng.range(60.0, 85.0), 60.0, 0.6), (rng.range(105.0, 150.0), 90.0, 0.5)]
+        let (floor, shell) = match shoe {
+            Some(s) => (130.0, vec![(s.f[0], 90.0, 0.9), (s.f[1], 130.0, 0.8), (s.f[2], 260.0, 0.6), (s.f[3], 500.0, 0.5)]),
+            None => (40.0, vec![(rng.range(60.0, 85.0), 60.0, 0.6), (rng.range(105.0, 150.0), 90.0, 0.5)]),
         };
-        list.push(Press::new(k, e, if foot { 130.0 } else { 40.0 }, &shell, *rng));
+        list.push(Press::new(k, e, floor, &shell, *rng));
         list.len() - 1
     }
 
     /// The first touch of a limb: the edge of a heel, the flat of a back.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn thud(&mut self, t: f64, ids: (i32, i32), mats: (usize, usize), at: V3, j: f32, v: f32, _mass: f32, rng: &mut Rng) {
-        let c = self.contact(ids, mats);
-        let (foot, bare) = (c.foot, c.bare);
-        let who = self.people.owner(c.body, at);
-        let shoe = Shoe::of(self.seed ^ who as u64);
-        let (pa, f) = if foot { (0.005 * v.powf(0.9) * (j / 0.4).powf(0.35), 500.0 + 1300.0 * shoe.hard) } else { (0.10 * v.powf(1.2) * (j / 2.0).powf(0.4), 900.0) };
+    pub(super) fn thud(&mut self, t: f64, ids: (i32, i32), mats: (usize, usize), at: V3, j: f32, v: f32, rng: &mut Rng) {
+        let Contact { foot, bare, body, .. } = self.contact(ids, mats);
+        let who = self.people.owner(body, at);
+        let shoe = foot.then(|| Shoe::of(self.seed ^ who as u64));
+        let (pa, f) = match &shoe {
+            Some(s) => (0.005 * v.powf(0.9) * (j / 0.4).powf(0.35), 500.0 + 1300.0 * s.hard),
+            None => (0.10 * v.powf(1.2) * (j / 2.0).powf(0.4), 900.0),
+        };
         let pa = pa * if bare { 1.0 } else { 0.3 };
         if self.lost(at, pa) {
             return;
@@ -356,12 +395,11 @@ impl Engine {
         let k = key(PAIR, ids.0.wrapping_mul(7919) ^ ids.1);
         let g = self.drawn(k, t, pa * 2.0);
         let e = self.emitter(at, None);
-        let i = self.press_voice(k, e, foot, &shoe, rng);
-        let n = 1 + poisson(1.5, rng);
+        let i = self.press_voice(k, e, shoe.as_ref(), rng);
         let mut when = t;
-        for i2 in 0..n {
+        for nth in 0..1 + poisson(1.5, rng) {
             let f = f * rng.spread(0.45);
-            self.people.presses[i].land(Bump { t: when, f, pa: pa * g * rng.spread(0.6) / (1.0 + 0.5 * i2 as f32) });
+            self.people.presses[i].land(Bump { t: when, f, pa: pa * g * rng.spread(0.6) / (1.0 + 0.5 * nth as f32) });
             when += rng.expo() as f64 * 0.004;
         }
     }
@@ -452,8 +490,7 @@ impl Engine {
         let k = key(PERSON, id) ^ (0x5500 + p[3].clamp(0.0, 7.0) as u64);
         let g = self.drawn(k, t, pa * 3.0);
         let e = self.emitter(at, None);
-        let shoe = Shoe::of(0);
-        let i = self.press_voice(k, e, false, &shoe, rng);
+        let i = self.press_voice(k, e, None, rng);
         let mut w = Work::none();
         add_work(&mut w, &CLOTH_SLIP, pa * g, 0.995, |f| 0.005 * f);
         self.people.presses[i].report(t, w, *rng);

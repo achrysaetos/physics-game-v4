@@ -48,7 +48,7 @@ impl Engine {
         }
         let (ma, mb) = (self.mats.list[mats.0], self.mats.list[mats.1]);
         if soft(&ma) || soft(&mb) {
-            self.thud(t, ids, mats, at, j, v, mass, rng);
+            self.thud(t, ids, mats, at, j, v, rng);
             return;
         }
         let tiny = |m: &Mat, id: i32| id > 0 && (mass < 0.0022 || (matches!(m.family, Family::Glass | Family::Stone | Family::Board) && mass < 0.09));
@@ -266,7 +266,7 @@ impl Engine {
     /// Two hard things slide over each other, or one rolls if `p` gives a radius.
     pub(super) fn rub(&mut self, t: f64, ids: (i32, i32), mats: (usize, usize), at: V3, p: [f32; 4], rng: &mut Rng) {
         let (force, speed, dur, radius) = (p[0].abs().min(3000.0), p[1].abs(), p[2], p[3]);
-        if speed < 0.004 || force <= 0.0 {
+        if speed < 0.004 || force <= 0.0 || [mats.0, mats.1].iter().any(|m| self.mats.list[*m].family == Family::Paper) {
             return;
         }
         let until = t + (dur.clamp(0.0, 0.1) as f64 * 1.6).max(0.006);
@@ -307,7 +307,7 @@ impl Engine {
             // A heavy thing on legs also sticks and slips, at the pace at which the leg swings.
             let swing = w.ring.modes.iter().map(|m| m.hz).find(|f| *f > 60.0).unwrap_or(0.0);
             let grip = if s.hop.is_none() && e.direct == 0.0 && swing < 400.0 { STICKS * force } else { 0.0 };
-            body.rub(Rubbing { from: t, until, rate: s.rate, j: s.j * g, contact: s.len, up, spin, direct: e.direct + mute, weight, grip: grip * g, swing, speed, mass: 0.1 * mass * g, load: force, joint: w.joint * g });
+            body.rub(Rubbing { from: t, until, rate: s.rate, j: s.j * g, contact: s.len, up, spin, direct: e.direct + mute, weight, grip: grip * g, swing, speed, mass: 0.1 * mass * g, load: force, joint: 0.0 });
             body.held_until = until + 0.02;
         }
     }
