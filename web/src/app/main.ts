@@ -38,6 +38,7 @@ async function play(): Promise<void> {
   let sound: Sound | null = null;
   void createSound({ seed: (Math.random() * 2 ** 32) >>> 0 }).then((s) => (sound = s), (e) => console.error('No sound:', e));
 
+  let steady = true;
   for (;;) {
     const game = await Game.start(base, null, 1.2, await brain(base));
     if (sound) introduce(sound, game);
@@ -48,7 +49,7 @@ async function play(): Promise<void> {
   async function round(game: Game, ears: () => Sound | null): Promise<void> {
     let speed = 0, paused = false, back = 0, owed = 0, clock = performance.now(), overlay = false, hand: { depth: number; since: number } | null = null, met = false;
     const eye: { on: PickResult | null } = { on: null };
-    let picking = false, now: Moment = await game.ask({ run: 0 }), view = crane.state();
+    let picking = false, now: Moment = await game.ask({ run: 0 }, [[DO.steady, ME, +steady]]), view = crane.state();
     for (;;) {
       await new Promise(requestAnimationFrame);
       const t = performance.now(), dt = Math.min(3 * LONGEST, (t - clock) / 1000);
@@ -65,6 +66,7 @@ async function play(): Promise<void> {
         else if (key === 'Period') { if (paused) single = true; else speed = Math.max(0, speed - 1); }
         else if (/^Digit[1-7]$/.test(key)) { speed = Number(key[5]) - 1; paused = false; }
         else if (key === 'KeyO') overlay = !overlay;
+        else if (key === 'KeyB') { steady = !steady; deeds.push([DO.steady, ME, +steady]); act = true; }
         else if (key === 'KeyN') reset = true;
         else if (key === 'KeyH') hold(true);
         else if (key === 'KeyR') { deeds.push([DO.reload, ME]); act = true; }

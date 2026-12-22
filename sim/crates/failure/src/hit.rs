@@ -262,7 +262,16 @@ pub fn hit(bullet: &Bullet, h: &Hit, probe: Probe, rng: &mut Rng) -> Response {
                     }
                 } else {
                     b.vel = DVec3::ZERO;
-                    Outcome::Embedded { depth: r.depth }
+                    // A wad that has not gone in by half falls out of its dent.
+                    if b.kind == Kind::Wad && r.depth < 0.5 * b.length {
+                        let nose = b.axis();
+                        b.pos = h.point + n * 1e-3;
+                        b.vel = n * rng.range(0.5, 2.0);
+                        b.set_axis(nose);
+                        Outcome::Dropped { depth: r.depth }
+                    } else {
+                        Outcome::Embedded { depth: r.depth }
+                    }
                 }
             }
         }
@@ -405,7 +414,7 @@ fn splash(b: &mut Bullet, out: &mut Vec<Bullet>, dir: DVec3, n: DVec3, beta: f64
     let l = b.kind.load();
     let (vn, vt) = (speed * m::sin(beta), speed * m::cos(beta));
     let scale = m::sqrt(l.yield_pa / 120e6);
-    let broken = m::smooth(70.0 * scale, 350.0 * scale, vn);
+    let broken = if b.kind == Kind::Wad { 0.0 } else { m::smooth(70.0 * scale, 350.0 * scale, vn) };
     b.flatten(m::smooth(20.0 * scale, 220.0 * scale, vn));
     let along = (dir + n * m::sin(beta)).try_normalize().unwrap_or_else(|| perp(n));
     let across = n.cross(along);

@@ -7,7 +7,7 @@ use sim::math::*;
 use sim::person::{self, *};
 use sim::play::{Input, Play};
 use sim::scene;
-use sim::soft::{bones::*, cage::*, lanes::*, layer::draped};
+use sim::soft::{bones::*, cage::*, lanes::*};
 use sim::world::*;
 use std::io::Write;
 use std::sync::Arc;
@@ -114,7 +114,7 @@ fn main() {
         film.begin();
         let l = v3(num("lx", 0.55), num("ly", 0.55), num("lz", 0.6)).normalize();
         for (q, (meshes, cage)) in w.people.iter().zip(&meshes) {
-            let bones = Skeleton::of(q, w);
+            let bones = Skeleton::of(q, w, true);
             let mut view = vec![];
             if let Some(s) = &q.soft { s.show(q, w, &mut view); }
             let nodes: Vec<[f32; 8]> = view.get(1..).unwrap_or(&[]).chunks_exact(4).map(|c| { let mut o = [0.0; 8]; for i in 0..4 { let b = c[i].to_bits(); o[2 * i] = (b as u16 as i16) as f32 / 32767.0; o[2 * i + 1] = ((b >> 16) as u16 as i16) as f32 / 32767.0; } o }).collect();

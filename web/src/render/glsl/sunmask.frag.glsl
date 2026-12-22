@@ -32,9 +32,12 @@ void main() {
   // People are smooth shapes made of flat pieces: near the edge of the light the pieces must not shade each other.
   bool person = wraps || cls == CLASS_CLOTH; float graze = 1.0 - smoothstep(0.05, 0.35, nl);
   if (person) p += n * uSunScale.w * 1.5 * graze;
+  // Light sinks a finger deep into hair, so one strip does not cut the light off the next.
+  bool hair = cls == CLASS_HAIR;
+  if (hair) p += (n + uSunDir) * 0.013;
   // Skin blurs an edge by itself, red the most.
   vec2 s = sunSoft(p, person ? normalize(n + uSunDir * (wraps ? 1.0 : graze)) : face, gl_FragCoord.xy, uEffort.z, cls == CLASS_SKIN ? SKIN_BLUR : 0.0);
-  if (s.x > 0.0) s.x *= mix(contactShadow(p, face, ign(gl_FragCoord.xy, uFrame)), 1.0, person ? graze : 0.0);
+  if (s.x > 0.0) s.x *= mix(contactShadow(p, face, ign(gl_FragCoord.xy, uFrame)), 1.0, hair ? 1.0 : person ? graze : 0.0);
   float perM = uRes.y / (2.0 * uProjInfo.y * dot(p - uCam, uCamFwd));
   oSun = vec4(s.x, saturate(max(s.y, 0.003) * perM / 16.0), 0.0, 1.0);
 }

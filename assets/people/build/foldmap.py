@@ -66,14 +66,16 @@ def open_pinches(P, N, base, t, rounds=14):
 
 
 def off_wrist(form, v, W):
-    """0 at the buttoned cuff, which stays put on the wrist however the arm bends, 1 from a hand's width above it."""
-    out = np.ones(len(v))
+    """How far cloth may shift: nowhere at the buttoned cuff, which stays put on the wrist however the arm bends, and more with every
+    step up the sleeve. (share of the shift from 0 to 1, the most in metres)"""
+    out, most = np.ones(len(v)), np.full(len(v), .14)
     for s in "lr":
         a, b = form.J[f"farm_{s}"], form.J[f"hand_{s}"]
         up = (b - v) @ A.unit(b - a)
         arm = W[:, [Wt.IX[f"farm_{s}"], Wt.IX[f"twist_farm_{s}"]]].sum(1)
         out -= T.smooth(arm, .3, .7) * (1 - T.smooth(up, .035 * form.k, .110 * form.k))
-    return np.clip(out, 0, 1)[:, None]
+        most = np.where(arm > .5, np.clip(.30 * (up - .030 * form.k), 0, .14), most)
+    return np.clip(out, 0, 1)[:, None], most[:, None]
 
 
 def targets(form, Wb, kind, d, cloth, sew, grid, n, W, tris):
@@ -83,7 +85,7 @@ def targets(form, Wb, kind, d, cloth, sew, grid, n, W, tris):
     main = d["legs" if kind == "legs" else "shirt"]
     i, w = Wt.top4(W)
     base = S.grid_points(sew(d))[0][grid]
-    loose = np.ones((len(base), 1)) if kind == "legs" else off_wrist(form, base, W)
+    loose, most = (1.0, .14) if kind == "legs" else off_wrist(form, base, W)
     hem = 0 if kind == "legs" else np.clip(W[:, [Wt.IX[f"{n}_{s}"] for s in "lr" for n in ("thigh", "twist_thigh")]].sum(1, keepdims=True) / .85, 0, 1)
     out = {}
     for key, pose in F.KEYS[kind].items():
@@ -98,7 +100,7 @@ def targets(form, Wb, kind, d, cloth, sew, grid, n, W, tris):
         M, t = F.blend(i, w, *Wt.pose(form, local))
         dp = np.linalg.solve(M, (P - t)[..., None])[..., 0] - base
         l = np.linalg.norm(dp, axis=1, keepdims=True)
-        dp *= np.minimum(1, .14 / np.maximum(l, 1e-9))
+        dp *= np.minimum(1, most / np.maximum(l, 1e-9))
         dn = A.unit(np.linalg.solve(M, N[..., None])[..., 0]) - n
         # a hem lying on the thighs stays there when the trunk bends too
         rest = loose * (1 - hem) if key == "stoop" else loose

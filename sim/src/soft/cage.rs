@@ -5,6 +5,10 @@ use serde::Deserialize;
 use std::collections::HashMap;
 
 pub const TARGETS: usize = 8;
+/// Cloth whose ends come nearer than this share of the way they hang at rest gives way sideways instead.
+const SLACK: f32 = 0.95;
+/// How far a patch gives way as the bones it hangs on turn against each other, m.
+const BENT: f32 = 0.6;
 /// Segments, finger joints, eyes, then the helpers that spread roll and knee bend.
 pub const BONES: usize = SEGS + 30 + 2 + 8;
 
@@ -26,17 +30,101 @@ pub struct Back {
     pub radius: f32,
     /// How near the node may come.
     pub room: f32,
-    pub bone: [u32; 4],
-    pub weight: [f32; 4],
+    /// Which of the sheet's `blends` it goes with.
+    pub blend: u32,
     /// Offsets of the blend targets of what it belongs to, when that has any.
     pub folds: Option<Box<[F3; TARGETS]>>,
-    /// Its weights are the node's own, near enough.
-    pub same: bool,
     /// Part of an arm, which is round however it bends.
     pub arm: bool,
     /// Segments, as bits, that may get in its way.
     pub near: u32,
 }
+
+/// Four edges that share no node, so that they can be worked on together. An unused place joins the spare node after the last with nothing.
+pub struct Knot {
+    pub a: [u16; 4],
+    pub b: [u16; 4],
+    /// Pull of a difference in displacement, 1/s2, and the loss of one in speed, 1/s.
+    pub pull: Four,
+    pub loss: Four,
+    /// Length of the cloth between the two, and how near they may come, m.
+    pub length: Four,
+    pub least: Four,
+    /// One where the second end can move, nothing where it is held.
+    pub free: Four,
+}
+
+/// What the free nodes 4k to 4k+3 are like. Past the last free node it is repeated.
+pub struct Foursome {
+    pub grip: Four,
+    pub loss: Four,
+    pub radius: Four,
+    pub room: Four,
+    /// How much a fold of the patch counts as sliding off it.
+    pub bent: Four,
+    /// Segments, as bits, that may get in the way of any of the four.
+    pub near: u32,
+}
+
+/// A blend target's offset of one node in units of `FOLD`, and the target.
+#[derive(Clone, Copy)]
+pub struct Fold { by: [i16; 4], target: u32 }
+const FOLD: f32 = 1.0e-5;
+
+/// What every step needs to know of one node, close together: reading it is much of the work.
+#[repr(C, align(16))]
+pub struct Thread {
+    /// The body behind it, and the radius there.
+    back: [f32; 4],
+    normal: [i16; 4],
+    axis: [i16; 4],
+    /// Shares of the bones that hold it, in 32767ths, and which they are.
+    weight: [i16; 4],
+    by: [u8; 4],
+    /// Which of the sheet's `blends` the body behind it goes with.
+    pub blend: u16,
+    /// One more than its place among those whose body has folds of its own, or nothing.
+    pub dressed: u16,
+}
+
+impl Thread {
+    #[inline(always)] pub fn back(&self) -> F3 { F3::first(self.back) }
+    #[inline(always)] pub fn normal(&self) -> F3 { F3::shorts(&self.normal) * (1.0 / 32767.0) }
+    #[inline(always)] pub fn axis(&self) -> F3 { F3::shorts(&self.axis) }
+    #[inline(always)] fn shares(&self) -> [f32; 4] { (F3::shorts(&self.weight) * (1.0 / 32767.0)).array() }
+    /// Where its bones have taken it.
+    pub fn frame(&self, bones: &[Frame]) -> Frame { Frame::blend(bones, &self.by.map(|b| b as u32), &self.shares()) }
+    /// Where they have taken the point `p`.
+    #[inline(always)] pub fn point(&self, bones: &[Frame; BONES], p: F3) -> F3 {
+        let (p, w) = (p.lanes(), self.shares());
+        let of = |k: usize| { let b = &bones[self.by[k] as usize % BONES]; (b.m[0].by(p[0]) + b.m[1].by(p[1]) + b.m[2].by(p[2]) + b.o) * w[k] };
+        let mut sum = of(0);
+        for k in 1..4 { if self.weight[k] == 0 { break; } sum += of(k); }
+        sum
+    }
+}
+/// Rest shape of a node with the folds of the present pose.
+#[inline(always)]
+pub fn draped(s: &Sheet, i: usize, folds: &[[f32; TARGETS]; 2]) -> F3 {
+    let (mut p, left) = (s.rest[i], s.left[i]);
+    let own = &s.folds[s.fold_at[i] as usize..s.fold_at[i + 1] as usize];
+    if left == 0.0 || left == 1.0 {
+        let folds = &folds[(left == 0.0) as usize];
+        for f in own { p += F3::shorts(&f.by) * (FOLD * folds[f.target as usize & (TARGETS - 1)]); }
+    } else {
+        for f in own { let t = f.target as usize & (TARGETS - 1); p += F3::shorts(&f.by) * (FOLD * (folds[1][t] + (folds[0][t] - folds[1][t]) * left)); }
+    }
+    p
+}
+/// The point of the body behind a node, with the folds of what it wears.
+pub fn underlaid(s: &Sheet, i: usize, folds: &[[f32; TARGETS]; 2]) -> F3 {
+    let (mut p, left) = (s.back[i].at, s.left[i]);
+    for (k, by) in s.back[i].folds.iter().flat_map(|f| f.iter()).enumerate() { p += *by * (folds[1][k] + (folds[0][k] - folds[1][k]) * left); }
+    p
+}
+
+/// What a strain of an edge says about the strain of the cloth at its two ends: along `along(normal)`, across it, and between. And one over its chord.
+pub struct Tell { pub ends: [F3; 2], pub chord: f32 }
 
 /// One layer of soft stuff over the bones: a garment, or skin. All arrays but the edges have one entry a node, in rest space.
 pub struct Sheet {
@@ -51,6 +139,15 @@ pub struct Sheet {
     pub by: Vec<[u32; 4]>,
     pub by_weight: Vec<[f32; 4]>,
     pub back: Vec<Back>,
+    /// Bones and weights that several backs share.
+    pub blends: Vec<([u32; 4], [f32; 4])>,
+    pub threads: Vec<Thread>,
+    pub fours: Vec<Foursome>,
+    pub knots: Vec<Knot>,
+    /// How far each node belongs to the left half, 0 to 1.
+    pub left: Vec<f32>,
+    /// Free nodes over a body that has folds of its own.
+    pub dressed: Vec<u32>,
     /// Nodes that move, and those plus the ones they pull on. The rest go with the skin and nobody asks where they are.
     pub free: usize,
     pub held: usize,
@@ -65,12 +162,16 @@ pub struct Sheet {
     pub chord: Vec<f32>,
     /// Pull of a difference in displacement, 1/s2, and the loss of one in speed, 1/s.
     pub pull: Vec<[f32; 2]>,
-    /// What a strain of each edge says about the strain of the cloth at its two ends: along `along(normal)`, across it, and between.
-    pub tell: Vec<[[f32; 3]; 2]>,
+    pub tell: Vec<Tell>,
+    /// Normals of the triangles around each node at rest.
+    pub facing: Vec<F3>,
+    /// Drawn with other weights than it is held by.
+    pub apart: Vec<bool>,
     pub tri: Vec<[u32; 3]>,
-    /// Offsets of the blend targets, `TARGETS` a node.
-    pub folds: Vec<F3>,
-    pub drive: Option<Drive>,
+    /// Offsets of the blend targets: node `i` has those from `fold_at[i]` up to `fold_at[i + 1]`.
+    pub folds: Vec<Fold>,
+    pub fold_at: Vec<u32>,
+    pub drive: Option<Hinges>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -81,7 +182,21 @@ pub struct Reach { pub targets: Vec<usize>, pub parent: String, pub child: Strin
 #[derive(Deserialize, Clone, Debug)]
 pub struct Drive { pub hinge: Vec<Hinge>, pub reach: Option<Reach> }
 
-pub struct Cage { pub person: String, pub sheets: Vec<Sheet> }
+/// The same with the segments looked up, for the left side and the right.
+pub struct Hinges { pub hinge: Vec<([[usize; 2]; 2], Hinge)>, pub reach: Option<([[usize; 2]; 2], Reach)> }
+impl Drive {
+    fn found(&self) -> Hinges {
+        let of = |a: &str, b: &str| ["l", "r"].map(|s| [segment(a, s), segment(b, s)]);
+        Hinges { hinge: self.hinge.iter().map(|h| (of(&h.parent, &h.child), h.clone())).collect(), reach: self.reach.as_ref().map(|r| (of(&r.parent, &r.child), r.clone())) }
+    }
+}
+
+pub struct Cage {
+    pub person: String,
+    pub sheets: Vec<Sheet>,
+    /// Whether anything hangs on a finger.
+    pub fingers: bool,
+}
 
 #[derive(Deserialize)]
 struct Head { person: String, sheets: Vec<HeadSheet>, places: HashMap<String, [usize; 2]> }
@@ -104,42 +219,135 @@ impl Cage {
             let floats = |name: &str| words(k, name).map(|v| v.into_iter().map(f32::from_bits).collect::<Vec<_>>());
             let points = |name: &str| floats(name).map(|v| v.chunks_exact(3).map(|c| F3::new(c[0], c[1], c[2])).collect::<Vec<_>>());
             let folds = points("folds")?;
-            // The file keeps one target after another; a node's own are needed together.
-            let folds = (0..h.count * TARGETS).map(|i| folds[(i % TARGETS) * h.count + i / TARGETS]).collect();
+            // The file keeps one target after another; a node's own are needed together, and most have few.
+            let (mut own, mut fold_at) = (vec![], vec![0u32]);
+            for i in 0..h.count {
+                own.extend((0..TARGETS).map(|t| (folds[t * h.count + i], t as u32)).filter(|f| f.0.square() > 1e-8).map(|(by, target)| Fold { by: small(by, 1.0 / FOLD), target }));
+                fold_at.push(own.len() as u32);
+            }
             let [at, normal, axis] = [points("back")?, points("back_normal")?, points("axis")?];
             let (bone, weight, moved, radius, room) = (quads("back_bone")?, floats4("back_weight")?, points("back_folds")?, floats("radius")?, floats("room")?);
-            let (own_bone, own_weight) = (quads("by")?, floats4("by_weight")?);
             let dressed = words(k, "back_moved")?;
+            let (mut blends, mut known) = (vec![], HashMap::new());
+            let mut blend = |b: [u32; 4], w: [f32; 4]| {
+                // Sixteenths are near enough for what the cloth lies on.
+                let mut parts: Vec<(u32, u32)> = b.iter().zip(&w).map(|(b, w)| (*b, (w * 16.0).round() as u32)).filter(|p| p.1 > 0).collect();
+                parts.sort();
+                *known.entry(parts.clone()).or_insert_with(|| {
+                    let all: u32 = parts.iter().map(|p| p.1).sum();
+                    parts.sort_by_key(|p| std::cmp::Reverse(p.1));
+                    let at = |k: usize| parts.get(k).copied().unwrap_or((parts[0].0, 0));
+                    blends.push((std::array::from_fn(|k| at(k).0), std::array::from_fn(|k| at(k).1 as f32 / all as f32)));
+                    blends.len() as u32 - 1
+                })
+            };
             let back = (0..h.count).map(|i| {
-                let share = |b: u32, j: &[u32; 4], w: &[f32; 4]| (0..4).filter(|&k| j[k] == b).map(|k| w[k]).sum::<f32>();
-                let apart: f32 = own_bone[i].iter().chain(&bone[i]).map(|&b| (share(b, &own_bone[i], &own_weight[i]) - share(b, &bone[i], &weight[i])).abs()).sum();
-                Back { near: near(bone[i][0]), arm: bone[i].iter().zip(&weight[i]).filter(|(b, _)| arm(**b)).map(|(_, w)| w).sum::<f32>() > 0.5, same: apart < 0.12, at: at[i], normal: normal[i], axis: axis[i], radius: radius[i], room: room[i], bone: bone[i], weight: weight[i], folds: dressed.iter().position(|&d| d as usize == i).map(|p| Box::new(std::array::from_fn(|t| moved[p * TARGETS + t]))) }
+                Back { near: near(bone[i][0]), arm: bone[i].iter().zip(&weight[i]).filter(|(b, _)| arm(**b)).map(|(_, w)| w).sum::<f32>() > 0.5, at: at[i], normal: normal[i], axis: axis[i], radius: radius[i], room: room[i], blend: blend(bone[i], weight[i]), folds: dressed.iter().position(|&d| d as usize == i).map(|p| Box::new(std::array::from_fn(|t| moved[p * TARGETS + t]))) }
             }).collect();
             let mut s = Sheet {
-                name: h.name.clone(), top: h.name == "top", rest: points("rest")?, normal: points("normal")?, bone: quads("bone")?, weight: floats4("weight")?, by: quads("by")?, by_weight: floats4("by_weight")?, back,
+                name: h.name.clone(), top: h.name == "top", rest: points("rest")?, normal: points("normal")?, bone: quads("bone")?, weight: floats4("weight")?, by: quads("by")?, by_weight: floats4("by_weight")?, back, blends,
                 grip: floats("grip")?, loss: floats("loss")?, free: h.free, held: h.held,
                 drag: (0.5 * 1.2 * 1.3 / h.rho) as f32,
                 pair: words(k, "pair")?.chunks_exact(2).map(|c| [c[0], c[1]]).collect(), length: floats("length")?, chord: floats("chord")?, pull: floats("pull")?.iter().map(|k| [*k, 0.6 * k.sqrt()]).collect(),
-                tell: vec![], tri: words(k, "tri")?.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(), folds, drive: h.drive.clone(),
+                tell: vec![], facing: vec![], apart: vec![], tri: words(k, "tri")?.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(), folds: own, fold_at, left: vec![], dressed: vec![], threads: vec![], fours: vec![], knots: vec![], drive: h.drive.as_ref().map(Drive::found),
             };
             let n = h.count as u32;
             let sound = h.free <= h.held && h.held <= h.count && s.pair.iter().all(|p| p[0] < h.free as u32 && p[1] < h.held as u32) && s.rest.len() == h.count && s.bone.len() == h.count && s.pair.len() == h.edges
-                && s.pair.iter().flatten().chain(s.tri.iter().flatten()).all(|&i| i < n) && s.bone.iter().flatten().all(|&i| (i as usize) < BONES);
+                && s.pair.iter().flatten().chain(s.tri.iter().flatten()).all(|&i| i < n) && s.bone.iter().chain(&s.by).chain(s.blends.iter().map(|b| &b.0)).flatten().all(|&i| (i as usize) < BONES) && h.count < 65535;
             if !sound { return None; }
             s.tell = tellers(&s);
+            s.facing = facing(&s, |i| s.rest[i]);
+            s.apart = (0..h.count).map(|i| s.by[i] != s.bone[i] || s.by_weight[i] != s.weight[i]).collect();
+            s.left = s.rest.iter().map(|p| smooth(p.x(), -0.03, 0.03)).collect();
+            s.dressed = (0..h.free as u32).filter(|&i| s.back[i as usize].folds.is_some()).collect();
+            s.threads = (0..h.held).map(|i| {
+                let back = &s.back[i];
+                let b = back.at.array();
+                let whole: f32 = s.by_weight[i].iter().sum();
+                Thread {
+                    back: [b[0], b[1], b[2], back.radius], normal: small(back.normal, 32767.0), axis: small(back.axis, 32767.0),
+                    by: s.by[i].map(|b| b as u8), weight: s.by_weight[i].map(|w| (w / whole * 32767.0).round() as i16), blend: back.blend as u16, dressed: s.dressed.iter().position(|&d| d as usize == i).map_or(0, |k| k as u16 + 1),
+                }
+            }).collect();
+            s.fours = foursomes(&s);
+            s.knots = knots(&s);
             sheets.push(s);
         }
-        Some(Cage { person: head.person, sheets })
+        let fingers = sheets.iter().any(|s: &Sheet| s.bone.iter().chain(&s.by).chain(s.blends.iter().map(|b| &b.0)).flatten().any(|i| (22..52).contains(i)));
+        Some(Cage { person: head.person, sheets, fingers })
+    }
+
+    /// Leaves out of `near` what is too far from a node at rest for its cloth to get there. `apart(segment, point)` is how far that is.
+    pub fn trim(&mut self, apart: impl Fn(usize, F3) -> f32) {
+        const FAR: f32 = 0.1;
+        for s in &mut self.sheets {
+            for i in 0..s.free { let p = s.rest[i]; for k in 0..SEGS { if s.back[i].near >> k & 1 == 1 && apart(k, p) > FAR { s.back[i].near &= !(1 << k); } } }
+            s.fours = foursomes(s);
+        }
     }
 
     pub fn nodes(&self) -> usize { self.sheets.iter().map(|s| s.rest.len()).sum() }
 }
 
+pub fn smooth(x: f32, a: f32, b: f32) -> f32 { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+
+fn small(p: F3, scale: f32) -> [i16; 4] { let a = p.array(); [a[0], a[1], a[2], 0.0].map(|x| (x * scale).round() as i16) }
+
+fn foursomes(s: &Sheet) -> Vec<Foursome> {
+    (0..s.free.div_ceil(4)).map(|k| {
+        let of = |f: &dyn Fn(usize) -> f32| Four::of(std::array::from_fn(|l| f((4 * k + l).min(s.free - 1))));
+        Foursome { grip: of(&|i| s.grip[i]), loss: of(&|i| s.loss[i]), radius: of(&|i| s.back[i].radius), room: of(&|i| s.back[i].room), bent: of(&|i| if s.back[i].arm { 0.0 } else { BENT }), near: (4 * k..s.free.min(4 * k + 4)).fold(0, |m, i| m | s.back[i].near) }
+    }).collect()
+}
+
+/// Sorts the edges into fours, each edge into the first of the last few that has none of its nodes yet, so that neighbours stay close in memory.
+fn knots(s: &Sheet) -> Vec<Knot> {
+    const OPEN: usize = 24;
+    let (mut open, mut done): (Vec<Vec<usize>>, Vec<Vec<usize>>) = (vec![], vec![]);
+    for (e, p) in s.pair.iter().enumerate() {
+        let clash = |k: &Vec<usize>| k.iter().any(|&o| s.pair[o].iter().any(|i| p.contains(i)));
+        let k = open.iter().position(|k| !clash(k)).unwrap_or_else(|| { open.push(vec![]); open.len() - 1 });
+        open[k].push(e);
+        if open[k].len() == 4 { done.push(open.remove(k)); } else if open.len() > OPEN { done.push(open.remove(0)); }
+    }
+    done.append(&mut open);
+    // A processor works on several at once, unless one waits for what another has just written: no node comes back within `APART`.
+    const APART: usize = 8;
+    let (mut rest, mut order): (std::collections::VecDeque<Vec<usize>>, Vec<Vec<usize>>) = (done.into(), vec![]);
+    let mut last = vec![usize::MAX; s.held];
+    while !rest.is_empty() {
+        let now = order.len();
+        let ago = |k: &Vec<usize>| k.iter().flat_map(|&e| s.pair[e]).map(|i| if last[i as usize] == usize::MAX { APART } else { (now - last[i as usize] - 1).min(APART) }).min().unwrap();
+        let k = (0..rest.len().min(96)).max_by_key(|&k| (ago(&rest[k]), std::cmp::Reverse(k))).unwrap();
+        let k = rest.remove(k).unwrap();
+        for &e in &k { for i in s.pair[e] { last[i as usize] = now; } }
+        order.push(k);
+    }
+    order.iter().map(|k| {
+        let end = |at: usize| std::array::from_fn(|l| k.get(l).map_or(s.held as u16, |&e| s.pair[e][at] as u16));
+        let of = |none: f32, f: &dyn Fn(usize) -> f32| Four::of(std::array::from_fn(|l| k.get(l).map_or(none, |&e| f(e))));
+        Knot { a: end(0), b: end(1), pull: of(0.0, &|e| s.pull[e][0]), loss: of(0.0, &|e| s.pull[e][1]), length: of(1.0, &|e| s.length[e]), least: of(0.0, &|e| s.chord[e] * SLACK), free: of(0.0, &|e| if (s.pair[e][1] as usize) < s.free { 1.0 } else { 0.0 }) }
+    }).collect()
+}
+
 /// The direction in a surface that its creases are counted from, the same rule as in surface.vert.glsl.
 pub fn along(n: F3) -> F3 { let y = F3::new(0.0, 1.0, 0.0); (y - n * n.dot(y)).unit() }
 
+/// The normal at every node, from the triangles that a node that can move belongs to, when the nodes are `at` some places.
+pub fn facing(s: &Sheet, at: impl Fn(usize) -> F3) -> Vec<F3> {
+    let mut sum = vec![F3::ZERO; s.rest.len()];
+    for t in s.tri.iter().filter(|t| t[0].min(t[1]).min(t[2]) < s.free as u32) {
+        let [a, b, c] = t.map(|i| i as usize);
+        let o = at(a);
+        let n = (at(b) - o).cross(at(c) - o);
+        for i in [a, b, c] { sum[i] += n; }
+    }
+    for n in &mut sum { *n = n.unit(); }
+    sum
+}
+
 /// Least squares over the edges at each node: the even strain in its plane that explains theirs best.
-fn tellers(s: &Sheet) -> Vec<[[f32; 3]; 2]> {
+fn tellers(s: &Sheet) -> Vec<Tell> {
     let parts = |i: usize, j: usize| {
         let (n, r) = (s.normal[i], s.rest[j] - s.rest[i]);
         let t = along(n);
@@ -155,7 +363,7 @@ fn tellers(s: &Sheet) -> Vec<[[f32; 3]; 2]> {
         }
     }
     let m: Vec<_> = m.iter().map(|m| m.inverse()).collect();
-    s.pair.iter().map(|p| [[p[0], p[1]], [p[1], p[0]]].map(|[i, j]| (m[i as usize] * crate::math::V3::from_array(parts(i as usize, j as usize))).as_vec3().to_array())).collect()
+    s.pair.iter().zip(&s.chord).map(|(p, h)| Tell { ends: [[p[0], p[1]], [p[1], p[0]]].map(|[i, j]| (m[i as usize] * crate::math::V3::from_array(parts(i as usize, j as usize))).into()), chord: 1.0 / h }).collect()
 }
 
 pub fn segment(name: &str, side: &str) -> usize {
