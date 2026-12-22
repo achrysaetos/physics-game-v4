@@ -1,4 +1,4 @@
-//! aims BRAIN OUT N: postures of arms, neck and spine while a pistol is aimed, lowered or reloaded, for bodies in training to hold.
+//! aims BRAIN OUT N: postures of arms, neck and spine while a pistol is aimed, lowered or reloaded, and where it points, for bodies in training to hold.
 use sim::gun::gunmech;
 use sim::math::*;
 use sim::person::{self, shooter::{Act, Order}, *};
@@ -38,7 +38,12 @@ fn main() {
             w.step();
         }
         let p = &w.people[id];
-        let row: Vec<f32> = p.act.iter().map(|&(j, k)| { let m = &p.muscles[j]; (if j < 3 { m.bias[k] } else if m.over_w[k] > 0.5 { m.over[k] } else { m.lag[k] }) as f32 }).collect();
+        let to = p.shooter.as_ref().unwrap().goal.rotation * V3::Z;
+        let (yc, pc) = person::shooter::angles(w.kin[p.seg[CHEST] as usize].q.conjugate() * to);
+        let (yw, pw) = person::shooter::angles(to);
+        let mut row: Vec<f32> = p.act.iter().map(|&(j, k)| { let m = &p.muscles[j]; (if j < 3 { m.bias[k] } else if m.over_w[k] > 0.5 { m.over[k] } else { m.lag[k] }) as f32 }).collect();
+        // Which way the gun points for the chest, how far it is raised, which way for the hips and the level.
+        row.extend([yc, pc, if work { 0.4 } else { raise }, yw - yaw_of(w.kin[p.seg[0] as usize].q), pw].map(|x| x as f32));
         out.lock().unwrap().push(row);
     }); });
     let out = out.into_inner().unwrap();
