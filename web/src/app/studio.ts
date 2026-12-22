@@ -1,6 +1,6 @@
-import { openAreas } from '../world/area';
-import { createRenderer, type CameraState, type Renderer, type RenderOptions, type Vec3 } from '../render';
 import { earPosition } from '../audio/ears';
+import { createRenderer, type CameraState, type Renderer, type RenderOptions, type Vec3 } from '../render';
+import { openAreas } from '../world/area';
 import { brain, Game, type Moment, type Spot } from '../sim/game';
 import { DO, type Cue, type Deed } from '../sim/protocol';
 import { Crane } from './camera';
@@ -81,7 +81,7 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
   window.studio = {
     async open(t, w, h) {
       take = t;
-      renderer = createRenderer(canvas, base, { compress: false, outside: !!t.areas?.length });
+      renderer = createRenderer(canvas, base, { compress: 'none', outside: !!t.areas?.length });
       renderer.resize(w, h, 1);
       game = await Game.start(base, t.people ?? null, t.settle ?? 1.2, await brain(base), await openAreas(t.areas ?? []));
       now = await game.ask({ run: 0 });

@@ -364,7 +364,7 @@ impl Net {
         let d = self.dims();
         let mut o = b"PGP1".to_vec();
         for x in [d[0], self.l.len()] { o.extend((x as u32).to_le_bytes()); }
-        for x in self.norm.m.iter().chain(&self.norm.k) { o.extend(x.to_le_bytes()); }
+        for x in self.norm.m[..d[0]].iter().chain(&self.norm.k[..d[0]]) { o.extend(x.to_le_bytes()); }
         for l in &self.l {
             for x in [l.no, l.ni] { o.extend((x as u32).to_le_bytes()); }
             for r in 0..l.no { for c in 0..l.ni { o.extend(l.w[r * l.pi + c].to_le_bytes()); } }

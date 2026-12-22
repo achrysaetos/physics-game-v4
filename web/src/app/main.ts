@@ -1,5 +1,6 @@
 import { createSound, type Sound } from '../audio';
 import { createRenderer, type PickResult, type RenderOptions, type Vec3 } from '../render';
+import { STEADY } from '../render/quality';
 import { brain, Game, type Moment } from '../sim/game';
 import { DO, type Deed, type Move } from '../sim/protocol';
 import { Crane } from './camera';
@@ -7,6 +8,8 @@ import { Controls, SPEEDS } from './controls';
 import { measure } from './measure';
 import { studio } from './studio';
 import { openAreas } from '../world/area';
+
+declare global { interface Window { /** Told about every picture by the tools that play the app. */ seen?: (what: object, canvas: HTMLCanvasElement) => void } }
 
 const base = `${import.meta.env.BASE_URL}assets/`;
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
@@ -23,7 +26,7 @@ if (query.has('studio')) void studio(canvas, base); else if (query.has('measure'
 
 async function play(): Promise<void> {
   // 60 pictures a second leave 16.6 ms; the browser and the screen need the rest.
-  const renderer = createRenderer(canvas, base, { outside: query.has('world'), ...(query.has('scale') ? {} : { budget: 11 }) });
+  const renderer = createRenderer(canvas, base, { outside: query.has('world'), ...(query.has('scale') ? {} : { budget: STEADY }) });
   const crane = new Crane(), hands = new Controls(canvas, crane);
   const size = () => renderer.resize(innerWidth, innerHeight, Number(query.get('scale') ?? 1), devicePixelRatio);
   addEventListener('resize', size);
@@ -139,6 +142,7 @@ async function play(): Promise<void> {
       view = crane.update(dt, mid, crane.tall < 3 && to ? to : null);
       const options: RenderOptions = { keep: [chest, bone(now, ME, HEAD)], overlay: overlay && now.overlay ? { lines: now.overlay } : null };
       renderer.render(now.frame, view, options);
+      window.seen?.({ tick: now.tick, head: now.head, aim: under?.point, view, yaw: crane.yaw, tall: crane.tall, hit: under?.hit, cost: now.cost }, canvas);
       s?.frame(now.frame, view, wind < 0 || held ? 0 : rate);
       if (!picking) {
         picking = true;
