@@ -8,6 +8,7 @@ uniform mat3 uWhite;       // white balance
 uniform int uDebug;
 uniform float uLinear;
 uniform sampler2D uFilmGrain;
+uniform sampler2D uMeter;     // stops the lens is opened by
 // AgX (Troy Sobotka) worked in Rec. 2020 as Blender does, after Benjamin Wrensch's polynomial fit.
 vec3 agx(vec3 v) {
   v = mat3(0.6274, 0.0691, 0.0164, 0.3293, 0.9195, 0.0880, 0.0433, 0.0113, 0.8956) * v;
@@ -22,16 +23,14 @@ vec3 agx(vec3 v) {
   v = clamp(mix(c, 0.76 + (v - 0.7) * 0.8, step(0.7, v)), 0.0, 1.0);
   vec3 a = v * v, b = a * a;
   v = 15.5 * b * a - 40.14 * b * v + 31.96 * b - 6.868 * a * v + 0.4298 * a + 0.1191 * v - 0.00232;
+  // The curve bleaches what it brightens; sunlit skin keeps some of its colour.
+  v = max(mix(vec3(dot(v, vec3(0.2627, 0.678, 0.0593))), v, 1.25), vec3(0.0));
   v = mat3(1.1271005818144368, -0.1413297634984383, -0.14132976349843826,
            -0.11060664309660323, 1.157823702216272, -0.11060664309660294,
            -0.016493938717834573, -0.016493938717834257, 1.2519364065950405) * v;
   v = pow(max(v, vec3(0.0)), vec3(2.2));
   return max(mat3(1.6605, -0.1246, -0.0182, -0.5876, 1.1329, -0.1006, -0.0728, -0.0083, 1.1187) * v, vec3(0.0));
 }
-// Holds back large bright areas, as a printer burns in a window: where the light is a stop above white paper in the shade it is
-// drawn in to a quarter. It goes by the light and not by the brightness, so a dark thing in the sun stays as dark beside the floor.
-const float KNEE = 1.0, SLOPE = 0.26;
-float over(float light) { return min(log2(1.0 + exp2(3.0 * (light - KNEE))) / 3.0, 3.6); }   // whatever outshines plaster in the sun is a light, and stays one
 float held(float c) {
   float y = log2(max(c, 1e-4)), own = 0.0, lo = 1e3, hi = -1e3;
   for (int i = 0; i < 5; i++) {
@@ -60,7 +59,7 @@ void main() {
     vec4 air = airborne(vUv); float all = max(luma(seen), 1e-4), share = saturate(luma(air.rgb) / all), hold = held(behind(all, air));
     // Smoke is held back by the light that falls on it, a flame as any light is.
     if (share > 0.0) hold = mix(hold, exp2(-(1.0 - SLOPE) * over(log2(luma(air.rgb) / max(air.a, 1e-4)))), share);
-    c *= hold;
+    c *= hold * exp2(texelFetch(uMeter, ivec2(0), 0).r);
     vec2 q = (vUv - 0.5) * vec2(uOutSize.x / uOutSize.y, 1.0);
     c *= 1.0 / sq(1.0 + 0.10 * dot(q, q));
     c = srgb(agx(max(uWhite * c, vec3(0.0))));
