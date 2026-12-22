@@ -1,0 +1,641 @@
+//! Practice inside a learned model of the body. The real simulator teaches the model what one control step does; the model
+//! then gives exact slopes from muscle commands to where the body ends up, which trial and error in the simulator cannot.
+use super::follow::{Gym, OBS, ROW, STATE};
+use super::nn::*;
+use super::simd::*;
+use super::tape::*;
+use crate::math::{rot_y, v3, yaw_of, Rng, Q as Quat};
+use crate::person::track::{ACTS, FELT, OUT, SELF};
+use std::ops::Range;
+
+const A: usize = ACTS;
+const DT: f32 = 0.02;
+const AHEAD: [usize; 5] = [1, 3, 6, 12, 25];
+const DELAY: usize = 3;
+pub const ROOM: usize = 26;
+
+const fn after(r: Range<usize>, n: usize) -> Range<usize> { r.end..r.end + n }
+// The gym's state vector.
+const P: Range<usize> = 0..3;
+const QT: Range<usize> = after(P, 4);
+const VEL: Range<usize> = after(QT, 3);
+const W: Range<usize> = after(VEL, 3);
+const C: Range<usize> = after(W, A);
+const CD: Range<usize> = after(C, A);
+const LAG: Range<usize> = after(CD, A);
+const BL: Range<usize> = after(LAG, 3);
+const GEO: Range<usize> = after(BL, 15);
+const LOAD: Range<usize> = after(GEO, 9);
+const ENDS: Range<usize> = after(LOAD, 12);
+const COST: Range<usize> = after(ENDS, 4);
+const WANT: Range<usize> = after(COST, A);
+const BR: Range<usize> = after(WANT, 3);
+const PUSH: Range<usize> = after(BR, 21);
+/// Strength of each joint, build, then friction and weight held.
+const STILL: Range<usize> = after(PUSH, 28);
+const SIZE: usize = STILL.end;
+const LEG: usize = SIZE + 1;
+const CLIP: usize = LEG + 1;
+const OVER: usize = CLIP + 6;
+// A clip row.
+const F_P: usize = 0;
+const F_YAW: usize = 3;
+const F_UP: usize = 4;
+const F_V: usize = 7;
+const F_SPIN: usize = 10;
+const F_C: usize = 11;
+const F_CON: usize = F_C + A;
+const F_GEO: usize = F_CON + 4;
+const F_ENDS: usize = F_GEO + 12;
+
+pub const IN: usize = FELT + 3 * A + 6 + 28 + 21;
+/// Changes of speed, small corrections of place, then what is felt and spent.
+pub const OUTS: usize = 12 + 2 * A + 40;
+
+/// The last few seconds of every body.
+pub struct Past { x: Vec<f32>, start: Vec<usize>, pub t: usize, pub n: usize, pub i: usize }
+
+impl Past {
+    pub fn new(t: usize, n: usize) -> Self { Past { x: vec![0.0; t * n * STATE], start: vec![0; t * n], t, n, i: 0 } }
+    /// Where the gym should write its next states.
+    pub fn next(&mut self) -> &mut [f32] { let k = self.i % self.t * self.n * STATE; &mut self.x[k..k + self.n * STATE] }
+    pub fn took(&mut self) {
+        let k = self.i % self.t * self.n;
+        let was = (self.i + self.t - 1) % self.t * self.n;
+        for e in 0..self.n { self.start[k + e] = if self.i == 0 || self.x[(k + e) * STATE + OVER] == 1.0 { self.i } else { self.start[was + e] }; }
+        self.i += 1;
+    }
+    pub fn at(&self, t: usize, e: usize) -> &[f32] { &self.x[(t % self.t * self.n + e) * STATE..][..STATE] }
+    fn from(&self, t: usize, e: usize) -> usize { self.start[t % self.t * self.n + e] }
+    fn oldest(&self) -> usize { self.i.saturating_sub(self.t) }
+    /// A stretch of k steps with no new body inside.
+    pub fn run(&self, k: usize, r: &mut Rng) -> (usize, usize) {
+        loop {
+            let (t, e) = (self.oldest() + (r.next() % (self.i - k - self.oldest()) as u64) as usize, (r.next() % self.n as u64) as usize);
+            if self.from(t + k, e) <= t { return (t, e); }
+        }
+    }
+}
+
+pub struct Clips { rows: Vec<f32>, at: Vec<u32>, rest: Vec<f32>, scale: Vec<f32>, lo: Vec<f32>, hi: Vec<f32>, share: Vec<f32> }
+
+impl Clips {
+    pub fn of(g: &Gym) -> Self {
+        let (rows, at) = g.rows();
+        let [rest, scale, lo, hi, w] = g.axes().map(|x| x.to_vec());
+        Clips { rows, at, rest, scale, lo: lo.iter().map(|x| x - 0.4).collect(), hi: hi.iter().map(|x| x + 0.4).collect(), share: w.iter().map(|x| x * 0.25).collect() }
+    }
+    fn left(&self, x: &[f32]) -> usize { let t = x[CLIP] as usize; (self.at[t + 1] - self.at[t]) as usize - x[CLIP + 1] as usize }
+    fn row(&self, x: &[f32], h: usize) -> &[f32] { &self.rows[(self.at[x[CLIP] as usize] as usize + x[CLIP + 1] as usize + h) * ROW..][..ROW] }
+}
+
+/// A row of network inputs: tape values times k plus c.
+#[derive(Clone, Copy)]
+struct Seg { x: X, k: f32, c: f32 }
+fn seg(x: X, k: f32) -> Seg { Seg { x, k, c: 0.0 } }
+
+/// The moving part of a body.
+#[derive(Clone)]
+struct Body { p: X, q: X, v: X, w: X, c: X, cd: X, lag: X, bl: X, geo: X, load: X, ends: X, want: X, up: X, h: X, felt: Vec<Seg> }
+
+fn heading(t: &mut Tape, q: X) -> (X, X) {
+    let [x, y, z, w] = [0, 1, 2, 3].map(|i| q.at(i, 1));
+    let two = |t: &mut Tape, a: X, b: X, c: X, d: X, s: f32| { let (m, n) = (t.mul(a, b), t.mul(c, d)); let n = t.scale(n, s); let r = t.add(m, n); t.scale(r, 2.0) };
+    let ux = two(t, x, y, w, z, -1.0);
+    let uy = two(t, x, x, z, z, 1.0);
+    let uy = t.line(uy, -1.0, 1.0);
+    let uz = two(t, y, z, w, x, 1.0);
+    let up = t.row(&[ux, uy, uz]);
+    let fx = two(t, x, z, w, y, 1.0);
+    let fy = two(t, y, z, w, x, -1.0);
+    let fz = two(t, x, x, y, y, 1.0);
+    let fz = t.line(fz, -1.0, 1.0);
+    let on = t.get(uy)[0].abs().gt(F::of(0.2));
+    let (m, o) = (t.put(&[on.keep(F::ONE)]), t.put(&[on.not().keep(F::ONE)]));
+    let (num, den) = (t.mul(fy, m), t.mul(uy, m));
+    let den = t.add(den, o);
+    let k = t.div(num, den);
+    let (a, b) = (t.mul(ux, k), t.mul(uz, k));
+    let (gx, gz) = (t.sub(fx, a), t.sub(fz, b));
+    let (a, b) = (t.mul(gx, gx), t.mul(gz, gz));
+    let n = t.add(a, b);
+    let n = t.line(n, 1.0, 1e-9);
+    let n = t.sqrt(n);
+    let (s, c) = (t.div(gx, n), t.div(gz, n));
+    (up, t.row(&[s, c]))
+}
+
+/// q turned by the small rotation vector r.
+fn spin(t: &mut Tape, q: X, r: X) -> X {
+    let a = t.scale(r, 0.5);
+    let s = t.mul(a, a);
+    let s = t.sum(s);
+    let aw = t.line(s, -0.5, 1.0);
+    let (b, bw) = (q.at(0, 3), q.at(3, 1));
+    let m = t.each(b, aw);
+    let n = t.each(a, bw);
+    let y = t.add(m, n);
+    let (a2, b2) = (t.row(&[a.at(1, 1), a.at(2, 1), a.at(0, 1)]), t.row(&[b.at(2, 1), b.at(0, 1), b.at(1, 1)]));
+    let (a3, b3) = (t.row(&[a.at(2, 1), a.at(0, 1), a.at(1, 1)]), t.row(&[b.at(1, 1), b.at(2, 1), b.at(0, 1)]));
+    let (m, n) = (t.mul(a2, b2), t.mul(a3, b3));
+    let x = t.sub(m, n);
+    let y = t.add(y, x);
+    let d = t.mul(a, b);
+    let d = t.sum(d);
+    let w = t.mul(aw, bw);
+    let w = t.sub(w, d);
+    let y = t.row(&[y, w]);
+    let n = t.mul(y, y);
+    let n = t.sum(n);
+    let n = t.sqrt(n);
+    let one = t.all(1.0, 1);
+    let i = t.div(one, n);
+    t.each(y, i)
+}
+
+impl Body {
+    fn of(t: &mut Tape, x: X, four: X) -> Self {
+        let g = |r: Range<usize>| x.at(r.start, r.len());
+        let (up, h) = heading(t, g(QT));
+        let mut b = Body { p: g(P), q: g(QT), v: g(VEL), w: g(W), c: g(C), cd: g(CD), lag: g(LAG), bl: g(BL), geo: g(GEO), load: g(LOAD), ends: g(ENDS), want: g(WANT), up, h, felt: vec![] };
+        b.sense(t, four);
+        b
+    }
+    /// As `track::feel`. `four` is 4 over the leg length.
+    fn sense(&mut self, t: &mut Tape, four: X) {
+        let y = t.mul(self.p.at(1, 1), four);
+        let (u, v, w) = (t.turn(self.up, self.h, -1.0), t.turn(self.v, self.h, -1.0), t.turn(self.w, self.h, -1.0));
+        self.felt = vec![Seg { x: y, k: 1.0, c: -4.0 }, seg(u, 1.0), seg(v, 0.7), seg(w, 0.3), seg(self.geo, 1.0), seg(self.c, 1.0), seg(self.cd, 0.1), seg(self.load, 1.0), seg(self.ends, 1.0)];
+    }
+}
+
+/// Learned step of 20 ms.
+pub struct World { pub net: Net, scale: Vec<f32>, mean: Vec<f32>, keep: f32 }
+
+/// What holds still through a dream, for one block.
+struct Set { still: X, four: X, x: X }
+
+impl World {
+    pub fn new(hid: &[usize], r: &mut Rng) -> Self {
+        let mut d = vec![IN]; d.extend(hid); d.push(OUTS);
+        // Activation closes 5% of the gap every 2 ms.
+        World { net: Net::new(&d, 0.05, 5e6, r), scale: vec![1.0; OUTS], mean: vec![0.0; OUTS], keep: 0.95f32.powi(10) }
+    }
+
+    fn inputs(&self, t: &mut Tape, b: &Body, want: X, brace: X, push: X, s: &Set) -> Vec<Seg> {
+        let (l, c) = (t.sub(want, b.lag), t.sub(want, b.c));
+        let mut v = b.felt.clone();
+        v.extend([seg(b.lag, 1.0), seg(l, 1.0), seg(c, 1.0), seg(b.bl, 1.0), seg(brace, 1.0), seg(s.still, 1.0)]);
+        for i in 0..7 { let p = t.turn(push.at(3 * i, 3), b.h, -1.0); v.push(seg(p, 0.5)); }
+        v
+    }
+
+    /// Reads the network's answer onto the tape.
+    fn read(&self, t: &mut Tape, m: &Memo, h: usize, b: usize) -> X {
+        let y = self.net.out(m, h, b);
+        let i = t.v.len();
+        for j in 0..OUTS { t.v.push(y[j].mla(F::of(self.scale[j]), F::of(self.mean[j]))); }
+        X { i, n: OUTS }
+    }
+    fn unread(&self, t: &Tape, y: X, m: &mut Memo, h: usize, b: usize) { let d = self.net.out_slope(m, h, b); for (j, g) in t.slope(y).iter().enumerate() { d[j] = *g * self.scale[j]; } }
+
+    fn step(&self, t: &mut Tape, n: &Body, y: X, want: X, brace: X, s: &Set) -> (Body, X) {
+        let go = |t: &mut Tape, i: usize| t.turn(y.at(i, 3), n.h, 1.0);
+        let (dv, dw, dp, dr) = (go(t, 0), go(t, 3), go(t, 6 + A), go(t, 9 + A));
+        let fwd = |t: &mut Tape, x: X, a: X, b: X, r: X| { let m = t.add(a, b); let m = t.scale(m, 0.5 * DT); let m = t.add(m, r); t.add(x, m) };
+        let (v, w, cd) = (t.add(n.v, dv), t.add(n.w, dw), t.add(n.cd, y.at(6, A)));
+        let p = fwd(t, n.p, n.v, v, dp);
+        let c = fwd(t, n.c, n.cd, cd, y.at(12 + A, A));
+        let r = t.add(n.w, w);
+        let r = t.scale(r, 0.5 * DT);
+        let r = t.add(r, dr);
+        let q = spin(t, n.q, r);
+        let lag = |t: &mut Tape, a: X, w: X| { let (a, w) = (t.scale(a, self.keep), t.scale(w, 1.0 - self.keep)); t.add(a, w) };
+        let (la, bl) = (lag(t, n.lag, want), lag(t, n.bl, brace));
+        let (up, h) = heading(t, q);
+        let e = 12 + 2 * A;
+        let mut b = Body { p, q, v, w, c, cd, lag: la, bl, geo: y.at(e, 15), load: y.at(e + 15, 9), ends: y.at(e + 24, 12), want, up, h, felt: vec![] };
+        b.sense(t, s.four);
+        (b, y.at(e + 36, 4))
+    }
+
+    /// Sizes of what the net must put out and take in, from true steps.
+    pub fn measure(&mut self, past: &Past, r: &mut Rng) {
+        let n = 512;
+        let (mut s, mut q) = (vec![0f64; OUTS], vec![0f64; OUTS]);
+        let mut raw = vec![];
+        let mut t = Tape::default();
+        for _ in 0..n {
+            let pick: Vec<_> = (0..L).map(|_| past.run(1, r)).collect();
+            for &(i, e) in &pick {
+                let y = truth(past.at(i, e), past.at(i + 1, e));
+                for j in 0..OUTS { s[j] += y[j]; q[j] += y[j] * y[j]; }
+            }
+            t.clear();
+            let (a, b) = (gather(&mut t, |l| past.at(pick[l].0, pick[l].1)), gather(&mut t, |l| past.at(pick[l].0 + 1, pick[l].1)));
+            let set = set(&mut t, a);
+            let body = Body::of(&mut t, a, set.four);
+            let v = self.inputs(&mut t, &body, b.at(WANT.start, A), b.at(BR.start, 3), b.at(PUSH.start, 21), &set);
+            raw.push(v.iter().flat_map(|g| t.get(g.x).iter().map(|x| x.mla(F::of(g.k), F::of(g.c))).collect::<Vec<_>>()).collect::<Vec<F>>());
+        }
+        let k = (n * L) as f64;
+        for j in 0..OUTS {
+            let m = s[j] / k;
+            self.scale[j] = ((q[j] / k - m * m).max(0.0).sqrt() as f32).max(1e-5);
+            self.mean[j] = if j < 12 + 2 * A { 0.0 } else { m as f32 };
+        }
+        self.net.norm.learn(&raw);
+    }
+
+    /// Distance of a predicted body from the true one, in usual one-step changes.
+    fn error(&self, t: &mut Tape, m: &Body, cost: X, b: X) -> X {
+        let s = &self.scale;
+        let e = 12 + 2 * A;
+        let (sv, sw) = ((s[0] + s[1] + s[2]) / 3.0, (s[3] + s[4] + s[5]) / 3.0);
+        let mut all = t.all(0.0, 1);
+        let mut part = |t: &mut Tape, x: X, r: Range<usize>, k: &dyn Fn(usize) -> f32, w: f32| {
+            let k = t.vals(&r.clone().enumerate().map(|(i, _)| 1.0 / k(i)).collect::<Vec<_>>());
+            let d = t.sub(x, b.at(r.start, r.len()));
+            let d = t.mul(d, k);
+            let d = t.abs(d);
+            let d = t.clip(d, &[0.0], &[30.0]);
+            let d = t.sum(d);
+            let d = t.scale(d, w / r.len() as f32);
+            all = t.add(all, d);
+        };
+        let far = DT * 2.0;
+        part(t, m.v, VEL, &|_| sv, 1.0);
+        part(t, m.w, W, &|_| sw, 1.0);
+        part(t, m.cd, CD, &|i| s[6 + i], 3.0);
+        part(t, m.p, P, &|_| sv * far, 1.0);
+        // Near enough for small turns: the sign of q never flips within a stretch.
+        part(t, m.q, QT, &|_| sw * far * 0.5, 1.5);
+        part(t, m.c, C, &|i| s[6 + i] * far, 3.0);
+        part(t, m.geo, GEO, &|i| s[e + i], 15.0 / 40.0);
+        part(t, m.load, LOAD, &|i| s[e + 15 + i], 9.0 / 40.0);
+        part(t, m.ends, ENDS, &|i| s[e + 24 + i], 12.0 / 40.0);
+        part(t, cost, COST, &|i| s[e + 36 + i], 4.0 / 40.0);
+        all
+    }
+
+    pub fn save(&self, f: &mut impl std::io::Write) { for x in self.scale.iter().chain(&self.mean) { f.write_all(&x.to_le_bytes()).unwrap(); } self.net.save(f); }
+    pub fn load(f: &mut impl std::io::Read) -> Self {
+        let mut g = || { let mut b = [0u8; 4]; f.read_exact(&mut b).unwrap(); f32::from_le_bytes(b) };
+        let (scale, mean) = ((0..OUTS).map(|_| g()).collect(), (0..OUTS).map(|_| g()).collect());
+        World { scale, mean, net: Net::load(f, 5e6), keep: 0.95f32.powi(10) }
+    }
+}
+
+fn gather<'a>(t: &mut Tape, row: impl Fn(usize) -> &'a [f32]) -> X {
+    let rows: [&[f32]; L] = std::array::from_fn(|l| row(l));
+    let i = t.v.len();
+    t.v.resize(i + rows[0].len(), F::ZERO);
+    turn_in(rows, &mut t.v[i..]);
+    X { i, n: rows[0].len() }
+}
+
+fn set(t: &mut Tape, x: X) -> Set {
+    let leg = t.get(x)[LEG];
+    Set { still: x.at(STILL.start, 28), four: t.put(&[F::of(4.0) / leg]), x }
+}
+
+/// What the network should have said about the step a -> b.
+fn truth(a: &[f32], b: &[f32]) -> [f64; OUTS] {
+    let v = |x: &[f32], r: Range<usize>| v3(x[r.start] as f64, x[r.start + 1] as f64, x[r.start + 2] as f64);
+    let q = |x: &[f32]| Quat::from_xyzw(x[3] as f64, x[4] as f64, x[5] as f64, x[6] as f64).normalize();
+    let back = rot_y(-yaw_of(q(a)));
+    let h = 0.5 * DT as f64;
+    let mut o = [0.0; OUTS];
+    let mut put = |i: usize, v: crate::math::V3| { let v = back * v; o[i] = v.x; o[i + 1] = v.y; o[i + 2] = v.z; };
+    put(0, v(b, VEL) - v(a, VEL));
+    put(3, v(b, W) - v(a, W));
+    put(6 + A, v(b, P) - v(a, P) - (v(a, VEL) + v(b, VEL)) * h);
+    put(9 + A, crate::math::qlog(q(b) * q(a).conjugate()) - (v(a, W) + v(b, W)) * h);
+    let g = |x: &[f32], r: Range<usize>, i: usize| x[r.start + i] as f64;
+    for i in 0..A {
+        o[6 + i] = g(b, CD, i) - g(a, CD, i);
+        o[12 + A + i] = g(b, C, i) - g(a, C, i) - (g(a, CD, i) + g(b, CD, i)) * h;
+    }
+    for i in 0..40 { o[12 + 2 * A + i] = b[GEO.start + i] as f64; }
+    o
+}
+
+/// Clip frames laid out in the room for one block.
+struct Frame { c: X, cj: X, con: X, p: X, up: X, v: X, spin: X, h: X, geo: X, ends: X }
+
+fn frame(t: &mut Tape, cl: &Clips, x: &[&[f32]; L], set: &Set, h: usize) -> Frame {
+    let r = gather(t, |l| cl.row(x[l], h));
+    let f: Vec<F> = t.get(r).to_vec();
+    let k = |t: &Tape, i: usize| t.get(set.x)[i];
+    let size = k(t, SIZE);
+    let (mut s, mut c, mut hs, mut hc) = (F::ZERO, F::ZERO, F::ZERO, F::ZERO);
+    for l in 0..L {
+        let a = x[l][CLIP + 2];
+        let y = a + cl.row(x[l], h)[F_YAW];
+        s.set(l, a.sin()); c.set(l, a.cos()); hs.set(l, y.sin()); hc.set(l, y.cos());
+    }
+    let (px, py, pz) = (f[F_P] * size, f[F_P + 1] * size, f[F_P + 2] * size);
+    let p = [c * px + s * pz + k(t, CLIP + 3), py + k(t, CLIP + 5), c * pz - s * px + k(t, CLIP + 4)];
+    let p = t.put(&p);
+    let cj: Vec<F> = (0..A).map(|i| (f[F_C + i] - cl.rest[i]) * (1.0 / cl.scale[i])).collect();
+    let cj = t.put(&cj);
+    let v = [0, 1, 2].map(|i| f[F_V + i] * size);
+    let v = t.put(&v);
+    let h = t.put(&[hs, hc]);
+    Frame { c: r.at(F_C, A), cj, con: r.at(F_CON, 4), p, up: r.at(F_UP, 3), v, spin: r.at(F_SPIN, 1), h, geo: r.at(F_GEO, 12), ends: r.at(F_ENDS, 12) }
+}
+
+/// Parts of the distance from the clip and their weights.
+pub const PARTS: [(&str, f32); 17] = [("joint", 1.0), ("speed", 0.3), ("ends", 1.0), ("root", 0.6), ("high", 0.6), ("tilt", 0.6), ("yaw", 0.4), ("vel", 0.5), ("spin", 0.2), ("chest", 0.5), ("head", 0.3), ("slip", 1.0), ("hit", 0.1), ("effort", 0.03), ("power", 0.03), ("act", 0.03), ("rate", 0.05)];
+
+struct Axes { rest: X, inv: X, scale: X, share: X }
+
+fn miss(t: &mut Tape, ax: &Axes, m: &Body, cost: X, f: &Frame, was: &Frame, a: X, last: Option<X>, parts: &mut Vec<X>) -> X {
+    let soft = |t: &mut Tape, x: X, k: f32| t.soft(x, 1.0 / k);
+    let far = |t: &mut Tape, x: X, k: f32| { let x = t.len3(x); let n = x.n; let x = t.soft(x, 1.0 / k); let x = t.sum(x); t.scale(x, 1.0 / n as f32) };
+    let mut p = vec![];
+    let d = t.sub(m.c, f.c);
+    let d = soft(t, d, 0.15);
+    let d = t.mul(d, ax.share);
+    p.push(t.sum(d));
+    let r = t.sub(f.c, was.c);
+    let r = t.scale(r, 1.0 / DT);
+    let d = t.sub(m.cd, r);
+    let d = soft(t, d, 2.0);
+    let d = t.mul(d, ax.share);
+    p.push(t.sum(d));
+    let d = t.sub(m.ends, f.ends);
+    p.push(far(t, d, 0.06));
+    let d = t.sub(m.p, f.p);
+    let zero = t.all(0.0, 1);
+    let flat = t.row(&[d.at(0, 1), zero, d.at(2, 1)]);
+    p.push(far(t, flat, 0.08));
+    p.push(soft(t, d.at(1, 1), 0.03));
+    let u = t.turn(m.up, m.h, -1.0);
+    let u = t.sub(u, f.up);
+    p.push(far(t, u, 0.08));
+    // Chord between the two headings.
+    let e = t.sub(m.h, f.h);
+    let e = t.row(&[e, zero]);
+    p.push(far(t, e, 0.15));
+    let v = t.turn(m.v, m.h, -1.0);
+    let v = t.sub(v, f.v);
+    p.push(far(t, v, 0.25));
+    let w = t.sub(m.w.at(1, 1), f.spin);
+    p.push(soft(t, w, 0.6));
+    let g = t.sub(m.geo.at(0, 9), f.geo.at(0, 9));
+    p.push(far(t, g.at(0, 6), 0.1));
+    p.push(far(t, g.at(6, 3), 0.1));
+    p.push(t.clip(cost.at(0, 1), &[0.0], &[9.0]));
+    let h = t.line(cost.at(1, 1), 1.0, -2.0);
+    p.push(t.clip(h, &[0.0], &[5.0]));
+    p.push(t.clip(cost.at(2, 1), &[0.0], &[90.0]));
+    p.push(t.clip(cost.at(3, 1), &[0.0], &[90.0]));
+    let q = t.mul(a, a);
+    p.push(t.mean(q));
+    p.push(match last { Some(l) => { let d = t.sub(a, l); let d = t.mul(d, d); t.mean(d) } None => zero });
+    let mut all = t.all(0.0, 1);
+    for (i, x) in p.iter().enumerate() { let y = t.clip(*x, &[-1.0], &[20.0]); let y = t.scale(y, PARTS[i].1); all = t.add(all, y); }
+    parts.extend(p);
+    all
+}
+
+/// Fills a network's inputs from the tape. `noise` is added to the first `felt` of them, before scaling.
+fn feed(t: &Tape, net: &Net, segs: &[Seg], to: &mut [F], noise: Option<(&[F], &mut Rng, f32, usize)>) {
+    let mut j = 0;
+    let mut wob = noise.map(|(n, r, s, f)| (n, (r.next() % (n.len() - f) as u64) as usize, s, f));
+    for s in segs {
+        for x in t.get(s.x) {
+            let mut v = x.mla(F::of(s.k), F::of(s.c));
+            if let Some((n, i, k, f)) = &mut wob { if j < *f { v += n[*i + j] * *k; } }
+            to[j] = net.scaled(j, v);
+            j += 1;
+        }
+    }
+    debug_assert_eq!(j, net.dims()[0]);
+}
+
+/// Brings slopes at a network's inputs back to the tape.
+fn pull(t: &mut Tape, net: &Net, segs: &[Seg], x: &[F], d: &[F]) {
+    let mut j = 0;
+    for s in segs { for i in s.x.i..s.x.i + s.x.n { t.d[i] += net.slope(j, x[j], d[j]) * s.k; j += 1; } }
+}
+
+fn axes(t: &mut Tape, cl: &Clips) -> Axes { Axes { rest: t.vals(&cl.rest), inv: t.vals(&cl.scale.iter().map(|x| 1.0 / x).collect::<Vec<_>>()), scale: t.vals(&cl.scale), share: t.vals(&cl.share) } }
+
+/// The follower's inputs: how it felt `DELAY` steps ago, what it knows, and the clip ahead seen from there.
+fn sight(t: &mut Tape, ax: &Axes, now: &Body, o: &Body, set: &Set, f: &[Frame], h: usize) -> Vec<Seg> {
+    let mut v = o.felt.clone();
+    for x in [now.want, now.lag] { let y = t.sub(x, ax.rest); let y = t.mul(y, ax.inv); v.push(seg(y, 1.0)); }
+    v.push(seg(set.still.at(0, 25), 1.0));
+    for k in AHEAD {
+        let g = &f[h + k];
+        v.push(seg(g.cj, 1.0));
+        let e = t.sub(g.p, o.p);
+        let e = t.turn(e, o.h, -1.0);
+        v.extend([seg(e.at(0, 1), 1.0), seg(e.at(1, 1), 3.0), seg(e.at(2, 1), 1.0)]);
+        let (sy, cy, s0, c0) = (g.h.at(0, 1), g.h.at(1, 1), o.h.at(0, 1), o.h.at(1, 1));
+        let (a, b, c, d) = (t.mul(sy, c0), t.mul(cy, s0), t.mul(cy, c0), t.mul(sy, s0));
+        let (s, c) = (t.sub(a, b), t.add(c, d));
+        let r = t.row(&[s, c]);
+        let u = t.turn(g.up, r, 1.0);
+        v.extend([seg(u.at(0, 1), 3.0), seg(u.at(1, 1), 1.0), seg(u.at(2, 1), 3.0), seg(r, 1.0), seg(g.con, 1.0)]);
+    }
+    v
+}
+
+fn muscles(t: &mut Tape, cl: &Clips, ax: &Axes, a: X, at: X) -> (X, X) {
+    let w = t.clip(a.at(0, A), &[-4.0], &[4.0]);
+    let w = t.mul(w, ax.scale);
+    let w = t.add(w, at);
+    let w = t.clip(w, &cl.lo, &cl.hi);
+    let b = t.line(a.at(A, 3), 0.5, 1.0);
+    (w, t.clip(b, &[0.35], &[1.8]))
+}
+
+/// Random pushes for one block's dream, in body weights, in the same mix as the gym's.
+fn kicks(t: &mut Tape, r: &mut Rng, span: usize, size: f64) -> Vec<X> {
+    let mut o = vec![vec![F::ZERO; 21]; span];
+    if size > 0.0 {
+        for l in 0..L {
+            if r.f() > 0.35 { continue; }
+            let k = [1, 1, 1, 1, 0, 0, 3, 4, 2, 5, 6][(r.next() % 11) as usize];
+            let f = [1.0, 1.0, 0.35, 0.7, 0.7, 0.35, 0.35][k];
+            let a = r.range(0.0, 2.0 * crate::math::PI);
+            let dur = if r.f() < 0.35 { 1 + r.next() % 4 } else { 5 + r.next() % 16 } as usize;
+            let j = size / 75.0 / 9.81 * r.range(0.05, 1.0) * f * if r.f() < 0.3 { 0.4 } else { 1.0 } / (dur as f64 * DT as f64);
+            let v = [a.sin() * j, r.range(-0.15, 0.15) * j, a.cos() * j];
+            let t0 = (r.next() % span as u64) as usize;
+            for h in t0..(t0 + dur).min(span) { for i in 0..3 { o[h][k * 3 + i].set(l, v[i] as f32); } }
+        }
+    }
+    o.iter().map(|x| t.put(x)).collect()
+}
+
+/// One thread's desk.
+pub struct Worker { tapes: Vec<Tape>, world: Memo, mind: Memo, live: Memo, pub gw: Grad, pub gm: Grad, pub rng: Rng, noise: Vec<F>, nb: usize }
+
+/// Sums over a pass: the whole, then the parts.
+pub type Tally = Vec<f64>;
+
+impl Worker {
+    pub fn new(seed: u64, blocks: usize, span: usize, live: usize, world: &World, mind: &Net) -> Self {
+        let mut rng = Rng::new(seed);
+        let mut noise = vec![F::ZERO; 1 << 14];
+        for x in &mut noise { for l in 0..L { x.set(l, rng.normal() as f32); } }
+        Worker { tapes: (0..blocks).map(|_| Tape::default()).collect(), world: world.net.memo(blocks, span), mind: mind.memo(blocks, span), live: mind.memo(live.next_multiple_of(2), 1), gw: world.net.grads(), gm: mind.grads(), rng, noise, nb: blocks }
+    }
+
+    /// Slopes of the model's error over `k` steps of real motion; `share` scales the loss to a mean over all threads.
+    pub fn study(&mut self, w: &World, past: &Past, k: usize, share: f32) -> Tally {
+        let mut st = vec![];
+        for t in &mut self.tapes {
+            t.clear();
+            let pick: [(usize, usize); L] = std::array::from_fn(|_| past.run(k, &mut self.rng));
+            let x: Vec<X> = (0..=k).map(|j| gather(t, |l| past.at(pick[l].0 + j, pick[l].1))).collect();
+            let s = set(t, x[0]);
+            let b = Body::of(t, x[0], s.four);
+            st.push((x, s, b, t.all(0.0, 1), vec![], vec![], vec![]));
+        }
+        for h in 0..k {
+            for (b, (t, (x, s, n, _, segs, marks, _))) in self.tapes.iter_mut().zip(&mut st).enumerate() {
+                marks.push(t.mark());
+                let y = x[h + 1];
+                let v = w.inputs(t, n, y.at(WANT.start, A), y.at(BR.start, 3), y.at(PUSH.start, 21), s);
+                feed(t, &w.net, &v, w.net.slot(&mut self.world, h, b), None);
+                segs.push(v);
+                marks.push(t.mark());
+            }
+            w.net.forward(&mut self.world, h);
+            for (b, (t, (x, s, n, all, _, _, outs))) in self.tapes.iter_mut().zip(&mut st).enumerate() {
+                let y = w.read(t, &self.world, h, b);
+                outs.push(y);
+                let q = x[h + 1];
+                let (m, cost) = w.step(t, n, y, q.at(WANT.start, A), q.at(BR.start, 3), s);
+                let e = w.error(t, &m, cost, q);
+                *all = t.add(*all, e);
+                *n = m;
+            }
+        }
+        let mut sum = 0.0;
+        let sc = share / (k * self.nb * L) as f32;
+        let mut at = vec![];
+        for (t, s) in self.tapes.iter_mut().zip(&st) { t.open(); t.seed(s.3, F::of(sc)); sum += t.get(s.3)[0].sum() as f64 / (k * L * self.nb) as f64; at.push(t.mark()); }
+        for h in (0..k).rev() {
+            for (b, (t, s)) in self.tapes.iter_mut().zip(&st).enumerate() { t.back(s.5[2 * h + 1], at[b]); at[b] = s.5[2 * h + 1]; w.unread(t, s.6[h], &mut self.world, h, b); }
+            w.net.backward(&mut self.world, h);
+            for (b, (t, s)) in self.tapes.iter_mut().zip(&st).enumerate() {
+                let d: Vec<F> = w.net.in_slope(&self.world, b).to_vec();
+                pull(t, &w.net, &s.4[h], w.net.slot(&mut self.world, h, b), &d);
+                t.back(s.5[2 * h], at[b]);
+                at[b] = s.5[2 * h];
+            }
+        }
+        w.net.slopes(&mut self.world, k, &mut self.gw);
+        vec![sum]
+    }
+
+    /// Slopes of the follower's miss over `span` dreamt steps.
+    pub fn dream(&mut self, w: &World, mind: &Net, past: &Past, cl: &Clips, span: usize, push: f64, share: f32) -> Tally {
+        struct D { set: Set, ax: Axes, f: Vec<Frame>, kick: Vec<X>, hist: Vec<Body>, all: X, last: Option<X>, parts: Vec<X>, marks: Vec<[usize; 3]>, sm: Vec<Vec<Seg>>, sw: Vec<Vec<Seg>>, a: Vec<X>, y: Vec<X>, mid: Vec<(X, X)> }
+        let mut st: Vec<D> = vec![];
+        for t in &mut self.tapes {
+            t.clear();
+            let r = &mut self.rng;
+            let pick: [(usize, usize); L] = std::array::from_fn(|_| loop {
+                let lo = past.oldest() + if past.i > past.t { DELAY } else { 0 };
+                let (i, e) = (lo + (r.next() % (past.i - lo) as u64) as usize, (r.next() % past.n as u64) as usize);
+                if cl.left(past.at(i, e)) > span + ROOM { break (i, e); }
+            });
+            let x = gather(t, |l| past.at(pick[l].0, pick[l].1));
+            let set = set(t, x);
+            let ax = axes(t, cl);
+            let mut hist = vec![];
+            for k in (1..=DELAY).rev() {
+                let o = gather(t, |l| { let (i, e) = pick[l]; past.at(i.saturating_sub(k).max(past.from(i, e)), e) });
+                hist.push(Body::of(t, o, set.four));
+            }
+            hist.push(Body::of(t, x, set.four));
+            let rows: [&[f32]; L] = std::array::from_fn(|l| past.at(pick[l].0, pick[l].1));
+            let f = (0..span + ROOM).map(|h| frame(t, cl, &rows, &set, h)).collect();
+            let kick = kicks(t, r, span, push);
+            let all = t.all(0.0, 1);
+            st.push(D { set, ax, f, kick, hist, all, last: None, parts: vec![], marks: vec![], sm: vec![], sw: vec![], a: vec![], y: vec![], mid: vec![] });
+        }
+        for h in 0..span {
+            for (b, (t, d)) in self.tapes.iter_mut().zip(&mut st).enumerate() {
+                let m0 = t.mark();
+                let v = sight(t, &d.ax, &d.hist[h + DELAY], &d.hist[h], &d.set, &d.f, h);
+                feed(t, mind, &v, mind.slot(&mut self.mind, h, b), Some((&self.noise, &mut self.rng, 0.01, FELT)));
+                d.sm.push(v);
+                d.marks.push([m0, t.mark(), 0]);
+            }
+            mind.forward(&mut self.mind, h);
+            for (b, (t, d)) in self.tapes.iter_mut().zip(&mut st).enumerate() {
+                let a = t.put(mind.out(&self.mind, h, b));
+                let (want, brace) = muscles(t, cl, &d.ax, a, d.f[h + 2].c);
+                let v = w.inputs(t, &d.hist[h + DELAY], want, brace, d.kick[h], &d.set);
+                feed(t, &w.net, &v, w.net.slot(&mut self.world, h, b), None);
+                d.sw.push(v); d.a.push(a); d.mid.push((want, brace));
+                d.marks[h][2] = t.mark();
+            }
+            w.net.forward(&mut self.world, h);
+            for (b, (t, d)) in self.tapes.iter_mut().zip(&mut st).enumerate() {
+                let y = w.read(t, &self.world, h, b);
+                d.y.push(y);
+                let (m, cost) = w.step(t, &d.hist[h + DELAY], y, d.mid[h].0, d.mid[h].1, &d.set);
+                let e = miss(t, &d.ax, &m, cost, &d.f[h + 1], &d.f[h], d.a[h], d.last, &mut d.parts);
+                d.all = t.add(d.all, e);
+                d.last = Some(d.a[h]);
+                d.hist.push(m);
+            }
+        }
+        let mut sum = vec![0.0; 1 + PARTS.len()];
+        let one = 1.0 / (span * self.nb * L) as f32;
+        let mut at = vec![];
+        for (t, d) in self.tapes.iter_mut().zip(&st) {
+            t.open(); t.seed(d.all, F::of(one * share)); at.push(t.mark());
+            sum[0] += (t.get(d.all)[0].sum() * one) as f64;
+            for (i, p) in d.parts.iter().enumerate() { sum[1 + i % PARTS.len()] += (t.get(*p)[0].sum() * one) as f64; }
+        }
+        for h in (0..span).rev() {
+            for (b, (t, d)) in self.tapes.iter_mut().zip(&st).enumerate() { let m = d.marks[h]; t.back(m[2], at[b]); w.unread(t, d.y[h], &mut self.world, h, b); }
+            w.net.backward(&mut self.world, h);
+            for (b, (t, d)) in self.tapes.iter_mut().zip(&st).enumerate() {
+                let m = d.marks[h];
+                let g: Vec<F> = w.net.in_slope(&self.world, b).to_vec();
+                pull(t, &w.net, &d.sw[h], w.net.slot(&mut self.world, h, b), &g);
+                t.back(m[1], m[2]);
+                mind.out_slope(&mut self.mind, h, b).copy_from_slice(t.slope(d.a[h]));
+            }
+            mind.backward(&mut self.mind, h);
+            for (b, (t, d)) in self.tapes.iter_mut().zip(&st).enumerate() {
+                let m = d.marks[h];
+                let g: Vec<F> = mind.in_slope(&self.mind, b).to_vec();
+                pull(t, mind, &d.sm[h], mind.slot(&mut self.mind, h, b), &g);
+                t.back(m[0], m[1]);
+                at[b] = m[0];
+            }
+        }
+        mind.slopes(&mut self.mind, span, &mut self.gm);
+        sum
+    }
+
+    /// The policy's answers for real bodies, sixteen rows at a time.
+    pub fn act(&mut self, mind: &Net, obs: &[f32], out: &mut [f32], noise: &[f32]) {
+        let nb = obs.len() / OBS / L;
+        let mut x = vec![F::ZERO; OBS];
+        for b in 0..nb {
+            turn_in(std::array::from_fn(|l| &obs[(b * L + l) * OBS..][..OBS]), &mut x);
+            let s = mind.slot(&mut self.live, 0, b);
+            for j in 0..OBS { s[j] = mind.scaled(j, x[j]); }
+        }
+        mind.forward(&mut self.live, 0);
+        for b in 0..nb {
+            let y = mind.out(&self.live, 0, b);
+            for l in 0..L { let e = b * L + l; for j in 0..OUT { out[e * OUT + j] = y[j].get(l) + if noise[e] > 0.0 { noise[e] * self.rng.normal() as f32 } else { 0.0 }; } }
+        }
+    }
+}
+
+const _: () = assert!(OVER + 1 == STATE && F_ENDS + 12 == ROW && SELF == FELT + 2 * A + 25);

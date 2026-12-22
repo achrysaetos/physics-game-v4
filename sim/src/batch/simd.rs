@@ -47,6 +47,16 @@ impl F {
     #[inline(always)] pub fn inv(self) -> F { unsafe { let e = F(_mm512_rcp14_ps(self.0)); e * self.nmla(e, F::of(2.0)) } }
     #[inline(always)] pub fn gt(self, o: F) -> M { unsafe { M(_mm512_cmp_ps_mask::<_CMP_GT_OQ>(self.0, o.0)) } }
     #[inline(always)] pub fn lt(self, o: F) -> M { unsafe { M(_mm512_cmp_ps_mask::<_CMP_LT_OQ>(self.0, o.0)) } }
+    /// e^x to about 22 bits.
+    #[inline(always)] pub fn exp(self) -> F {
+        unsafe {
+            let x = self.clamp(F::of(-87.0), F::of(87.0)) * std::f32::consts::LOG2_E;
+            let n = F(_mm512_roundscale_ps::<0>(x.0));
+            let f = (x - n) * std::f32::consts::LN_2;
+            let p = F::of(1.0 / 720.0).mla(f, F::of(1.0 / 120.0)).mla(f, F::of(1.0 / 24.0)).mla(f, F::of(1.0 / 6.0)).mla(f, F::of(0.5)).mla(f, F::ONE).mla(f, F::ONE);
+            F(_mm512_scalef_ps(p.0, n.0))
+        }
+    }
     #[inline(always)] pub fn sum(self) -> f32 { unsafe { _mm512_reduce_add_ps(self.0) } }
 
     /// Angle in 0..pi of (x, y) with y >= 0, or signed when y is negative.
