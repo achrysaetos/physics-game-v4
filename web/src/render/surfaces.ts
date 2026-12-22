@@ -53,8 +53,8 @@ export interface Surface {
   detail?: { map: THREE.Texture; repeat: readonly [number, number]; strength: number };
   morph?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
   /** Blend targets of clothes: eight weights for the left half, eight for the right; normals follow positions in the texture. */
-  /** Metres that it is drawn nearer to the eye than it is, for clothes worn over others. */
-  over?: number;
+  /** Clothes worn over others, or under them: metres that they are drawn nearer to the eye than they are, and between which heights at rest that sets in. */
+  over?: readonly [number, number, number];
   /** Its place in the textures of `Drapery`. */
   soft?: { row: number; on: THREE.IUniform<number>; crease: THREE.Texture; tiles: readonly [number, number] };
   folds?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
@@ -159,7 +159,7 @@ export class SurfaceFactory {
       uIndex: u(placement.kind === 'static' ? placement.id ?? 0 : 0), ...this.blood,
       ...s.looks?.uniforms,
       ...(s.folds ? { uFolds: u(s.folds.texture), uFoldRows: u(s.folds.rows), uFoldWeight: s.folds.weights } : {}),
-      ...(s.over ? { uOver: u(s.over) } : {}),
+      ...(s.over ? { uOver: u(new THREE.Vector3(...s.over)) } : {}),
       ...(s.soft ? { uSoftRow: u(s.soft.row), uSoftOn: s.soft.on, uCrease: u(s.soft.crease), uCreaseScale: u(new THREE.Vector2(...s.soft.tiles)) } : {}),
       uMorph: u(s.morph?.texture ?? null), uMorphRows: u(s.morph?.rows ?? 0), uMorphWeight: s.morph?.weights ?? u([0, 0, 0, 0, 0, 0, 0, 0]),
       ...(s.cutPlane ? { uCut: s.cutPlane, uCutWith: s.cutPlane } : s.cut ? { uCut: this.cutPlanes[s.cut], uCutWith: this.cutPlanes[s.cutWith ?? s.cut] } : {}),
