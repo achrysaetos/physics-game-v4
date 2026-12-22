@@ -143,6 +143,7 @@ def mouldings(m):
         elif end.startswith('arch'): m.queue(s)
         elif '_cill' in end: m.run(s, look, [(d[0], y0), (d[1] - .018, y0), (d[1], y0 + .012), (d[1], y1 - .020), (d[1] - .008, y1 - .009), (d[0], y1)])
         elif look in ('dim', 'blind'): m.queue(s, keep=lambda n: n @ F.n > .9, sure=True)
+        elif end.startswith('sf_') and end[3:] in (faces := dict(side0=F.r, side1=-np.asarray(F.r), floor=(0, 1, 0), ceil=(0, -1, 0), back=F.n)): m.queue(s, keep=lambda n: n @ np.asarray(faces[end[3:]]) > .9, sure=True)
         elif end in ('downpipe', 'uppipe'): m.claimed.add(id); pipe(m, F, s['cut'], ((u[0] + u[1]) / 2, (d[0] + d[1]) / 2), y, foot=y0 < 1)
         elif end.endswith('_hopper'): c, e = (u[0] + u[1]) / 2, y1 - y0; m.run(s, look, [(d[0], y0), (.13, y0), (.135, y0 + .02), (.20, y0 + e * .55), (.23, y0 + e * .62), (.23, y1), (d[0], y1)], 9)
 

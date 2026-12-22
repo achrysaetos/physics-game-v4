@@ -77,7 +77,7 @@ def shutter(F, id, u, y, d=-.06):
     F.box(id + '_box', 'steel', (u[0] - .04, u[1] + .04), (y[1] - .01, y[1] + .31), (-.16, .16), look='shutter_box', thick=.0012)
 
 
-def shopfront(F, id, u, y1, door, paint, stall='stall_tiles', riser=.55, bars=2, inner=True, glass='shop_plate'):
+def shopfront(F, id, u, y1, door, paint, stall='stall_tiles', riser=.55, bars=2, inner=True, glass='shop_plate', lean=(0, 0)):
     """Window, door and stall riser between two pilasters. `door` is where the 0.95 m doorway starts, or None."""
     a, b = u; f = .06; P = dict(look=paint); cells = [(a, b)] if door is None else [(p, q) for p, q in ((a, door), (door + .95, b)) if q - p > .3]
     for i, (p, q) in enumerate(cells):
@@ -98,7 +98,13 @@ def shopfront(F, id, u, y1, door, paint, stall='stall_tiles', riser=.55, bars=2,
         for n, uu, yy in (('l', (a_, a_ + s), (.03, 2.095)), ('r', (b_ - s, b_), (.03, 2.095)), ('t', (a_ + s, b_ - s), (2.095 - s, 2.095)), ('b', (a_ + s, b_ - s), (.03, .28))): F.box(f'{id}_leaf{n}', 'pine', uu, yy, (d0, d1), **P)
         F.pane(f'{id}_dg', 'glass_tempered', (a_ + s, b_ - s), (.28, 2.095 - s), -.108, .006, look=glass)
     if inner:
-        F.box(f'{id}_floor', 'pine', (a, b), (-.10, .02), (-3.2, -.24), look='floorboards'); F.box(f'{id}_back', 'plaster', (a, b), (.02, 3.1), (-3.25, -3.2), look='inner_wall', thick=.05); F.box(f'{id}_ceil', 'plaster', (a, b), (3.05, 3.1), (-3.2, 0), look='inner_wall', thick=.05)
+        # the room behind, closed on every side, or one looks through the window and out through the wall. `lean` moves the back of its sides in, where the house stands askew
+        D, (l, r) = -3.2, lean; back = [(a + l, D), (b - r, D)]; plan = [(a, -.24), (b, -.24), back[1], back[0]]
+        for n, q, yy, look in (('floor', plan, (-.10, .02), 'floorboards'), ('ceil', [(a, 0), (b, 0), *plan[2:]], (3.05, 3.1), 'inner_wall'), ('back', [*back, (b - r, D - .05), (a + l, D - .05)], (.02, 3.1), 'inner_wall'),
+                               ('side0', [(a - .05, -.24), plan[0], plan[3], (a + l - .05, D)], (.02, 3.05), 'inner_wall'), ('side1', [plan[1], (b + .05, -.24), (b - r + .05, D), plan[2]], (.02, 3.05), 'inner_wall')):
+            (mat, t), us, ds = ('pine', None) if look == 'floorboards' else ('plaster', .05), *zip(*q)
+            if l or r: F.R.fronts[f'{F.name}_{id}_{n}'] = (F, (min(us), max(us)), yy, (min(ds), max(ds))); F.R.prism(f'{F.name}_{id}_{n}', mat, [tuple(F.at(u, 0, d)[[0, 2]]) for u, d in q], 'y', *yy, cut=F.cut, look=look, thick=t)
+            else: F.box(f'{id}_{n}', mat, (min(us), max(us)), yy, (min(ds), max(ds)), look=look, thick=t)
 
 
 def downpipe(F, u, y, id='downpipe'):
@@ -155,7 +161,7 @@ def opposite(R):
         b = meets(FAR, w * HALF); cut = f'opposite_{nm[-1]}'; L = END + 3 - abs(b[1])
         F = Face(R, nm, (FAR, b[1] if sgn < 0 else b[1] + L), (1, 0), cut)
         n = round(L / 2.6); hs = [(3.45, 6.75), (6.75, 9.5)]
-        F.wall('gf', 'brick', (0, L), (FOOT, 3.45), ([(.42, L - .42)], (FOOT, 2.92)), .33, wall); frontage(F, L, 0, paint); shopfront(F, 'sf', (.42, L - .42), 2.92, L * .45, paint, stall='stall_oxblood' if sgn > 0 else 'stall_tiles')
+        F.wall('gf', 'brick', (0, L), (FOOT, 3.45), ([(.42, L - .42)], (FOOT, 2.92)), .33, wall); frontage(F, L, 0, paint); shopfront(F, 'sf', (.42, L - .42), 2.92, L * .45, paint, stall='stall_oxblood' if sgn > 0 else 'stall_tiles', lean=(0, .45) if sgn > 0 else (0, 0))
         upper(F, L, 0, [(y0, y1, n, 1.1, .75, 1.9 - .3 * k) for k, (y0, y1) in enumerate(hs)], wall, trim=trim, head='hood' if sgn < 0 else 'flat', seed=20 + w, mat='brick')
         # the flank along the side street
         T = SIDE_END; G = Face(R, nm + 'f', along(T, w * HALF) if w < 0 else b, -OVER * w, cut); m = T - (b - SIDE) @ AXIS

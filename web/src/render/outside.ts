@@ -64,8 +64,8 @@ export class Outside {
     const over = all.filter((h) => h.with), box = new THREE.Box3(new THREE.Vector3(-W / 2 - 0.33, -0.02, -D / 2 - 0.25), new THREE.Vector3(W / 2 + 0.33, H + 0.25, D / 2 + 0.25));
     for (const h of over) box.union(h.box);
     const plane = u(new THREE.Vector4(0, 1, 0, WHOLE)), foot = [box.min.x, box.max.x].flatMap((x) => [box.min.z, box.max.z].map((z) => new THREE.Vector3(x, 0, z)));
-    const shop: House = { id: 'shop', box, down: Math.min(...over.map((h) => h.down), 0.14), with: null, plane, batches: [], plan: null, ring: outline(foot) };
-    shop.plan = planOf(shop, factory, 0); this.shop = shop;
+    const shop: House = { id: 'shop', box, down: Math.min(...over.map((h) => h.down), 0.14), with: null, plane, batches: [], plan: null, skirt: null, ring: outline(foot) };
+    planOf(shop, factory, 0); this.shop = shop;
     const blocks = [shop, ...all.filter((h) => !h.with)], every = this.box.clone().union(box);
     this.sun.fit(world.room, blocks, every);
     this.probes = streetProbes(blocks, this.box);
@@ -77,10 +77,10 @@ export class Outside {
     const panes = world.room.panes.filter((p) => p.pos[0] < -W / 2);
     this.fronts = new THREE.Box3();
     for (const p of panes) this.fronts.expandByPoint(new THREE.Vector3(p.pos[0], p.pos[1] - p.size[1] / 2, p.pos[2] - p.size[0] / 2)).expandByPoint(new THREE.Vector3(p.pos[0], p.pos[1] + p.size[1] / 2, p.pos[2] + p.size[0] / 2));
-    this.batches = [this.shop.plan!, ...this.areas.flatMap((a) => [...a.open, ...a.houses.flatMap((h) => [...h.batches, ...(h.plan ? [h.plan] : [])])])];
+    this.batches = [...planned(shop), ...this.areas.flatMap((a) => [...a.open, ...a.houses.flatMap((h) => [...h.batches, ...planned(h)])])];
     this.marks.place(this.box.min.clone().subScalar(0.25));
     this.panes?.load(areas, world.room.panes.length);
-    this.plans.clear(); for (const h of [this.shop, ...all]) if (h.plan) this.plans.add(h.plan);
+    this.plans.clear(); for (const b of [this.shop, ...all].flatMap(planned)) this.plans.add(b);
     this.uniforms.uHouses!.value = Math.min(HOUSES, 1 + all.filter((h) => !h.with).length);
     this.fresh = true;
   }
@@ -135,6 +135,7 @@ export class Outside {
       const w = h.plane.value.w, low = w < h.down + 0.02 || w < h.box.min.y;
       // Lowered all the way, a house is only its plan. From inside the shop only the fronts across the road show.
       if (h.plan) h.plan.unseen = w > h.box.max.y;
+      if (h.skirt) h.skirt.unseen = !low;
       for (const b of h.batches) b.unseen = out ? low : h.with ? h.with === 'ceiling' : h.box.max.x > this.fronts!.min.x || !this.throughFront(b, eye);
     }
     for (const b of all) {
@@ -186,6 +187,7 @@ export class Outside {
   }
 }
 const SPHERE = new THREE.Sphere();
+const planned = (h: House): Batch[] => [h.plan, h.skirt].filter((b) => b !== null);
 
 /** How far along `way` from `at` a box begins, 1 when it is not met. */
 function enters(box: THREE.Box3, at: THREE.Vector3, way: THREE.Vector3): number {

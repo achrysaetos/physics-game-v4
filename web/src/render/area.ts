@@ -12,6 +12,8 @@ import type { Batch, SurfaceFactory } from './surfaces';
 const CELL = 8;
 /** How far behind its walls the block starts that fills a house: its rooms reach that deep. Walls the sun does not shine on have it close behind them in the sun's map, so that no light crosses a corner from window to window. */
 const DEEP = 1.7, SHALLOW = 0.4;
+/** Shops go further back, up to their ceiling. Their fronts face along x. */
+const SHOP = 3.3, CEILING = 3.1;
 
 /** Solids that are lowered together when they stand before the lens. */
 export interface House {
@@ -26,6 +28,8 @@ export interface House {
   batches: Batch[];
   /** What is left to see of it when it is lowered: its plan, filled in. */
   plan: Batch | null;
+  /** The sides of that plan, while nothing else of the house is drawn: its own walls stand in the same place. */
+  skirt: Batch | null;
   /** Its outline on the ground: x and z. */
   ring: THREE.Vector2[];
 }
@@ -45,7 +49,7 @@ const plain = (look: string, mat: string) => PLAIN[look] ?? PLAIN[look.replace(/
 export async function loadArea(area: Area, world: WorldDefs, factory: SurfaceFactory, r: THREE.WebGLRenderer, lightMap: THREE.Texture | null): Promise<LoadedArea> {
   const mat = world.materials.findIndex((m) => m.id === 'concrete'), box = new THREE.Box3();
   const houses = area.cuts.map((c): House => ({
-    id: c.id, box: new THREE.Box3(new THREE.Vector3(...c.lo), new THREE.Vector3(...c.hi)), down: c.down, with: c.with ?? null, plane: u(new THREE.Vector4(0, 1, 0, 1e3)), batches: [], plan: null, ring: [],
+    id: c.id, box: new THREE.Box3(new THREE.Vector3(...c.lo), new THREE.Vector3(...c.hi)), down: c.down, with: c.with ?? null, plane: u(new THREE.Vector4(0, 1, 0, 1e3)), batches: [], plan: null, skirt: null, ring: [],
   }));
   const roofs = new Map<House, number>(), travel = world.room.sun.dir, open: Batch[] = [], feet = new Map<House, THREE.Vector3[]>(), book = new LookBook();
   const [still, fixed] = await Promise.all(['static', 'fixed'].map((n) => loadGlb(`${area.base}${n}.glb`)));
@@ -79,8 +83,8 @@ export async function loadArea(area: Area, world: WorldDefs, factory: SurfaceFac
     const batch = factory.batch(mergeGeometries(parts)!, { mat, rough: 0.85, ...(lightMap && parts[0]!.hasAttribute('uv1') ? { lightMap, lightMapScale: 1000 } : {}), ...(art ? { looks: { uniforms: book.uniforms, defines: LookBook.defines } } : {}), ...(house ? { cutPlane: house.plane } : {}), ...(cut ? { alpha: true } : {}) }, { kind: 'static' }, cut ? { sun: false, cube: false } : {});
     (house?.batches ?? open).push(batch);
   }
-  for (const h of houses) { const p = feet.get(h); if (p && !h.with) { h.ring = outline(p); h.plan = planOf(h, factory, mat); 
-    const roof = roofs.get(h) ?? 0, seen = coreOf(h, roof, () => DEEP), sun = coreOf(h, roof, (x, z) => (x * travel[0] + z * travel[2] > 0.3 ? DEEP : SHALLOW));
+  for (const h of houses) { const p = feet.get(h); if (p && !h.with) { h.ring = outline(p); planOf(h, factory, mat); 
+    const roof = roofs.get(h) ?? 0, seen = coreOf(h, roof, (_x, _z, deep) => deep), sun = coreOf(h, roof, (x, z, deep) => (x * travel[0] + z * travel[2] > 0.3 ? deep : SHALLOW));
     if (seen) h.batches.push(factory.batch(mergeGeometries([roofed(seen), ...shared(h, roof, houses)])!, { mat, rough: 0.95, cutPlane: h.plane }, { kind: 'static' }, { sun: false }));
     if (sun) h.batches.push(factory.batch(sun, { mat }, { kind: 'static' }, { seen: false, cube: false }));
   } }
@@ -88,16 +92,19 @@ export async function loadArea(area: Area, world: WorldDefs, factory: SurfaceFac
 }
 
 /** What a house is full of behind its rooms: the art is a shell, and neither the sun nor the sky may show through it. Null for walls and gates. */
-function coreOf(h: House, roof: number, deep: (x: number, z: number) => number): THREE.BufferGeometry | null {
+function coreOf(h: House, roof: number, behind: (x: number, z: number, deep: number) => number): THREE.BufferGeometry | null {
   const { min, max } = h.box, n = h.ring.length;
-  let ring = [new THREE.Vector2(min.x, min.z), new THREE.Vector2(max.x, min.z), new THREE.Vector2(max.x, max.z), new THREE.Vector2(min.x, max.z)];
-  // Cut a slab as large as the house back to behind each of its walls; x and z point into it.
-  h.ring.forEach((a, i) => {
-    const b = h.ring[(i + 1) % n]!, l = a.distanceTo(b), x = (b.y - a.y) / l, z = (a.x - b.x) / l, inside = (v: THREE.Vector2) => x * (v.x - a.x) + z * (v.y - a.y) - deep(x, z);
-    ring = ring.flatMap((v, k) => { const w = ring[(k + 1) % ring.length]!, d = inside(v), e = inside(w); return [...(d >= 0 ? [v] : []), ...(d * e < 0 ? [v.clone().lerp(w, d / (d - e))] : [])]; });
+  if (n < 3 || roof < 1) return null;
+  const parts = ([[SHOP, 0, Math.min(CEILING, roof - 0.05)], [DEEP, CEILING, roof - 0.05]] as const).flatMap(([deep, foot, top]) => {
+    let ring = [new THREE.Vector2(min.x, min.z), new THREE.Vector2(max.x, min.z), new THREE.Vector2(max.x, max.z), new THREE.Vector2(min.x, max.z)];
+    // Cut a slab as large as the house back to behind each of its walls; x and z point into it.
+    h.ring.forEach((a, i) => {
+      const b = h.ring[(i + 1) % n]!, l = a.distanceTo(b), x = (b.y - a.y) / l, z = (a.x - b.x) / l, inside = (v: THREE.Vector2) => x * (v.x - a.x) + z * (v.y - a.y) - behind(x, z, Math.abs(x) > 0.99 ? deep : DEEP);
+      ring = ring.flatMap((v, k) => { const w = ring[(k + 1) % ring.length]!, d = inside(v), e = inside(w); return [...(d >= 0 ? [v] : []), ...(d * e < 0 ? [v.clone().lerp(w, d / (d - e))] : [])]; });
+    });
+    return top <= foot || ring.length < 3 ? [] : [{ hull: ring.flatMap((v) => [[v.x, foot, v.y], [v.x, top, v.y]] as [number, number, number][]) }];
   });
-  if (n < 3 || roof < 1 || ring.length < 3) return null;
-  return propGeometry([{ hull: ring.flatMap((v) => [[v.x, 0, v.y], [v.x, roof - 0.05, v.y]] as [number, number, number][]) }]);
+  return parts.length ? propGeometry(parts) : null;
 }
 
 /** Plain brick along the sides that a house shares with the next one, which only show when that one is lowered. */
@@ -130,21 +137,22 @@ function worn(g: THREE.BufferGeometry, look: number): THREE.BufferGeometry {
   return out;
 }
 
-/** The outline of a house on the ground, filled in at the height it is lowered to, with a skirt round it. */
-export function planOf(house: Pick<House, 'box' | 'plane' | 'ring'>, factory: SurfaceFactory, mat: number): Batch {
-  const { ring } = house, position: number[] = [], normal: number[] = [], span: number[] = [], foot = house.box.min.y, top = house.box.max.y;
-  const put = (x: number, y: number, z: number, nx: number, ny: number, nz: number) => { position.push(x, y, z); normal.push(nx, ny, nz); span.push(foot, top); };
-  for (let i = 1; i + 1 < ring.length; i++) for (const k of [0, i, i + 1]) put(ring[k]!.x, 0, ring[k]!.y, 0, 1, 0);
-  ring.forEach((a, i) => {
-    const b = ring[(i + 1) % ring.length]!, l = a.distanceTo(b), nx = -(b.y - a.y) / l, nz = (b.x - a.x) / l;
+/** Fills in the outline of a house at the height it is lowered to, with a skirt round it. */
+export function planOf(house: House, factory: SurfaceFactory, mat: number): void {
+  const { ring } = house;
+  const part = (corners: readonly (readonly [THREE.Vector2, number])[], normals: readonly (readonly [number, number, number])[]): Batch => {
+    const g = new THREE.BufferGeometry();
     // `y` of an upright corner: 0 for its foot, 1 for the height of the cut.
-    for (const [p, y] of [[a, 0], [b, 0], [b, 1], [a, 0], [b, 1], [a, 1]] as const) put(p.x, y, p.y, nx, 0, nz);
-  });
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3)); g.setAttribute('aSpan', new THREE.Float32BufferAttribute(span, 2));
-  const batch = factory.batch(g, { mat, color: [0.2, 0.185, 0.165], rough: 0.95, cutPlane: house.plane }, { kind: 'static' }, { sun: false, cube: false });
-  batch.mesh.frustumCulled = false;
-  return batch;
+    g.setAttribute('position', new THREE.Float32BufferAttribute(corners.flatMap(([v, y]) => [v.x, y, v.y]), 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(normals.flat(), 3));
+    g.setAttribute('aSpan', new THREE.Float32BufferAttribute(corners.flatMap(() => [house.box.min.y, house.box.max.y]), 2));
+    const batch = factory.batch(g, { mat, color: [0.2, 0.185, 0.165], rough: 0.95, cutPlane: house.plane }, { kind: 'static' }, { sun: false, cube: false });
+    batch.mesh.frustumCulled = false;
+    return batch;
+  };
+  const lid = ring.slice(1, -1).flatMap((_, i) => [0, i + 1, i + 2].map((k) => [ring[k]!, 0] as const));
+  const sides = ring.map((a, i) => [a, ring[(i + 1) % ring.length]!] as const);
+  house.plan = part(lid, lid.map(() => [0, 1, 0]));
+  house.skirt = part(sides.flatMap(([a, b]) => [[a, 0], [b, 0], [b, 1], [a, 0], [b, 1], [a, 1]] as const), sides.flatMap(([a, b]) => { const l = a.distanceTo(b); return Array(6).fill([-(b.y - a.y) / l, 0, (b.x - a.x) / l]); }));
 }
 
 /** The smallest convex outline round points seen from above: x and z, so ordered that each triangle of its fan faces up. */
