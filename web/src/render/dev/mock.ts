@@ -2,6 +2,7 @@ import materials from '../../../../spec/materials.json';
 import roomJson from '../../../../spec/room.json';
 import { GRAIN, SEGMENTS, type CameraState, type FrameInput, type OverlayItems, type PersonView, type RoomSpec, type ScarView, type WorldDefs } from '../frame';
 import type { PersonSpec } from '../people';
+import { gunDefs } from './guns';
 
 const room = roomJson as unknown as RoomSpec;
 const spawns = roomJson.spawns;
@@ -43,7 +44,7 @@ export const world: WorldDefs = {
   materials, room,
   bodyMeshes: room.props.map((p) => p.mesh),
   people: CAST,
-  guns: [{ id: 'pistol', parts: [] }],
+  guns: gunDefs,
   shardDefs: Array.from({ length: 260 }, (_, i) => {
     // A broken plate: an irregular outline, extruded.
     const glass = i < 200, r = glass ? 0.006 + 0.005 * hash(i) : 0.01 + 0.03 * hash(i), t = glass ? 0.005 : 0.0062, n = 4 + (i % 3), p: number[] = [], nor: number[] = [], layer: number[] = [], index: number[] = [];
@@ -56,7 +57,7 @@ export const world: WorldDefs = {
 
 export const scene = new Set<string>();
 /** Real scars and glass from `tools/damage`, when the page has loaded them. */
-export const fixture: { scars: ScarView[]; glass: Float32Array } = { scars: [], glass: new Float32Array(0) };
+export const fixture: { scars: ScarView[]; glass: Float32Array; gun: { index: number; view: Float32Array; rounds: number[] } | null } = { scars: [], glass: new Float32Array(0), gun: null };
 
 /** A made-up but steady world: the room at rest, people swaying, a shot now and then. */
 export function mockFrame(time: number, dt: number): FrameInput {
@@ -109,11 +110,13 @@ export function mockFrame(time: number, dt: number): FrameInput {
     shards.push(i, (g ? -2.9 : 1.2) + (hash(i + 402) - 0.5) * 0.8, g ? 0.006 : 0.008, (g ? 1.35 : 0.75) + (hash(i + 403) - 0.5) * 0.9, Math.sin(a / 2) * Math.SQRT1_2, Math.sin(b), Math.cos(a / 2) * Math.SQRT1_2, Math.SQRT1_2);
   }
   if (scene.has('bullet')) bullets.push(-3.75, 1.43, 0.1, 360, 0, 0, 0.009, 0);
+  const held = fixture.gun, away = (i: number) => new Float32Array((1 + gunDefs[i]!.parts.length) * 7).fill(-50);
+  if (held) rounds.push(...held.rounds);
   const panes = new Float32Array(room.panes.length * 8);
   if (scene.has('ruin')) panes.set([2], (room.panes.length - 1) * 8);
   if (scene.has('craze')) { panes.set([1, 0.23, 0.285, 9, 0.01], (room.panes.length - 1) * 8); panes.set([1, 0.1, 0.2, 0.61, 0.01], 0); }
   return {
-    time, dt, world, bodies, people, guns: [], rounds: new Float32Array(rounds), bullets: new Float32Array(bullets), shards: scene.has('ruin') ? fixture.glass : new Float32Array(shards),
+    time, dt, world, bodies, people: held ? [] : people, guns: held ? gunDefs.map((_, i) => (i === held.index ? held.view : away(i))) : [], rounds: new Float32Array(rounds), bullets: new Float32Array(bullets), shards: scene.has('ruin') ? fixture.glass : new Float32Array(shards),
     marks: new Float32Array(marks), grains: new Float32Array(grains), light: new Float32Array(light), events: new Float32Array(events), air: null,
     panes, scars: fixture.scars,
   };

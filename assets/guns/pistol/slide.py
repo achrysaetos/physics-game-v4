@@ -2,7 +2,7 @@
 import math
 
 import dims as d
-from kit import arc, box, inset, lathe, outline, prism, rod
+from kit import arc, box, hull, inset, lathe, outline, prism, rod
 
 S = d.slide
 W = S.width / 2
@@ -84,21 +84,6 @@ def slide():
     s = s + [rail, lug]
     s = s - box(2.35, 4.75, -12, -4.9, -51, 3)
     return s.paint("slide")
-
-
-def hull(points):
-    """Convex outline."""
-    p = sorted(set((round(x, 5), round(y, 5)) for x, y in points))
-
-    def half(q):
-        out = []
-        for a in q:
-            while len(out) > 1 and (out[-1][0] - out[-2][0]) * (a[1] - out[-2][1]) - (out[-1][1] - out[-2][1]) * (a[0] - out[-2][0]) <= 0:
-                out.pop()
-            out.append(a)
-        return out[:-1]
-
-    return half(p) + half(p[::-1])
 
 
 def sights():
