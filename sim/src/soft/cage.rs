@@ -20,6 +20,9 @@ fn near(b: u32) -> u32 {
 }
 
 /// Upper arms to fingers of both sides, with their helpers.
+/// What cloth that hangs on bone `b` hangs from: the shoulders, or left upper arm and forearm, or those on the right.
+fn limb(b: u32) -> usize { match b { 7 | 54 => 1, 8 | 9 | 55 | 22..=36 => 2, 11 | 58 => 3, 12 | 13 | 59 | 37..=51 => 4, _ => 0 } }
+pub const LIMBS: usize = 5;
 fn arm(b: u32) -> bool { matches!(b, 7..=9 | 11..=13 | 22..=51 | 54 | 55 | 58 | 59) }
 
 /// The body, or the trousers, behind a node: a point of it with its own weights, and the cylinder that fits it there.
@@ -64,6 +67,8 @@ pub struct Foursome {
     pub bent: Four,
     /// Segments, as bits, that may get in the way of any of the four.
     pub near: u32,
+    /// Which two of the `LIMBS` each hangs from, and the share of the second, unless all four hang from the shoulders.
+    pub sleeve: Option<([[u8; 4]; 2], Four)>,
 }
 
 /// A blend target's offset of one node in units of `FOLD`, and the target.
@@ -345,7 +350,16 @@ fn small(p: F3, scale: f32) -> [i16; 4] { let a = p.array(); [a[0], a[1], a[2], 
 fn foursomes(s: &Sheet) -> Vec<Foursome> {
     (0..s.free.div_ceil(4)).map(|k| {
         let of = |f: &dyn Fn(usize) -> f32| Four::of(std::array::from_fn(|l| f((4 * k + l).min(s.free - 1))));
-        Foursome { grip: of(&|i| s.grip[i]), loss: of(&|i| s.loss[i]), radius: of(&|i| s.back[i].radius), room: of(&|i| s.back[i].room), bent: of(&|i| if s.back[i].arm { 0.0 } else { BENT }), near: (4 * k..s.free.min(4 * k + 4)).fold(0, |m, i| m | s.back[i].near) }
+        let from: [([u8; 2], f32); 4] = std::array::from_fn(|l| {
+            let i = (4 * k + l).min(s.free - 1);
+            let mut w = [0.0f32; LIMBS];
+            for (b, x) in s.by[i].iter().zip(&s.by_weight[i]) { w[limb(*b)] += x; }
+            let mut o: [usize; LIMBS] = std::array::from_fn(|k| k);
+            o.sort_by(|&a, &b| w[b].total_cmp(&w[a]));
+            ([o[0] as u8, o[1] as u8], w[o[1]] / (w[o[0]] + w[o[1]]).max(1e-6))
+        });
+        let sleeve = from.iter().any(|f| f.0[0] != 0 || f.1 > 0.0).then(|| ([0, 1].map(|e| from.map(|f| f.0[e])), Four::of(from.map(|f| f.1))));
+        Foursome { sleeve, grip: of(&|i| s.grip[i]), loss: of(&|i| s.loss[i]), radius: of(&|i| s.back[i].radius), room: of(&|i| s.back[i].room), bent: of(&|i| if s.back[i].arm { 0.0 } else { BENT }), near: (4 * k..s.free.min(4 * k + 4)).fold(0, |m, i| m | s.back[i].near) }
     }).collect()
 }
 

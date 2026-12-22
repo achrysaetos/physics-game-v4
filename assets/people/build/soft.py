@@ -25,6 +25,7 @@ HAND = {i for i, b in enumerate(Wt.JOINTS) if 22 <= i < 52 or b.startswith("hand
 FABRIC = {"shirting": (.16, 1.1e-5), "twill": (.24, 2.2e-5), "denim": (.42, 6e-5), "canvas": (.34, 7e-5), "jersey": (.18, 6e-6), "fleece": (.32, 3e-5)}
 REACH = 8           # cage nodes a drawn vertex hangs on
 TARGETS = 8
+SPAN = .007         # m that a sleeve's nodes stay off the skin where there is room
 
 
 def smooth(x, a, b):
@@ -260,6 +261,8 @@ def cage(pid, name, m, solid, cover, tucked, fabric):
     over, clear = solid.dressed[inn], solid.clear[inn]
     dip = np.array([np.quantile(gap[label == k], .05 if clear[k] > .002 else .3) for k in range(n)])
     room = np.maximum(room - np.maximum(dip - clear, 0), 0)
+    # a sleeve that lies on a thin arm cuts straight across from node to node
+    room = np.maximum(room, np.where(sleeve[nodes] > .5, np.minimum(gap[nodes], SPAN), 0))
     # what holds it: the collar or the belt, a vest over it, trousers over a tucked tail, and friction where it lies on the skin
     rims = s.v[s.rim]
     top_y = np.quantile(rims[:, 1], .5) if name == "legs" else None
@@ -278,8 +281,6 @@ def cage(pid, name, m, solid, cover, tucked, fabric):
     # cloth that lies tight on the skin goes with it
     cuff = (sleeve[nodes] > .5) & (dijkstra(s.graph, indices=s.rim, min_only=True, limit=.09)[nodes] < .07)
     pinned |= (hold > .9) & ~cuff
-    # a buttoned or knitted band stays as `layers.cuffed` put it round the wrist; only the sleeve above it moves
-    pinned |= cuff & (dijkstra(s.graph, indices=s.rim, min_only=True, limit=.12)[nodes] < .105)
     # the ones that move come first, then the ones they pull on, then those nobody asks about
     a, b = pairs.T
     beside = np.zeros(n, bool)
@@ -310,7 +311,6 @@ def cage(pid, name, m, solid, cover, tucked, fabric):
     bone, weight = Wt.top4(solid.w[inn])
     own = np.argsort(-W[nodes], 1)
     by, by_weight = np.take_along_axis(J[nodes], own, 1), np.take_along_axis(W[nodes], own, 1)
-    bone[cuff], weight[cuff] = by[cuff], by_weight[cuff]
     hold[cuff] = np.clip(hold[cuff], .12, .2)
     moved = np.flatnonzero(over)
     print(f"{pid} {name}: {len(s.v)} vertices, {n} nodes ({rim} on rims, {free} free, {held - free} beside them), {len(pairs)} edges, spacing {np.median(length)*100:.1f} cm, "

@@ -144,11 +144,24 @@ What lies flat on the floor and casts no shadow worth having (crumbs, splinters,
 - `texlib.py`: `scrawl` writes hand lettering stroke by stroke with uneven capitals. A font on a wall reads as print, so use it for pencil and marker.
 - `scans.py`: `british` and `blue_bar` repaint two scans. The committed pictures already have it. They run again only when the scan is made again from its download.
 - `props_art.py`: `EXTRA` adds parts to a scanned prop, such as the cords of the stepladder. The dust sheet is solved once and kept in `/tmp/room/build/drape.npz`. Delete that file after you change what it hangs on.
+- `layout.py`: `slump` bends one scanned sack into several shapes, listed in `SACKS`. Its collision hull goes through the same bend, so sight and touch agree. Use it before you place the same scan twice.
+- `texlib.py`: `save` leaves the roughness map of a glossy finish free of dither and stores it without loss. Noise of one step in a mirror-like surface shows as square patches in its reflections.
+- `R.pane(held=[...])` names the edges of a pane that stand in a frame. Glass falls away from the others when it breaks.
 
 ## Looking at it
 
 `look.py` takes pictures in the game's own renderer through `node tools/shot.mjs --serve <port>`: the whole room, each wall, close-ups, and every material before and after a bullet (`web/takes/breaks.mjs`).
-Judge there, not in the texture files. Two traps:
+Judge there, not in the texture files.
+
+To see the damage, play the bullets without a browser and hand the moment to the shot server. It reads files only below `/tmp/render`.
+
+```sh
+cd web
+node tools/moment.mjs takes/breaks.mjs /tmp/render/breaks                 # 6 s
+/opt/tr/bin/python ../assets/room/look.py OUT hits close file=/tmp/render/breaks/5200.bin
+```
+
+Two traps:
 
 - `samples=4` leaves bright dashes on thin bright edges. Look again at `samples=16` before you call it a fault.
 - A mark that turns up every metre comes from a `detail_*` map, not from the surface's own picture. Those maps must hold no landmarks. `details()` in `paint.py` scrambles the scans for that reason.

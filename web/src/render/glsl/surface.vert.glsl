@@ -67,7 +67,8 @@ uniform int uFoldRows;
 #endif
 #ifdef OVER
 const float INNER = 0.025;   // m that the inner side of cloth gives way to an outer one
-uniform vec3 uOver[2];     // m that it is drawn nearer to the eye, and between which heights at rest that sets in
+uniform vec3 uOver[2];     // m that it is drawn nearer to the eye, and between which places at rest that sets in
+uniform vec3 uAlong;       // the way those places are counted, on both sides of the body alike
 #endif
 #ifdef SOFT
 uniform sampler2D uSoft, uSoftTurn, uSoftWas;    // where the simulated cloth or flesh has carried every vertex, in rest space
@@ -224,7 +225,7 @@ void main() {
   vLocal = p; vNormalLocal = n;
 #endif
 #ifdef SHADOW
-  #if defined(OVER) && !defined(CUBE)
+  #if defined(OVER) && defined(TWO_SIDED) && !defined(CUBE)
   // Where cloth is folded through itself, its inner side casts no shadow on the outer one close behind.
   vec3 sun = -normalize(vec3(uShadowViewProj[0][2], uShadowViewProj[1][2], uShadowViewProj[2][2]));
   world -= sun * INNER * (1.0 - smoothstep(-0.3, 0.0, dot(normalize(wn), sun)));
@@ -247,8 +248,11 @@ void main() {
   // Cloth stays in front of what it is worn over, also where their coarse cages let the two meet. Its inner side gives way to an
   // outer one close behind: where a sharp bend folds cloth through itself, no slit shows.
   vec3 eye = normalize(uCam - world);
-  float over = -INNER * (1.0 - smoothstep(-0.3, 0.0, dot(normalize(wn), eye)));
-  for (int k = 0; k < 2; k++) over += uOver[k].x * clamp((position.y - uOver[k].y) / (uOver[k].z - uOver[k].y), 0.0, 1.0);
+  float over = 0.0, at = dot(vec3(abs(position.x), position.yz), uAlong);
+  #ifdef TWO_SIDED
+  over = -INNER * (1.0 - smoothstep(-0.3, 0.0, dot(normalize(wn), eye)));
+  #endif
+  for (int k = 0; k < 2; k++) over += uOver[k].x * clamp((at - uOver[k].y) / (uOver[k].z - uOver[k].y), 0.0, 1.0);
   vec4 nearer = uViewProj * vec4(world + eye * over, 1.0);
   gl_Position.z = nearer.z / nearer.w * gl_Position.w;
   #endif
