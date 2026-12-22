@@ -19,6 +19,10 @@ mod run {
         ("141_20", 1.0), ("23_14", 0.3), ("82_08", 3.0), ("83_*", 5.0), ("76_*", 2.5), ("69_16", 3.0), ("69_17", 3.0), ("69_18", 3.0), ("69_19", 3.0), ("StartStop_*", 0.6), ("Neutral_*", 0.5), ("Crouched_ID", 2.0), ("Crouched_*", 0.35), ("132_13", 0.4), ("91_24", 0.6), ("91_25", 0.6), ("91_26", 0.6), ("91_59", 3.0), ("22_12", 3.0), ("23_12", 3.0), ("16_*", 2.0), ("133_1*", 2.0), ("131_0*", 2.0),
         ("114_*", 0.0), ("140_*", 0.0), ("111_0*", 0.0), ("111_12", 0.0), ("82_05", 0.0), ("113_08", 0.0), ("77_1*", 0.0), ("90_*", 0.0), ("80_08", 0.0), ("*", 1.0)];
 
+    /// The lesson of lying, getting up and crawling, with some standing for it to end in.
+    const LOW: [(&str, f32); 23] = [("140_*", 4.0), ("77_16", 3.0), ("77_17", 3.0), ("77_18", 3.0), ("114_02", 3.0), ("114_11", 2.0), ("111_06", 3.0), ("111_07", 3.0), ("113_08", 2.0), ("111_12", 1.0), ("111_03", 4.0), ("133_01", 4.0), ("90_12", 2.0), ("90_13", 2.0), ("90_16", 1.0), ("90_17", 2.0), ("90_18", 1.0),
+        ("139_09", 1.0), ("77_09", 1.0), ("22_19", 1.0), ("143_04", 1.0), ("Neutral_ID", 1.0), ("*", 0.0)];
+
     /// Clips of plain standing, walking, turning and stopping, which show the judge what people look like.
     const PLAIN: [(&str, f32); 27] = [("Neutral_ID", 5.0), ("143_04", 4.0), ("104_5*", 3.0), ("104_09", 3.0), ("104_10", 3.0), ("127_04", 2.0), ("16_57", 3.0), ("16_08", 3.0), ("StartStop_ID", 0.0), ("40_1*", 5.0), ("137_28", 4.0), ("113_21", 3.0), ("Neutral_TR1", 1.5), ("Neutral_FW", 1.5), ("Neutral_BW", 0.7), ("Neutral_SW", 0.7), ("StartStop_*", 1.0), ("69_*", 2.5), ("16_1*", 3.0), ("16_2*", 3.0), ("16_3*", 3.0), ("82_08", 2.0), ("83_*", 2.0), ("41_*", 0.7), ("104_13", 1.0), ("09_12", 2.0), ("*", 0.0)];
     fn pick(l: &[(&str, f32)], n: &str) -> f32 { l.iter().find(|(p, _)| p.strip_suffix('*').map_or(*p == n, |q| n.starts_with(q))).unwrap().1 }
@@ -42,7 +46,8 @@ mod run {
         // Pace of the habits and the body relative to the will's; they are not to forget how people move.
         let others: f32 = a.get("--others", 1.0);
         let clip = clips::read(&std::fs::read(a.get::<String>("--clips", "/tmp/work/clips.bin".into())).unwrap());
-        let w: Vec<f32> = clip.iter().map(|c| share(&c.name)).collect();
+        let low = a.0.iter().any(|x| x == "--low");
+        let w: Vec<f32> = clip.iter().map(|c| if low { pick(&LOW, &c.name) } else { share(&c.name) }).collect();
         let mats: Vec<sim::body::Material> = serde_json::from_str(include_str!("../../spec/materials.json")).unwrap();
         let threads = 4;
         let mut g = Gym::new(envs, threads, 1000.0, if from.is_empty() { 1 } else { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() }, &clip, &w, &mats);

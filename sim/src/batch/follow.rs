@@ -22,6 +22,11 @@ const RING: usize = 6;
 #[derive(Clone, Copy)]
 struct Frame { root: [f32; 3], yaw: f32, up: [f32; 3], tip: [f32; 4], vel: [f32; 3], spin: f32, c: [f32; ACTS], keys: [[f32; 3]; KEYS.len()], contact: [f32; 4] }
 
+impl Frame {
+    /// On the floor, on hands and knees, or on the way between that and standing.
+    fn down(&self) -> bool { self.root[1] < 0.6 || self.up[1] < 0.5 }
+}
+
 /// One body in full, for the learned model of the dynamics: root, joints, muscle state, felt extras, costs, command, push, build, clip.
 pub const STATE: usize = 3 + 4 + 3 + 3 + 3 * ACTS + 3 + 36 + COSTS + ACTS + 3 + 21 + JOINTS + 9 + 6 + 1 + 1 + 7 + ACTS + 3 + 1 + AIM;
 /// Slip, hardest foot load, effort, power, and how hard the head and the trunk were hit.
@@ -302,8 +307,8 @@ impl Lane {
         self.shift = [-p.x, -p.z];
         let mut now = self.pose(g, self.at);
         let mut next = self.pose(g, self.at + 1);
-        if f.contact.iter().any(|c| *c > 0.5) {
-            let low = now.sole(s);
+        if f.contact.iter().any(|c| *c > 0.5) || f.down() {
+            let low = if f.down() { now.lowest(s) } else { now.sole(s) };
             now.lift(-low);
             next.lift(-low);
             self.lift = (-low).clamp(-0.03, 0.03);
@@ -612,7 +617,7 @@ impl Lane {
         let k = g.task;
         let rew = 0.27 * rj + 0.27 * rk + 0.18 * rr + 0.13 * ro + 0.15 * rv
             - 0.35 * slip as f64 - 0.05 * (hit - 2.0).clamp(0.0, 3.0) as f64 - k.effort * (0.010 * effort + 0.010 * power) as f64 - 0.0010 * rate.min(60.0) as f64 - 0.0010 * jerk.min(80.0) as f64;
-        let trunk = [0, 1, 2, 3, 4, 5].iter().any(|&i| sn.load[i] > 0.05);
+        let trunk = !f.down() && [0, 1, 2, 3, 4, 5].iter().any(|&i| sn.load[i] > 0.05);
         let drop = p.y - sn.o[0].y > 0.28 * s.leg as f64;
         let head = f.keys[0][1] as f64 * self.size + p.y - sn.o[5].y > 0.45;
         let bad = b.broken(l);
