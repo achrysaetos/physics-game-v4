@@ -344,6 +344,8 @@ class ShopRenderer implements Renderer {
 
   private inner: THREE.Box3 | null = null;
   private pillar: THREE.Box3 | null = null;
+  /** How far the partition and the column have made way. */
+  private away = { partition: 0, column: 0 };
   /** What the loaded art was made for. */
   private made = '';
   private setWorld(world: WorldDefs): void {
@@ -451,9 +453,11 @@ class ShopRenderer implements Renderer {
       const v = new THREE.Vector2(cam.x - nx * d, cam.z - nz * d);
       return THREE.MathUtils.smoothstep((v.x * nx + v.y * nz) / Math.max(v.length(), 0.01), -0.05, 0.12);
     };
+    const soon = options.dt === undefined ? 1 : 1 - Math.exp(-9 * options.dt);
+    for (const [g, box] of [['partition', inner], ['column', pillar]] as const) this.away[g] += (this.between(keep, box) - this.away[g]) * soon;
     const amount: Record<CutGroup, number> = {
       west: auto(-1, 0, room.size[0] / 2), east: auto(1, 0, room.size[0] / 2), north: auto(0, -1, room.size[2] / 2), south: auto(0, 1, room.size[2] / 2),
-      ceiling: THREE.MathUtils.smoothstep(cam.y, H - 0.5, H + 0.1), partition: this.between(keep, inner), column: this.between(keep, pillar),
+      ceiling: THREE.MathUtils.smoothstep(cam.y, H - 0.5, H + 0.1), ...this.away,
     };
     // With the ceiling off, the walls end where it hung.
     const top = THREE.MathUtils.lerp(H + 1, H - 0.001, options.cut?.ceiling ?? amount.ceiling);

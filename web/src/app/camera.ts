@@ -129,7 +129,7 @@ export class Crane {
     if (!s.ride && this.want < CLOSE) return;
     const { right, up, ahead } = this.axes, d = sub(s.ride ?? s.self, this.base), half = [this.tall * s.aspect / 2, this.tall / 2] as const, box = s.ride ? TIGHT : LOOSE, k = ease(s.ride ? 9 : 5);
     [dot(d, right), dot(d, up)].forEach((x, i) => {
-      const a = Math.abs(x) / half[i]!, back = this.slack[i]! - (s.centre ? ease(5) : s.walking && !s.ride ? ease(1.5) : 0) * (this.slack[i]! - box[i]!);
+      const a = Math.abs(x) / half[i]!, back = this.slack[i]! - (s.centre ? ease(5) : s.walking && !s.ride ? ease(3) : 0) * (this.slack[i]! - box[i]!);
       this.slack[i] = Math.max(box[i]!, handled ? a : Math.min(back, a));
       if (a > this.slack[i]!) this.base = add(this.base, i ? up : right, Math.sign(x) * (a - this.slack[i]!) * half[i]! * k);
     });

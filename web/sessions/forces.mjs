@@ -10,7 +10,7 @@ export default {
     [3.4, 'press', 'KeyO'], [3.8, 'press', 'Space'], [4, 'down', 'ArrowLeft'], [4.8, 'up', 'ArrowLeft'], [5, 'press', 'KeyO'],
   ],
   check: (log) => [
-    say(at(log, 3.3).drawn > 100 && !at(log, 3.7).drawn, `${at(log, 3.3).drawn} strokes while it is on, ${at(log, 3.7).drawn} when it is off`),
-    say(at(log, 5.9).drawn > 100 && at(log, 5.9).tick === at(log, 4.95).tick, `${at(log, 5.9).drawn} strokes over a moment looked back on, ${((log.find((l) => l.t > 5 && l.drawn)?.t ?? 9) - 5).toFixed(2)} s after they were asked for`),
+    say(at(log, 3.3).drawn > 100 && !at(log, 3.7).drawn, `${at(log, 3.3).drawn.toFixed(0)} strokes while it is on, ${at(log, 3.7).drawn} when it is off`),
+    say(at(log, 5.9).drawn > 100 && at(log, 5.9).tick === at(log, 4.95).tick, `${at(log, 5.9).drawn.toFixed(0)} strokes over a moment looked back on, ${((log.find((l) => l.t > 5 && l.drawn)?.t ?? 9) - 5).toFixed(2)} s after they were asked for`),
   ],
 };

@@ -19,6 +19,8 @@ const query = new URLSearchParams(location.search);
 /** Index of the shooter among the people, and of his chest, head and hands among the segments. */
 const ME = 0, CHEST = 3, HEAD = 5, HANDS = [9, 13] as const;
 const WALK = 1.45, HURRY = 2.6;
+/** The wall in front of a thing he had hold of stays away while the pointer is this near to it, as a share of the picture's height. */
+const LINGERS = 0.3;
 /** Within this share of the picture's height the pointer is on his gun, which is a few pixels long from afar. */
 const ON_GUN = 0.03;
 /** Real seconds after which a pointer that moves less than `SLOW` a picture means what it is on, and how far it goes before a zoom is about something else, as shares of the picture's height. */
@@ -61,8 +63,8 @@ async function play(): Promise<void> {
   /** One life of the room, until it is reset. */
   async function round(game: Game, ears: () => Sound | null): Promise<void> {
     const reins = new Reins(game.step, LONGEST), grip = new Grip(game.room);
-    /** What is under the pointer, the last thing there that is not himself, where that was when the pointer last rested, and what was zoomed in on. */
-    const under = new Mark(), aim = new Mark(), meant = new Mark(), close = new Mark();
+    /** What is under the pointer, the last thing there that is not himself, where that was when the pointer last rested, what was zoomed in on, and what the hand touched. */
+    const under = new Mark(), aim = new Mark(), meant = new Mark(), close = new Mark(), touched = new Mark();
     let now: Moment = await game.ask({ run: 0 }, [[DO.steady, ME, +steady]]), drawn = now, view = crane.state();
     let overlay = false, firing = false, away = false, met = false, resting = false, clock = performance.now();
     let asked = 0, answered = 0, last = [hands.x, hands.y], from = last, rests = 0, lens = crane.goal;
@@ -92,7 +94,7 @@ async function play(): Promise<void> {
       resting = hands.turning || tool || grip.busy || onGun || self;
       const target = resting ? aim.spot(poses) : aim.slide(poses, eye, crane.tall), goal = target?.point;
       if (target && !resting && rests > RESTS) meant.set(target, poses);
-      const subject = riding && off(from) < LEAVES ? riding : onGun ? gun : spot;
+      const handled = touched.spot(poses), subject = riding && off(from) < LEAVES ? riding : onGun ? gun : spot;
 
       const acts: Deed[] = [];
       let reset = false;
@@ -110,6 +112,7 @@ async function play(): Promise<void> {
         else if (key === 'Fire' && !tool) { firing = true; acts.push([DO.trigger, ME, 1]); }
         else if ((key === 'Fire' || key === 'KeyV') && spot && spot.hit.kind !== 'room') {
           const body = bodyOf(game, now, spot);
+          touched.set(spot, poses);
           acts.push(key === 'Fire' ? grip.grab(spot, body) : grip.push(spot, body, eye));
         }
       }
@@ -145,7 +148,8 @@ async function play(): Promise<void> {
         from = last;
       }
       lens = crane.goal;
-      const options: RenderOptions = { keep: [chest, bone(now, ME, HEAD), ...[riding?.point, grip.at].filter((p) => p != null)], overlay: now.overlay, detail: DETAIL };
+      if (handled && !grip.busy && off(seen(view, handled.point, aspect)) > LINGERS) touched.clear();
+      const options: RenderOptions = { keep: [chest, bone(now, ME, HEAD), ...[riding?.point, handled?.point].filter((p) => p !== undefined)], overlay: now.overlay, detail: DETAIL, dt };
       canvas.style.cursor = grip.holding ? 'grabbing' : tool ? 'grab' : 'crosshair';
       renderer.render(now.frame, view, options);
       window.seen?.({ tick: now.tick, head: now.head, aim: goal, under: spot, view, yaw: crane.yaw, tall: crane.tall, at: crane.at, cost: now.cost, rate: reins.rate, held: reins.held, holding: grip.holding, chest, light: now.frame.light.length, paused: now.frame.paused, drawn: now.overlay ? (now.overlay.lines!.length + now.overlay.arrows!.length + now.overlay.arcs!.length) / 7 : 0, close: close.spot(poses) }, canvas, now.frame);

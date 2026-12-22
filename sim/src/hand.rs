@@ -10,7 +10,7 @@ use crate::world::*;
 const QUICK: f64 = 5.0;
 const SNAP: f64 = 90.0;
 /// Nobody drags with what he lifts with: this much of its strength it has to the side.
-const ASIDE: f64 = 0.55;
+const ASIDE: f64 = 0.4;
 /// A palm gives up pushing at this speed, m/s, has this much reach, m, and lasts this long, s. Even a tap is a push of `TAP`.
 const PALM: f64 = 3.2;
 const REACH: f64 = 0.8;
