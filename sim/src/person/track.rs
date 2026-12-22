@@ -188,10 +188,25 @@ pub struct Life {
     felt: Vec<([f32; FELT], V3, f64)>,
     /// On the floor, until well up again.
     pub down: bool,
+    /// Not taught to stand with a gun held out: while one is in the hand the stepping controller has the body.
+    pub unarmed: bool,
+    pub asleep: bool,
 }
 
 impl Life {
-    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false } }
+    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, unarmed: false, asleep: false } }
+
+    /// Wakes or sleeps with what the hands hold. True while asleep.
+    pub fn rests(&mut self, p: &mut Person) -> bool {
+        let to = self.unarmed && p.shooter.as_ref().is_some_and(|s| s.gun.is_some() && !s.stumbles);
+        if to != self.asleep {
+            self.felt.clear();
+            p.balance.reset();
+            p.brace = [1.0; 4];
+            self.asleep = to;
+        }
+        to
+    }
 
     pub fn beat(&mut self, p: &mut Person, w: &World) {
         let arms = [5, 9].map(|a| (a..a + 4).any(|j| p.muscles[j].over_w.max_element() > 0.5));
