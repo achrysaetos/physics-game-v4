@@ -203,10 +203,10 @@ def layer_stage(P):
     P.put("top", [shirt, *over])
     tee = [layers.ride(p, np.ones(len(p["v"]), bool), shirt, np.ones(len(shirt["v"]), bool), .012, .050) for p in P.get("under_cut")]
     P.put("skin", [layers.shrunk(p, shirt, P.form.J["thorax"][1]) for p in P.get("skin_cut")])
-    P.put("under", [layers.under_hem(p, shirt, .010, .012, .012, way=A.unit(p["v"] * [4, 0, 0] + [0, .3, 1])) for p in tee])
+    P.put("under", [layers.under_hem(p, shirt, A.unit(p["v"] * [4, 0, 0] + [0, .3, 1]), .010, .012, .012) for p in tee])
     if P.look["top"]["drape"].get("tucked", True):
         return
-    P.put("legs", [layers.giving_way(P.form, layers.under_hem(layers.beneath(p, shirt), shirt), shirt) for p in P.get("legs_cut")])
+    P.put("legs", [layers.giving_way(P.form, layers.under_hem(layers.beneath(p, shirt), shirt, layers.outward(p["v"], P.form.J["pelvis"])), shirt) for p in P.get("legs_cut")])
 
 
 def detail(look, width):

@@ -44,10 +44,18 @@ def only(part, keep):
     return out
 
 
-def under_hem(inner, outer, give=.020, rim=.11, ramp=.054, way=None):
+GIVE, RAMP = .028, .045
+
+
+def outward(v, axis):
+    """Away from the upright line through `axis`: unlike a normal, it also says so on the back of a belt loop."""
+    return unit((v - axis) * [1, 0, 1])
+
+
+def under_hem(inner, outer, way, give=GIVE, rim=.11, ramp=RAMP):
     """Trousers under a loose hem: they slim beneath it, into the skin if need be since
-    neither shows, and what no movement of the hem can bare is dropped. `way` is outward, if not each vertex's normal."""
-    n = inner["n"] if way is None else way.astype(np.float32)
+    neither shows, and what no movement of the hem can bare is dropped. `way` is outward at each vertex."""
+    n = way.astype(np.float32)
     gap = room(inner | dict(n=n), outer, .10)
     under = np.isfinite(gap)
     inside = apart(inner["v"], ~under) * under
@@ -152,8 +160,8 @@ def cuffed(shirt, skin, wrists):
     return out | dict(W=np.where(near, even, out["W"]).astype(out["W"].dtype))
 
 
-# turns of the left wrist in degrees about the rest axes; the first is the hand that supports a pistol
-WRIST = ((64, -18, -22), (45, 0, 0), (-45, 0, 0), (0, 0, 28), (0, 0, -28), (35, 0, -25))
+# turns of the left wrist in degrees about the rest axes; the first is a hand that holds a pistol
+WRIST = ((20, 33, 50), (22, 30, 30), (45, 0, 0), (-45, 0, 0), (0, 0, 28), (0, 0, -28), (35, 0, -25))
 
 
 def roomy(form, shirt, skin, rounds=3):
