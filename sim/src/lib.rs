@@ -1,3 +1,5 @@
+#[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))]
+pub mod batch;
 pub mod air;
 pub mod body;
 pub mod contact;
@@ -7,6 +9,8 @@ pub mod events;
 pub mod grid;
 pub mod gun;
 pub mod joint;
+#[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))]
+pub mod learn;
 pub mod math;
 pub mod person;
 #[cfg(not(target_arch = "wasm32"))]
