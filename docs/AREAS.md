@@ -31,6 +31,14 @@ At most 40 MB for the street and 25 MB for the yard, no file above 25 MB.
 - `cuts`: groups of solids that are lifted out of the camera's way together, each with its box `lo`, `hi`, the height `down` it is cut to, and `with` where it goes with one of the shop's walls.
 - `sound`: the air out there, as a box and what each of its six sides is made of; `null` is open air.
 
+## What it may cost
+
+On an M1 MacBook Air the shop alone just reaches 60 pictures a second at the lowest quality level, and drawing its surfaces takes 13 ms whatever the resolution (measured 2026-12-22). So triangles and draw calls decide. A round in the street has to cost no more than one in the shop:
+
+- the street's buildings and ground have about 80,000 triangles in all, its things 60,000, and under 50 draw calls are in view;
+- of the place the shooter is not in, only what shows through the windows and doors is drawn;
+- upper windows are plain reflecting surfaces until something hits them.
+
 ## How it joins the shop
 
 `web/src/world/area.ts` opens areas and `join`s them. The simulation gets one room: the shop's solids less what is replaced, then each area's; panes and props likewise. So the shop's panes stay 0 to 10 and its props 0 to 166, and an area's follow. The renderer gets `world.room`, the shop as ever, and `world.areas`. Slabs people walk on come first in an area's file, because a crumb looks only at its eight nearest solids in file order.
