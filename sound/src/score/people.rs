@@ -32,7 +32,7 @@ const MAX_PRESSES: usize = 16;
 const HEEL: f32 = 0.020;
 const FALL: f32 = 0.042;
 /// Share of a blow's impulse that a board takes at once.
-const BOARD: f32 = 0.035;
+const BOARD: f32 = 0.032;
 
 #[derive(Clone, Copy)]
 struct Shoe {
@@ -466,7 +466,7 @@ impl Engine {
         if bare && other.family != Family::Stone && other_id <= 0 {
             if let Some(i) = self.planks(other_mat, at) {
                 let part = if foot { self.people.part(who, body) } else { 1.0 };
-                self.bodies[i].strike(t, 0.0022, BOARD * j * part * g, 0.0, 0.0, hash_place(at), through_air);
+                self.bodies[i].strike(t, 0.0016, BOARD * j * part * g, 0.0, 0.0, hash_place(at), through_air);
             }
         }
         let floor = ground(self.mats.name(other_mat), foot, rng);
