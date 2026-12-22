@@ -14,9 +14,14 @@ const NUMB: f64 = 30.0;
 /// Share of a stopped bullet's energy that body armour passes on to the body behind it.
 const BEHIND_ARMOUR: f64 = 0.14;
 
-/// A hole in the skin.
+/// What a place that shows blood is: a hole a bullet went in or came out by, or a palm that has blood on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind { Entry, Exit, Palm }
+
+/// A hole in clothes and skin, or in a vest alone, or blood on a hand from one.
 #[derive(Clone, Debug)]
 pub struct Opening {
+    pub kind: Kind,
     pub seg: usize,
     /// In the segment's own space.
     pub at: V3,
@@ -31,6 +36,18 @@ pub struct Opening {
     wiped: V3,
 }
 
+/// A place that hurts: where something went in, came out, or was stopped by a vest.
+#[derive(Clone, Copy, Debug)]
+pub struct Spot {
+    pub seg: usize,
+    /// In the segment's own space.
+    pub at: V3,
+    pub n: V3,
+    /// Which entry of `Harm::record` made it, and mL/min that come out here.
+    pub wound: usize,
+    pub flow: f64,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Shock { joint: usize, axis: usize, up: bool, amount: f64, born: u64 }
 
@@ -40,6 +57,7 @@ pub struct Harm {
     pub openings: Vec<Opening>,
     /// Every wound as it happened, with its tick.
     pub record: Vec<(u64, Arc<Wound>)>,
+    pub spots: Vec<Spot>,
     /// Permanent share of strength left per joint and direction.
     left: [[V3; 2]; JOINTS],
     shock: Vec<Shock>,
@@ -53,6 +71,8 @@ pub struct Harm {
     lungs: f64,
     pub winded: f64,
     pub pain: f64,
+    /// What the pain settles to after the first of it.
+    ache: f64,
     pub effort: f64,
     /// Blood pressure and the oxygen left in the brain, 1 normal.
     pub pressure: f64,
@@ -62,8 +82,9 @@ pub struct Harm {
     /// Breathing: phase 0..1, flow in L/s (out is positive), hold in s.
     phase: f64,
     pub air: f64,
+    /// Litres in the lungs above what rests there.
+    pub fill: f64,
     hold: f64,
-    blink: f64,
     rng: Rng,
 }
 
@@ -81,9 +102,9 @@ impl Harm {
         }
         let mut rng = Rng::new(id as u64 * 104_729 + 5);
         Harm {
-            inside: Arc::new(Anatomy::new(&joint, &tip, &boxes)), openings: vec![], record: vec![], left: [[V3::ONE; 2]; JOINTS], shock: vec![],
-            grip_left: [1.0; 2], grip_shock: [(0.0, 0); 2], lost: 0.0, flow: 0.0, heart: false, brain: false, lungs: 1.0, winded: 0.0, pain: 0.0, effort: 0.08,
-            pressure: 1.0, oxygen: 1.0, awake: 1.0, phase: rng.f(), air: 0.0, hold: 0.0, blink: rng.range(1.0, 5.0), rng,
+            inside: Arc::new(Anatomy::new(&joint, &tip, &boxes)), openings: vec![], record: vec![], spots: vec![], left: [[V3::ONE; 2]; JOINTS], shock: vec![],
+            grip_left: [1.0; 2], grip_shock: [(0.0, 0); 2], lost: 0.0, flow: 0.0, heart: false, brain: false, lungs: 1.0, winded: 0.0, pain: 0.0, ache: 0.0, effort: 0.08,
+            pressure: 1.0, oxygen: 1.0, awake: 1.0, phase: rng.f(), air: 0.0, fill: 0.0, hold: 0.0, rng,
         }
     }
 
@@ -127,18 +148,18 @@ impl Harm {
         }
         self.flow += w.flow;
         self.pain = self.pain.max(w.pain);
+        self.ache = self.ache.max(w.pain * if w.entry > 0.0 { 0.8 } else { 0.2 });
         self.winded = (self.winded + w.winded).min(1.0);
         self.hold = self.hold.max(2.6 * w.winded);
     }
 
-    /// lids, jaw, grimace, gaze yaw, gaze pitch, pallor.
-    pub fn face(&self) -> [f64; 6] {
-        let out = 1.0 - self.awake;
-        let blink = if self.blink < 0.14 { 1.0 - (self.blink / 0.07 - 1.0).abs() } else { 0.0 };
-        let pale = ((self.lost / 1600.0).min(1.0) * 0.7 + 0.5 * (1.0 - self.pressure)).min(1.0);
-        [(blink.max(0.62 * out)).max(0.25 * self.pain * self.awake).min(1.0), (0.12 * self.effort + 0.35 * out + 0.25 * self.winded + 0.02 * self.air.abs()).min(1.0),
-            (self.pain * self.awake).min(1.0), 0.0, 0.0, pale]
-    }
+    pub fn pallor(&self) -> f64 { ((self.lost / 1600.0).min(1.0) * 0.7 + 0.5 * (1.0 - self.pressure)).min(1.0) }
+}
+
+/// Skin closes round a small hole, over a trunk more than over a limb: most of what is lost stays inside. mL/min.
+fn outward(flow: f64, seg: usize) -> f64 {
+    let free = match seg { 0..=3 | 6 | 10 => 24.0, 4 | HEAD => 200.0, _ => 45.0 };
+    if flow > free { (free * flow).sqrt() } else { flow }
 }
 
 /// A bullet arrives at one segment of a person.
@@ -160,8 +181,12 @@ pub fn shot(w: &mut World, person: usize, seg: usize, c: u32, b: &Bullet, normal
                 let site = Site { anatomy: &anatomy, segment: seg, pos, rot, from_inside: false, to_inside: false };
                 let hurt = blunt(BEHIND_ARMOUR * (r.energy.before - r.energy.bullet), &site);
                 tell(w, person, seg, &hurt, b.pos, normal);
-                w.people[person].harm.record.push((tick, Arc::new(hurt.clone())));
-                w.people[person].harm.take(tick, &hurt);
+                let harm = &mut w.people[person].harm;
+                let (at, n) = (rot.inverse() * (b.pos - pos), rot.inverse() * normal);
+                harm.spots.push(Spot { seg, at, n, wound: harm.record.len(), flow: 0.0 });
+                harm.openings.push(Opening { kind: Kind::Entry, seg, at, n, radius: 0.0045, lost: 0.0, flow: 0.0, born: tick, seed: rng.f(), drop: 0.0, wiped: V3::splat(1e9) });
+                harm.record.push((tick, Arc::new(hurt.clone())));
+                harm.take(tick, &hurt);
                 return r;
             }
         }
@@ -178,11 +203,14 @@ pub fn shot(w: &mut World, person: usize, seg: usize, c: u32, b: &Bullet, normal
     let holes = (hurt.entry > 0.0) as u32 + (hurt.exit > 0.0) as u32;
     let end = r.bullet.as_ref().map_or(b.pos, |x| x.pos);
     let harm = &mut w.people[person].harm;
-    let mut open = |at: V3, n: V3, radius: f64| harm.openings.push(Opening {
-        seg, at: back * (at - pos), n: back * n, radius, lost: 0.0, flow: hurt.flow_out / holes.max(1) as f64, born: tick, seed: rng.f(), drop: 0.0, wiped: V3::splat(1e9),
-    });
-    if hurt.entry > 0.0 { open(b.pos, normal, hurt.entry); }
-    if hurt.exit > 0.0 { open(end, dir, hurt.exit); }
+    let wound = harm.record.len();
+    let mut open = |kind: Kind, at: V3, n: V3, radius: f64| {
+        let (at, n, flow) = (back * (at - pos), back * n, outward(hurt.flow_out / holes.max(1) as f64, seg));
+        harm.spots.push(Spot { seg, at, n, wound, flow });
+        harm.openings.push(Opening { kind, seg, at, n, radius, lost: 0.0, flow, born: tick, seed: rng.f(), drop: 0.0, wiped: V3::splat(1e9) });
+    };
+    if hurt.entry > 0.0 { open(Kind::Entry, b.pos, normal, hurt.entry); }
+    if hurt.exit > 0.0 { open(Kind::Exit, end, dir, hurt.exit); }
     harm.record.push((tick, Arc::new(hurt.clone())));
     harm.take(tick, &hurt);
     if let Some(a) = before {
@@ -208,7 +236,10 @@ impl Person {
         if (w.tick + self.id as u64 * 13) % every != 0 { return; }
         let dt = every as f64 * h;
         self.breathe(w, dt);
-        if !self.harm.hurt() { return; }
+        let (fear, bang) = self.instinct.as_ref().map_or((0.0, (0, 0.0)), |d| (d.fear, d.bang));
+        self.mien.start(bang.0, bang.1);
+        self.mien.update(&self.harm, fear, w.kin[self.seg[CHEST] as usize].v, w.tick, h);
+        if !self.harm.hurt() && self.stand == [1.0; 2] { return; }
         let g = &mut self.harm;
 
         for j in 0..JOINTS {
@@ -217,6 +248,8 @@ impl Person {
                 let k = 1.0 - s.amount * exp(-((w.tick - s.born) as f64) * h / NUMB);
                 if s.up { pos[s.axis] *= k } else { neg[s.axis] *= k }
             }
+            // Only what straightens the leg is let go.
+            if j >= 13 { let k = self.stand[(j >= 17) as usize]; let k = if matches!(j, 14 | 18) { k } else { k.max(self.push) }; neg.x *= k; neg.y *= k; pos.y *= k; }
             self.muscles[j].cap_neg = neg;
             self.muscles[j].cap_pos = pos;
         }
@@ -232,7 +265,8 @@ impl Person {
         let awake = if g.brain { 0.0 } else { ease(0.12, 0.5, g.oxygen) };
         // Once out, nobody comes round here.
         g.awake = if awake < g.awake { (g.awake - dt / if g.brain { 0.04 } else { 0.6 }).max(awake) } else { g.awake };
-        g.pain = (g.pain - dt * 0.006).max(0.0);
+        g.pain += (g.ache - g.pain) * dt / 5.0;
+        g.ache = (g.ache - dt * 0.004).max(0.0);
         g.winded = (g.winded - dt / 9.0).max(0.0);
         self.vigor = (1.0 - 0.55 * ease(0.08, 0.35, gone)) * (1.0 - 0.45 * g.winded) * (1.0 - 0.35 * (1.0 - g.pressure));
         let tone = g.awake;
@@ -244,7 +278,45 @@ impl Person {
         let g = &mut self.harm;
         let press = g.pressure;
         let first = self.seg[0];
+        for side in 0..2 {
+            let hand = [HAND_L, HAND_R][side];
+            let (x, q) = (w.origin(self.seg[hand]), w.kin[self.seg[hand] as usize].q);
+            let palm = &self.palms[side];
+            let mid = x + q * palm.0;
+            // What the hand is held on: a hole that bleeds, and where that is.
+            let Some((at, ml)) = g.openings.iter().filter(|o| o.kind != Kind::Palm && o.seg != hand && o.lost > 1.0)
+                .map(|o| { let k = &w.kin[self.seg[o.seg] as usize]; (w.origin(self.seg[o.seg]) + k.q * o.at, o.flow / 60.0 * dt * press, k.q * o.n) })
+                .filter(|(at, _, n)| (*at - mid).length() < 0.075 && n.dot(q * palm.1) < -0.2).map(|(at, ml, _)| (at, ml)).max_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
+            let i = g.openings.iter().position(|o| o.kind == Kind::Palm && o.seg == hand).unwrap_or_else(|| {
+                let local = q.inverse() * (at - x);
+                let at = local - palm.1 * (local - palm.0).dot(palm.1);
+                g.openings.push(Opening { kind: Kind::Palm, seg: hand, at, n: palm.1, radius: 0.0, lost: 0.0, flow: 0.0, born: w.tick, seed: g.rng.f(), drop: 0.0, wiped: V3::splat(1e9) });
+                g.openings.len() - 1
+            });
+            let o = &mut g.openings[i];
+            o.lost += (0.35 * ml + 0.15 * dt).min((7.0 - o.lost).max(0.0));
+        }
         for o in g.openings.iter_mut() {
+            if o.kind == Kind::Palm {
+                // A bloody hand prints what it is laid on and smears what it slides over.
+                let body = self.seg[o.seg];
+                if o.lost < 0.4 { continue; }
+                let on = w.active.iter().map(|&i| &w.pairs[i as usize]).filter(|p| p.touching && (p.a == body || p.b == body))
+                    .map(|p| { let own = p.a == body; (if own { p.b } else { p.a }, w.kin[p.a as usize].x + p.ca_r, if own { -p.n } else { p.n }) })
+                    .find(|t| !(first..first + SEGS as u32).contains(&t.0));
+                let Some((other, c, cn)) = on else { continue };
+                if (c - o.wiped).length() < 0.022 { continue; }
+                let slip = w.point_vel(body, c) - w.point_vel(other, c);
+                let slip = slip - cn * slip.dot(cn);
+                let wet = (o.lost / 5.0).min(1.0);
+                if let (Some(code), p, pn) = place(w, other, c, cn) {
+                    let t = if other == 0 { slip } else { w.kin[other as usize].q.inverse() * slip };
+                    w.damage.marks.push(Mark { kind: MARK_SMEAR, body: code, pos: p, n: pn, t: if slip.length() > 0.02 { t.normalize_or_zero() } else { tangents(pn).0 }, size: 0.022 + 0.012 * wet, depth: 0.8e-5 + 2.5e-5 * wet, seed: g.rng.f() });
+                    o.lost *= 0.93;
+                }
+                o.wiped = c;
+                continue;
+            }
             let ml = o.flow / 60.0 * dt * press * if o.lost < 1.0 { 2.0 } else { 1.0 };
             if ml <= 0.0 { continue; }
             o.lost += ml;
@@ -254,7 +326,7 @@ impl Person {
             let (at, n) = (x + q * o.at, q * o.n);
             // Cloth drinks the first of it. Bare skin lets it run at once.
             let bare = matches!(o.seg, 4 | HEAD | HAND_L | HAND_R);
-            let past = if bare { 1.0 } else { ((o.lost - 6.0) / 22.0).clamp(0.0, 1.0) };
+            let past = if bare { 1.0 } else { ((o.lost - 9.0) / 30.0).clamp(0.0, 1.0) };
             o.drop += ml * past;
             // Blood goes straight onto whatever the wound is pressed against.
             let touch = w.active.iter().map(|&i| &w.pairs[i as usize]).filter(|p| p.touching && (p.a == body || p.b == body))
@@ -295,8 +367,6 @@ impl Person {
         let g = &mut self.harm;
         let goal = (0.07 + power / 550.0 + 0.25 * g.pain + 0.4 * (1.0 - g.lungs)).min(1.0);
         g.effort += (goal - g.effort) * dt / if goal > g.effort { 7.0 } else { 25.0 };
-        g.blink -= dt;
-        if g.blink < 0.0 { g.blink = g.rng.range(1.2, 6.5); }
         let alive = g.oxygen > 0.02 && !(g.brain && g.awake <= 0.0);
         g.hold = (g.hold - dt).max(0.0);
         if g.hold > 0.0 || !alive { g.air *= exp(-dt / 0.08); } else {
@@ -311,6 +381,7 @@ impl Person {
             g.air = if g.phase < inn { -litres * rate * PI / (2.0 * inn) * sin(PI * g.phase / inn) }
                 else if g.phase < inn + out { litres * rate * PI / (2.0 * out) * sin(PI * (g.phase - inn) / out) } else { 0.0 };
         }
+        g.fill += (-g.air - g.fill / 6.0) * dt;
         if w.record_events && g.air.abs() > 0.02 {
             let head = self.seg[HEAD];
             let k = &w.kin[head as usize];

@@ -29,6 +29,8 @@ interface Studio {
   open(take: Take, w: number, h: number): Promise<{ times: number[]; step: number }>;
   /** Draws the next moment and gives it back as a picture, or null when only the clock should move on. */
   next(type: 'jpeg' | 'png' | null): Promise<{ picture: string | null; time: number; cost: number; notes: Notes }>;
+  /** The moment itself, for `scene=moment` on the renderer's own page. */
+  moment(): Moment['frame'];
   /** Everything there was to hear and who could make it, for the offline sound renderer. */
   score(): unknown;
 }
@@ -111,6 +113,7 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
       const feet = now.frame.people.map((p) => p.bones);
       return { picture, time: t, cost: performance.now() - t0, notes: { sim, ankles: feet.flatMap((b) => [b[16 * 7 + 1]!, b[19 * 7 + 1]!]), chest: feet.map((b) => b[3 * 7 + 1]!) } };
     },
+    moment: () => now.frame,
     score: () => ({
       room: game.room, listener: { pos: camera(take.from).target }, people: game.people.length, gun_sounds: game.gunSounds.map((s) => s.name),
       bodies: game.room.props.map((p, k) => ({ id: game.props[k], mat: p.mat, mass: p.mass, half: halfOf(p.shapes?.[0]) })), events: heard,

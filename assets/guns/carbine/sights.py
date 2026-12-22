@@ -27,9 +27,9 @@ def rear():
     tower = prism("z", outline([(9.0, 39), (8.6, 58, 5), (-8.6, 58, 5), (-9.0, 39)], 6), z - 3.6, z + 3.6, 0.7) - prism("z", outline([(4.6, 43, 2), (4.6, 54, 2), (-4.6, 54, 2), (-4.6, 43, 2)], 5), z - 9, z + 9)
     # Ears round the ring, open at the top.
     ears = [prism("x", outline([(z - 4.6, 52), (z - 3.4, 70.6, 2.5), (z + 3.4, 70.6, 2.5), (z + 4.6, 52)], 6), *sorted((x * 7.0, x * 9.2)), 0.5) for x in (1, -1)]
-    ring = lathe("z", [(z - 1.6, 3.8), (z - 1.1, 4.3), (z + 1.1, 4.3), (z + 1.6, 3.8)], (0, LINE), 48)
+    ring = lathe("z", [(z - 1.6, 4.0), (z - 1.1, 4.5), (z + 1.1, 4.5), (z + 1.6, 4.0)], (0, LINE), 48)
     stem = box(-1.8, 1.8, 56, LINE - 3, z - 1.3, z + 1.3, 0.2)
-    hole = lathe("z", [(z - 3, 2.2), (z - 0.6, 1.0), (z + 0.6, 1.0), (z + 3, 2.2)], (0, LINE), 40)
+    hole = lathe("z", [(z - 3, 4.0), (z - 0.4, 2.5), (z + 0.4, 2.5), (z + 3, 4.0)], (0, LINE), 40)
     drum = lathe("x", [(-13.4, 3.9), (-12.9, 4.4), (-9.6, 4.4), (-9.6, 2), (-8.0, 2)], (z, 55.5), 40)
     notch = [rod("x", (z + 4.6 * math.cos(2 * math.pi * i / 14), 55.5 + 4.6 * math.sin(2 * math.pi * i / 14)), 0.55, -14, -9.7, n=12) for i in range(14)]
     return ((foot + [tower, *ears]).paint("sight"), ((ring + stem) - hole).paint("small"), (drum - notch).paint("small"), nut.paint("small"), bolt.paint("small"))

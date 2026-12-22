@@ -381,11 +381,14 @@ impl Job<'_, '_> {
             b.rough = 0.16;
         }
 
-        let fan = self.back_fan(26.0, radius * 0.6, (0.15, 1.15));
+        let fan = self.back_fan(26.0, radius * 0.6, (0.45, 1.3));
         self.chips(fan, mat, volume, chips, 0.42);
         let density = mat.props().density;
         self.crumbs(fan, GrainKind::Crumb, mat, 26, (0.4e-3, 2.2e-3), 0.0);
-        self.dust(self.back_fan(17.0, radius * 0.4, (0.0, 1.0)), mat, volume * density * 0.18, 22, 0.014, 0.55);
+        // Crushed stone squirts out along the walls of the crater first, in a hollow cone; the rest is pushed out slowly after it.
+        let fines = volume * density * match mat { Material::Concrete => 0.065, Material::Brick => 0.05, _ => 0.032 };
+        self.dust(self.back_fan(95.0, radius * 0.4, (0.7, 1.2)), mat, fines * 0.55, 18, 0.012, 0.55);
+        self.dust(self.back_fan(17.0, radius * 0.4, (0.0, 0.9)), mat, fines * 0.45, 14, 0.014, 0.55);
 
         // The shock comes back off the far face as tension and scabs it.
         let need = 3.0 * self.cx.depth.max(0.4 * radius);
@@ -405,7 +408,7 @@ impl Job<'_, '_> {
             if let Some(fan) = self.exit_fan(38.0, back_radius * 0.6, (0.0, 0.6)) {
                 self.chips(fan, mat, v, chips + 3, 0.40);
                 self.crumbs(fan, GrainKind::Crumb, mat, 30, (0.4e-3, 2.6e-3), 0.0);
-                self.dust(fan.at(24.0), mat, v * density * 0.15, 26, 0.018, 0.6);
+                self.dust(fan.at(24.0), mat, v * density * 0.05, 26, 0.018, 0.6);
             }
         } else if self.cx.thick < need && self.cx.thick < 0.06 {
             let shallow = Spall {
@@ -508,7 +511,7 @@ impl Job<'_, '_> {
         let fan = self.back_fan(24.0, radius * 0.6, (0.1, 1.2));
         self.chips(fan, Material::Tile, volume, 9, 0.30);
         self.crumbs(fan, GrainKind::Crumb, Material::Tile, 34, (0.3e-3, 1.8e-3), 0.0);
-        self.dust(self.back_fan(15.0, radius * 0.4, (0.0, 0.9)), Material::Tile, volume * 2300.0 * 0.1, 14, 0.012, 0.4);
+        self.dust(self.back_fan(70.0, radius * 0.4, (0.5, 1.2)), Material::Tile, volume * 2300.0 * 0.1, 18, 0.010, 0.4);
     }
 
     pub(super) fn glass(&mut self) {

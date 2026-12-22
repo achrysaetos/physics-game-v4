@@ -82,6 +82,10 @@ out vec4 vClip;
 out vec4 vPrevClip;
 flat out ivec2 vId;
 flat out vec4 vExtra;
+#ifdef BLOOD
+out vec3 vRest;
+out vec3 vNormalRest;
+#endif
 #else
 out vec2 vUv;
 out vec3 vPos;
@@ -169,7 +173,7 @@ void main() {
     if (w > best) { best = w; seg = b; }
   }
   id = ivec2(2, uPerson * 32 + segmentOf(seg));
-  extra.x = float(seg);
+  extra.x = float(seg); extra.y = float(segmentOf(seg));
 #else
   world = (modelMatrix * vec4(p, 1.0)).xyz; wn = mat3(modelMatrix) * n; prev = world;
 #endif
@@ -183,6 +187,9 @@ void main() {
   vUv = vec2(0.0);
 #endif
   vExtra = extra;
+#if defined(BLOOD) && !defined(SHADOW)
+  vRest = position; vNormalRest = normal;
+#endif
   vPos = world;
   vNormal = wn;
 #if !defined(SHADOW) || defined(MARKS_BODY)

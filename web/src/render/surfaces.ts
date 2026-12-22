@@ -3,6 +3,8 @@ import { glsl, u, type Uniforms } from './gl';
 import marksChunk from './glsl/marks.glsl?raw';
 import surfaceVs from './glsl/surface.vert.glsl?raw';
 import surfaceFs from './glsl/surface.frag.glsl?raw';
+import woundsChunk from './glsl/wounds.glsl?raw';
+import bloodChunk from './glsl/blooddraw.glsl?raw';
 import shadowFs from './glsl/shadow.frag.glsl?raw';
 import blockoutChunk from './glsl/blockout.glsl?raw';
 import layersChunk from './glsl/layers.glsl?raw';
@@ -53,8 +55,8 @@ export interface Surface {
   /** Its place in the textures of `Drapery`. */
   soft?: { row: number; on: THREE.IUniform<number>; crease: THREE.Texture; tiles: readonly [number, number] };
   folds?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
-  /** Where this mesh's own 0..1 UV square sits in its person's blood sheet: x, y, size. */
-  bloodTile?: readonly [number, number, number];
+  /** Clothes and skin of a person, which wounds and blood show on. */
+  bleeds?: boolean;
 }
 
 export type Placement =
@@ -94,7 +96,7 @@ const EVERY: Passes = { seen: true, sun: true, cube: true };
 
 export class SurfaceFactory {
   readonly cutPlanes: Record<CutGroup, THREE.IUniform<THREE.Vector4>>;
-  constructor(readonly shared: Uniforms, readonly sunU: Uniforms, readonly cubeU: Uniforms, readonly blood: (person: number) => THREE.IUniform<THREE.Texture | null>, private readonly press: TexturePress) {
+  constructor(readonly shared: Uniforms, readonly sunU: Uniforms, readonly cubeU: Uniforms, readonly blood: Uniforms, private readonly press: TexturePress) {
     const plane = () => u(new THREE.Vector4(0, 1, 0, 1e6));
     this.cutPlanes = { west: plane(), east: plane(), north: plane(), south: plane(), ceiling: plane(), partition: plane() };
   }
@@ -125,6 +127,7 @@ export class SurfaceFactory {
     if (placement.kind === 'slotted') { defines.INSTANCED = ''; defines.SLOTTED = ''; }
     if (placement.kind === 'skinned') { defines.SKINNED = ''; if (s.morph) defines.MORPH = ''; if (s.folds) defines.FOLDS = ''; if (s.soft) defines.SOFT = ''; }
     const vertexOnly = { ...defines };
+    if (placement.kind === 'slotted' && placement.object !== Kind.Prop) defines.WALLED = '';
     if (s.normalMap && has('uv')) defines.NORMALMAP = '';
     if (s.orm) { defines.ORM = ''; if (s.ormAo) defines.ORM_AO = ''; }
     if (s.lightMap && has('uv1')) defines.LIGHTMAP = '';
@@ -133,7 +136,7 @@ export class SurfaceFactory {
     if (s.cutMap) defines.CUT_MAP = '';
     if (s.detail && has('uv')) defines.DETAIL = '';
     const person = placement.kind === 'skinned' ? placement.person : 0;
-    if (placement.kind === 'skinned' && s.bloodTile && has('uv')) defines.BLOOD = '';
+    if (placement.kind === 'skinned' && s.bleeds) defines.BLOOD = '';
 
     const base = u(0);
     const c = s.color ?? [1, 1, 1], g = s.grain ?? [1, 0, 0];
@@ -145,7 +148,7 @@ export class SurfaceFactory {
       uGrain: u(new THREE.Vector4(g[0], g[1], g[2], 1)), uCutMap: u(s.cutMap?.map ?? null), uCutScale: u(new THREE.Vector2(1 / (s.cutMap?.metres[0] ?? 1), 1 / (s.cutMap?.metres[1] ?? 1))),
       uDetail: u(s.detail?.map ?? null), uDetailInfo: u(new THREE.Vector3(...(s.detail?.repeat ?? [1, 1]), s.detail?.strength ?? 0)),
       uBase: base, uPerson: u(person), uKind: u(placement.kind === 'instanced' || placement.kind === 'slotted' ? placement.object : 0),
-      uIndex: u(placement.kind === 'static' ? placement.id ?? 0 : 0), uBlood: this.blood(person), uBloodTile: u(new THREE.Vector3(...(s.bloodTile ?? [0, 0, 1]))),
+      uIndex: u(placement.kind === 'static' ? placement.id ?? 0 : 0), ...this.blood,
       ...(s.folds ? { uFolds: u(s.folds.texture), uFoldRows: u(s.folds.rows), uFoldWeight: s.folds.weights } : {}),
       ...(s.soft ? { uSoftRow: u(s.soft.row), uSoftOn: s.soft.on, uCrease: u(s.soft.crease), uCreaseScale: u(new THREE.Vector2(...s.soft.tiles)) } : {}),
       uMorph: u(s.morph?.texture ?? null), uMorphRows: u(s.morph?.rows ?? 0), uMorphWeight: s.morph?.weights ?? u([0, 0, 0, 0, 0, 0, 0, 0]),
@@ -157,7 +160,7 @@ export class SurfaceFactory {
       name, glslVersion: THREE.GLSL3, defines: d, uniforms: { ...uniforms, ...extra }, side: sd, blending: THREE.NoBlending,
       vertexShader: glsl(surfaceVs), fragmentShader: fs,
     });
-    const gbuffer = seen ? make('gbuffer', glsl('#define MARK_SHADING', layersChunk, marksChunk, s.procedural ? blockoutChunk : '', surfaceFs), defines, {}, side) : null;
+    const gbuffer = seen ? make('gbuffer', glsl('#define MARK_SHADING', layersChunk, marksChunk, s.procedural ? blockoutChunk : '', defines.BLOOD === undefined ? '' : woundsChunk, surfaceFs.replace('//BLEED', bloodChunk)), defines, {}, side) : null;
     const shadowSide = s.twoSided ? THREE.DoubleSide : THREE.FrontSide;
     const sun = sunny ? make('sun', glsl(marksChunk, shadowFs), { ...vertexOnly, SHADOW: '' }, this.sunU, shadowSide) : null;
     const cube = near ? make('cube', glsl(marksChunk, shadowFs), { ...vertexOnly, SHADOW: '', CUBE: '' }, this.cubeU, shadowSide) : null;
