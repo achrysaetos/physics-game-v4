@@ -1,0 +1,360 @@
+use crate::body::*;
+use crate::math::*;
+use arrayvec::ArrayVec;
+use parry3d_f64::query::{ContactManifold, DefaultQueryDispatcher, PersistentQueryDispatcher};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Point {
+    pub fid: u64,
+    pub ra_l: V3,
+    pub rb_l: V3,
+    pub ra: V3,
+    pub rb: V3,
+    pub sep: f64,
+    pub ln: f64,
+    pub lt: V3,
+    /// Elastic tangential offset held by static friction.
+    pub d: V3,
+    pub kn: f64,
+    pub kt: f64,
+    pub touching: bool,
+}
+
+/// Which flat face of a box a turned part is lying against.
+#[derive(Clone, Copy, Debug)]
+pub struct Flat {
+    /// True when the box is body `a`.
+    pub box_is_a: bool,
+    pub axis: usize,
+    pub sign: f64,
+}
+
+#[derive(Clone)]
+pub struct Pair {
+    pub key: u64,
+    pub ca: u32,
+    pub cb: u32,
+    pub a: u32,
+    pub b: u32,
+    pub ma: u16,
+    pub mb: u16,
+    pub mu: f64,
+    pub rest: f64,
+    pub hz: f64,
+    /// Rolling resistance length in metres; 0 for things that do not roll.
+    pub crr: f64,
+    /// From a to b.
+    pub n: V3,
+    pub t1: V3,
+    pub t2: V3,
+    pub pts: ArrayVec<Point, 8>,
+    pub flat: Option<Flat>,
+    pub lr: V3,
+    pub kr: f64,
+    pub fresh: bool,
+    pub touching: bool,
+    pub since: f64,
+    pub hit_t: f64,
+    pub hit_j: f64,
+    pub hit_v: f64,
+    pub slide_n: f64,
+    pub slide_v: f64,
+    man: Vec<ContactManifold<(), ()>>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Soft {
+    pub gamma: f64,
+    pub beta: f64,
+}
+
+#[inline]
+pub fn soft(k_eff: f64, hz: f64, zeta: f64, h: f64) -> Soft {
+    let w = 2.0 * PI * hz.min(0.16 / h);
+    let m = 1.0 / k_eff;
+    let (k, c) = (m * w * w, 2.0 * zeta * m * w);
+    let d = c + h * k;
+    Soft { gamma: 1.0 / (h * d), beta: k / d }
+}
+
+impl Pair {
+    pub fn new(key: u64, ca: u32, cb: u32, a: &Collider, b: &Collider, mats: &[Material]) -> Self {
+        let (ma, mb) = (&mats[a.mat as usize], &mats[b.mat as usize]);
+        let round = a.round.is_some() || b.round.is_some();
+        Pair {
+            key, ca, cb, a: a.body, b: b.body, ma: a.mat, mb: b.mat,
+            mu: (ma.mu * mb.mu).sqrt(),
+            rest: ma.rest.min(mb.rest),
+            hz: ma.hz.min(mb.hz),
+            crr: if round { 0.00011 + 0.02 / ma.hz.min(mb.hz).powi(2) * 40.0 } else { 0.0 },
+            n: V3::Y, t1: V3::X, t2: V3::Z, pts: ArrayVec::new(), flat: None, lr: V3::ZERO, kr: 0.0,
+            fresh: true, touching: false, since: 1.0, hit_t: -1.0, hit_j: 0.0, hit_v: 0.0, slide_n: 0.0, slide_v: 0.0, man: vec![],
+        }
+    }
+
+    pub fn load(&self) -> f64 { self.pts.iter().map(|p| p.ln).sum() }
+
+    /// Rebuild contact points. Keeps impulses and friction springs of points that persist.
+    pub fn collide(&mut self, a: &Collider, b: &Collider, ka: &Kin, kb: &Kin, margin: f64) {
+        let pa = body_pose(ka) * a.local;
+        let pb = body_pose(kb) * b.local;
+        self.flat = None;
+        if a.round.is_some() != b.round.is_some() {
+            let (rc, rp, bc, bp, box_is_a) = if b.round.is_some() { (b, &pb, a, &pa, true) } else { (a, &pa, b, &pb, false) };
+            if let (Some(r), Some(half)) = (rc.round, bc.half) {
+                if let Some(f) = find_flat(&r, rp, half, bp, box_is_a, margin) {
+                    self.flat = Some(f);
+                    let old = std::mem::take(&mut self.pts);
+                    for i in 0..4 {
+                        let prev = old.iter().find(|p| p.fid == i as u64);
+                        self.pts.push(Point { fid: i as u64, ra_l: V3::ZERO, rb_l: V3::ZERO, ra: V3::ZERO, rb: V3::ZERO, sep: 1.0,
+                            ln: prev.map_or(0.0, |p| p.ln), lt: prev.map_or(V3::ZERO, |p| p.lt), d: prev.map_or(V3::ZERO, |p| p.d),
+                            kn: 1.0, kt: 1.0, touching: prev.map_or(false, |p| p.touching) });
+                    }
+                    self.place_flat(a, b, ka, kb);
+                    self.masses(ka, kb);
+                    return;
+                }
+            }
+        }
+        let p12 = pa.inv_mul(&pb);
+        let _ = DefaultQueryDispatcher.contact_manifolds(&p12, &*a.shape, &*b.shape, margin, &mut self.man, &mut None);
+        let old = std::mem::take(&mut self.pts);
+        let mut deepest = None;
+        for (i, m) in self.man.iter().enumerate() {
+            for p in m.points.iter() {
+                if deepest.map_or(true, |(_, d)| p.dist < d) { deepest = Some((i, p.dist)); }
+            }
+        }
+        let Some((mi, _)) = deepest else { return };
+        let m = &self.man[mi];
+        self.n = (pa.rotation * m.local_n1).normalize();
+        let (t1, t2) = tangents(self.n);
+        self.t1 = t1;
+        self.t2 = t2;
+        for p in m.points.iter() {
+            if p.dist > margin || self.pts.is_full() { continue; }
+            let ra_l = a.local.transform_point(p.local_p1);
+            let rb_l = b.local.transform_point(p.local_p2);
+            let fid = ((p.fid1.0 as u64) << 32) | p.fid2.0 as u64;
+            let near = |q: &&Point| (q.ra_l - ra_l).length_squared() < 4e-4 || (q.rb_l - rb_l).length_squared() < 4e-4;
+            let prev = old.iter().find(|q| q.fid == fid && near(q)).or_else(|| {
+                old.iter().filter(|q| (q.ra_l - ra_l).length_squared() < 1e-4 && !self.pts.iter().any(|r| r.fid == q.fid)).next()
+            });
+            let (ln, mut lt, mut d, touching) = prev.map_or((0.0, V3::ZERO, V3::ZERO, false), |q| (q.ln, q.lt, q.d, q.touching));
+            lt -= self.n * lt.dot(self.n);
+            d -= self.n * d.dot(self.n);
+            let ra = ka.rot * ra_l;
+            let rb = kb.rot * rb_l;
+            self.pts.push(Point { fid, ra_l, rb_l, ra, rb, sep: p.dist, ln, lt, d, kn: 1.0, kt: 1.0, touching });
+        }
+        self.masses(ka, kb);
+    }
+
+    fn masses(&mut self, a: &Kin, b: &Kin) {
+        let im = a.im + b.im;
+        for p in self.pts.iter_mut() {
+            let (ra, rb) = (p.ra, p.rb);
+            let k = |u: V3| {
+                let ca = ra.cross(u);
+                let cb = rb.cross(u);
+                im + ca.dot(a.ii * ca) + cb.dot(b.ii * cb)
+            };
+            p.kn = k(self.n).max(1e-12);
+            p.kt = (0.5 * (k(self.t1) + k(self.t2))).max(1e-12);
+        }
+        if self.crr > 0.0 {
+            let k = a.ii + b.ii;
+            self.kr = ((k.x_axis.x + k.y_axis.y + k.z_axis.z) / 3.0).max(1e-12);
+        }
+    }
+
+    /// Lowest points of a turned part over a flat face, exact at every step so it rolls smoothly.
+    pub fn place_flat(&mut self, a: &Collider, b: &Collider, ka: &Kin, kb: &Kin) {
+        let f = self.flat.unwrap();
+        let (rc, rk, bc, bk) = if f.box_is_a { (b, kb, a, ka) } else { (a, ka, b, kb) };
+        let r = rc.round.unwrap();
+        let rp = body_pose(rk) * rc.local;
+        let bp = body_pose(bk) * bc.local;
+        let axis = [V3::X, V3::Y, V3::Z][f.axis] * f.sign;
+        let nf = bp.rotation * axis;
+        let off = bp.translation.dot(nf) + bc.half.unwrap()[f.axis];
+        let ax = rp.rotation * V3::Y;
+        let c = nf.dot(ax);
+        // Direction in the end plane that points most towards the face.
+        let mut u = -(nf - ax * c);
+        let s = u.length();
+        if s < 1e-9 { u = rp.rotation * V3::X } else { u /= s }
+        let w = ax.cross(u);
+        // Which end is lower: the 3-point tripod sits there.
+        let low = if c > 0.0 { -1.0 } else { 1.0 };
+        let (rl, ru) = if low < 0.0 { (r.r0, r.r1) } else { (r.r1, r.r0) };
+        let cl = rp.translation + ax * (low * r.h);
+        let cu = rp.translation - ax * (low * r.h);
+        let q = [cl + u * rl, cu + u * ru, cl + (w * 0.8660254037844386 - u * 0.5) * rl, cl - (w * 0.8660254037844386 + u * 0.5) * rl];
+        self.n = if f.box_is_a { nf } else { -nf };
+        let (t1, t2) = tangents(self.n);
+        self.t1 = t1;
+        self.t2 = t2;
+        for i in 0..4 {
+            let p = &mut self.pts[i];
+            let sep = q[i].dot(nf) - off;
+            let on = q[i] - nf * sep;
+            p.sep = sep;
+            let (wa, wb) = if f.box_is_a { (on, q[i]) } else { (q[i], on) };
+            p.ra = wa - ka.x;
+            p.rb = wb - kb.x;
+        }
+    }
+
+    #[inline]
+    pub fn warm(&mut self, a: &mut Kin, b: &mut Kin, ca: &Collider, cb: &Collider) {
+        if self.flat.is_some() {
+            self.place_flat(ca, cb, a, b);
+        } else {
+            for p in self.pts.iter_mut() {
+                p.ra = a.rot * p.ra_l;
+                p.rb = b.rot * p.rb_l;
+                p.sep = (b.x + p.rb - a.x - p.ra).dot(self.n);
+            }
+        }
+        for p in self.pts.iter() {
+            if p.ln == 0.0 { continue; }
+            let j = self.n * p.ln + p.lt;
+            a.v -= j * a.im;
+            b.v += j * b.im;
+            a.w -= a.ii * p.ra.cross(j);
+            b.w += b.ii * p.rb.cross(j);
+        }
+        if self.crr > 0.0 {
+            a.w -= a.ii * self.lr;
+            b.w += b.ii * self.lr;
+        }
+    }
+
+    #[inline]
+    pub fn solve(&mut self, a: &mut Kin, b: &mut Kin, h: f64) {
+        let n = self.n;
+        let mut total = 0.0;
+        for p in self.pts.iter_mut() {
+            let vn = (b.v + b.w.cross(p.rb) - a.v - a.w.cross(p.ra)).dot(n);
+            let old = p.ln;
+            if p.sep > 0.0 {
+                // Not touching yet. Arrive exactly at the surface, or bounce off it if the pair is hard.
+                let reach = p.sep / h;
+                let x = if vn < -reach && vn < -0.06 && self.rest > 0.08 { -(vn + self.rest * vn) / p.kn } else { -(vn + reach) / p.kn };
+                p.ln = (old + x).max(0.0);
+                if x > 0.0 && old == 0.0 { self.hit_v = self.hit_v.max(-vn); }
+            } else {
+                let s = soft(p.kn, self.hz, 1.0, h);
+                let bias = (s.beta * p.sep).max(-3.0);
+                if !p.touching && vn < -0.06 {
+                    self.hit_v = self.hit_v.max(-vn);
+                    if self.rest > 0.08 {
+                        let x = -(vn + self.rest * vn) / p.kn;
+                        p.ln = (old + x).max(0.0);
+                    } else {
+                        p.ln = (old - (vn + bias + s.gamma * old) / (p.kn + s.gamma)).max(0.0);
+                    }
+                } else {
+                    p.ln = (old - (vn + bias + s.gamma * old) / (p.kn + s.gamma)).max(0.0);
+                }
+            }
+            let dl = p.ln - old;
+            if dl != 0.0 {
+                let j = n * dl;
+                a.v -= j * a.im;
+                b.v += j * b.im;
+                a.w -= a.ii * p.ra.cross(j);
+                b.w += b.ii * p.rb.cross(j);
+            }
+            total += p.ln;
+        }
+        if total == 0.0 && self.pts.iter().all(|p| p.lt == V3::ZERO) { self.lr = V3::ZERO; return; }
+        for p in self.pts.iter_mut() {
+            let s = soft(p.kt, self.hz, 1.0, h);
+            let v = b.v + b.w.cross(p.rb) - a.v - a.w.cross(p.ra);
+            let e = v + p.d * s.beta + p.lt * s.gamma;
+            let x = -(self.t1 * e.dot(self.t1) + self.t2 * e.dot(self.t2)) / (p.kt + s.gamma);
+            let old = p.lt;
+            let mut l = old + x;
+            let lim = self.mu * p.ln;
+            let m = l.length();
+            if m > lim { l *= if m > 0.0 { lim / m } else { 0.0 }; }
+            p.lt = l;
+            let j = l - old;
+            a.v -= j * a.im;
+            b.v += j * b.im;
+            a.w -= a.ii * p.ra.cross(j);
+            b.w += b.ii * p.rb.cross(j);
+        }
+        if self.crr > 0.0 {
+            let lim = self.crr * total;
+            let old = self.lr;
+            let mut l = old - (b.w - a.w) / self.kr;
+            let m = l.length();
+            if m > lim { l *= if m > 0.0 { lim / m } else { 0.0 }; }
+            self.lr = l;
+            let j = l - old;
+            a.w -= a.ii * j;
+            b.w += b.ii * j;
+        }
+    }
+
+    /// After velocities are final: load or slip the friction springs, track touches for events.
+    #[inline]
+    pub fn finish(&mut self, a: &Kin, b: &Kin, h: f64) {
+        let mut j = 0.0;
+        let mut vs = 0.0;
+        for p in self.pts.iter_mut() {
+            p.touching = p.ln > 0.0;
+            if !p.touching { p.d = V3::ZERO; p.lt = V3::ZERO; continue; }
+            let v = b.v + b.w.cross(p.rb) - a.v - a.w.cross(p.ra);
+            let vt = v - self.n * v.dot(self.n);
+            p.d += vt * h;
+            let w = 2.0 * PI * self.hz.min(0.16 / h);
+            let kt = w * w / p.kt;
+            let lim = self.mu * p.ln / h / kt;
+            let m = p.d.length();
+            if m > lim { p.d *= lim / m; }
+            j += p.ln;
+            vs += vt.length() * p.ln;
+        }
+        if j > 0.0 {
+            self.slide_n += j;
+            self.slide_v += vs;
+            if !self.touching {
+                self.touching = true;
+                if self.since > 0.008 { self.hit_t = 0.0; self.hit_j = 0.0; }
+            }
+            self.since = 0.0;
+        } else {
+            self.touching = false;
+            self.since += h;
+        }
+        if self.hit_t >= 0.0 { self.hit_j += j; self.hit_t += h; }
+    }
+}
+
+#[inline]
+pub fn body_pose(k: &Kin) -> Pose { Pose::from_parts(k.x, k.q) }
+
+fn find_flat(r: &Round, rp: &Pose, half: V3, bp: &Pose, box_is_a: bool, margin: f64) -> Option<Flat> {
+    let l = bp.inv_mul(rp);
+    let ax = l.rotation * V3::Y;
+    let c0 = l.translation - ax * r.h;
+    let c1 = l.translation + ax * r.h;
+    let mut best = (-1e9, 0, 1.0);
+    for i in 0..3 {
+        for s in [-1.0, 1.0] {
+            let c = ax[i];
+            let rr = (1.0 - c * c).max(0.0).sqrt();
+            let d = (s * c0[i] - rr * r.r0).min(s * c1[i] - rr * r.r1) - half[i];
+            if d > best.0 { best = (d, i, s); }
+        }
+    }
+    if best.0 > margin { return None; }
+    // Only when the whole part is over the face; at edges the general routine takes over.
+    let over = |c: V3, rad: f64| (0..3).all(|j| j == best.1 || c[j].abs() + rad * 0.5 <= half[j]);
+    if best.0 > -r.r0 && over(c0, r.r0) && over(c1, r.r1) { Some(Flat { box_is_a, axis: best.1, sign: best.2 }) } else { None }
+}
