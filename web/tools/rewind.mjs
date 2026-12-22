@@ -18,14 +18,14 @@ globalThis.fetch = async (f) => new Response(read(f));
 const room = JSON.parse(read('spec/room.json')), { shooter, people } = room.spawns;
 const cast = [{ id: 'shooter', ...shooter, armed: 15 }, ...people.slice(0, 4).map((s, i) => ({ id: `p0${i + 1}`, ...s }))];
 const e = await Engine.load({
-  wasm: 'web/public/assets/sim.wasm', brain: 'web/public/assets/brain.bin', soft: 'web/public/assets/people/soft/', settle: 1.2, materials: read('spec/materials.json').toString(), room: read('spec/room.json').toString(),
+  wasm: 'web/public/assets/sim.wasm', brain: 'web/public/assets/brain.bin', soft: 'web/public/assets/people/soft/', fields: ['web/public/assets/guns/pistol.field'], settle: 1.2, materials: read('spec/materials.json').toString(), room: read('spec/room.json').toString(),
   stands: [], people: cast.map(({ id, pos, yaw, armed }) => ({ id, def: read(`spec/people/${id}.json`).toString(), x: pos[0], y: pos[1], z: pos[2], yaw, armed })),
 });
 
 let n = 0, faults = 0, scars = [];
 const fail = (t) => { faults++; if (faults < 12) console.log(`FAULT ${t}`); };
 const ask = (move, deeds = [], overlay = false) => {
-  const r = e.answer({ n: ++n, deeds, move, overlay, spare: null });
+  const r = e.answer({ n: ++n, deeds, move, overlay, fine: true, spare: null });
   if (r.scars) scars = r.scars.map((s) => s.name);
   return { ...r, scarred: scars.join() };
 };

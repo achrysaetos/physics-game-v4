@@ -19,7 +19,6 @@ WALNUT = np.array([0.120, 0.050, 0.021], np.float32)
 BRASS = np.array([0.80, 0.565, 0.235], np.float32)
 RED = np.array([0.400, 0.010, 0.012], np.float32)
 TUBE = d.tube.y
-TEXELS = 2.4  # width of the finest line, for a gun this long has big texels
 
 
 def thin(s, amount, reach=0.0):

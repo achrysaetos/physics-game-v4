@@ -4,21 +4,28 @@ use crate::dsp::*;
 use crate::ear::Ear;
 use crate::field::Field;
 use crate::materials::Materials;
-use crate::objects::Known;
+use crate::objects::{Known, What};
 use crate::room::*;
+use crate::score::People;
 use crate::space::*;
+use crate::score::Contact;
 use crate::voices::*;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 pub const EVENT: usize = 16;
 pub type Event = [f32; EVENT];
 /// The first emitters are kept for muzzle blasts, which have a direction and deeper reflections.
 const MUZZLES: usize = 3;
 const EMITTERS: usize = 13;
-const MAX_BODIES: usize = 48;
+/// The last are for bullets faster than sound, which are heard from their whole flight.
+const TRACKS: usize = 2;
+const MAX_BODIES: usize = 192;
 const MAX_SHOCKS: usize = 96;
 const MAX_BURSTS: usize = 64;
 const MAX_SHOWERS: usize = 14;
+const MAX_KNOCKS: usize = 40;
+const MAX_PANELS: usize = 12;
 const MAX_QUEUE: usize = 6000;
 
 /// Where a voice puts its signal: an emitter as a whole, or one lobe of a muzzle.
@@ -57,18 +64,26 @@ pub struct Engine {
     pub shocks: Vec<Shock>,
     pub bursts: Vec<Burst>,
     pub crackles: Vec<Crackle>,
+    pub grounds: Vec<Ground>,
     pub bodies: Vec<Body>,
     pub showers: Vec<Shower>,
+    pub knocks: Vec<Knocks>,
+    pub panels: Vec<Panel>,
     pub whines: Vec<Whine>,
-    pub scuffs: Vec<Scuff>,
-    pub breaths: Vec<Breath>,
+    pub people: People,
     tone: Tone,
     queue: Vec<(f64, Event)>,
     pub known: BTreeMap<i32, Known>,
+    /// Mass of bodies nobody told of, from the first impact in which one was the lighter.
+    pub(crate) weighed: BTreeMap<i32, f32>,
     pub persons: BTreeMap<i32, (f32, f32, bool)>,
-    pub gun_sounds: BTreeMap<(i32, i32), usize>,
+    /// Contacts by gun (-1 for all) and the id its spec gives them, and what gun each body turned out to be.
+    pub gun_sounds: BTreeMap<(i32, i32), &'static Contact>,
+    pub(crate) guns: BTreeMap<i32, &'static str>,
     /// Physical output in pascal at the ears: no loudness law, no ear, no room tone.
     pub raw: bool,
+    /// What the sources give off at one metre in open air, all added up, in place of what the ears hear.
+    pub dry: bool,
     pub tone_on: bool,
     /// False leaves the overloaded ear out, so that peaks go past full scale.
     pub ear_on: bool,
@@ -127,7 +142,7 @@ impl Engine {
             scale_goal: 1.0,
             now: 0.0,
             map: TimeMap::new(dt, REACH + 0.1),
-            emitters: (0..EMITTERS).map(|i| Emitter::new(i < MUZZLES)).collect(),
+            emitters: (0..EMITTERS + TRACKS).map(|i| Emitter::new(i < MUZZLES)).collect(),
             pools: (0..EMITTERS).map(|_| Pool::new()).collect(),
             ears: [me; 2],
             jump: Jump::Land,
@@ -136,17 +151,22 @@ impl Engine {
             shocks: Vec::with_capacity(MAX_SHOCKS),
             bursts: Vec::with_capacity(MAX_BURSTS),
             crackles: Vec::with_capacity(12),
+            grounds: Vec::with_capacity(32),
             bodies: Vec::with_capacity(MAX_BODIES),
             showers: Vec::with_capacity(MAX_SHOWERS),
+            knocks: Vec::with_capacity(MAX_KNOCKS),
+            panels: Vec::with_capacity(MAX_PANELS),
             whines: Vec::with_capacity(6),
-            scuffs: Vec::with_capacity(12),
-            breaths: Vec::with_capacity(8),
+            people: People::default(),
             tone: Tone { rng: Rng::new(seed ^ 77), lp: [0.0; 8], svf: [Svf::default(); 4], phase: 0.0, car: (0.0, 6.0, 0.0), sway: 0.0 },
             queue: Vec::with_capacity(1024),
             known: BTreeMap::new(),
+            weighed: BTreeMap::new(),
             persons: BTreeMap::new(),
             gun_sounds: BTreeMap::new(),
+            guns: BTreeMap::new(),
             raw: false,
+            dry: false,
             tone_on: true,
             ear_on: true,
             panes_stamp: 0,
@@ -241,14 +261,17 @@ impl Engine {
     /// Drops everything in flight after a rewind or a room reset.
     pub fn reset(&mut self) {
         self.queue.clear();
+        self.weighed.clear();
         self.shocks.clear();
         self.bursts.clear();
         self.crackles.clear();
+        self.grounds.clear();
         self.bodies.clear();
         self.showers.clear();
+        self.knocks.clear();
+        self.panels.clear();
         self.whines.clear();
-        self.scuffs.clear();
-        self.breaths.clear();
+        self.people.clear();
         self.crack_from_muzzle.clear();
         for (e, p) in self.emitters.iter_mut().zip(&mut self.pools) {
             e.live = false;
@@ -309,9 +332,30 @@ impl Engine {
         best.1
     }
 
+    /// The emitter for a flight. Shots along the same line share one.
+    pub fn track(&mut self, t: Track) -> usize {
+        let old = |e: &Emitter| e.track.filter(|_| e.live);
+        let range = EMITTERS..EMITTERS + TRACKS;
+        if let Some(i) = range.clone().find(|i| old(&self.emitters[*i]).is_some_and(|o| dot(o.dir, t.dir) > 0.9997 && len(sub(o.from, t.from)) < 0.1)) {
+            return i;
+        }
+        let age = |i: &usize| if self.emitters[*i].live { self.emitters[*i].last_loud } else { f64::MIN };
+        let i = range.min_by(|a, b| age(a).total_cmp(&age(b))).unwrap();
+        self.emitters[i].wake(t.from, None, &self.map, self.now);
+        self.emitters[i].track = Some(t);
+        i
+    }
+
     pub fn add_shock(&mut self, s: Shock) {
         if self.shocks.len() < MAX_SHOCKS {
             self.shocks.push(s);
+        } else {
+            self.stats.dropped += 1;
+        }
+    }
+    pub fn add_ground(&mut self, s: Ground) {
+        if self.grounds.len() < 128 {
+            self.grounds.push(s);
         } else {
             self.stats.dropped += 1;
         }
@@ -339,8 +383,40 @@ impl Engine {
         }
         self.showers.push(s);
     }
+    pub fn add_knocks(&mut self, k: Knocks) {
+        if self.knocks.len() < MAX_KNOCKS {
+            self.knocks.push(k);
+        } else {
+            self.stats.dropped += 1;
+        }
+    }
+    /// Finds the built-in part for `key` or makes it from its modes, dropping the oldest when full.
+    pub fn panel(&mut self, key: u64, pos: V3, make: impl FnOnce(&mut Rng) -> Vec<Leaf>) -> usize {
+        let e = self.emitter(pos, None);
+        if let Some(i) = self.panels.iter().position(|p| p.key == key) {
+            self.panels[i].e = e;
+            return i;
+        }
+        if self.panels.len() >= MAX_PANELS {
+            self.panels.remove(0);
+            self.stats.dropped += 1;
+        }
+        let leaves = make(&mut Rng::new(mix(self.seed ^ mix(key))));
+        self.panels.push(Panel::new(key, e, leaves, self.dt()));
+        self.panels.len() - 1
+    }
     /// Finds the ringing body for `key` or makes one, evicting the quietest when full.
     pub fn body(&mut self, key: u64, pos: V3, make: impl FnOnce(&Engine, &mut Rng) -> (Vec<Mode>, f32)) -> usize {
+        self.ringing(key, pos, |e, rng, em, seed| {
+            let (modes, hold) = make(e, rng);
+            Body::new(key, em, pos, &modes, hold, e.dt(), seed, e.now)
+        })
+    }
+    /// The same for a thing.
+    pub fn thing(&mut self, key: u64, pos: V3, make: impl FnOnce(&Engine, &mut Rng) -> What) -> usize {
+        self.ringing(key, pos, |e, rng, em, seed| Body::of(key, em, pos, Rc::new(make(e, rng)), e.dt(), seed))
+    }
+    fn ringing(&mut self, key: u64, pos: V3, make: impl FnOnce(&Engine, &mut Rng, usize, u64) -> Body) -> usize {
         let e = self.emitter(pos, None);
         if let Some(i) = self.bodies.iter().position(|b| b.key == key) {
             self.bodies[i].e = e;
@@ -348,15 +424,13 @@ impl Engine {
             return i;
         }
         let seed = mix(self.seed ^ mix(key));
-        let mut rng = Rng::new(seed);
-        let (modes, hold) = make(self, &mut rng);
+        let body = make(self, &mut Rng::new(seed), e, seed);
         if self.bodies.len() >= MAX_BODIES {
             let i = (0..self.bodies.len()).min_by(|a, b| self.bodies[*a].level.total_cmp(&self.bodies[*b].level)).unwrap();
+            self.stats.dropped += self.bodies[i].sounding() as usize;
             self.bodies.swap_remove(i);
-            self.stats.dropped += 1;
         }
-        let dt = self.dt();
-        self.bodies.push(Body::new(key, e, pos, &modes, hold, dt, seed, self.now));
+        self.bodies.push(body);
         self.bodies.len() - 1
     }
 
@@ -403,7 +477,12 @@ impl Engine {
             }
         }
         self.voices(&b);
+        let bare: Option<Vec<f32>> = self.dry.then(|| (0..n).map(|i| self.emitters.iter().map(|e| e.inp[i]).sum()).collect());
         self.hear(&b, l, r);
+        if let Some(x) = bare {
+            l.copy_from_slice(&x);
+            r.copy_from_slice(&x);
+        }
         if !self.raw {
             if self.tone_on {
                 self.tone(&b, l, r);
@@ -422,30 +501,36 @@ impl Engine {
 
     fn voices(&mut self, b: &Block) {
         let n = b.n;
-        self.stats.voices = self.shocks.len() + self.bursts.len() + self.crackles.len() + self.bodies.len() + self.showers.len() + self.scuffs.len() + self.breaths.len();
+        self.stats.voices = self.shocks.len() + self.bursts.len() + self.crackles.len() + self.bodies.len() + self.showers.len() + self.knocks.len() + self.panels.len() + self.people.presses.len() + self.people.breaths.len();
         let em = &mut self.emitters;
         let one = |e: usize| [split(e).0; 3];
         let held = (self.shocks.iter().map(|v| one(v.e)))
             .chain(self.bursts.iter().map(|v| one(v.e)))
             .chain(self.crackles.iter().map(|v| one(v.e)))
+            .chain(self.grounds.iter().map(|v| one(v.e)))
             .chain(self.bodies.iter().map(|v| one(v.e)))
             .chain(self.whines.iter().map(|v| one(v.e)))
-            .chain(self.scuffs.iter().map(|v| one(v.e)))
-            .chain(self.breaths.iter().map(|v| one(v.e)))
+            .chain(self.people.presses.iter().map(|v| one(v.e)))
+            .chain(self.people.breaths.iter().map(|v| one(v.e)))
+            .chain(self.panels.iter().map(|v| one(v.e)))
+            .chain(self.knocks.iter().map(|v| v.e))
             .chain(self.showers.iter().map(|v| v.e));
         held.flatten().for_each(|e| em[e].held = true);
         self.shocks.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
         self.bursts.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
         self.crackles.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
+        self.grounds.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
         self.bodies.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
         self.whines.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
-        self.scuffs.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
-        self.breaths.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
+        self.people.presses.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
+        self.people.breaths.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
         for (p, e) in self.pools.iter_mut().zip(em.iter_mut()) {
             p.render(b, &mut e.inp[..n]);
         }
         let pools = &mut self.pools;
         self.showers.retain_mut(|v| v.render(b, pools, em));
+        self.panels.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
+        self.knocks.retain_mut(|v| b.end() < v.t0 || v.render(b, em));
     }
 
     fn hear(&mut self, b: &Block, l: &mut [f32], r: &mut [f32]) {
@@ -468,15 +553,16 @@ impl Engine {
             snap: self.jump == Jump::Land,
         };
         self.field.look(&now, b.n);
-        self.turn = (self.turn + 1) % EMITTERS;
+        let count = self.emitters.len();
+        self.turn = (self.turn + 1) % count;
         let mut rest: Ears = [[[0.0; MAX_BLOCK]; 4]; 2];
         let mut mix = [Mixer::new(), Mixer::new()];
         let mut near: Ears = [[[0.0; MAX_BLOCK]; 4]; 2];
         let mut out = [[0.0f32; MAX_BLOCK]; 2];
         self.stats.taps = 0;
         let mut budget = 1;
-        for i in 0..EMITTERS {
-            let e = &mut self.emitters[(i + self.turn) % EMITTERS];
+        for i in 0..count {
+            let e = &mut self.emitters[(i + self.turn) % count];
             if !e.live {
                 continue;
             }

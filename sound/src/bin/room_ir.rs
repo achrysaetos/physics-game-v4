@@ -1,6 +1,6 @@
 //! room_ir room.json|- out.wav src=x,y,z ear=x,y,z [fwd=x,y,z] [axis=x,y,z] [speed=1] [len=3] [rate=48000] [mic]
 //!
-//! With `-rt` in place of the output, prints the decay time per octave.
+//! With `-rt` in place of the output, prints the decay time per octave, as heard at that speed.
 //!
 //! What a listener hears of one sample of 1 Pa at 1 m, in pascal: the room's impulse response at two ears.
 
@@ -18,7 +18,8 @@ fn main() {
         e.set_room(&std::fs::read_to_string(&args[0]).expect("room file")).expect("room");
     }
     if args[1] == "-rt" {
-        [125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0].iter().for_each(|f| println!("{f} {}", e.room.rt60(*f)));
+        let slow = num("speed", 1.0);
+        [125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0].iter().for_each(|f| println!("{f} {}", e.room.rt60(*f / slow) / slow));
         return;
     }
     e.raw = true;

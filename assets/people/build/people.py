@@ -154,7 +154,9 @@ def sheet_weights(P, sheets, low, groups):
 def clothes_stage(P):
     f, lk = P.form, P.look
     legs, top = P.drape()
-    sew = dict(legs=lambda d: Cl.jeans(f, d["legs"], **lk["legs"].get("sew", {})), top=lambda d: getattr(Cl, lk["top"].get("make", "shirt"))(f, d, **lk["top"].get("sew", {})))
+    # the loops of a belt nobody sees would come through a loose top that slides over them
+    trim = dict(loops=lk["top"]["drape"].get("tucked", True)) | lk["legs"].get("sew", {})
+    sew = dict(legs=lambda d: Cl.jeans(f, d["legs"], **trim), top=lambda d: getattr(Cl, lk["top"].get("make", "shirt"))(f, d, **lk["top"].get("sew", {})))
     worn = dict(legs={"legs": legs}, top=top)
     js, jg, ji = sew["legs"](worn["legs"])
     ss, sg, si = sew["top"](top)
