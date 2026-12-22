@@ -71,6 +71,8 @@ pub struct Pair {
     pub hit_v: f64,
     pub slide_n: f64,
     pub slide_v: f64,
+    /// Base steps in one step of this contact. Stored impulses are for that long.
+    pace: f64,
     man: Vec<ContactManifold<(), ()>>,
 }
 
@@ -98,9 +100,9 @@ impl Pair {
             mu: (ma.mu * mb.mu).sqrt(), cling: 1.0,
             rest: ma.rest.min(mb.rest),
             hz: (ma.hz * a.firm).min(mb.hz * b.firm),
-            crr: match (round, ma.hz.min(mb.hz) < 60.0) { (true, true) => 0.002, (true, false) => 0.00011 + 0.8 / ma.hz.min(mb.hz).powi(2), (false, true) => 0.004, _ => 0.0 },
+            crr: match (round, ma.hz.min(mb.hz) < 60.0) { (true, true) => 0.002, (true, false) => 0.00011 + 0.8 / ma.hz.min(mb.hz).powi(2), (false, true) => 0.004, _ => 0.0 } + a.drag + b.drag,
             round, n: V3::Y, t1: V3::X, t2: V3::Z, pts: ArrayVec::new(), flat: None, lt: V3::ZERO, d: V3::ZERO, ls: 0.0, da: 0.0, ca_r: V3::ZERO, cb_r: V3::ZERO, kt: 1.0, ks: 1.0, patch: 0.0, lr: V3::ZERO, kr: 0.0,
-            fresh: true, touching: false, since: 1.0, give: 0.0, hit_t: -1.0, hit_j: 0.0, hit_v: 0.0, slide_n: 0.0, slide_v: 0.0, man: vec![],
+            fresh: true, touching: false, since: 1.0, give: 0.0, hit_t: -1.0, hit_j: 0.0, hit_v: 0.0, slide_n: 0.0, slide_v: 0.0, pace: 1.0, man: vec![],
         }
     }
 
@@ -114,7 +116,19 @@ impl Pair {
         self.da = 0.0;
     }
 
-    pub fn load(&self) -> f64 { self.pts.iter().map(|p| p.ln).sum() }
+    /// Push and drag of the contact, N·s in one base step.
+    pub fn load(&self) -> f64 { self.pts.iter().map(|p| p.ln).sum::<f64>() / self.pace }
+    pub fn drag(&self) -> V3 { self.lt / self.pace }
+
+    pub fn pace(&mut self, steps: f64) {
+        if steps == self.pace { return; }
+        let k = steps / self.pace;
+        for p in self.pts.iter_mut() { p.ln *= k; }
+        self.lt *= k;
+        self.lr *= k;
+        self.ls *= k;
+        self.pace = steps;
+    }
 
     /// Rebuild contact points. Keeps impulses and friction springs of points that persist.
     pub fn collide(&mut self, a: &Collider, b: &Collider, ka: &Kin, kb: &Kin, margin: f64) {
@@ -136,6 +150,31 @@ impl Pair {
                     self.masses(ka, kb);
                     return;
                 }
+            }
+        }
+        if a.rod || b.rod {
+            use crate::rods::*;
+            let flip = |t: Touch| Touch { n: -t.n, at: t.at.into_iter().map(|(k, p, q, s)| (k, q, p, s)).collect() };
+            let found = match (a.round.filter(|_| a.rod), b.round.filter(|_| b.rod), a.half, b.half) {
+                (Some(r), Some(s), _, _) => Some(rod_rod(&r, &pa, &s, &pb, margin)),
+                (Some(r), _, _, Some(h)) => Some(rod_box(h, &pb, &r, &pa, margin).map(flip)),
+                (_, Some(r), Some(h), _) => Some(rod_box(h, &pa, &r, &pb, margin)),
+                _ => None,
+            };
+            if let Some(touch) = found {
+                let old = std::mem::take(&mut self.pts);
+                let Some(t) = touch else { return };
+                self.set_normal(t.n);
+                let total: f64 = old.iter().map(|p| p.ln).sum();
+                for (fid, p, q, sep) in &t.at {
+                    let prev = old.iter().find(|o| o.fid == *fid);
+                    // When the touching places change number the load is shared out anew.
+                    let ln = prev.map_or(if old.iter().any(|o| t.at.iter().any(|x| x.0 == o.fid)) { 0.0 } else { total / t.at.len() as f64 }, |o| o.ln);
+                    let (ra, rb) = (*p - ka.x, *q - kb.x);
+                    self.pts.push(Point { fid: *fid, ra_l: ka.rot.transpose() * ra, rb_l: kb.rot.transpose() * rb, ra, rb, sep: *sep, ln, kn: 1.0, touching: prev.map_or(total > 0.0, |o| o.touching) });
+                }
+                self.masses(ka, kb);
+                return;
             }
         }
         let face = match (&a.verts, a.half, &b.verts, b.half) {

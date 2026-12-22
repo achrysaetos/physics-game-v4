@@ -214,7 +214,7 @@ impl Gun {
             let p = &w.pairs[i as usize];
             if !p.touching { continue; }
             let sign = if p.a == self.body && self.slide.contains(&p.ca) { -1.0 } else if p.b == self.body && self.slide.contains(&p.cb) { 1.0 } else { continue };
-            push += (p.n * p.load() + p.lt) * (sign / h);
+            push += (p.n * p.load() + p.drag()) * (sign / h);
         }
         let push = back * push;
         let t = self.touch;

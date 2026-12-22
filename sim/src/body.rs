@@ -43,6 +43,8 @@ pub struct Body {
     /// Pose when it last started to look still.
     pub was: (V3, Q),
     pub group: u32,
+    /// Small and loose: moved in longer steps than the rest, see `World::solve`.
+    pub easy: bool,
     pub colliders: Vec<u32>,
     pub alive: bool,
     pub lin_damp: f64,
@@ -81,6 +83,10 @@ pub struct Collider {
     pub planes: Option<std::sync::Arc<Vec<(V3, f64)>>>,
     /// How much harder than its material alone: bone close under the skin.
     pub firm: f64,
+    /// Thin and alone, so that `rods` finds its contacts.
+    pub rod: bool,
+    /// Extra rolling drag as a length in metres, for a thread that has to climb over every grain of the floor.
+    pub drag: f64,
     /// Something else answers for it when a bullet comes.
     pub ghost: bool,
     pub alive: bool,

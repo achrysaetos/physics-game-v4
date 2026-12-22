@@ -56,6 +56,11 @@ pub struct Shape {
     #[serde(rename = "box")]
     pub cuboid: Option<[f64; 3]>,
     pub cyl: Option<[f64; 2]>,
+    /// Radius of a `cyl` at its lower end, where it is not the same all along.
+    pub tip: Option<f64>,
+    /// Extra rolling drag, m. See `Collider::drag`.
+    #[serde(default)]
+    pub drag: f64,
     pub hull: Option<Vec<[f64; 3]>>,
     #[serde(default)]
     pub pos: [f64; 3],
@@ -110,7 +115,13 @@ pub fn load(w: &mut World, room: &Room) -> Placed {
         }
         let b = w.add_prop(&shapes, p.mass, m, arr(p.pos), quat(p.quat), Tag::Prop(i as u32));
         let cs = w.bodies[b as usize].colliders.clone();
-        for (c, s) in cs.iter().zip(&p.shapes) { if let Some(n) = &s.mat { w.colliders[*c as usize].mat = w.mat(n); } }
+        for (c, s) in cs.iter().zip(&p.shapes) {
+            if let Some(n) = &s.mat { w.colliders[*c as usize].mat = w.mat(n); }
+            let col = &mut w.colliders[*c as usize];
+            col.drag = s.drag;
+            col.rod = cs.len() == 1 && s.cyl.map_or(false, |c| c[1] > 4.0 * c[0]);
+            if let (Some(tip), Some(r)) = (s.tip, col.round.as_mut()) { r.r0 = tip; }
+        }
         out.props.push(b);
     }
     out

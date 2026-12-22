@@ -68,7 +68,7 @@ impl Views {
             let b = &w.bodies[i];
             if !b.alive { continue; }
             match b.tag {
-                Tag::Prop(d) => { of[id::BODIES].push(d as f32); pose(&mut of[id::BODIES], w.origin(i as u32), w.kin[i].q); of[id::IDS].push(i as f32); }
+                Tag::Prop(d) => { of[id::BODIES].push(d as f32); let (x, q) = w.shown(i as u32); pose(&mut of[id::BODIES], x, q); of[id::IDS].push(i as f32); }
                 Tag::Round(k) => {
                     let r = &w.rounds[k as usize];
                     let (x, q) = r.head(w);
@@ -256,7 +256,7 @@ pub fn overlay(o: &mut Vec<f32>, w: &World) {
         let p = &w.pairs[i as usize];
         if !p.touching { continue; }
         let at = w.kin[p.a as usize].x + p.ca_r;
-        line(at, at + (p.n * p.load() + p.lt) / w.rates.h / 1500.0, 3.0);
+        line(at, at + (p.n * p.load() + p.drag()) / w.rates.h / 1500.0, 3.0);
     }
 }
 
