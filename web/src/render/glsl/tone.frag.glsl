@@ -30,7 +30,7 @@ vec3 agx(vec3 v) {
 }
 // Holds back large bright areas, as a printer burns in a window: where the light is a stop above white paper in the shade it is
 // drawn in to a quarter. It goes by the light and not by the brightness, so a dark thing in the sun stays as dark beside the floor.
-// Smoke hides the thing behind it and counts as white; a flame lights nothing here, so it never raises what it is held back by.
+// Smoke hides the thing behind it and counts as white; a flame is held back like the things around it, not by its own light.
 float held(vec3 c) {
   const float KNEE = 1.0, SLOPE = 0.26;
   float air = airborne(vUv, luma(c)), y = log2(max(luma(c), 1e-4)), own = 0.0, lo = 1e3, hi = -1e3;
@@ -40,13 +40,13 @@ float held(vec3 c) {
     if (i == 0) own = a;
     lo = min(lo, y - a); hi = max(hi, y - a);
   }
-  vec2 size = vec2(textureSize(uAround, 0)), at = vUv * size - 0.5, f = fract(at); ivec2 b = ivec2(floor(at)), last = ivec2(size) - 1;
-  vec2 sum = vec2(0.0); float w = 0.02, most = -1e3;
-  for (int j = -1; j <= 2; j++) for (int i = -1; i <= 2; i++) {
-    vec2 a = texelFetch(uAround, clamp(b + ivec2(i, j), ivec2(0), last), 0).rg;
-    vec2 d = vec2(i, j) - f; float k = exp(-0.7 * dot(d, d) - sq((a.x - clamp(a.x, lo, hi)) / 1.1)); sum += a * k; w += k; most = max(most, a.x);
+  vec2 size = vec2(textureSize(uAround, 0)), at = vUv * size - 0.5, f = smoothstep(0.0, 1.0, fract(at)); ivec2 b = ivec2(floor(at)), last = ivec2(size) - 1;
+  vec2 sum = vec2(0.0); float w = 0.004, about = 0.0;
+  for (int i = 0; i < 4; i++) {
+    ivec2 o = ivec2(i & 1, i >> 1); vec2 a = texelFetch(uAround, clamp(b + o, ivec2(0), last), 0).rg, g = mix(1.0 - f, f, vec2(o));
+    float k = g.x * g.y * exp(-sq((a.x - clamp(a.x, lo, hi)) / 1.1)); sum += a * k; w += k; about += g.x * g.y * a.x;
   }
-  sum += vec2(mix(y - own, min(y - own, most + 1.0), air), own) * 0.02; sum /= w;
+  sum += vec2(mix(y - own, min(y - own, about + 1.0), air), own) * 0.004; sum /= w;
   float over = min(log2(1.0 + exp2(3.0 * (sum.x - KNEE))) / 3.0, 3.6);   // whatever outshines plaster in the sun is a light, and stays one
   // The film's own shoulder flattens what is left of the detail up there, so it is given a little more.
   return exp2(-(1.0 - SLOPE) * over + 0.6 * clamp(y - sum.x - sum.y, -1.0, 1.0) * min(over / 3.0, 1.0));
@@ -56,8 +56,8 @@ void main() {
   vec3 c = textureLod(uSource, vUv, 0.0).rgb;
   if (uLinear > 0.5) { o = vec4((log2(max(c, 1e-6)) + 10.0) / 16.0, 1.0); return; }
   if (uDebug == 0) {
-    c = mix(c, textureLod(uBloom, vUv, 0.0).rgb * 0.5, 0.05);
-    c *= held(textureLod(uSource, vUv, 0.0).rgb);
+    vec3 seen = c; c = mix(c, textureLod(uBloom, vUv, 0.0).rgb * 0.5, 0.05);
+    c *= held(seen);
     vec2 q = (vUv - 0.5) * vec2(uOutSize.x / uOutSize.y, 1.0);
     c *= 1.0 / sq(1.0 + 0.10 * dot(q, q));
     c = srgb(agx(max(uWhite * c, vec3(0.0))));

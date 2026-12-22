@@ -33,6 +33,8 @@ export class Governor {
   constructor(private readonly budget: number) {}
 
   get tier(): Tier { return TIERS[this.level]!; }
+  /** The picture itself is too large for this machine, however few of its pixels are shaded. */
+  get strained(): boolean { return this.level >= 4; }
 
   /** Starts from a measurement: `time` draws a frame in the current tier and says how many milliseconds it took. */
   try(time: () => number): void {
@@ -82,5 +84,7 @@ export class Governor {
   private go(level: number, hold: number): void { this.level = level; this.held = hold; this.late = []; this.calm = 0; }
 }
 
-/** Canvas pixels along one of the page's. A picture past about 1.5 a page pixel, or 2.2 million in all, costs more than the eye gets back. */
-export const sharpness = (width: number, height: number, screen: number): number => Math.min(screen, 1.5, Math.max(0.8, Math.sqrt(2.2e6 / (width * height))));
+/** Pixels of the finished picture: past the first a laptop gains nothing the eye can see, the second is for machines that struggle. */
+export const PICTURE = { full: 2.2e6, small: 1.5e6 } as const;
+/** Canvas pixels along one of the page's, for a screen that has `screen` of them there. */
+export const sharpness = (width: number, height: number, screen: number, most: number): number => Math.min(screen, 1.5, Math.max(0.8, Math.sqrt(most / (width * height))));

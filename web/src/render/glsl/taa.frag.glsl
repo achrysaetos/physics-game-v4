@@ -4,7 +4,8 @@
 in vec2 vUv;
 layout(location = 0) out vec4 oHistory;
 layout(location = 1) out vec4 oPicture;
-uniform sampler2D uColor, uHistory, gMotion, gDepth;
+layout(location = 2) out vec4 oWho;        // which thing was seen here, and how it moved
+uniform sampler2D uColor, uHistory, uWho, gMotion, gDepth;
 uniform vec2 uOutSize;
 uniform float uStill;       // 1 while neither the world nor the camera moves
 uniform float uReset;
@@ -25,10 +26,22 @@ vec4 catmull(vec2 uv) {
   k = w12.x * w3.y;  s += textureLod(uHistory, vec2(t12.x, t3.y), 0.0) * k; w += k;
   return max(s / w, vec4(0.0));
 }
-void keep(vec3 ycc, float n) {
+// Motion in output pixels, up to 64 either way, finest near rest.
+vec2 packMotion(vec2 m) { return sign(m) * sqrt(min(abs(m), 64.0) / 64.0) * 0.5 + 0.5; }
+vec2 unpackMotion(vec2 e) { e = e * 2.0 - 1.0; return sign(e) * e * e * 64.0; }
+/** Whether the history at this place shows something else: another thing that went another way uncovers what was behind it. */
+bool uncovered(vec2 was, float code, vec2 m) {
+  ivec2 b = ivec2(floor(was * uOutSize - 0.5)), last = ivec2(uOutSize) - 1;
+  for (int i = 0; i < 4; i++) {
+    vec4 w = texelFetch(uWho, clamp(b + ivec2(i & 1, i >> 1), ivec2(0), last), 0);
+    if (abs(w.x - code) < 0.002 || distance(unpackMotion(w.yz), m) < 0.75 + 0.2 * length(m)) return false;
+  }
+  return true;
+}
+/** `d` is the nearest depth around: an edge that carries light of what is in front must not blur like what is behind. */
+void keep(vec3 ycc, float n, float d) {
   vec3 c = fromYcc(ycc); oHistory = vec4(c, n);
-  float d = textureLod(gDepth, vUv, 0.0).r, z = d < 1.0 ? linearDepth(d) : uProjInfo.w;
-  oPicture = vec4(unsquash(c), clamp(uLens * (1.0 - uFocus / z), -40.0, 40.0));
+  oPicture = vec4(unsquash(c), clamp(uLens * (1.0 - uFocus / (d < 1.0 ? linearDepth(d) : uProjInfo.w)), -40.0, 40.0));
 }
 void main() {
   vec2 at = vUv * uRes.xy;
@@ -58,18 +71,20 @@ void main() {
     v = vUv - (far.xy / far.w * 0.5 + 0.5);
   }
   vec2 was = vUv - v;
-  bool lost = uReset > 0.5 || any(lessThan(was, vec2(0.0))) || any(greaterThan(was, vec2(1.0)));
+  vec2 id = texelFetch(gMotion, nearest, 0).zw, m = v * uOutSize; float code = mod(id.x * 89.0 + id.y * 17.0, 255.0) / 255.0;
+  oWho = vec4(code, packMotion(m), 1.0);
+  bool lost = uReset > 0.5 || any(lessThan(was, vec2(0.0))) || any(greaterThan(was, vec2(1.0))) || (uStill < 0.5 && uncovered(was, code, m));
   vec4 h = uStill > 0.5 ? texelFetch(uHistory, ivec2(gl_FragCoord.xy), 0) : catmull(was);
   if (uHistoryScale != 1.0) h.rgb = squash(unsquash(h.rgb) * uHistoryScale);
   // A first picture has no others to lean on, so it leans on its neighbours.
   float k = max(best, 0.03);
-  if (lost) { keep(all / asum, k); return; }
+  if (lost) { keep(all / asum, k, zn); return; }
   float n = h.a;
   vec3 old = toYcc(h.rgb);
   if (uStill > 0.5) {
     // A true running mean.
     n = min(n + k, 256.0);
-    keep(mix(old, now, k / n), n);
+    keep(mix(old, now, k / n), n, zn);
     return;
   }
   // The fewer pixels are shaded, the less each frame has for this one.
@@ -81,5 +96,5 @@ void main() {
   if (over > 1.0) { old = m1 + d / over; n = min(n, mix(10.0, 3.0, saturate((over - 1.0) * 0.5)) * full); }
   now = mix(all / asum, now, saturate(n / (5.0 * full)));
   n = min(n, mix(16.0, 9.0, saturate(px * 0.25)) * full) + k;
-  keep(mix(old, now, k / n), n);
+  keep(mix(old, now, k / n), n, zn);
 }
