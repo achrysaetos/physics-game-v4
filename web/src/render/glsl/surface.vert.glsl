@@ -19,6 +19,9 @@ uniform mat4 modelMatrix;
 #ifdef INSTANCED
 uniform sampler2D uPoses;    // 4 texels: pos id | quat | prev pos, extra | prev quat
 uniform int uBase;
+#ifdef SLOTTED
+in float aSlot;
+#endif
 vec4 poseTexel(int i) { return texelFetch(uPoses, ivec2(i & 1023, i >> 10), 0); }
 #endif
 #ifdef SKINNED
@@ -66,7 +69,11 @@ void main() {
   ivec2 id = ivec2(uKind, uIndex);
   vec4 extra = vec4(0.0);
 #if defined(INSTANCED)
+  #ifdef SLOTTED
+  int i = (uBase + int(aSlot)) * 4;
+  #else
   int i = (uBase + gl_InstanceID) * 4;
+  #endif
   vec4 a = poseTexel(i), q = poseTexel(i + 1), c = poseTexel(i + 2), d = poseTexel(i + 3);
   id.y = int(a.w); extra.x = c.w;
   world = qrot(q, p) + a.xyz; wn = qrot(q, n); prev = qrot(d, p) + c.xyz;

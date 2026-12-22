@@ -15,6 +15,7 @@ import toneFs from './glsl/tone.frag.glsl?raw';
 import resolveFs from './glsl/resolve.frag.glsl?raw';
 import dofFs from './glsl/dof.frag.glsl?raw';
 import tileFs from './glsl/tilemax.frag.glsl?raw';
+import pickFs from './glsl/pick.frag.glsl?raw';
 import motionFs from './glsl/motionblur.frag.glsl?raw';
 import type { CameraState, CutGroup, DebugView, FrameInput, PickResult, RenderOptions, RoomSpec, WorldDefs } from './frame';
 import { STRIDE } from './frame';
@@ -24,11 +25,13 @@ import { Flash } from './flash';
 import { Glass } from './glass';
 import { ProbeGi } from './gi';
 import { MarkTable } from './marks';
+import { Overlay } from './overlay';
+import { Shards } from './shards';
 import { Occluders } from './occluders';
 import { Skeletons } from './people';
 import { PoseTable } from './poses';
 import { SunShadow, draw } from './sun';
-import { SurfaceFactory, type Batch } from './surfaces';
+import { Kind, SurfaceFactory, type Batch } from './surfaces';
 import { View } from './view';
 import { loadWorld } from './world';
 
@@ -36,7 +39,10 @@ export interface Renderer {
   render(frame: FrameInput, camera: CameraState, options?: RenderOptions): void;
   resize(width: number, height: number, scale?: number): void;
   resetHistory(): void;
+  /** The surface under a canvas pixel in the last picture. Waits for the GPU, so call it before drawing the next frame. */
   pick(x: number, y: number): PickResult | null;
+  /** The same without the wait; the answer comes a frame or so later. */
+  pickLater(x: number, y: number): Promise<PickResult | null>;
   /** Averages `samples` jittered frames of a frozen moment. */
   capture(frame: FrameInput, camera: CameraState, options?: RenderOptions & { samples?: number }): void;
   readonly readyPromise: Promise<void>;
@@ -44,7 +50,6 @@ export interface Renderer {
 }
 
 const TILE = 24;
-const NONE = new Float32Array(0);
 const DEBUG: Record<DebugView, number> = { albedo: 1, normal: 2, rough: 3, irradiance: 4, ao: 5, sun: 6, ssr: 7, velocity: 9, air: 10, flash: 11 };
 
 export function createRenderer(canvas: HTMLCanvasElement, assetsBase: string): Renderer {
@@ -64,6 +69,7 @@ class ShopRenderer implements Renderer {
   private readonly scene = new THREE.Scene();
   private readonly overlay = new THREE.Scene();
   private batches: Batch[] = [];
+  private fixed: Batch[] = [];
   private world: WorldDefs | null = null;
   private pending: Promise<void> = Promise.resolve();
   private settled!: () => void;
@@ -85,6 +91,10 @@ class ShopRenderer implements Renderer {
   private readonly haze: Air;
   private readonly glass: Glass;
   private readonly occluders: Occluders;
+  private readonly shards: Shards;
+  private readonly physics: Overlay;
+  private readonly pickRt = target(2, 1, [{ type: THREE.FloatType, filter: THREE.NearestFilter }]);
+  private readonly pickPass: Pass;
   private readonly skeletons = new Skeletons();
   private faces: THREE.IUniform<number[]>[] = [];
   private readonly probesU: Uniforms;
@@ -147,6 +157,9 @@ class ShopRenderer implements Renderer {
       tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, uSource: t(), uBloom: t(), uGrain: u(0.012), uSquashed: u(0) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
+    this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
+    this.physics = new Overlay(this.view.uniforms, this.tex, this.out);
+    this.pickPass = new Pass('pick', glsl(pickFs), { ...this.view.uniforms, ...this.tex, uAt: u(new THREE.Vector2()) });
     this.resize(canvas.width || 1280, canvas.height || 800);
   }
 
@@ -218,7 +231,7 @@ class ShopRenderer implements Renderer {
     this.glass.setRoom(room);
     this.pending = loadWorld(world, this.assetsBase, this.factory, this.poses).then((loaded) => {
       if (this.world !== world) return;
-      this.batches = loaded.batches; this.faces = loaded.faces;
+      this.fixed = loaded.batches; this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces;
       this.skeletons.setPeople(loaded.specs);
       this.occluders.setWorld(loaded.specs, loaded.capsules);
       this.reset = true; this.giDirty = true;
@@ -278,7 +291,7 @@ class ShopRenderer implements Renderer {
     const shutter = options.shutter ?? 0.5;
     this.flash.update(frame, this.view.uniforms.uExposure!.value, shutter);
     this.lightU.uFlashOn!.value = this.flash.lit ? 1 : 0;
-    this.haze.update(frame, this.view.camera.position, NONE);
+    this.haze.update(frame, this.view.camera.position);
     this.glass.update(frame, this.view.camera.position);
     this.lens(options);
 
@@ -295,7 +308,7 @@ class ShopRenderer implements Renderer {
     this.pass.ssr.run(r, this.ssr);
     this.haze.pass.run(r, this.air);
     this.pass.composite.run(r, this.hdr);
-    if (this.debug.value === 0) this.over(this.hdr, [this.glass.mesh, this.haze.grains]);
+    if (this.debug.value === 0) this.over(this.hdr, [...this.shards.glass(), this.glass.mesh, this.haze.grains]);
 
     const [now, last] = this.history;
     const tu = this.pass.taa.material.uniforms;
@@ -305,6 +318,7 @@ class ShopRenderer implements Renderer {
     this.history = [last, now];
 
     this.post(now.texture, paused ? 0 : shutter);
+    if (options.overlay) this.physics.draw(r, options.overlay);
     this.reset = false;
     this.lastTime = frame.time;
     this.remember(frame);
@@ -360,12 +374,26 @@ class ShopRenderer implements Renderer {
 
   private uploadPoses(f: FrameInput): void {
     const w = f.world, p = this.poses, prev = this.prev;
+    if (this.shards.update(f)) this.batches = [...this.fixed, ...this.shards.batches()];
     p.begin();
     p.add(f.bodies.length / STRIDE.bodies, (i) => `body:${w.bodyMeshes[f.bodies[i * STRIDE.bodies]!]}`, f.bodies, prev?.bodies ?? null, STRIDE.bodies, 1, (i) => this.marks.run(i));
     p.add(f.rounds.length / STRIDE.rounds, (i) => `round:${f.rounds[i * STRIDE.rounds]}`, f.rounds, prev?.rounds ?? null, STRIDE.rounds, 1, (i) => f.rounds[i * STRIDE.rounds + 8]!);
-    p.add(f.shards.length / STRIDE.shards, (i) => `shard:${f.shards[i * STRIDE.shards]}`, f.shards, prev?.shards ?? null, STRIDE.shards, 1, () => 0);
+    this.shards.setBase(p.add(f.shards.length / STRIDE.shards, () => Shards.KEY, f.shards, prev?.shards ?? null, STRIDE.shards, 1, () => 0));
+    this.bullets(f);
     f.guns.forEach((g, i) => p.add(g.length / 7, (k) => `gun:${w.guns[i]!.id}:${k}`, g, prev?.guns[i] ?? null, 7, 0, () => 0, (k) => i * 64 + k));
     p.end();
+  }
+  private bullets(f: FrameInput): void {
+    const S = STRIDE.bullets, B = f.bullets, n = B.length / S, pose = new Float32Array(n * 7), was = new Float32Array(n * 7), z = new THREE.Vector3(0, 0, 1), v = new THREE.Vector3(), q = new THREE.Quaternion();
+    for (let i = 0; i < n; i++) {
+      const o = i * S; v.set(B[o + 3]!, B[o + 4]!, B[o + 5]!);
+      q.setFromUnitVectors(z, v.clone().normalize());
+      pose.set([B[o]!, B[o + 1]!, B[o + 2]!, q.x, q.y, q.z, q.w], i * 7);
+      was.set([B[o]! - v.x * f.dt, B[o + 1]! - v.y * f.dt, B[o + 2]! - v.z * f.dt, q.x, q.y, q.z, q.w], i * 7);
+    }
+    // Faster than about a hand's width in one exposure it is a streak too thin to see, as in life.
+    const seen = (i: number) => Math.hypot(B[i * S + 3]!, B[i * S + 4]!, B[i * S + 5]!) * f.dt < 0.2;
+    this.poses.add(n, (i) => (seen(i) ? `bullet:${B[i * S + 7]! > 0.3 ? 'spent' : 'whole'}:${Math.round(B[i * S + 6]! * 1e4)}` : ''), pose, was, 7, 0, () => 0);
   }
   private remember(f: FrameInput): void {
     this.prev = { bodies: f.bodies.slice(), rounds: f.rounds.slice(), shards: f.shards.slice(), guns: f.guns.map((g) => g.slice()) };
@@ -378,6 +406,29 @@ class ShopRenderer implements Renderer {
     for (let i = 0; i < samples; i++) this.render(frozen, camera, rest);
   }
 
-  pick(_x: number, _y: number): PickResult | null { return null; }
+  private aim(x: number, y: number): void {
+    (this.pickPass.material.uniforms.uAt!.value as THREE.Vector2).set(THREE.MathUtils.clamp(x / this.outW, 0, 0.99999), THREE.MathUtils.clamp(1 - y / this.outH, 0, 0.99999));
+    this.pickPass.run(this.three, this.pickRt);
+  }
+  private picked(d: Float32Array): PickResult | null {
+    const kind = Math.round(d[3]!), i = Math.round(d[7]!);
+    if (kind < 0) return null;
+    const point: [number, number, number] = [d[0]!, d[1]!, d[2]!];
+    const hit: PickResult['hit'] = kind === Kind.Prop ? { kind: 'prop', index: i } : kind === Kind.Person ? { kind: 'person', index: i >> 5, segment: i & 31 }
+      : kind === Kind.Gun ? { kind: 'gun', index: i >> 6, part: i & 63 } : kind === Kind.Round ? { kind: 'round', index: i } : kind === Kind.Shard ? { kind: 'shard', index: i } : { kind: 'room' };
+    return { point, normal: [d[4]!, d[5]!, d[6]!], distance: this.view.camera.position.distanceTo(new THREE.Vector3(...point)), hit };
+  }
+  pick(x: number, y: number): PickResult | null {
+    const d = new Float32Array(8);
+    this.aim(x, y);
+    this.three.readRenderTargetPixels(this.pickRt, 0, 0, 2, 1, d);
+    return this.picked(d);
+  }
+  async pickLater(x: number, y: number): Promise<PickResult | null> {
+    const d = new Float32Array(8);
+    this.aim(x, y);
+    await this.three.readRenderTargetPixelsAsync(this.pickRt, 0, 0, 2, 1, d);
+    return this.picked(d);
+  }
   get loading(): Promise<void> { return this.pending; }
 }

@@ -1,5 +1,5 @@
 import { createRenderer, type CameraState, type DebugView, type FrameInput, type RenderOptions } from '../index';
-import { mockFrame, scene, views } from './mock';
+import { mockFrame, mockOverlay, scene, views } from './mock';
 
 declare global { interface Window { __shots?: { name: string; png: string }[] } }
 
@@ -22,6 +22,7 @@ if (q.has('live')) {
   const names = (q.get('view') ?? 'wide').split(',');
   const t = num('t', 2), samples = num('samples', 8);
   const frame: FrameInput = mockFrame(t, num('dt', 1 / 60));
+  if (scene.has('overlay')) options.overlay = mockOverlay(frame);
   renderer.render(frame, camera(names[0]!), options);
   await renderer.readyPromise;
   const shots: { name: string; png: string }[] = [];
@@ -31,6 +32,7 @@ if (q.has('live')) {
     const warm = num('warm', 0), dt = num('dt', 1 / 60);
     for (let i = warm; i >= 0 && warm; i--) renderer.render(mockFrame(t - i * dt, dt), camera(name), options);
     if (samples) renderer.capture(frame, camera(name), { ...options, samples });
+    if (scene.has('pick')) for (const [x, y] of [[0.5, 0.5], [0.3, 0.6], [0.7, 0.4]] as const) console.log(name, x, y, JSON.stringify(renderer.pick(x * w, y * h)));
     shots.push({ name, png: canvas.toDataURL('image/png') });
     console.log(`${name}: ${((performance.now() - t0) / Math.max(samples, 1)).toFixed(0)} ms a sample, ${renderer.three.info.render.calls} calls, ${renderer.three.info.render.triangles} triangles`);
   }

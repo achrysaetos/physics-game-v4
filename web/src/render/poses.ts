@@ -23,7 +23,8 @@ export class PoseTable {
    * Adds `count` items of one kind. `keyOf` names an item's mesh ('' hides it); `now` and `before` hold
    * poses of `stride` floats starting at `offset`.
    */
-  add(count: number, keyOf: (i: number) => string, now: Float32Array, before: Float32Array | null, stride: number, offset: number, extra: (i: number) => number, idOf: (i: number) => number = (i) => i): void {
+  add(count: number, keyOf: (i: number) => string, now: Float32Array, before: Float32Array | null, stride: number, offset: number, extra: (i: number) => number, idOf: (i: number) => number = (i) => i): number {
+    const first = this.cursor;
     const keys: string[] = new Array(count), sizes = new Map<string, number>();
     for (let i = 0; i < count; i++) { const k = keyOf(i); keys[i] = k; if (k) sizes.set(k, (sizes.get(k) ?? 0) + 1); }
     const at = new Map<string, number>();
@@ -43,6 +44,7 @@ export class PoseTable {
       for (let j = 0; j < 4; j++) { d[o + 4 + j] = now[s + 3 + j]!; d[o + 12 + j] = prev[s + 3 + j]!; }
       d[o + 8] = prev[s]!; d[o + 9] = prev[s + 1]!; d[o + 10] = prev[s + 2]!; d[o + 11] = extra(i);
     }
+    return first;
   }
 
   end(): void {

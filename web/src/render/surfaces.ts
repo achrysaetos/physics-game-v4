@@ -43,6 +43,8 @@ export interface Surface {
 export type Placement =
   | { kind: 'static'; id?: number }
   | { kind: 'instanced'; object: Kind; marks?: boolean }
+  /** One welded buffer whose vertices each name the pose they follow. */
+  | { kind: 'slotted'; object: Kind }
   | { kind: 'skinned'; person: number };
 
 /** One draw: a mesh and the material it wears in each pass. */
@@ -75,6 +77,7 @@ export class SurfaceFactory {
     if (s.twoSided) defines.TWO_SIDED = '';
     if (placement.kind === 'static') { defines.STATIC = ''; defines.MARKS_WORLD = ''; }
     if (placement.kind === 'instanced') { defines.INSTANCED = ''; if (placement.marks) defines.MARKS_BODY = ''; }
+    if (placement.kind === 'slotted') { defines.INSTANCED = ''; defines.SLOTTED = ''; }
     if (placement.kind === 'skinned') { defines.SKINNED = ''; if (s.morph) defines.MORPH = ''; }
     const vertexOnly = { ...defines };
     if (s.normalMap && has('uv')) defines.NORMALMAP = '';
@@ -93,7 +96,7 @@ export class SurfaceFactory {
       uDust: u(s.dust ?? 0), uClass: u(s.cls ?? 0), uAlphaCut: u(0.5), uMap: u(s.map ?? null), uNormalMap: u(s.normalMap ?? null),
       uOrm: u(s.orm ?? null), uLightMap: u(s.lightMap ?? null), uLightMapScale: u(s.lightMapScale ?? 1),
       uGrain: u(new THREE.Vector4(g[0], g[1], g[2], 1)), uCutColor: u(new THREE.Vector3(...cc)),
-      uBase: base, uPerson: u(person), uKind: u(placement.kind === 'instanced' ? placement.object : 0),
+      uBase: base, uPerson: u(person), uKind: u(placement.kind === 'instanced' || placement.kind === 'slotted' ? placement.object : 0),
       uIndex: u(placement.kind === 'static' ? placement.id ?? 0 : 0), uBlood: this.blood(person), uBloodTile: u(new THREE.Vector3(...(s.bloodTile ?? [0, 0, 1]))),
       uMorph: u(s.morph?.texture ?? null), uMorphRows: u(s.morph?.rows ?? 0), uMorphWeight: s.morph?.weights ?? u([0, 0, 0, 0, 0, 0, 0, 0]),
       ...(s.cut ? { uCut: this.cutPlanes[s.cut] } : {}),

@@ -1,6 +1,6 @@
 import materials from '../../../../spec/materials.json';
 import roomJson from '../../../../spec/room.json';
-import { SEGMENTS, type CameraState, type FrameInput, type PersonView, type RoomSpec, type WorldDefs } from '../frame';
+import { SEGMENTS, type CameraState, type FrameInput, type OverlayItems, type PersonView, type RoomSpec, type WorldDefs } from '../frame';
 import type { PersonSpec } from '../people';
 
 const room = roomJson as unknown as RoomSpec;
@@ -42,7 +42,14 @@ export const world: WorldDefs = {
   bodyMeshes: room.props.map((p) => p.mesh),
   people: ['p01', 'p02', 'p03', 'p04'],
   guns: [{ id: 'pistol', parts: [] }],
-  shardDefs: [],
+  shardDefs: Array.from({ length: 260 }, (_, i) => {
+    // A broken plate: an irregular outline, extruded.
+    const glass = i < 200, r = glass ? 0.006 + 0.005 * hash(i) : 0.01 + 0.03 * hash(i), t = glass ? 0.005 : 0.0062, n = 4 + (i % 3), p: number[] = [], nor: number[] = [], inner: number[] = [], index: number[] = [];
+    const ring = Array.from({ length: n }, (_, k) => { const a = ((k + 0.7 * hash(i * 7 + k)) / n) * 6.283, q = r * (0.7 + 0.5 * hash(i * 3 + k)); return [Math.cos(a) * q, Math.sin(a) * q] as const; });
+    for (const s of [1, -1]) { const b = p.length / 3; ring.forEach(([x, y]) => { p.push(x, y, s * t); nor.push(0, 0, s); inner.push(0); }); for (let k = 1; k + 1 < n; k++) index.push(b, s > 0 ? b + k : b + k + 1, s > 0 ? b + k + 1 : b + k); }
+    ring.forEach(([x, y], k) => { const [u, v] = ring[(k + 1) % n]!, b = p.length / 3, l = Math.hypot(u - x, v - y); p.push(x, y, t, x, y, -t, u, v, -t, u, v, t); for (let q = 0; q < 4; q++) { nor.push((v - y) / l, -(u - x) / l, 0); inner.push(1); } index.push(b, b + 1, b + 2, b, b + 2, b + 3); });
+    return { material: glass ? 9 : 3, positions: new Float32Array(p), normals: new Float32Array(nor), inner: new Float32Array(inner), index: new Uint32Array(index) };
+  }),
 };
 
 export const scene = new Set<string>();
@@ -87,10 +94,16 @@ export function mockFrame(time: number, dt: number): FrameInput {
     for (let i = 0; i < 5; i++) mark(6, [-1.4 + i * 0.35, 0, 1.0 + 0.3 * hash(i + 5)], [0, 1, 0], [1, 0, 0], 0.05 + 0.12 * hash(i + 8), 0.0002 + 0.001 * hash(i + 2), i + 90);
     mark(7, [0.8, 0, 1.0], [0, 1, 0], [0.9, 0, 0.436], 0.12, 0.0002, 99);
   }
+  const shards: number[] = [], bullets: number[] = [];
+  if (scene.has('shards')) for (let i = 0; i < 260; i++) {
+    const g = i < 200, a = hash(i + 400) * 6.283, b = 0.25 * hash(i + 401);
+    shards.push(i, (g ? -2.9 : 1.2) + (hash(i + 402) - 0.5) * 0.8, g ? 0.006 : 0.008, (g ? 1.35 : 0.75) + (hash(i + 403) - 0.5) * 0.9, Math.sin(a / 2) * Math.SQRT1_2, Math.sin(b), Math.cos(a / 2) * Math.SQRT1_2, Math.SQRT1_2);
+  }
+  if (scene.has('bullet')) bullets.push(-3.75, 1.43, 0.1, 360, 0, 0, 0.009, 0);
   const panes = new Float32Array(room.panes.length * 8);
   if (scene.has('craze')) { panes.set([1, 0.25, 0.3, 0.37, 0.01], (room.panes.length - 1) * 8); panes.set([1, 0.1, 0.2, 0.61, 0.01], 0); }
   return {
-    time, dt, world, bodies, people, guns: [], rounds: new Float32Array(rounds), bullets: new Float32Array(0), shards: new Float32Array(0),
+    time, dt, world, bodies, people, guns: [], rounds: new Float32Array(rounds), bullets: new Float32Array(bullets), shards: new Float32Array(shards),
     marks: new Float32Array(marks), grains: new Float32Array(grains), light: new Float32Array(light), events: new Float32Array(events), air: null,
     panes,
   };
@@ -113,5 +126,22 @@ export const views: Record<string, CameraState> = {
   hole: orbit([1.55, 1.3, 2.1], -70, 12, 4, 9),
   floor: orbit([0, 0, 0.9], 10, 38, 6, 12),
   glass: orbit([-3, 1.4, 2.4], 60, 16, 9, 16),
+  shards: orbit([-2.9, 0, 1.35], 30, 32, 6, 9),
+  bullet: orbit([-3.8, 1.43, 0.1], 15, 10, 4, 4),
+  cases: orbit([-3.7, 0.02, 1.2], -40, 26, 3, 9, 4),
   port: orbit([-3.7, 0.1, 1.2], -40, 30, 3, 8),
 };
+
+/** Everything the physics overlay can show, for the shooter. */
+export function mockOverlay(f: FrameInput): OverlayItems {
+  const at = (p: number, s: number) => Array.from(f.people[p]!.bones.slice(s * 7, s * 7 + 3));
+  const [x, y, z] = at(1, 1) as [number, number, number];
+  const support = new Float32Array([4.95, 0.004, -0.1, 4.95, 0.004, 0.3, 4.65, 0.004, 0.34, 4.6, 0.004, -0.14]);
+  return {
+    points: new Float32Array([x, y, z, 6, 1, x, 0.005, z, 4, 1]),
+    lines: new Float32Array([x, y, z, x, 0.005, z, 1, -4.02, 1.43, 0.1, 4.72, 1.38, 0.12, 3]),
+    arrows: new Float32Array([4.8, 0.01, -0.03, 0.02, 0.42, 0, 2, 4.8, 0.01, 0.22, -0.02, 0.38, 0.01, 2]),
+    arcs: new Float32Array([14, 15, 16, 18, 19, 20, 7, 11].flatMap((s, i) => [...at(1, s), 0, 0, (i % 2 ? -1 : 1) * (1 + 0.5 * i), 0.07, 5])),
+    polygons: [{ points: support, color: 4 }],
+  };
+}

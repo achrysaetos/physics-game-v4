@@ -70,6 +70,14 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     poses.register('round:1', [factory.batch(g, { mat: id('brass'), ...blockoutLook('brass'), twoSided: true }, { kind: 'instanced', object: Kind.Round })]);
   }
 
+  // Jacketed slugs by calibre in tenths of a millimetre, whole and mushroomed.
+  for (const [cal, r, l] of [[90, 0.0045, 0.0155], [56, 0.0028, 0.021], [84, 0.0042, 0.0085]] as const) for (const spent of [false, true]) {
+    const p = spent ? [[0, l * 0.42], [r * 1.5, l * 0.38], [r * 1.7, l * 0.25], [r * 1.05, l * 0.05], [r, -l * 0.25], [0, -l * 0.25]] : cal === 84 ? [[0, r], [r * 0.7, r * 0.7], [r, 0], [r * 0.7, -r * 0.7], [0, -r]]
+      : [[0, l * 0.5], [r * 0.45, l * 0.45], [r * 0.8, l * 0.28], [r, l * 0.05], [r, -l * 0.5], [0, -l * 0.5]];
+    const g = instanced(mergeVertices(new THREE.LatheGeometry(p.map(([x, y]) => new THREE.Vector2(x, y)), 20).rotateX(Math.PI / 2)));
+    poses.register(`bullet:${spent ? 'spent' : 'whole'}:${cal}`, [factory.batch(g, { mat: id('copper'), color: [0.72, 0.42, 0.28], rough: 0.28, metal: 1, twoSided: true }, { kind: 'instanced', object: Kind.Round })]);
+  }
+
   const specs = await Promise.all(world.people.map(personSpec));
   const art = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadGlb(`${base}people/${p}.glb`)] as const)));
   const faces = world.people.map(() => u([0, 0, 0, 0, 0, 0, 0, 0]));
@@ -131,8 +139,15 @@ function capsule(g: THREE.BufferGeometry): PropCapsule | null {
   const b = g.boundingBox!, c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
   const e = [s.x, s.y, s.z] as const, order = [0, 1, 2].sort((i, j) => e[j]! - e[i]!);
   const long = e[order[0]!]!, mid = e[order[1]!]!, thin = e[order[2]!]!;
-  if (long < 0.12 || thin < 0.03) return null;
+  // Open things such as tripods and saw-horses fill little of their box and cast no blob.
+  if (long < 0.12 || thin < 0.03 || volume(g) < 0.28 * s.x * s.y * s.z) return null;
   const r = Math.min(Math.sqrt(mid * thin) / 2, 0.3), half = Math.max(long / 2 - r, 0.001);
   const axis = new THREE.Vector3().setComponent(order[0]!, half);
   return { a: c.clone().sub(axis), b: c.clone().add(axis), r };
+}
+function volume(g: THREE.BufferGeometry): number {
+  const p = g.getAttribute('position'), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  let v = 0;
+  for (let i = 0; i + 2 < p.count; i += 3) v += a.fromBufferAttribute(p, i).dot(b.fromBufferAttribute(p, i + 1).cross(c.fromBufferAttribute(p, i + 2))) / 6;
+  return Math.abs(v);
 }

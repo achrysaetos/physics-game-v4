@@ -171,6 +171,7 @@ export interface RenderOptions {
 export type DebugView =
   | 'albedo' | 'normal' | 'rough' | 'irradiance' | 'ao' | 'sun' | 'velocity' | 'ssr' | 'air' | 'flash';
 
+/** What lies under a pixel. Glass panes are looked through, as an eye would. */
 export interface PickResult {
   point: [number, number, number];
   normal: [number, number, number];
@@ -181,6 +182,5 @@ export interface PickResult {
     | { kind: 'person'; index: number; segment: number }
     | { kind: 'gun'; index: number; part: number }
     | { kind: 'round'; index: number }
-    | { kind: 'shard'; index: number }
-    | { kind: 'pane'; index: number };
+    | { kind: 'shard'; index: number };
 }

@@ -44,8 +44,9 @@ export class Air {
     (this.box.uAirSize!.value as THREE.Vector3).set(room.size[0], room.size[1], room.size[2]);
   }
 
-  update(f: FrameInput, cam: THREE.Vector3, extra: Float32Array): void {
+  update(f: FrameInput, cam: THREE.Vector3): void {
     this.setGrid(f.air);
+    const extra = threads(f);
     const S = STRIDE.grains, n = f.grains.length / S, m = extra.length / S, total = n + m;
     const g = this.grains.geometry as THREE.InstancedBufferGeometry;
     if (this.pos.length < total * 4) {
@@ -83,3 +84,21 @@ function grid(data: Uint8Array, x: number, y: number, z: number): THREE.Data3DTe
   return t;
 }
 const emptyGrid = () => grid(new Uint8Array(1), 1, 1, 1);
+
+/** Beads of smoke along the thread that rises from each case still hot. A pure function of the frame. */
+function threads(f: FrameInput): number[] {
+  const S = STRIDE.rounds, R = f.rounds, out: number[] = [], t = f.time;
+  for (let o = 0; o < R.length; o += S) {
+    const heat = R[o + 8]!;
+    if (heat < 0.12 || R[o]! % 2 === 0) continue;
+    // The open mouth is the case's +Z end.
+    const x = R[o + 4]!, y = R[o + 5]!, z = R[o + 6]!, w = R[o + 7]!, m = 0.009, seed = (o * 0.6180339) % 1;
+    const px = R[o + 1]! + 2 * (x * z + w * y) * m, py = R[o + 2]! + 2 * (y * z - w * x) * m, pz = R[o + 3]! + (1 - 2 * (x * x + y * y)) * m;
+    for (let i = 0; i < 34; i++) {
+      const s = (i / 34) * (0.10 + 0.16 * heat), k = s * 26, wave = s * s * 14;
+      out.push(px + wave * 0.05 * Math.sin(k - t * 7 + seed * 20) + 0.02 * s, py + s, pz + wave * 0.05 * Math.sin(k * 0.8 - t * 5.4 + seed * 31),
+        0.0018 + s * 0.035, 0.5 * heat * (1 - i / 34), 1, 0, (seed + i * 0.0137) % 1);
+    }
+  }
+  return out;
+}
