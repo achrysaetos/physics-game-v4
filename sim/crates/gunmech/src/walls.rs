@@ -136,19 +136,36 @@ impl Walls<'_> {
     /// A corner of the walls against the side of a cartridge. `way` is 1 for a corner above it, -1 below.
     #[allow(clippy::too_many_arguments)]
     pub fn edge(&self, id: u32, c: &Cart, corner: DVec2, way: f64, long: f64, hull: impl Fn(f64) -> f64, out: &mut Presses) {
+        self.brink(id, c, corner, way, long, 0.0, hull, out);
+    }
+
+    /// The same for a corner that no head can run into from behind, like the mouth of a tube that the head has
+    /// just left: up to `deep` it presses on the side all the same.
+    #[allow(clippy::too_many_arguments)]
+    pub fn brink(&self, id: u32, c: &Cart, corner: DVec2, way: f64, long: f64, deep: f64, hull: impl Fn(f64) -> f64, out: &mut Presses) {
         let rel = self.world(corner) - c.head();
         let t = rel.dot(c.a);
         if t > 0.0 && t < long {
             let n = c.a.perp() * -way;
             let pen = hull(t) - rel.dot(c.a.perp()) * way;
             // Nearer to the flat of the head than to the side, the corner has run into the head.
-            if pen < t {
+            if pen < t.max(deep) {
                 out.add(id, corner, p2(n.dot(self.axis), n.dot(self.axis.perp())), pen);
             }
         }
     }
 
     /// Put the contacts on the cartridge. Returns the load on the coordinate that carries the walls.
+    /// A corner of the walls that has run into the flat of a cartridge, `end` from its head and `r` wide.
+    pub fn flat(&self, id: u32, c: &Cart, corner: DVec2, end: f64, r: f64, out: &mut Presses) {
+        let rel = self.world(corner) - c.head();
+        let (t, u) = (rel.dot(c.a), rel.dot(c.a.perp()));
+        if u.abs() < r {
+            let (n, pen) = if end > 0.0 { (-c.a, end - t) } else { (c.a, t) };
+            out.add(id, corner, p2(n.dot(self.axis), n.dot(self.axis.perp())), pen);
+        }
+    }
+
     pub fn press(&self, hits: &mut Hits, spot: u32, c: &mut Cart, all: &Presses, hit: impl Fn(DVec2) -> Hit) -> f64 {
         let mut load = 0.0;
         for &(id, p, nl, pen) in &all.list[..all.n] {

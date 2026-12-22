@@ -100,6 +100,7 @@ window.shoot = async (query) => {
       console.log(costs.sort((x, y) => y.ms - x.ms).slice(0, 24).map((c) => `${c.ms.toFixed(0)} ms ${c.what}`).join('\n'));
     }
     if (q.has('memory')) console.log(memory());
+    if (q.has('meter')) { const d = new Float32Array(4); renderer.three.readRenderTargetPixels((renderer as unknown as { meters: THREE.WebGLRenderTarget[] }).meters[1]!, 0, 0, 1, 1, d); console.log(`${name}: lens opened by ${d[0]!.toFixed(2)} stops, light ${d[1]!.toFixed(2)}`); }
     if (q.has('tally')) {
       // Where the triangles are.
       const sums = new Map<string, number>();

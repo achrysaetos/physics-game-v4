@@ -134,6 +134,9 @@ pub struct Material {
     pub mu: f64,
     pub rest: f64,
     pub hz: f64,
+    /// Restitution of the head and of the mouth on concrete, for a round whose ends are not alike.
+    #[serde(default)]
+    pub ends: Option<[f64; 2]>,
 }
 
 /// Mass, centre and inertia of a set of shapes scaled to a total mass (density 1 weighting).

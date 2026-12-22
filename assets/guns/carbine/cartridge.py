@@ -35,6 +35,11 @@ def cannelure(s):
     return s - ring
 
 
+def silhouette(spent):
+    """Outline of the whole round, to look for overlaps."""
+    return case_outside() + ([] if spent else bullet_profile(A.case_length + 0.05))
+
+
 def live():
     s = head(lathe("z", case_outside(), n=N), STAMP).paint("brass")
     s = s - rod("z", (0, 0), A.bullet_r + 0.02, A.case_length - 0.9, 60, n=N)

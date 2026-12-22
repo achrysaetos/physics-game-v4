@@ -70,7 +70,7 @@ class Gun:
             bpy.data.objects.remove(o)
         self.rounds = []
         for spent, p in f["rounds"]:
-            self._round("empty" if spent else "live", p, put)
+            self._round("empty" if spent & 1 else "live", p, put)
         if f.get("bullet"):
             b = f["bullet"]
             self._round("bullet", (*b, 0, 0, 0, 1), put)
