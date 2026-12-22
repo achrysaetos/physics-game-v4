@@ -52,7 +52,8 @@ interface Command {
 type Report = SoundStats | { error: string };
 
 export async function createSound(options: SoundOptions = {}): Promise<Sound> {
-  const context = new AudioContext({ latencyHint: 'interactive', sampleRate: 48_000 });
+  // A fall into the box of screws costs several blocks' worth at once; 20 ms of buffer evens it out and is still no later than the picture.
+  const context = new AudioContext({ latencyHint: 0.02, sampleRate: 48_000 });
   const module = URL.createObjectURL(new Blob([processorSource], { type: 'text/javascript' }));
   try {
     const url = options.wasmUrl ?? new URL(`${import.meta.env.BASE_URL}assets/audio/sound.wasm`, document.baseURI).href;

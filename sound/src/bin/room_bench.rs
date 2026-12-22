@@ -4,6 +4,7 @@
 use sound::dsp::*;
 use sound::engine::Engine;
 use sound::field::Field;
+use sound::haze::{Bus, Haze};
 use sound::space::*;
 use std::time::Instant;
 
@@ -16,6 +17,7 @@ fn main() {
         let dt = scale as f64 / 48_000.0;
         let mut map = TimeMap::new(dt, REACH + 0.1);
         let mut field = Field::new(&e.room);
+        let mut haze = Haze::new();
         let mut rng = Rng::new(5);
         let mut em: Vec<Emitter> = (0..13).map(|i| Emitter::new(i < 3)).collect();
         for (i, x) in em.iter_mut().enumerate() {
@@ -34,6 +36,7 @@ fn main() {
             let mut near: Ears = [[[0.0; MAX_BLOCK]; 4]; 2];
             let mut rest = near;
             let mut mix = [Mixer::new(), Mixer::new()];
+            let mut buses = std::array::from_fn(|_| Bus::new());
             let mut out = [[0.0f32; MAX_BLOCK]; 2];
             let mut part = [0.0f64; 5];
             let mut lap = Instant::now();
@@ -52,10 +55,11 @@ fn main() {
                     x.look(&now, &field);
                 }
                 mark(1);
-                x.hear(&b, &map, &now, &mut field, &mut mix, &mut near, &mut rest);
+                x.hear(&b, &map, &now, &mut field, &mut near, &mut buses);
                 x.outer_ear(&mut near, 128, &now, &k, &mut out);
                 mark(2);
             }
+            haze.run(&b, &map, &field.bands, false, &mut buses, &mut rest);
             field.run(&b, &map, &k, &mut mix, &mut rest);
             mix.iter_mut().zip(&mut rest).for_each(|(m, o)| m.flush(128, o));
             mark(3);
