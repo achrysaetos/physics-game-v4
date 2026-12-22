@@ -50,8 +50,8 @@ pub struct World {
     pub joints: Vec<Joint>,
     pub holds: Vec<Hold>,
     pub pairs: Vec<Pair>,
-    /// Contacts between sleepers, kept aside until something wakes.
-    parked: Vec<Pair>,
+    /// Contacts between sleepers, kept aside until something wakes. Saved worlds share them.
+    parked: Arc<Vec<Pair>>,
     pub people: Vec<Person>,
     pub guns: Vec<Gun>,
     pub rounds: Vec<LooseRound>,
@@ -129,7 +129,7 @@ impl World {
     pub fn new(mats: Vec<Material>) -> Self {
         let mut w = World {
             tick: 0, rates: Rates::at(6000.0), gravity: v3(0.0, -G, 0.0), mats: Arc::new(mats),
-            kin: vec![], bodies: vec![], colliders: vec![], joints: vec![], holds: vec![], pairs: vec![], parked: vec![], people: vec![],
+            kin: vec![], bodies: vec![], colliders: vec![], joints: vec![], holds: vec![], pairs: vec![], parked: Arc::new(vec![]), people: vec![],
             guns: vec![], rounds: vec![], mags: vec![], apart: vec![],
             bangs: vec![], events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], lanes: Default::default(), awake_joints: vec![],
             statics: Arc::new(Grid::default()), sleepers: Arc::new(Grid::default()), movers: Arc::new(Grid::default()), tracking: false,
@@ -420,7 +420,7 @@ impl World {
     fn pair_up(&mut self, changed: bool, early: f64) {
         if changed && !self.parked.is_empty() {
             let mut all = std::mem::take(&mut self.pairs);
-            all.append(&mut self.parked);
+            all.append(&mut Arc::unwrap_or_clone(std::mem::take(&mut self.parked)));
             all.sort_by_key(|p| p.key);
             self.pairs = all;
         }
@@ -479,8 +479,9 @@ impl World {
         }
         for p in oi { if resting(self, &p) { out.push(p); } }
         if changed {
-            let (parked, live) = out.into_iter().partition(|p| resting(self, p));
-            self.parked = parked;
+            let (mut parked, live): (Vec<Pair>, Vec<Pair>) = out.into_iter().partition(|p| resting(self, p));
+            parked.retain(|p| !p.pts.is_empty());
+            self.parked = Arc::new(parked);
             out = live;
         }
         self.pairs = out;

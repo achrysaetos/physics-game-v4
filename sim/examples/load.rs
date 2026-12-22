@@ -1,5 +1,16 @@
 //! load [quiet|panic] [SECONDS]: what the browser is asked to do in `web/tools/speed.mjs`, natively, for a profiler. Prints ms a picture and the world's hash.
 use sim::math::*; use sim::person::{self, *}; use sim::play::{Input, Play}; use sim::scene; use sim::world::*; use std::sync::Arc;
+
+struct Meter;
+static HEAP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+unsafe impl std::alloc::GlobalAlloc for Meter {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 { HEAP.fetch_add(l.size(), std::sync::atomic::Ordering::Relaxed); std::alloc::System.alloc(l) }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) { HEAP.fetch_sub(l.size(), std::sync::atomic::Ordering::Relaxed); std::alloc::System.dealloc(p, l) }
+}
+#[global_allocator]
+static METER: Meter = Meter;
+fn heap() -> usize { HEAP.load(std::sync::atomic::Ordering::Relaxed) }
+
 /// The last second, by a name a profiler can be told to begin at.
 #[no_mangle]
 #[inline(never)]
@@ -34,8 +45,20 @@ fn main() {
             for (f, v) in [(0, 1.0), (6, 0.0)] { if [30, 50, 90, 110, 130, 150].contains(&(k as i64 - f)) { g.input(Input { kind: 3, a: [0.0, v, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }); } }
         }
         let c = std::time::Instant::now(); if k + 60 >= (secs * 60.0) as u64 { last_second(&mut g, n) } else { g.run(n) } ms.push(c.elapsed().as_secs_f64() * 1e3);
+        if k % 60 == 59 { let w = &g.world; let mut kinds = [0; 12]; for s in &w.specks.all { if s.size > 0.0 && !s.resting() { kinds[(s.kind as usize).min(11)] += 1; } } println!("{} s: specks {} of kinds {kinds:?}, pieces {}", k / 60 + 1, w.specks.moving(), w.debris.moving()); }
     }
     for (i, s) in ms.chunks(60).enumerate() { let mut s = s.to_vec(); s.sort_by(f64::total_cmp); println!("{i} s  middle {:.1}  one in ten {:.1}  worst {:.1}", s[s.len() / 2], s[s.len() * 9 / 10], s[s.len() - 1]); }
     let w = &g.world;
+    if std::env::var("WHO").is_ok() {
+        for s in w.specks.all.iter().filter(|s| s.size > 0.0 && !s.resting() && s.kind == 1).step_by(40) { println!("crumb at {:.3?} v {:.3?} size {:.5} hit {:?} next in {}", s.pos.to_array(), s.vel.to_array(), s.size, s.hit, s.next as i64 - w.tick as i64); }
+        for c in w.debris.chips.iter().filter(|c| c.alive && c.on.is_none()) { println!("piece {} at {:.3?} v {:.3} w {:.2} reach {:.4} still {:.3} near {:?} glass {}", c.mat, c.x.to_array(), c.v.length(), c.w.length(), c.reach, c.still, c.near.iter().map(|&k| w.bodies[w.colliders[k as usize].body as usize].tag).collect::<Vec<_>>(), c.glass.is_some()); }
+    }
+    if std::env::var("COPY").is_ok() {
+        struct Count; 
+        macro_rules! t { ($($f:ident),*) => { $( { let mut best = f64::INFINITY; let mut left = 0; for _ in 0..5 { let b = heap(); let c = std::time::Instant::now(); let x = w.$f.clone(); best = best.min(c.elapsed().as_secs_f64() * 1e3); left = heap() - b; drop(x); } println!("{:>10} {best:.3} ms {:>7} kB", stringify!($f), left / 1024); } )* } }
+        let _ = Count;
+        t!(kin, bodies, colliders, joints, holds, pairs, people, guns, rounds, mags, damage, debris, specks, gas, air, events);
+        let b = heap(); let c = std::time::Instant::now(); let x = w.clone(); println!("all {:.2} ms {} kB", c.elapsed().as_secs_f64() * 1e3, (heap() - b) / 1024); drop(x);
+    }
     println!("hash {:x}  awake {}  long steps {}  pairs {} active {}", w.hash(), w.bodies.iter().filter(|b| b.awake).count(), w.bodies.iter().filter(|b| b.awake && b.easy).count(), w.pairs.len(), w.active.len());
 }

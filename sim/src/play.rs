@@ -87,10 +87,11 @@ impl Play {
             if self.world.tick > self.head {
                 self.head = self.world.tick;
                 if self.world.tick % every == 0 {
-                    let mut k = self.world.clone();
-                    k.events.clear();
-                    k.gas.glow.clear();
-                    self.keys.push_back(k);
+                    let w = &mut self.world;
+                    let (events, glow) = (std::mem::take(&mut w.events), std::mem::take(&mut w.gas.glow));
+                    self.keys.push_back(w.clone());
+                    w.events = events;
+                    w.gas.glow = glow;
                     if self.keys.len() > KEYS { self.keys.pop_front(); }
                 }
             }
