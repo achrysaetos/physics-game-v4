@@ -8,3 +8,17 @@ Caches: `pistol`. Paths: `sim/crates/gunmech/`, `spec/pistol.json`, `spec/carbin
 3. **The pump shotgun** now has a thread of its own: `docs/briefs/shotgun.md`.
    Same standard of simulation for each: every part has mass, travel and springs, every round is a body, all outcomes from forces, exact momentum balance, deterministic, `Clone`, events for sound with a `sounds` table, jams that arise from short strokes and loose holds. Same interface as `Pistol` (make it a trait if that helps), so the shooter's hands can use any of them: grip points for both hands, forces on slide, charging handle, pump and loading port.
    Original designs without brand marks, plausible at game level, no manufacturing drawings.
+
+## Where the carbine stands (paused 2026-12-22)
+
+Cal agreed to pause it until walking, getting up, hit reactions and hands are right. What is there works and is merged with the rest:
+
+- The mechanism with its tests, its sounds, the model with every moving part, live and fired cartridges, the red dot's glass, and textures at 4096. Strips of one cycle: `/mnt/project-files/proof/carbine/`.
+- The game page reads its parts and sounds, but loads only the pistol's model: `this.guns` in `web/src/sim/game.ts` has to list the carbine once somebody holds one.
+
+Left to do:
+
+- Nobody holds it yet. The grip points are in `spec/carbine.json`.
+- Bake it once more (`bash assets/guns/common/make.sh carbine /tmp/carbine 4096`, about ten minutes). `carbine.glb` is older than the repair of `kit.inset`, so chamfers wider than the rounding of their corner may show a small fold on the trigger, disconnector, bolt catch, latch of the charging handle and rear corners of the upper receiver.
+- The strip at 0.17 ms stops as the case tips out of the port. Let it run from frame 36 to 155 in `assets/guns/carbine/views.py` to show the case leave.
+- No fresh reviewer has judged it.

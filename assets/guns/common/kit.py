@@ -89,8 +89,21 @@ def inset(pts, d):
         e0, e1 = e0 / np.linalg.norm(e0), e1 / np.linalg.norm(e1)
         n0, n1 = np.array([-e0[1], e0[0]]), np.array([-e1[1], e1[0]])
         k = 1 + n0 @ n1
-        out.append(tuple(p + (n0 + n1) * d / max(k, 0.3)))
-    return out
+        out.append(p + (n0 + n1) * d / max(k, 0.3))
+    # A rounded corner tighter than `d` turns inside out. All its points go where the sides beside it meet.
+    turned = [(out[(i + 1) % n] - out[i]) @ (np.array(pts[(i + 1) % n]) - np.array(pts[i])) <= 0 for i in range(n)]
+    for i in range(n):
+        if turned[i] and not turned[i - 1]:
+            run = [i]
+            while turned[run[-1] % n]:
+                run.append(run[-1] + 1)
+            a, b = (np.array(pts[j % n]) - np.array(pts[(j - 1) % n]) for j in (run[0], run[-1] + 1))
+            gap = out[run[-1] % n] - out[run[0]]
+            t = (gap[0] * b[1] - gap[1] * b[0]) / (a[0] * b[1] - a[1] * b[0])
+            corner = out[run[0]] + a * t
+            for j in run:
+                out[j % n] = corner
+    return [tuple(q) for q in out]
 
 
 def hull(points):
