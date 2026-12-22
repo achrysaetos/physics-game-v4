@@ -50,10 +50,14 @@ pub struct World {
     pub joints: Vec<Joint>,
     pub holds: Vec<Hold>,
     pub pairs: Vec<Pair>,
+    /// The room the pairs of the search before last took up. It is megabytes, and new memory costs more than filling it.
+    spare: Vec<Pair>,
     /// Contacts between sleepers, kept aside until something wakes. Saved worlds share them.
     parked: Arc<Vec<Pair>>,
     pub people: Vec<Person>,
     pub guns: Vec<Gun>,
+    /// How far points are from the metal of each kind of gun, for skin that touches it.
+    pub fields: Vec<Option<std::sync::Arc<crate::gun::field::Field>>>,
     pub rounds: Vec<LooseRound>,
     pub mags: Vec<LooseMag>,
     pub stands: Vec<gun::stand::Stand>,
@@ -87,6 +91,9 @@ pub struct World {
     pub hand: Option<crate::hand::Hand>,
     /// Contacts that ended their first few milliseconds during this step.
     pub knocks: Vec<Knock>,
+    pub rub: crate::rub::Rub,
+    pub cartons: Vec<crate::carton::Carton>,
+    pub pinched: Vec<crate::pinch::Pinch>,
 }
 
 /// How far a body has come, for knowing what cannot have met yet without looking.
@@ -130,15 +137,23 @@ impl World {
     pub fn new(mats: Vec<Material>) -> Self {
         let mut w = World {
             tick: 0, rates: Rates::at(6000.0), gravity: v3(0.0, -G, 0.0), mats: Arc::new(mats),
-            kin: vec![], bodies: vec![], colliders: vec![], joints: vec![], holds: vec![], pairs: vec![], parked: Arc::new(vec![]), people: vec![],
-            guns: vec![], rounds: vec![], mags: vec![], stands: vec![], apart: vec![],
+            kin: vec![], bodies: vec![], colliders: vec![], joints: vec![], holds: vec![], pairs: vec![], spare: vec![], parked: Arc::new(vec![]), people: vec![],
+            guns: vec![], fields: vec![], rounds: vec![], mags: vec![], stands: vec![], apart: vec![],
             bangs: vec![], events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], lanes: Default::default(), awake_joints: vec![],
             statics: Arc::new(Grid::default()), sleepers: Arc::new(Grid::default()), movers: Arc::new(Grid::default()), tracking: false,
             grid_dirty: true, sleep_dirty: true, way: vec![], next_group: 1,
-            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), gas: Gas::default(), air: Air::default(), knocks: vec![], hand: None,
+            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), gas: Gas::default(), air: Air::default(), knocks: vec![], rub: Default::default(), cartons: vec![], pinched: vec![], hand: None,
         };
         w.add_body(0.0, V3::ZERO, M3::ZERO, V3::ZERO, Q::IDENTITY, Tag::Static);
         w
+    }
+
+    /// Learns how far points are from a kind of gun: the bytes of its `.field` file.
+    pub fn know(&mut self, kind: usize, field: &[u8]) -> bool {
+        let Some(f) = crate::gun::field::Field::read(field) else { return false };
+        if self.fields.len() <= kind { self.fields.resize(kind + 1, None); }
+        self.fields[kind] = Some(Arc::new(f));
+        true
     }
 
     pub fn time(&self) -> f64 { self.tick as f64 * self.rates.h }
@@ -159,7 +174,7 @@ impl World {
         });
         self.bodies.push(Body {
             m, inertia, inv_inertia: inv, com, tag, awake: dynamic, can_sleep: true, still: 0.0, slow: false, was: (V3::ZERO, Q::IDENTITY), group: 0, easy: false,
-            colliders: vec![], alive: true, lin_damp: 0.0, ang_damp: 0.0,
+            colliders: vec![], alive: true, wrap: None, lin_damp: 0.0, ang_damp: 0.0,
         });
         self.sleep_dirty = true;
         (self.kin.len() - 1) as u32
@@ -168,16 +183,21 @@ impl World {
     /// `local` is in the body's authoring frame.
     pub fn add_collider(&mut self, body: u32, shape: SharedShape, local: Pose, mat: u16, layer: u32, mask: u32) -> u32 {
         let com = self.bodies[body as usize].com;
-        let half = shape.as_cuboid().map(|c| c.half_extents);
         let local = Pose::from_parts(local.translation - com, local.rotation);
-        let verts = shape.as_convex_polyhedron().map(|c| Arc::new(c.points().to_vec()));
-        let planes = shape.as_convex_polyhedron().map(|c| Arc::new(c.faces().iter().map(|f| (f.normal, f.normal.dot(c.points()[c.vertices_adj_to_face()[f.first_vertex_or_edge as usize] as usize]))).collect::<Vec<_>>()));
-        let bb = shape.compute_local_aabb();
-        self.colliders.push(Collider { body, shape, local, mat, layer, mask, round: None, half, verts, bc: bb.center(), bh: bb.half_extents(), fibre: V3::ZERO, planes, firm: 1.0, rod: false, drag: 0.0, ghost: false, alive: true });
+        self.colliders.push(Collider { body, shape: shape.clone(), local, mat, layer, mask, round: None, half: None, verts: None, bc: V3::ZERO, bh: V3::ZERO, fibre: V3::ZERO, planes: None, firm: 1.0, rod: false, drag: 0.0, ghost: false, alive: true });
         let id = (self.colliders.len() - 1) as u32;
+        self.colliders[id as usize].form(shape);
         self.bodies[body as usize].colliders.push(id);
         if body == 0 { self.grid_dirty = true } else { self.sleep_dirty = true }
         id
+    }
+
+    /// Give a collider another form where it is, a hand that opens.
+    pub fn reform(&mut self, c: u32, shape: SharedShape) {
+        self.colliders[c as usize].form(shape);
+        self.pairs.retain(|p| p.ca != c && p.cb != c);
+        self.active.clear();
+        self.sleep_dirty = true;
     }
 
     pub fn add_static_box(&mut self, half: V3, pos: V3, q: Q, mat: u16) -> u32 {
@@ -417,6 +437,13 @@ impl World {
         }
     }
 
+    /// Some of the solids of `b` have moved in it by up to `shift`.
+    pub(crate) fn reshaped(&mut self, b: u32, shift: f64) {
+        let Some(w) = self.way.get_mut(b as usize) else { return };
+        w.come += shift;
+        w.reach += shift;
+    }
+
     /// Lists what may meet before anything has moved further than is allowed for here.
     fn pair_up(&mut self, changed: bool, early: f64) {
         if changed && !self.parked.is_empty() {
@@ -429,7 +456,9 @@ impl World {
         for &b in &self.awake {
             let k = self.kin_at(b, early);
             let w = &mut self.way[b as usize];
-            let room = 0.006 + 3.0 * (w.soon - w.come);
+            // Small things lie in heaps, where a wide search finds everything in the heap.
+            let (least, times) = if w.reach < 0.06 { (0.001, 1.0) } else { (0.006, 3.0) };
+            let room = least + times * (w.soon - w.come);
             w.good = w.come + room;
             let m = 0.5 * MARGIN + room;
             for &c in &self.bodies[b as usize].colliders {
@@ -462,23 +491,21 @@ impl World {
         keys.sort_unstable();
         keys.dedup();
 
-        let old = std::mem::take(&mut self.pairs);
-        let mut out: Vec<Pair> = Vec::with_capacity(keys.len() + 16);
-        let mut oi = old.into_iter().peekable();
+        let mut old = std::mem::take(&mut self.pairs);
+        let mut out = std::mem::take(&mut self.spare);
+        out.reserve(keys.len() + 16);
+        // A pair is a kilobyte or two. Cloned, it is copied once, straight to its place, and only as many points as it has.
+        let mut oi = old.iter().peekable();
         let resting = |w: &World, p: &Pair| !w.bodies[p.a as usize].awake && !w.bodies[p.b as usize].awake;
         for (key, lo, hi) in keys {
-            while oi.peek().map_or(false, |p| p.key < key) {
-                let p = oi.next().unwrap();
-                if resting(self, &p) { out.push(p); }
-            }
-            out.push(if oi.peek().map_or(false, |p| p.key == key) { oi.next().unwrap() } else {
-                let (ca, cb) = (&self.colliders[lo as usize], &self.colliders[hi as usize]);
-                let mut p = Pair::new(key, lo, hi, ca, cb, &self.mats);
-                if let (Tag::Segment { person: x, seg: s }, Tag::Segment { person: y, seg: t }) = (self.bodies[ca.body as usize].tag, self.bodies[cb.body as usize].tag) { if x == y { p.give = crate::person::flesh_give(s, t); } }
-                p
-            });
+            while let Some(p) = oi.next_if(|p| p.key < key) { if resting(self, p) { out.push(p.clone()); } }
+            if let Some(p) = oi.next_if(|p| p.key == key) { out.push(p.clone()); continue; }
+            let (ca, cb) = (&self.colliders[lo as usize], &self.colliders[hi as usize]);
+            let mut p = Pair::new(key, lo, hi, ca, cb, &self.mats);
+            if let (Tag::Segment { person: x, seg: s }, Tag::Segment { person: y, seg: t }) = (self.bodies[ca.body as usize].tag, self.bodies[cb.body as usize].tag) { if x == y { p.give = crate::person::flesh_give(s, t); } }
+            out.push(p);
         }
-        for p in oi { if resting(self, &p) { out.push(p); } }
+        for p in oi { if resting(self, p) { out.push(p.clone()); } }
         if changed {
             let (mut parked, live): (Vec<Pair>, Vec<Pair>) = out.into_iter().partition(|p| resting(self, p));
             parked.retain(|p| !p.pts.is_empty());
@@ -486,6 +513,8 @@ impl World {
             out = live;
         }
         self.pairs = out;
+        old.clear();
+        self.spare = old;
     }
 
     fn list_active(&mut self) {
@@ -584,9 +613,12 @@ impl World {
         k
     }
 
+    /// A body as it is now, though it may have been moved further already.
+    pub fn now(&self, b: u32) -> Kin { self.kin_at(b, self.early()) }
+
     /// Where the authoring frame of a body is now, for eyes.
     pub fn shown(&self, b: u32) -> (V3, Q) {
-        let k = self.kin_at(b, self.early());
+        let k = self.now(b);
         (k.x - k.q * self.bodies[b as usize].com, k.q)
     }
 
@@ -602,6 +634,7 @@ impl World {
         gun::stand::step(self);
         gun::step(self);
         crate::hand::step(self);
+        if self.tick % self.rates.collide == 0 { crate::pinch::step(self); crate::carton::step(self); }
         if self.tick % self.rates.collide == 0 || self.sleep_dirty || self.grid_dirty { self.collide(); }
         self.solve(h);
         self.tick += 1;
@@ -609,6 +642,7 @@ impl World {
         if self.tick % ((0.02 / h) as u64).max(1) == 0 { self.rest(0.02); }
         if self.record_events && self.tick % ((h.recip() / 240.0) as u64).max(1) == 0 { self.slides(); }
         if !self.tracking && self.busy() { self.collide(); }
+        crate::rub::step(self);
         let mut d = std::mem::take(&mut self.damage);
         d.step(self);
         self.damage = d;
@@ -754,12 +788,15 @@ impl World {
                 // Soles, cloth and flesh are heard for as long as they take up weight, not only when they slip.
                 let presses = p.hz <= 140.0 && more.abs() > 4.0 + 0.1 * f;
                 let pos = self.kin[p.a as usize].x + p.pts[0].ra;
-                if (v > 0.03 && f > 0.01) || presses {
+                // Of a hundred screws that shift in a heap, the few that really scrape are heard.
+                let crumb = |b: u32| b != 0 && self.bodies[b as usize].m < 0.01 && matches!(self.bodies[b as usize].tag, Tag::Prop(_));
+                let faint = if crumb(p.a) || crumb(p.b) { 0.02 } else { 0.0 };
+                if (v > 0.03 && f > 0.01 && f * v >= faint) || presses {
                     self.events.push(Event::new(SLIDE, self.tick, p.a, p.b, p.ma, p.mb, pos, p.n, [f, v, more, win]));
                 } else if p.crr > 0.0 && p.flat.is_some() {
                     let w = (self.kin[p.b as usize].w - self.kin[p.a as usize].w).length();
                     let r = self.colliders[p.ca as usize].round.or(self.colliders[p.cb as usize].round).map_or(0.005, |r| r.r0);
-                    if w * r > 0.01 { self.events.push(Event::new(ROLL, self.tick, p.a, p.b, p.ma, p.mb, pos, p.n, [f, w * r, r, win])); }
+                    if w * r > 0.01 && f * w * r >= faint * 0.05 { self.events.push(Event::new(ROLL, self.tick, p.a, p.b, p.ma, p.mb, pos, p.n, [f, w * r, r, win])); }
                 }
             }
             p.slide_f = f;
@@ -934,6 +971,7 @@ impl World {
             for x in [k.x.x, k.x.y, k.x.z, k.q.x, k.q.y, k.q.z, k.q.w, k.v.x, k.v.y, k.v.z, k.w.x, k.w.y, k.w.z] { eat(x); }
         }
         for s in self.people.iter().filter_map(|p| p.soft.as_ref()) { s.eat(&mut eat); }
+        for f in self.people.iter().filter_map(|p| p.flesh.as_ref()) { f.eat(&mut eat); }
         h
     }
 }

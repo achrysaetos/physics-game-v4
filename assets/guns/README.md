@@ -37,9 +37,11 @@ A view is `eye/target/width`, or a name from `look.py` or `views.py`.
 - Hooks, notches and stops have to meet where the mechanism holds them. Look at a posed picture of the parts by themselves.
 - Give booleans 0.05 mm to bite on. Two faces in one plane fail without a word, or leave slivers.
 - A triangle thinner than a few micrometres shows as a row of odd bright pixels, and a gap that narrow as a row of dark ones at the closest zoom. `kit.comb` takes such triangles out and closes the gap after the edges are rounded. `finish` calls it for every body.
+- A patch in the paint of another surface, with sharp borders and on a flat side, is two levels of one chart laid on each other. `build.Sheet` keeps a chart from growing over itself.
 - In Blender, joining two corners of one face that are not neighbours deletes the face without a word. Cut faces into triangles before `remove_doubles`, and look at the baked gun for holes.
 - An outline that crosses itself makes a hole in `sdf.polygon`. Draw it before you use it.
 - A prism with rounded corners and holes in its sides needs `s.field = sdf.Extruded(outline), np.zeros(3)`. Otherwise the light shows the triangles between the holes.
 - Rounding in a distance field also rounds where a body is cut off. Pass a function in place of the silhouette and cut after rounding.
 - Pictures inside a GLB are cached by name in the browser, so names carry the file's stem. Normal maps are green-up. Springs carry a shape key `compress`.
 - Judge at 2048. Fine patterns need about eight texels per bump, so only 4096 shows them as they will be. One file has to stay under 25 MB.
+- A line finer than a texel breaks into dashes and specks. The layers in `common/skin.py` fade what a texel cannot hold; when `finish.py` calls `streaks`, `fbm` or `hairlines` itself, pass `s.grain`, and scale a sine by `held(half its pitch, s.grain)`.

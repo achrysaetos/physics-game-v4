@@ -55,12 +55,13 @@ void main() {
   }
   if (!found) discard;
   vec3 hit = at + dir * t, w = vWorld + toWorld(dir) * t;
+  if (cutDown(w, 0.2)) discard;
   float zs = texelFetch(gDepth, ivec2(gl_FragCoord.xy), 0).r;
   float behind = (zs < 1.0 ? linearDepth(zs) : 1e4) - dot(w - uCam, uCamFwd);
   if (behind < -0.0015) discard;
 
   float px = length(w - uCam) * uProjInfo.y * 2.0 * uRes.w;
   vec4 turn = vec4(-vQuat.xyz, vQuat.w), g = diceLight(d, c, vec3(hit.xy + vBox.xy, hit.z), dir, n, h, turn, w, sunHard(w + toWorld(n) * 0.002), px, 1.0 - smoothstep(0.02, 0.06, behind));
-  o = vec4(g.rgb, 1.0 - g.a);
+  o = vec4(eased(g.rgb, 1.0 - g.a, 3.6), 1.0 - g.a);
 }
 #endif

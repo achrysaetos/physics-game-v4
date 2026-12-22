@@ -7,7 +7,7 @@ export type Deed = readonly [kind: number, ...args: number[]];
 export interface Cue { after: number; deed: Deed; on?: { person: number; segment: number } }
 
 /** The arrays of `Views` in sim/src/view.rs, in its order. */
-export const VIEW = ['bodies', 'bones', 'fingers', 'face', 'wounds', 'guns', 'rounds', 'bullets', 'shards', 'marks', 'grains', 'light', 'events', 'panes', 'air', 'ids', 'clouds', 'glow', 'soft'] as const;
+export const VIEW = ['bodies', 'bones', 'fingers', 'face', 'wounds', 'guns', 'rounds', 'bullets', 'shards', 'marks', 'grains', 'light', 'events', 'panes', 'air', 'ids', 'clouds', 'glow', 'soft', 'folds'] as const;
 export type ViewName = (typeof VIEW)[number];
 
 export interface Cast { id: string; def: string; x: number; y: number; z: number; yaw: number; limp?: boolean | undefined; armed?: number | undefined; untaught?: boolean | undefined }
@@ -23,8 +23,10 @@ export interface Setup {
   stands: readonly Stand[];
   /** Weights of the balance controller, when there are any. */
   brain: string | null;
-  /** Folder of the clothes' cages, `<id>.cage`; without one the clothes stay as skinned. */
+  /** Folder of the clothes' cages, `<id>.cage`, and of what flesh hangs on, `<id>.flesh`; without one both stay as skinned. */
   soft: string | null;
+  /** The shape of each kind of gun, for skin that closes on it. */
+  fields: readonly string[];
   /** Seconds the room gets to come to rest before it is shown. */
   settle: number;
 }
@@ -36,7 +38,7 @@ export type Move =
   /** To a moment that has been, for looking only; ask again until it comes. `spacing` is how far apart, in base steps, pictures are wanted. */
   | { look: number; spacing: number };
 
-export interface Ask { n: number; deeds: readonly Deed[]; move: Move; overlay: boolean; spare: ArrayBuffer | null }
+export interface Ask { n: number; deeds: readonly Deed[]; move: Move; overlay: boolean; /** Near enough to see the skin of a hand give way. */ fine: boolean; spare: ArrayBuffer | null }
 
 export interface Reply {
   n: number;

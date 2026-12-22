@@ -78,9 +78,12 @@ def tube(path, r, n=12, caps=True, r_end=None):
     return P, N, UV, T, LUV, ch
 
 
-def lathe(profile, n=32, smooth_deg=40):
-    """Revolve (radius, height) points about Y. Corners sharper than smooth_deg split. Same tuple as tube."""
-    pr = A(profile, float); segs = [[0]]
+def lathe(profile, n=32, smooth_deg=40, inner=False):
+    """Revolve (radius, height) points about Y. Corners sharper than smooth_deg split. Same tuple as tube.
+    The side away from the axis and from the solid is the outside, in whichever order the points come; a lone disc faces up. With inner it is the other side: the bore of a roll, coffee in a mug."""
+    pr = A(profile, float); vol = (((pr[1:, 0] + pr[:-1, 0]) / 2) ** 2 * np.diff(pr[:, 1])).sum()
+    if (vol < 0 or abs(vol) < 1e-12 and pr[-1, 0] > pr[0, 0]) != inner: pr = pr[::-1]
+    segs = [[0]]
     for i in range(1, len(pr) - 1):
         a, b = norm(pr[i] - pr[i - 1]), norm(pr[i + 1] - pr[i]); segs[-1].append(i)
         if np.degrees(np.arccos(np.clip(a @ b, -1, 1))) > smooth_deg: segs.append([i])

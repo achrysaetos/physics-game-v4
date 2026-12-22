@@ -11,6 +11,7 @@ from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.spatial import cKDTree
 import body as B
 import fit
+import layers
 import looks
 import tailor as T
 import weights as Wt
@@ -65,7 +66,7 @@ def cloud(v, t, w, folds=(), h=.003, clear=.001):
     off = np.zeros((len(tri), TARGETS, 3), np.float32)
     for k, f in enumerate(folds):
         off[:, k] = mix(f)
-    return Cloud(mix(v), n[tri], mix(w).astype(np.float32), off, np.full(len(tri), len(folds) > 0), np.full(len(tri), clear))
+    return Cloud(mix(v), n[tri], mix(w).astype(np.float32), off, np.full(len(tri), len(folds) > 0), np.full(len(tri), clear) if np.isscalar(clear) else mix(clear))
 
 
 class Cloud:
@@ -206,7 +207,13 @@ def cage(pid, name, m, solid, cover, tucked, fabric):
     sleeve = (W * arm).sum(1)
     P, N = solid.p, solid.n
     tree = cKDTree(P)
-    d, i = tree.query(s.v)
+    # what lies behind a point of cloth faces the way the cloth does: not the inside of a pocket
+    def behind(x, n, k=48):
+        d, i = tree.query(x, k)
+        ok = np.einsum("nkj,nj->nk", N[i], n) > .2
+        j = np.where(ok.any(1), ok.argmax(1), 0)[:, None]
+        return np.take_along_axis(d, j, 1)[:, 0], np.take_along_axis(i, j, 1)[:, 0]
+    d, i = behind(s.v, s.normals(6))
     gap = np.maximum(((s.v - P[i]) * N[i]).sum(1), 0)
     gap = np.where(gap > .5 * d, d, gap)
     rho, bend = FABRIC[fabric]
@@ -239,7 +246,8 @@ def cage(pid, name, m, solid, cover, tucked, fabric):
     # what is behind each node
     axis, radius, facing = np.zeros((n, 3)), np.zeros(n), np.zeros((n, 3))
     x = s.v[nodes]
-    dn, inn = tree.query(x)
+    joints = json.load(open(f"{HERE}/../../../spec/people/{pid}.json"))["joints"]
+    _, inn = behind(x, normal)
     for k in range(n):
         q = tree.query_ball_point(P[inn[k]], .055)
         q = np.array(q)[::max(1, len(q) // 400)]
@@ -270,6 +278,8 @@ def cage(pid, name, m, solid, cover, tucked, fabric):
     # cloth that lies tight on the skin goes with it
     cuff = (sleeve[nodes] > .5) & (dijkstra(s.graph, indices=s.rim, min_only=True, limit=.09)[nodes] < .07)
     pinned |= (hold > .9) & ~cuff
+    # a buttoned or knitted band stays as `layers.cuffed` put it round the wrist; only the sleeve above it moves
+    pinned |= cuff & (dijkstra(s.graph, indices=s.rim, min_only=True, limit=.12)[nodes] < .105)
     # the ones that move come first, then the ones they pull on, then those nobody asks about
     a, b = pairs.T
     beside = np.zeros(n, bool)
@@ -299,23 +309,20 @@ def cage(pid, name, m, solid, cover, tucked, fabric):
     hangs = bind(m, s, nodes, far)
     bone, weight = Wt.top4(solid.w[inn])
     own = np.argsort(-W[nodes], 1)
-    # a cuff is buttoned round the end of the forearm; it is not torn open by the hand that bends
     by, by_weight = np.take_along_axis(J[nodes], own, 1), np.take_along_axis(W[nodes], own, 1)
-    for side in "lr":
-        hand = np.isin(by, [i for i, b in enumerate(bones) if b.endswith(f"_{side}") and i in HAND])
-        by = np.where(hand & cuff[:, None], list(bones).index(f"twist_farm_{side}"), by)
     bone[cuff], weight[cuff] = by[cuff], by_weight[cuff]
-    hold[cuff] = np.maximum(hold[cuff], .4)
+    hold[cuff] = np.clip(hold[cuff], .12, .2)
     moved = np.flatnonzero(over)
     print(f"{pid} {name}: {len(s.v)} vertices, {n} nodes ({rim} on rims, {free} free, {held - free} beside them), {len(pairs)} edges, spacing {np.median(length)*100:.1f} cm, "
           f"gap {np.quantile(gap[nodes], [.1, .5, .9]).round(3)}, room {np.quantile(room, [.1, .5, .9]).round(3)}, wave {np.sqrt(np.quantile(c2, [.1, .9])).round(1)} m/s, degree {deg.min()}..{deg.max()}", flush=True)
     return dict(name=name, drive=m["drive"], count=n, free=free, held=held, edges=len(pairs), rho=rho, vertices=len(m["v"]),
-                arrays=dict(rest=x, normal=normal, axis=axis, radius=radius, room=room,
+                arrays=dict(rest=x, slip=np.zeros_like(x), normal=normal, axis=axis, radius=radius, room=room,
                             back=P[inn], back_normal=facing, back_bone=bone, back_weight=weight, back_moved=moved, back_folds=solid.folds[inn[moved]].reshape(-1, 3),
                             grip=(2 * np.pi * 9) ** 2 * hold + (2 * np.pi * .7) ** 2, loss=70 * hold + 2.5, tri=tri,
                             bone=np.take_along_axis(J[nodes], own, 1), weight=np.take_along_axis(W[nodes], own, 1), by=by, by_weight=by_weight, folds=folds.reshape(-1, 3), pair=pairs, length=length, chord=chord, pull=pull)), hangs, dict(sheet=s, nodes=nodes, tri=tri)
 
 
+OVER = .006                                                         # m that a loose top is drawn in front of what it covers
 def bind(m, s, nodes, far):
     """Weights of the REACH nearest nodes for every drawn vertex, which reproduce any even stretch or slope of the cage."""
     n = s.normals(3)
@@ -373,8 +380,13 @@ def person(pid):
     part = lambda n, clear, folds=False: (lambda m: m and cloud(m["v"], m["t"], dense(m), m["folds"] if folds else (), clear=clear))(mesh(pid, n))
     legs, top = mesh(pid, "legs"), mesh(pid, "top")
     drape = {n: looks.LOOKS[pid][n]["drape"] for n in ("top", "legs")}
-    out = [cage(pid, "top", top, skin + part("under", .001) + part("legs", .007, True), part("vest", 0), drape["top"].get("tucked", True), drape["top"].get("fabric", "shirting")),
-           cage(pid, "legs", legs, skin + part("boots", .006), None, False, drape["legs"].get("fabric", "denim"))]
+    off = .007
+    if not drape["top"].get("tucked", True):
+        # `layers.under_hem` drew the trousers in where the hem hides them; the shirt still lies on them where they were
+        under = layers.covered(legs | dict(n=layers.outward(legs["v"], form.J["pelvis"])), top, .10 + layers.GIVE)
+        off = .007 + layers.GIVE * smooth(layers.apart(legs["v"], ~under) * under, .002, layers.RAMP)
+    out = [cage(pid, "top", top, skin + part("under", .001) + part("legs", off, True), part("vest", 0), drape["top"].get("tucked", True), drape["top"].get("fabric", "shirting")),
+           cage(pid, "legs", legs, skin + part("boots", .006), part("top", 0), False, drape["legs"].get("fabric", "denim"))]
     os.makedirs(OUT, exist_ok=True)
     head, arrays, hangs, hung = dict(person=pid, sheets=[]), {}, dict(person=pid, sheets=[]), {}
     kind = dict(bone=np.uint32, by=np.uint32, back_bone=np.uint32, back_moved=np.uint32, pair=np.uint32, tri=np.uint32)
@@ -382,7 +394,7 @@ def person(pid):
         a = g.pop("arrays")
         head["sheets"].append(g)
         arrays |= {f"{k}.{n}": x.astype(kind.get(n, np.float32)) for n, x in a.items()}
-        hangs["sheets"].append(dict(mesh=g["name"], count=g["count"], vertices=g["vertices"]))
+        hangs["sheets"].append(dict(mesh=g["name"], over=OVER if g["name"] == "top" and not drape["top"].get("tucked", True) else 0, count=g["count"], vertices=g["vertices"]))
         hung |= {f"{k}.node": o, f"{k}.weight": w}
     write(f"{OUT}/{pid}.cage", head, arrays)
     write(f"{OUT}/{pid}.hang", hangs, hung)

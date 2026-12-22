@@ -185,10 +185,13 @@ pub fn fidget(r: &mut Rng, to: &mut Way) {
 
 /// Who moves the arms.
 #[derive(Clone, Copy, PartialEq)]
-enum Busy { No, Arms, Aiming }
+enum Busy { No, One(usize), Arms, Aiming }
 
 impl Busy {
-    fn takes(self, j: usize) -> bool { match self { Busy::No => false, Busy::Arms => arm(j), Busy::Aiming => aimed(j) } }
+    /// As `dream` reads it: below zero for one arm.
+    fn code(self) -> f32 { match self { Busy::No => 0.0, Busy::One(s) => -1.0 - s as f32, Busy::Arms => 1.0, Busy::Aiming => 2.0 } }
+    fn share(self) -> f64 { match self { Busy::No => 0.0, Busy::One(_) => 0.5, _ => 1.0 } }
+    fn takes(self, j: usize) -> bool { match self { Busy::No => false, Busy::One(s) => one(j, s), Busy::Arms => arm(j), Busy::Aiming => aimed(j) } }
 }
 
 #[derive(Clone)]
@@ -376,7 +379,7 @@ impl Lane {
         for j in 0..JOINTS { b.cap[j].set(l, self.strength[j]); }
         b.vigor.set(l, (k.zeal * (1.0 + k.vary * self.rng.range(-0.25, 0.25))) as f32);
         self.held = [0.0; 2];
-        self.busy = if self.rng.f() >= k.arms { Busy::No } else if g.aims.rows.is_empty() || self.rng.f() >= k.aim { Busy::Arms } else { Busy::Aiming };
+        self.busy = if self.rng.f() >= k.arms { Busy::No } else if g.aims.rows.is_empty() || self.rng.f() >= k.aim { if self.rng.f() < 0.5 { Busy::Arms } else { Busy::One((self.rng.next() % 2) as usize) } } else { Busy::Aiming };
         if self.busy == Busy::Aiming {
             let (m, q) = (0.8 + 2.7 * self.rng.f().powi(2), self.rng.range(0.35, 0.65));
             self.held = if self.rng.f() < 0.85 { [m * q, m * (1.0 - q)] } else { [0.0, m.min(1.6)] }.map(|x| x as f32);
@@ -584,7 +587,7 @@ impl Lane {
         let d = (self.head + RING - self.delay) % RING;
         let (root, yaw) = (self.root[d], self.yaw[d]);
         let tr = &g.tracks[self.track];
-        let mut w = track::Wish { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [root.x, root.z], busy: false, wall: [0.0, 0.0, track::NEAR], down: true, held: self.held.map(|x| x as f64) };
+        let mut w = track::Wish { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [root.x, root.z], busy: 0.0, wall: [0.0, 0.0, track::NEAR], down: true, held: self.held.map(|x| x as f64) };
         if self.crawls {
             let v = if tr.use_[self.at] == Use::Crawl {
                 let (a, b) = (&tr.f[self.at - 25], &tr.f[self.at + 25]);
@@ -606,6 +609,17 @@ impl Lane {
                 let k = &g.aims.rows[(r.next() % g.aims.rows.len() as u64) as usize];
                 self.over_to.copy_from_slice(&k[..ACTS]);
                 self.aim_to = [k[ACTS], k[ACTS + 1], k[ACTS + 2], self.ask.to.1 as f32 + k[ACTS + 3], k[ACTS + 4]];
+            }
+        } else if let Busy::One(_) = self.busy {
+            if self.t >= self.over_next {
+                self.over_next = self.t + r.range(1.0, 8.0);
+                // A hand on the other shoulder, on the belly, or held up in front.
+                for (i, &(j, x)) in s.act.iter().enumerate() {
+                    if !arm(j) { continue; }
+                    let n = NAMES[j + 1].trim_end_matches("_l").trim_end_matches("_r");
+                    let (a, b) = match (n, x) { ("uarm", 0) => (0.0, 1.3), ("uarm", 1) => (-0.8, 0.3), ("uarm", _) => (-0.9, 0.9), ("farm", 0) => (0.8, 2.3), ("farm", _) => (-0.6, 0.6), ("clav", _) => (-0.1, 0.25), _ => (-0.4, 0.4) };
+                    self.over_to[i] = r.range(a, b) as f32;
+                }
             }
         } else if self.busy == Busy::Arms {
             if self.t >= self.over_next {
@@ -731,7 +745,7 @@ impl Lane {
             let mut again = false;
             if self.busy != Busy::No && !hard && r.f() < 0.6 {
                 self.both = self.held[0] > 0.0 && self.busy == Busy::Aiming;
-                self.push_seg = if r.f() < 0.5 && self.busy != Busy::Aiming { HAND_L } else { HAND_R };
+                self.push_seg = match self.busy { Busy::One(s) => [HAND_L, HAND_R][s], Busy::Arms if r.f() < 0.5 => HAND_L, _ => HAND_R };
                 self.push_left = r.range(0.01, 0.03);
                 let y = self.yaw[self.head] + r.range(-0.7, 0.7);
                 self.push_f = v3(-sin(y), r.range(0.0, 0.4), -cos(y)) * (r.range(2.0, 12.0) / self.push_left);
@@ -925,7 +939,7 @@ impl Lane {
         put(&[(s.height - 1.72) * 5.0, (s.mass / (s.height * s.height) - 24.0) * 0.15, b.vigor.get(l), b.tone.get(l), self.mu, self.held[0], self.held[1], self.size as f32, s.leg]);
         put(&[self.track as f32, self.at as f32, self.turn as f32, self.shift[0] as f32, self.shift[1] as f32, self.lift as f32, over, self.shape as f32]);
         let a = &self.ask;
-        put(&[a.vel[0] as f32, a.vel[1] as f32, a.heading as f32, a.crouch as f32, a.anchor[0] as f32, a.anchor[1] as f32, self.busy as u32 as f32]);
+        put(&[a.vel[0] as f32, a.vel[1] as f32, a.heading as f32, a.crouch as f32, a.anchor[0] as f32, a.anchor[1] as f32, self.busy.code()]);
         put(&std::array::from_fn::<f32, ACTS, _>(|i| self.over[i] + self.bear[i]));
         put(&self.wall.map_or([0.0, 0.0, -1e3], |(n, d)| [n.x as f32, n.z as f32, d as f32]));
         put(&[self.down.is_some() as u8 as f32]);
@@ -949,7 +963,7 @@ impl Lane {
             let k = &self.ask;
             obs[n..].fill(0.0);
             let wall = self.wall.map_or([0.0, 0.0, track::NEAR], |(n, d)| [-n.x, -n.z, n.dot(root) - d]);
-            track::asked(&track::Wish { vel: k.vel, heading: k.heading, crouch: k.crouch.max(track::sink(b.tone.get(l) as f64)), anchor: k.anchor, busy: self.busy != Busy::No, wall, down: self.down.is_some(), held: self.held.map(|x| x as f64) }, root, yaw, &mut obs[n..n + ASK]);
+            track::asked(&track::Wish { vel: k.vel, heading: k.heading, crouch: k.crouch.max(track::sink(b.tone.get(l) as f64)), anchor: k.anchor, busy: self.busy.share(), wall, down: self.down.is_some(), held: self.held.map(|x| x as f64) }, root, yaw, &mut obs[n..n + ASK]);
         } else { for k in AHEAD {
             let f = &g.tracks[self.track].f[self.at + k];
             let (p, y) = self.goal(f);
@@ -1054,6 +1068,18 @@ impl Gym {
             h.into_iter().flat_map(|h| h.join().unwrap()).collect()
         });
         println!("{} ways to lie, {} frames to rise from", self.heaps.len(), self.beds.len());
+    }
+
+    /// Every 0.3 s of each way up: height of the hips, how upright they are, how far the belly points up and which side does.
+    pub fn describe(&self) {
+        for tr in self.tracks.iter().filter(|t| !t.odd) {
+            println!("{} {:.1} s, weight {}", tr.name, tr.f.len() as f64 * track::BEAT, tr.weight);
+            for (i, f) in tr.f.iter().enumerate().step_by(15) {
+                let q = f.tip.map(|x| x as f64);
+                let q = Quat::from_xyzw(q[0], q[1], q[2], q[3]);
+                println!("   {:4.1} high {:.2} up {:5.2} belly {:5.2} left {:5.2} {:?} {:.1} to go, touching {:?}", i as f64 * track::BEAT, f.root[1], (q * V3::Y).y, (q * V3::Z).y, (q * V3::X).y, tr.use_[i], tr.left[i], f.contact.map(|c| (c * 9.0) as u8));
+            }
+        }
     }
 
     /// More ways to lie, from the game's own world (`examples/fallen.rs`), `times` as often as each of the others.
@@ -1253,6 +1279,8 @@ pub const HIP: f64 = 0.99;
 pub const CROUCH: f64 = 0.38;
 
 pub fn arm(j: usize) -> bool { (6..14).contains(&(j + 1)) }
+/// Those of the left or the right one.
+pub fn one(j: usize, side: usize) -> bool { (5 + 4 * side..9 + 4 * side).contains(&j) }
 /// Joints that aiming takes over: both arms, neck and head.
 pub fn aimed(j: usize) -> bool { (4..14).contains(&(j + 1)) }
 

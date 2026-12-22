@@ -1,16 +1,17 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { CutGroup, WorldDefs } from './frame';
+import type { CutGroup, PropShape, WorldDefs } from './frame';
 import { bake, classify, extra, loadBake, loadGlb, loadTexture, meshes, surfaceOf } from './art';
 import { blockoutLook, propGeometry, roomCaps, roomChunks } from './blockout';
 import type { BloodMesh } from './blood';
+import { Carton, cutUp } from './carton';
 import { coarsen, ready, silhouette } from './lod';
 import { u } from './gl';
 import { BONE_NAMES, hullPerson, type FoldDrive, type PersonSpec } from './people';
-import { Cls, instanced, Kind, type Batch, type Surface, type SurfaceFactory } from './surfaces';
+import { Cls, instanced, Kind, type Batch, type Ramp, type Surface, type SurfaceFactory } from './surfaces';
 import type { PropCapsule } from './occluders';
 import type { PoseTable, Spring } from './poses';
-import { loadHang, tiles, type Drapery, type Hang } from './soft/hang';
+import { loadHang, SKIN_TILE, tiles, type Drapery, type Hang } from './soft/hang';
 
 /** Bodies of one mesh that stood against a wall at the start: which wall, where they stood, and the plane that cuts them. */
 export interface Leaning { mesh: string; wall: CutGroup; home: THREE.Vector3[]; plane: THREE.IUniform<THREE.Vector4> }
@@ -29,6 +30,7 @@ export interface Loaded {
   /** Panes of the sights in the frame of the gun with that id. */
   lenses: Map<string, THREE.BufferGeometry>;
   leaning: Leaning[];
+  cartons: Carton[];
   /** Baked irradiance probes, when there are any. */
   grid: Float32Array | null;
 }
@@ -80,13 +82,15 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     // The flash's shadows are drawn six ways round, so for them the room is a few large pieces.
     const pieces = new Map<string, { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }[]>(), at = new THREE.Vector3();
     for (const m of meshes(roomArt)) {
-      if (extra(m, 'pane')) continue;
+      // A street of its own takes the place of the shop's view of one.
+      const view = (m.name || m.parent?.name || '').startsWith('street__');
+      if (extra(m, 'pane') || (view && world.areas?.some((a) => a.replaces.includes('pavement')))) continue;
       const material = Array.isArray(m.material) ? m.material[0]! : m.material;
       const look = surfaceOf(material, id(extra(m, 'mat')), Cls.Std);
       const b = factory.batch(coarsen(m.geometry), { ...look, ...detail(material), ...cut(cutOf(m), String(extra(m, 'core') ?? `core_${extra(m, 'mat')}`)), lightMap: light?.map ?? null, lightMapScale: 1000 }, { kind: 'static' }, { cube: !!look.alpha });
       b.mesh.matrix.copy(m.matrixWorld); b.mesh.matrixWorld.copy(m.matrixWorld);
       batches.push(b);
-      if (look.alpha) continue;
+      if (look.alpha || view) continue;
       m.geometry.computeBoundingSphere(); at.copy(m.geometry.boundingSphere!.center).applyMatrix4(m.matrixWorld);
       const key = `${cutOf(m)}|${Math.floor(at.x / 4)}|${look.twoSided ? 2 : 1}`, list = pieces.get(key) ?? [];
       pieces.set(key, list); list.push({ geometry: m.geometry, matrix: m.matrixWorld });
@@ -103,9 +107,12 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   const props = new Map([world.room, ...(world.areas ?? [])].flatMap((r) => r.props.map((p) => [p.mesh, p] as const)));
   const capsuleOf = new Map<string, PropCapsule | null>();
   const leaning: Leaning[] = [], [W, , D] = world.room.size, box = new THREE.Box3(), pose = new THREE.Matrix4();
-  /** The wall that every body of this mesh leans on, if there is one. */
+  /** How much of a wall a thing can hide, in square metres. */
+  const cover = (shapes: readonly PropShape[]) => shapes.reduce((sum, s) => { const h = 'box' in s && s.box ? [...s.box].sort((a, b) => b - a) : [0, 0]; return sum + 4 * h[0]! * h[1]!; }, 0);
+  /** The wall that every body of this mesh leans on, if there is one: it goes with that wall. What is too slender to hide anything, such as a broom, stays. */
   const leans = (mesh: string, parts: readonly THREE.BufferGeometry[]): Leaning | null => {
     const homes = world.room.props.filter((p) => p.mesh === mesh);
+    if (homes.every((p) => cover(p.shapes ?? []) < 0.5)) return null;
     const walls = homes.map((p): CutGroup | null => {
       // What stands upright by itself stays when the wall behind it goes.
       if (new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(...p.quat)).y > 0.999) return null;
@@ -117,14 +124,18 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     });
     return walls[0] && walls.every((w) => w === walls[0]) ? { mesh, wall: walls[0], home: homes.map((p) => new THREE.Vector3(...p.pos)), plane: u(new THREE.Vector4(0, 1, 0, 100)) } : null;
   };
+  const cartons: Carton[] = [];
   const register = (keys: string[], node: THREE.Object3D, mat: number, object: Kind, cls: (n: string) => Cls) => {
-    const parts = meshes(node).map((m) => [m, coarsen(bake(m, node), object === Kind.Gun ? 10 : 1)] as const);
+    const boards = object === Kind.Prop ? props.get(keys[0]!.slice(5)) : undefined, carton = boards?.carton && boards.shapes ? new Carton(boards.mesh, boards.shapes) : null;
+    const parts = meshes(node).map((m) => { const g = bake(m, node); return [m, carton ? cutUp(g, boards!.shapes!) : coarsen(g, object === Kind.Gun ? 10 : 1)] as const; });
     const lean = object === Kind.Prop ? leans(keys[0]!.slice(5), parts.map(([, g]) => g)) : null; if (lean) leaning.push(lean);
     const looks = parts.map(([m]): Surface => { const material = Array.isArray(m.material) ? m.material[0]! : m.material; return { ...surfaceOf(material, mat, cls(material.name)), ...detail(material), ...(lean ? { cutPlane: lean.plane } : {}) }; });
     const placement = { kind: 'instanced', object, marks: object === Kind.Prop } as const;
     // Things of several materials cast one shadow.
     const solid = parts.map(([, g], i) => !looks[i]!.alpha && !g.hasAttribute('aSqueeze')), joined = solid.filter(Boolean).length > 1;
-    const shade = joined ? coarsen(silhouette(parts.filter((_, i) => solid[i]).map(([, geometry]) => ({ geometry })), 0)) : null;
+    const outline = (g: THREE.BufferGeometry) => (carton ? g : coarsen(g));
+    const shade = joined ? outline(silhouette(parts.filter((_, i) => solid[i]).map(([, geometry]) => ({ geometry })), 0)) : null;
+    if (carton) { for (const [, g] of parts) carton.add(g); if (shade) carton.add(shade); cartons.push(carton); }
     for (const key of keys) poses.register(key, [
       ...parts.map(([, shape], i) => factory.batch(instanced(shape), looks[i]!, placement, { sun: !joined || !solid[i], cube: !joined || !solid[i] })),
       ...(shade ? [factory.batch(instanced(shade), { mat, twoSided: looks.some((l, i) => solid[i] && l.twoSided) }, placement, { seen: false })] : []),
@@ -156,6 +167,11 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     if (k && !world.guns.some((g) => g.id === gun)) return;
     const art = await loadGlb(`${base}guns/${file}.glb`);
     ['live', 'empty'].forEach((n, spent) => { const node = art?.getObjectByName(`round_${name}_${n}`); if (node) register(ROUND_STEPS.map((_, far) => `round:${2 * k + spent}@${far}`), node, id('brass'), Kind.Round, () => Cls.Std); });
+    const wad = art?.getObjectByName(`round_${name}_wad`);
+    if (!wad) return;
+    // It flies with its base in front and its petals trailing.
+    const turned = new THREE.Group().add(wad); wad.rotation.y = Math.PI; wad.position.z = 0.0195; turned.updateMatrixWorld(true);
+    register([...ROUND_STEPS.map((_, far) => `round:6@${far}`), 'bullet:whole:185'], turned, id('shell'), Kind.Round, () => Cls.Std);
   }));
   if (!poses.has('round:1@0')) {
     const profile = [[0, -0.0095], [0.0048, -0.0095], [0.0049, -0.0085], [0.0042, -0.0082], [0.0049, -0.0072], [0.0048, 0.0095], [0.0044, 0.0095], [0.0044, -0.006], [0, -0.006]];
@@ -171,13 +187,9 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     poses.register(`bullet:${spent ? 'spent' : 'whole'}:${cal}`, [factory.batch(g, { mat: id('copper'), color: [0.72, 0.42, 0.28], rough: 0.28, metal: 1, twoSided: true }, { kind: 'instanced', object: Kind.Round })]);
   }
 
-  // The wad of a shotgun shell, plug first and petals open behind.
-  const wad = instanced(mergeVertices(new THREE.LatheGeometry([[0, 0.0195], [0.0092, 0.0195], [0.0092, 0.0055], [0.0202, -0.0187]].map(([x, y]) => new THREE.Vector2(x, y)), 20).rotateX(Math.PI / 2)));
-  poses.register('bullet:whole:185', [factory.batch(wad, { mat: id('shell'), color: [0.62, 0.60, 0.56], rough: 0.6, twoSided: true }, { kind: 'instanced', object: Kind.Round })]);
-
   const specs = await Promise.all(world.people.map(personSpec));
   const art = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadGlb(`${base}people/${p}.glb`)] as const)));
-  const hangs = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadHang(`${base}people/soft/${p}.hang`)] as const)));
+  const hangs = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadHang(`${base}people/soft/${p}`)] as const)));
   const creases = await loadTexture(`${base}people/tex/crease.webp`, false);
   drapery.clear();
   const blood = new Map<number, BloodMesh[]>(), films: Loaded['films'] = [], folds: Loaded['folds'] = [];
@@ -189,10 +201,22 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   });
 
   batches.push(...poses.batches());
-  return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, lenses, folds, leaning, grid: light?.grid ?? null };
+  return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, lenses, folds, leaning, cartons, grid: light?.grid ?? null };
 }
 
+const lowest = (p: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): number => { let y = Infinity; for (let v = 0; v < p.count; v++) y = Math.min(y, p.getY(v)); return y; };
+
+/** m a soft armour vest, which only follows the bones, is drawn in front of the sweater under it, which the simulation moves. */
+const VEST_OVER = 0.008;
+/** m trousers are drawn farther away where a loose shirt hangs over them. Moving the shirt instead would swallow the hand that he lays on it. */
+const SUNK = 0.02;
+/** m the ends of trousers are drawn in front of the boots. */
+const BOOT_OVER = 0.012;
+const NONE: Ramp = [0, -1, 0];
+
 function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], folds: Loaded['folds'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>, drapery: Drapery, hang: Hang | null, creases: THREE.Texture | null): Batch[] {
+  const shirt = hang?.sheets.find((s) => s.over > 0) && meshes(root).find((o) => o.name === 'top');
+  const hem = shirt && lowest((shirt as THREE.Mesh).geometry.getAttribute('position'));
   return meshes(root).flatMap((o) => {
     const m = o as THREE.SkinnedMesh, material = Array.isArray(m.material) ? m.material[0]! : m.material;
     const cls = classify(`${material.name} ${m.name}`), g = m.geometry;
@@ -211,8 +235,13 @@ function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, 
     if (material.userData.clear) { films.push({ geometry: g, person }); return []; }
     const surface: Surface = { ...surfaceOf(material, id(cls === Cls.Skin ? 'skin' : 'cloth'), cls), ...detail(material) };
     if (cls !== Cls.Eye && cls !== Cls.Hair) { surface.bleeds = true; blood.push({ geometry: g, skin: cls === Cls.Skin }); }
-    const sheet = hang?.find((s) => s.mesh === m.name && s.vertices === g.getAttribute('position').count);
-    if (sheet && creases) surface.soft = { ...drapery.add(person, sheet), crease: creases, tiles: tiles(g) };
+    const sheet = hang?.sheets.find((s) => s.mesh === m.name && s.vertices === g.getAttribute('position').count);
+    if (hang && sheet && creases) {
+      const { over, ...place } = drapery.add(person, hang, sheet);
+      surface.soft = { ...place, crease: creases, tiles: tiles(g, cls === Cls.Skin ? SKIN_TILE : undefined) };
+      if (m.name === 'legs') surface.over = [hem === undefined ? NONE : [-SUNK, hem - 0.1, hem], [BOOT_OVER, 0.25, 0.15]];
+      else if (cls === Cls.Cloth) surface.over = [[over, -1, 0], NONE];
+    } else if (m.name === 'vest') surface.over = [[VEST_OVER, -1, 0], NONE];
     const drive = m.userData.drive as FoldDrive | undefined;
     if (drive) {
       const weights: number[] = new Array(16).fill(0);

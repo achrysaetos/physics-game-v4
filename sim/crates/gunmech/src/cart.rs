@@ -30,7 +30,14 @@ pub(crate) fn pitch(a: DVec2) -> DQuat {
 }
 
 pub(crate) fn turn(angle_up: f64) -> DVec2 {
-    p2(libm::cos(angle_up), libm::sin(angle_up))
+    let (x, u) = (angle_up, angle_up * angle_up);
+    if u > 0.1 {
+        return p2(libm::cos(x), libm::sin(x));
+    }
+    // Parts that turn a little: the series, exact to the last digits this far out.
+    let cos = 1.0 - u / 2.0 * (1.0 - u / 12.0 * (1.0 - u / 30.0 * (1.0 - u / 56.0 * (1.0 - u / 90.0 * (1.0 - u / 132.0)))));
+    let sin = x * (1.0 - u / 6.0 * (1.0 - u / 20.0 * (1.0 - u / 42.0 * (1.0 - u / 72.0 * (1.0 - u / 110.0)))));
+    p2(cos, sin)
 }
 
 #[inline(always)]
@@ -201,12 +208,15 @@ impl Cart {
 
     /// Contact against something with velocity `vo` and inverse mass `wo` along `n`,
     /// which points at the cartridge. Returns the force on the cartridge.
-    #[inline]
+    #[inline(always)]
     #[allow(clippy::too_many_arguments)]
     pub fn contact(&mut self, hits: &mut Hits, spot: u32, hit: Hit, p: DVec2, n: DVec2, pen: f64, vo: DVec2, wo: f64, mu: f64) -> DVec2 {
-        if pen <= 0.0 {
-            return DVec2::ZERO;
-        }
+        if pen <= 0.0 { DVec2::ZERO } else { self.bears(hits, spot, hit, p, n, pen, vo, wo, mu) }
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn bears(&mut self, hits: &mut Hits, spot: u32, hit: Hit, p: DVec2, n: DVec2, pen: f64, vo: DVec2, wo: f64, mu: f64) -> DVec2 {
         let v = self.vel_at(p) - vo;
         let meff = 1.0 / (self.minv(p, n) + wo);
         let t = n.perp();

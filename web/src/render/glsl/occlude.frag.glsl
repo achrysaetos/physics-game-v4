@@ -36,6 +36,6 @@ void main() {
     keyed *= 1.0 - cover * step(0.001, along) * 0.85;
   }
   float fade = smoothstep(1.0, 0.7, max(far.x, max(far.y, far.z)));
-  float v = mix(open, open * keyed, key.w);
+  float v = mix(open, keyed, key.w);
   o = vec4(mix(1.0, max(v, 0.06), fade));
 }

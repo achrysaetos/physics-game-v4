@@ -5,6 +5,10 @@ in vec2 uv;
 #endif
 #ifdef LIGHTMAP
 in vec2 uv1;
+#ifdef LAYERED
+in vec3 farLight;            // where the face round the corner has its baked light, and its share
+out vec3 vFarLight;
+#endif
 #endif
 #ifdef HAS_COLOR
 in vec4 color;
@@ -12,9 +16,15 @@ out vec4 vColor;
 #endif
 #ifdef LAYERED
 in vec2 aLayer;              // LAYER, coverage
+in vec4 aSky;                // the way light gets in, as long as the share that does; depth below the face, 51 mm at 1
+out vec4 vSky;
 flat out int vLayer;
 flat out vec4 vTurn;         // local to world
 out float vAmount;
+#endif
+#ifdef PANE_LIGHT
+in vec3 home;                // where this point of a shard was in its pane, room space
+out vec3 vHome;
 #endif
 uniform mat4 modelMatrix;
 #ifdef CAP
@@ -54,6 +64,10 @@ uniform int uMorphRows;
 uniform sampler2D uFolds;    // like uMorph: offsets of eight targets, then their normal offsets
 uniform float uFoldWeight[16];
 uniform int uFoldRows;
+#endif
+#ifdef OVER
+const float INNER = 0.025;   // m that the inner side of cloth gives way to an outer one
+uniform vec3 uOver[2];     // m that it is drawn nearer to the eye, and between which heights at rest that sets in
 #endif
 #ifdef SOFT
 uniform sampler2D uSoft, uSoftTurn, uSoftWas;    // where the simulated cloth or flesh has carried every vertex, in rest space
@@ -122,7 +136,7 @@ void main() {
   #endif
   world = qrot(q, p) + a.xyz; wn = qrot(q, n); prev = qrot(d, p) + c.xyz;
   #ifdef LAYERED
-  vLayer = int(aLayer.x + 0.5); vAmount = aLayer.y; vTurn = q;
+  vLayer = int(aLayer.x + 0.5); vAmount = aLayer.y; vTurn = q; vSky = vec4(aSky.xyz * (255.0 / 127.0) - 1.0, aSky.w * 0.051);
   #ifndef SHADOW
   // Cracks and smears lie a hair above the face. Far away that hair is finer than the depth buffer.
   vec3 lift = (uCam - world) * 3e-5; world += lift; prev += lift;
@@ -198,6 +212,9 @@ void main() {
   vUv = vec2(0.0);
 #endif
   vExtra = extra;
+#ifdef PANE_LIGHT
+  vHome = home;
+#endif
 #if defined(BLOOD) && !defined(SHADOW)
   vRest = position; vNormalRest = normal;
 #endif
@@ -207,10 +224,18 @@ void main() {
   vLocal = p; vNormalLocal = n;
 #endif
 #ifdef SHADOW
+  #if defined(OVER) && !defined(CUBE)
+  // Where cloth is folded through itself, its inner side casts no shadow on the outer one close behind.
+  vec3 sun = -normalize(vec3(uShadowViewProj[0][2], uShadowViewProj[1][2], uShadowViewProj[2][2]));
+  world -= sun * INNER * (1.0 - smoothstep(-0.3, 0.0, dot(normalize(wn), sun)));
+  #endif
   gl_Position = uShadowViewProj * vec4(world, 1.0);
 #else
   #ifdef LIGHTMAP
   vUv1 = uv1;
+  #ifdef LAYERED
+  vFarLight = farLight;
+  #endif
   #else
   vUv1 = vec2(0.0);
   #endif
@@ -218,5 +243,14 @@ void main() {
   vClip = uViewProjNJ * vec4(world, 1.0);
   vPrevClip = uPrevViewProjNJ * vec4(prev, 1.0);
   gl_Position = uViewProj * vec4(world, 1.0);
+  #ifdef OVER
+  // Cloth stays in front of what it is worn over, also where their coarse cages let the two meet. Its inner side gives way to an
+  // outer one close behind: where a sharp bend folds cloth through itself, no slit shows.
+  vec3 eye = normalize(uCam - world);
+  float over = -INNER * (1.0 - smoothstep(-0.3, 0.0, dot(normalize(wn), eye)));
+  for (int k = 0; k < 2; k++) over += uOver[k].x * clamp((position.y - uOver[k].y) / (uOver[k].z - uOver[k].y), 0.0, 1.0);
+  vec4 nearer = uViewProj * vec4(world + eye * over, 1.0);
+  gl_Position.z = nearer.z / nearer.w * gl_Position.w;
+  #endif
 #endif
 }

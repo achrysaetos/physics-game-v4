@@ -3,7 +3,7 @@ import math
 
 import cartridge
 import numpy as np
-from noise import fbm, step, value
+from noise import fbm, held, step, value
 from rounds import A
 from skin import CARBON, STEEL
 
@@ -22,7 +22,7 @@ def brass(s):
     ring = np.column_stack([np.cos(a) * 34, np.sin(a) * 34, z * 0.10])
     s.h += outer * 0.0026 * ((value(ring, 90) - 0.5) + (value(ring * [2.2, 2.2, 1.4], 91) - 0.5))
     head = (s.n[:, 2] < -0.6) & (z < 0.5)
-    s.h += head * 0.0018 * np.sin(2 * math.pi * r / 0.24) * (0.4 + value(np.column_stack([r * 2, r * 0, r * 0]), 92))
+    s.h += head * 0.0018 * held(0.12, s.grain) * np.sin(2 * math.pi * r / 0.24) * (0.4 + value(np.column_stack([r * 2, r * 0, r * 0]), 92))
     s.lay((z < A.groove_z + 0.1) * (z > A.rim_t - 0.1) * 0.5, [0.55, 0.36, 0.14], 0.33)
     s.scratch((0, 0.0, 1), 0.45 * outer, [0.90, 0.68, 0.36], 0.12, spacing=0.9, length=9, keep=0.62, depth=0.0015, width=0.04)
     s.scratch((1, 0.4, 0.2), 0.35, [0.55, 0.36, 0.13], 0.3, spacing=2.2, length=5, keep=0.78, depth=0.002)

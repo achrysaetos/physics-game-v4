@@ -1,4 +1,4 @@
-//! Clothes: the same again after going back, no jumps between two pictures however slow the film runs, and rest once nothing moves.
+//! Clothes and flesh: the same again after going back, no jumps between two pictures however slow the film runs, and rest once nothing moves.
 use sim::math::*;
 use sim::person::{self, *};
 use sim::play::{input, Input, Play};
@@ -16,14 +16,14 @@ fn room(who: &[(&str, V3)]) -> World {
         let def: PersonDef = serde_json::from_slice(&read(&format!("spec/people/{id}.json"))).unwrap();
         let i = person::spawn(&mut w, Arc::new(def), *at, 0.0);
         w.people[i].set_brain(brain.clone());
-        assert!(sim::soft::dress(&mut w, i, &read(&format!("web/public/assets/people/soft/{id}.cage"))));
+        for kind in ["cage", "flesh"] { assert!(sim::soft::dress(&mut w, i, &read(&format!("web/public/assets/people/soft/{id}.{kind}")))); }
     }
     w
 }
 
 fn shown(w: &World, who: usize) -> Vec<f32> {
     let (p, mut o) = (&w.people[who], vec![]);
-    p.soft.as_ref().unwrap().show(p, w, &mut o);
+    sim::soft::show(p, w, true, &mut o);
     o
 }
 
@@ -88,4 +88,40 @@ fn clothes_rest_when_the_body_does() {
         for i in 0..3 { if w.people[i].soft.as_ref().unwrap().asleep { rested[i] = rested[i].min(w.time()); } else { rested[i] = f64::INFINITY; } }
     }
     assert!(rested.iter().all(|t| *t < 7.0), "still awake: rest came after {rested:.1?} s");
+}
+
+/// How far the flesh of face, left arm, right arm, belly and both thighs is off the bones in millimetres, every millisecond after a knock on a segment.
+fn shake(id: &str, seg: usize, off: V3, j: V3, ms: usize) -> Vec<[f32; 6]> {
+    let mut w = room(&[(id, V3::ZERO)]);
+    for _ in 0..6000 { w.step(); }
+    let b = w.people[0].seg[seg];
+    w.impulse_at(b, w.origin(b) + off, j);
+    (0..ms).map(|_| {
+        for _ in 0..6 { w.step(); }
+        let (bare, under) = (w.people[0].flesh.as_ref().unwrap().stir(), w.people[0].soft.as_ref().unwrap().shaken());
+        std::array::from_fn(|k| if k < 3 { bare[k] } else { under[k - 3] } * 1e3)
+    }).collect()
+}
+
+#[test]
+fn flesh_shakes_a_little_under_a_knock_and_no_longer() {
+    let knocks = [
+        ("a slap on the cheek", 0, HEAD, v3(0.07, 0.05, 0.08), v3(-3.0, 0.0, -1.0), 0.3..4.0),
+        ("a knock on the forearm", 1, HAND_L - 1, v3(0.0, -0.15, 0.03), v3(0.0, 0.0, -1.5), 1.0..8.0),
+        ("a push in the belly", 3, 1, v3(0.0, 0.05, 0.1), v3(0.0, 0.0, -20.0), 1.0..12.0),
+        ("a kick on the thigh", 4, 14, v3(0.05, -0.2, 0.0), v3(-10.0, 0.0, 0.0), 0.5..10.0),
+    ];
+    for id in ["p01", "p02", "p03", "p04", "p05", "shooter"] {
+        for (what, part, seg, off, j, fit) in knocks.clone() {
+            let x: Vec<f32> = shake(id, seg, off, j, 200).iter().map(|s| s[part]).collect();
+            let (when, most) = x.iter().enumerate().fold((0, 0.0), |a, (i, &x)| if x > a.1 { (i, x) } else { a });
+            let after = |t: usize| x[t..].iter().fold(0.0f32, |a, &x| a.max(x));
+            println!("{id:8} {what}: {most:.1} mm at {when} ms, then {:.1} after 50 ms, {:.1} after 100", after(50), after(100));
+            assert!(fit.contains(&most) && when < 40, "{id}, {what}: {most:.1} mm at {when} ms");
+            let tenth = x[95..105].iter().fold(0.0f32, |a, &x| a.max(x));
+            assert!(tenth < 0.5f32.max(most / 3.0), "{id}, {what}: still {tenth:.1} mm of {most:.1} after a tenth of a second");
+            // Then somebody who was pushed catches himself, and his flesh feels that too.
+            assert!(after(100) < 2.5, "{id}, {what}: {:.1} mm long after", after(100));
+        }
+    }
 }

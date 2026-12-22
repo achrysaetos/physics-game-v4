@@ -1,5 +1,5 @@
 //! Broken pieces: glass, chips, slugs. Rigid, but light enough to be solved one at a time against the things
-//! they touch, at a sixth of the base rate. Settled glass raises the ground for what falls on it later.
+//! they touch, at a twelfth of the base rate, or half that while a whole pane is coming down. Settled glass raises the ground for what falls on it later.
 use crate::body::{compound_mass, Tag};
 use crate::events::*;
 use crate::math::*;
@@ -11,7 +11,9 @@ use parry3d_f64::shape::SharedShape;
 use std::sync::Arc;
 
 /// Base steps per piece step. Pieces take turns, so the work is even.
-const EVERY: u64 = 6;
+const EVERY: u64 = 12;
+/// With more than this many on the move every piece goes only every other turn, twice as far. Nobody can follow one among so many.
+const SWARM: usize = 400;
 const MOST: usize = 7000;
 /// Event ids of pieces start here, above any body's.
 pub const PIECE_ID: u32 = 1_000_000;
@@ -34,6 +36,8 @@ pub struct Chip {
     /// Colliders close enough to matter, and until when that list is good.
     pub near: ArrayVec<u32, 8>,
     fresh: u64,
+    /// The base step it has got to.
+    at: u64,
     pub still: f64,
     /// For how long it has only crept along something, s.
     crept: f64,
@@ -114,7 +118,7 @@ impl Debris {
         let id = self.chips.len() as u32;
         self.chips.push(Chip {
             def, mat, glass, x: at.0 + at.1 * com, q: at.1, v: v.0 + v.1.cross(at.1 * com), w: v.1, origin: -com, im: 1.0 / m, ii: i.inverse(), verts: Arc::new(verts), reach,
-            near: ArrayVec::new(), fresh: 0, still: 0.0, crept: 0.0, on: None, alive: true, since: tick,
+            near: ArrayVec::new(), fresh: 0, at: tick, still: 0.0, crept: 0.0, on: None, alive: true, since: tick,
         });
         self.moving[(id as u64 % EVERY) as usize].push(id);
     }
@@ -127,17 +131,20 @@ impl Debris {
     }
 
     /// Seconds of motion a piece is behind the world.
-    pub fn lag(&self, w: &World, id: u32) -> f64 { let turn = id as u64 % EVERY; ((w.tick + EVERY - 1 - turn) % EVERY) as f64 * w.rates.h }
+    pub fn lag(&self, w: &World, id: u32) -> f64 { w.tick.saturating_sub(self.chips[id as usize].at) as f64 * w.rates.h }
 
     pub fn step(&mut self, w: &mut World) {
         let turn = (w.tick % EVERY) as usize;
-        let h = w.rates.h * EVERY as f64;
         if w.tick % 100 == 0 && !self.asleep.is_empty() { self.disturb(w); }
         if self.moving[turn].is_empty() { return; }
+        let (swarm, round) = (self.moving() > SWARM, w.tick / EVERY);
         let list = std::mem::take(&mut self.moving[turn]);
         let mut keep = Vec::with_capacity(list.len());
         for id in list {
+            if swarm && (round + id as u64 / EVERY) % 2 == 1 { keep.push(id); continue; }
             let mut c = std::mem::replace(&mut self.chips[id as usize], Chip::hollow());
+            let h = (w.tick + 1 - c.at) as f64 * w.rates.h;
+            c.at = w.tick + 1;
             if self.advance(&mut c, id, w, h) { keep.push(id); }
             self.chips[id as usize] = c;
         }
@@ -147,7 +154,7 @@ impl Debris {
 
     fn advance(&mut self, c: &mut Chip, id: u32, w: &mut World, h: f64) -> bool {
         let speed = c.v.length();
-        if w.tick >= c.fresh {
+        if w.tick + (h / w.rates.h).round() as u64 >= c.fresh + EVERY {
             // The list covers how far it can get before the next look.
             let ahead = (0.10 / (speed + 1.0)).min(0.033);
             let r = c.reach + 0.006 + (speed + 5.0 * ahead) * ahead;
@@ -331,6 +338,7 @@ impl Debris {
             c.still = 0.0;
             c.crept = 0.0;
             c.fresh = 0;
+            c.at = w.tick;
             self.moving[(id as u64 % EVERY) as usize].push(id);
         }
     }
@@ -338,7 +346,7 @@ impl Debris {
 
 impl Chip {
     fn hollow() -> Chip {
-        Chip { def: 0, mat: 0, glass: None, x: V3::ZERO, q: Q::IDENTITY, v: V3::ZERO, w: V3::ZERO, origin: V3::ZERO, im: 0.0, ii: M3::ZERO, verts: Arc::new(vec![]), reach: 0.0, near: ArrayVec::new(), fresh: 0, still: 0.0, crept: 0.0, on: None, alive: false, since: 0 }
+        Chip { def: 0, mat: 0, glass: None, x: V3::ZERO, q: Q::IDENTITY, v: V3::ZERO, w: V3::ZERO, origin: V3::ZERO, im: 0.0, ii: M3::ZERO, verts: Arc::new(vec![]), reach: 0.0, near: ArrayVec::new(), fresh: 0, at: 0, still: 0.0, crept: 0.0, on: None, alive: false, since: 0 }
     }
     pub fn born(&self) -> u64 { self.since }
 }

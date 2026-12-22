@@ -11,6 +11,7 @@ pub const SHATTER: u32 = 9;
 pub const WOUND: u32 = 10;
 pub const BREATH: u32 = 11;
 pub const CLOTH: u32 = 12;
+pub const CRACK: u32 = 13;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Event {

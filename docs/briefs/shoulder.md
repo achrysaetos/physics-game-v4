@@ -9,7 +9,8 @@ stored reactions, no pose that is reached because the page says so. If two hits 
 ## The stage
 
 `web/takes/shoulder.mjs`: he stands between the bench and the east wall, 9 m from the gun, and backs away from it. The shooter puts one round
-into his left shoulder while a foot is in the air. The bench with the open box of screws is 0.5 m to his left, the wall 1.5 m behind him.
+into his left shoulder while a foot is in the air. The bench is 0.5 m to his left, the open box of screws on its edge half a step behind him, the wall 1.8 m
+behind him. (He used to stand a quarter of a metre further back, and by the time he reached the bench he was past the box.)
 
     cd web && node tools/capture.mjs takes/shoulder.mjs OUT fps=30                             # the film
     node tools/capture.mjs takes/shoulder.mjs OUT only=sheet sheet=6x4 size=640x360           # a look in 70 seconds
@@ -20,7 +21,7 @@ The pistol in the shooter's hands lands up to 15 cm off at this range, so by def
 
     cd sim && cargo run --profile quick --example scene OUT.jpg 9 take=TAKE.json follow=1 from=2.3    # the same take without a browser, in seconds
 
-`TAKE.json` is what the take's function returns. `limbs=1`, `legs=1` and `arms=1` print what each joint is told and what it does.
+`TAKE.json` is what the take's function returns. `audit=1` prints how he falls, when the hand is on the wound, shoes and elbows that hang in the air. `limbs=1`, `legs=1` and `arms=1` print what each joint is told and what it does.
 
 ## The beats
 
@@ -30,17 +31,17 @@ Times are from the bullet. They are when a wish or a loss begins, with a spread 
 |---|---|---|---|
 | before | the gun on him | distance, eyes on the gun, hands half up | everything |
 | 0 | nothing | the same step he was in | the left shoulder's muscles are cut: raising and turning the arm 0.1 to 0.3 of full, elbow 0.6, hand 0.7 |
-| 0.03 to 0.15 s | the bang and the blow, not yet pain | nothing. Reflex: lids shut, neck and trunk bend, drawn towards the hurt side, elbows bend, the step in the air stops short | the knee that carries him yields: 0.1 to 0.3 for 0.2 to 0.35 s, and is drawn into a bend. At 0.6 to 0.75 the learned body does not notice |
-| 0.12 to 0.5 s | his weight is already past his feet | a foot under it, now. It goes where he is falling, not where he was walking, and it comes late | legs 0.8. The fold takes away some of the reach he needs |
+| 0.03 to 0.15 s | the bang and the blow, not yet pain | nothing. Reflex: lids shut, neck and trunk bend, drawn towards the hurt side, elbows bend, the step in the air stops short | the knee that carries him yields: 0.1 to 0.3 for 0.3 to 0.55 s, and is drawn into a bend. The other one holds 0.3 to 0.85, more if he stood on both. At 0.6 to 0.75 the learned body does not notice |
+| 0.12 to 0.5 s | his weight is already past his feet | a foot under it, now. It goes where he is falling, to the struck side for 0.7 s and only then to the wall, and it comes late. At most 1.5 m/s: asked for more he leaps | the learned body steps by itself. Steps laid down for him made him fall earlier |
 | 0.25 to 0.9 s | still falling | something to hold. A hand that would go to the wound goes for the bench if he is still going over. He does not look first, so what lies there goes with it | right arm full, left hand only closes on what it touches |
 | 0.5 to 2.2 s | pain, the arm that does not answer | hold the shoulder. Get away from the gun and get small | breath stops for a moment, then short |
-| 1 to 3 s | something solid behind him | to stay up at first. When the back has the wall: down, with the wall taking his weight | knees 1.0 down to 0.22 to 0.45 over 0.7 to 1.6 s. He lets himself down, he does not drop |
+| 1 to 3 s | something solid behind him | to stay up at first. When the back has the wall: down, with the wall taking his weight | knees 1.0 down to 0.40 to 0.75 over 0.7 to 1.6 s, and he sinks at 0.2 to 0.6 m/s. In two of three hits they give, after about 2.6 s. He lets himself down, he does not drop |
 | 3 to 6 s | he sits, one side lower | hand pressed on the wound, eyes to the shooter, to the hand, back. A heel tries to push him up the wall and slips | trunk 0.5, right arm holds him or the wound, not both for long |
 | 5 to 10 s | getting cold, tired | to stay sitting | trunk and propping arm fade to 0.1 in 1 to 2 s, not at the same time. The arm goes first, the rest of him follows |
 | after | | nothing that shows but breath | he lies heavy, the way he landed |
 
 What decides the outcome is where the weight was. The same rules must also give: he catches himself on the bench and stays up, holding the
-shoulder. He misses it and goes past on his side. He sits down hard in the open. He makes it to the wall on his feet and slides down it.
+shoulder, as about one in five does. He misses it and goes past on his side. He sits down hard in the open. He makes it to the wall on his feet and slides down it.
 
 ## Never
 

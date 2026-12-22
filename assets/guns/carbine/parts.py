@@ -64,9 +64,9 @@ ROUNDS_FILE = "round556"
 ROUND = {"live": ("round_556_live", cartridge.live), "empty": ("round_556_empty", cartridge.empty), "bullet": ("round_556_bullet", cartridge.bullet)}
 
 # Texture: moments that show every face worth painting, parts also seen by themselves, and where detail goes.
-SEEN = (("cycle", 0), ("last", -1))
+SEEN = (("cycle", 0), ("cycle", 12), ("last", -1))
 ALONE = {"magazine": 0.22}
-BOOST = {"extractor": 1.2, "magazine": 0.75, "follower": 0.8}
+BOOST = {"extractor": 1.6, "bolt": 1.5, "carrier": 1.2, "magazine": 0.75, "follower": 0.8}
 FOCUS = (((-10, 2, -45), 40, 90, 1.6), ((0, 66, -168), 14, 26, 1.8), ((0, -88, -168), 40, 60, 1.25))
 ROUNDING = {"receiver": 0.3, "small": 0.25, "sight": 0.2, "optic": 0.3, "steel": 0.15, "device": 0.2, "carrier": 0.2, "bolt": 0.14, "furniture": 0.35, "rubber": 0.5, "follower": 0.4, "brass": 0.08, "copper": 0.08, "primer": 0.08, "pin": 0.12, "glass": 0.1}
 
