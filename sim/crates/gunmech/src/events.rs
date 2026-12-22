@@ -2,6 +2,33 @@
 
 use glam::DVec3;
 
+/// How a contact answers: stiffness in N/m, twice its share of critical damping, and the slowest closing
+/// speed in m/s that makes a sound.
+struct Law {
+    k: f64,
+    damping: f64,
+    v_min: f64,
+}
+
+impl Law {
+    /// `e` is the restitution.
+    const fn new(k: f64, e: f64, v_min: f64) -> Law {
+        let x = 1.0 - root(e);
+        Law { k, damping: 2.0 * (x * (0.55 + 0.45 * x)), v_min }
+    }
+}
+
+/// Square root of a number between 0 and 1, by Newton's rule.
+const fn root(x: f64) -> f64 {
+    let (mut r, mut i) = (1.0, 0);
+    while i < 60 && x > 0.0 {
+        r = 0.5 * (r + x / r);
+        i += 1;
+    }
+    if x > 0.0 { r } else { 0.0 }
+}
+
+/// Id = name, part, stiffness, restitution, slowest closing speed that makes a sound.
 macro_rules! hits {
     ($($id:ident = $name:literal, $part:ident, $k:literal, $e:literal, $v:literal;)*) => {
         /// Contact id. The discriminant is the `id` under `sounds` in every gun's spec.
@@ -12,10 +39,8 @@ macro_rules! hits {
             pub const ALL: &'static [Hit] = &[$(Hit::$id),*];
             pub fn name(self) -> &'static str { match self { $(Hit::$id => $name),* } }
             pub fn part(self) -> Part { match self { $(Hit::$id => Part::$part),* } }
-            /// Stiffness N/m, restitution, slowest closing speed in m/s that makes a sound.
-            #[inline(always)]
-            pub(crate) fn law(self) -> (f64, f64, f64) { match self { $(Hit::$id => ($k, $e, $v)),* } }
         }
+        static LAWS: [Law; N] = [$(Law::new($k, $e, $v)),*];
     };
 }
 
@@ -170,7 +195,8 @@ const EASED: f64 = 6.0e-4;
 #[derive(Clone)]
 pub(crate) struct Hits {
     touching: [bool; N],
-    quiet: [u16; N],
+    /// The step from which each may be heard again.
+    quiet: [u32; N],
     seen: [Seen; PLACES],
     step: u32,
     pub now: f64,
@@ -185,23 +211,31 @@ impl Hits {
     pub fn tick(&mut self) {
         self.now += H;
         self.step += 1;
-        for q in &mut self.quiet {
-            *q = q.saturating_sub(1);
-        }
     }
 
-    /// How much of the overlap `pen` counts. A contact spring gives back what it took in only if it was
-    /// loaded by motion, so the depth may grow no faster than the bodies close, `rate`. `across` is how
-    /// fast they slide past each other. What appears at once, when one shape stands in another as the
-    /// walls that count change, is eased apart.
     #[inline]
     fn driven(&mut self, key: Key, pen: f64, rate: f64, across: f64) -> f64 {
         let (at, was) = self.find(key);
-        let was = was.map_or(0.0, |s| s.depth as f64);
-        let ease = if was < EASED { EASE + 0.35 * across.abs() } else { 0.0 };
-        let depth = pen.min((was + 1.05 * rate * H).max(0.0) + ease * H);
+        let depth = deepen(was.map_or(0.0, |s| s.depth as f64), pen, rate, across);
         self.seen[at] = Seen { key, step: self.step, depth: depth as f32, ..self.seen[at] };
         depth
+    }
+
+    /// What is known of a contact that was kept elsewhere until now.
+    pub fn know(&mut self, key: Key, depth: f32) {
+        if depth > 0.0 {
+            self.seen[self.find(key).0] = Seen { key, step: self.step, depth, face: 0 };
+        }
+    }
+
+    /// A contact that keeps its own memory: `was` is how deep it had been driven before. Returns how deep it is now.
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn strike(&mut self, hit: Hit, was: f64, pen: f64, rate: f64, across: f64, meff: f64, pos: impl Fn() -> DVec3) -> f64 {
+        if rate > LAWS[hit as usize].v_min && pen < 1.5 * rate * H {
+            self.emit(hit, 0.5 * meff * rate * rate, rate, pos());
+        }
+        deepen(was, pen, rate, across)
     }
 
     /// Where a contact is kept, and what is known of it if it is still going on.
@@ -211,11 +245,11 @@ impl Hits {
         let mut free = None;
         for i in first..first + REACH {
             let i = i % PLACES;
-            let s = self.seen[i];
+            let s = &self.seen[i];
             if self.step - s.step > 1 {
                 free = free.or(Some(i));
             } else if s.key == key {
-                return (i, Some(s));
+                return (i, Some(*s));
             }
         }
         (free.unwrap_or(first), None)
@@ -237,24 +271,32 @@ impl Hits {
         self.press_as(0xFFFF_0000 | hit as Key, hit, pen, rate, meff, pos)
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn press_as(&mut self, key: Key, hit: Hit, pen: f64, rate: f64, meff: f64, pos: DVec3) -> f64 {
-        let i = hit as usize;
-        if pen <= 0.0 {
-            if pen < -2.0e-5 {
-                self.touching[i] = false;
-            }
-            return 0.0;
+        if pen > 0.0 { self.pressed(key, hit, pen, rate, meff, pos) } else { self.apart(hit, pen) }
+    }
+
+    /// The two do not touch, so there is no force between them.
+    #[inline(always)]
+    pub fn apart(&mut self, hit: Hit, pen: f64) -> f64 {
+        if pen < -2.0e-5 {
+            self.touching[hit as usize] = false;
         }
-        let (k, e, v_min) = hit.law();
+        0.0
+    }
+
+    #[inline(never)]
+    fn pressed(&mut self, key: Key, hit: Hit, pen: f64, rate: f64, meff: f64, pos: DVec3) -> f64 {
+        let i = hit as usize;
+        let law = &LAWS[i];
         if !self.touching[i] {
             self.touching[i] = true;
-            if rate > v_min {
+            if rate > law.v_min {
                 self.emit(hit, 0.5 * meff * rate * rate, rate, pos);
             }
         }
         let pen = self.driven(key, pen, rate, 0.0);
-        spring(k, e, pen, rate, meff)
+        spring(law, pen, rate, meff)
     }
 
     /// Like `press`, for contacts that many bodies share.
@@ -264,27 +306,51 @@ impl Hits {
         if pen <= 0.0 {
             return 0.0;
         }
-        let (k, e, v_min) = hit.law();
-        if rate > v_min && pen < 1.5 * rate * H {
+        let law = &LAWS[hit as usize];
+        if rate > law.v_min && pen < 1.5 * rate * H {
             self.emit(hit, 0.5 * meff * rate * rate, rate, pos);
         }
         let pen = self.driven(key, pen, rate, across);
-        spring(k, e, pen, rate, meff)
+        spring(law, pen, rate, meff)
     }
 
+    #[cold]
     pub fn emit(&mut self, hit: Hit, energy: f64, speed: f64, pos: DVec3) {
         let q = &mut self.quiet[hit as usize];
-        if *q == 0 {
-            *q = 60;
+        if self.step >= *q {
+            *q = self.step + 60;
             self.list.push(Event { hit, dt: self.now, energy, speed, pos });
         }
     }
 }
 
-#[inline]
-fn spring(k: f64, e: f64, pen: f64, rate: f64, meff: f64) -> f64 {
-    let k = k.min(CAP * meff);
-    let x = 1.0 - e.sqrt();
-    let zeta = x * (0.55 + 0.45 * x);
-    (k * pen + 2.0 * zeta * (k * meff).sqrt() * rate).max(0.0)
+impl Hit {
+    /// Spring and damper of a contact between bodies of this reduced mass.
+    pub(crate) fn springs(self, meff: f64) -> (f64, f64) {
+        LAWS[self as usize].springs(meff)
+    }
+}
+
+impl Law {
+    #[inline(always)]
+    fn springs(&self, meff: f64) -> (f64, f64) {
+        let k = self.k.min(CAP * meff);
+        (k, self.damping * (k * meff).sqrt())
+    }
+}
+
+/// How much of the overlap `pen` counts. A contact spring gives back what it took in only if it was
+/// loaded by motion, so the depth may grow no faster than the bodies close, `rate`. `across` is how
+/// fast they slide past each other, `was` how deep they stood before. What appears at once, when one shape stands in another as the
+/// walls that count change, is eased apart.
+#[inline(always)]
+fn deepen(was: f64, pen: f64, rate: f64, across: f64) -> f64 {
+    let ease = if was < EASED { EASE + 0.35 * across.abs() } else { 0.0 };
+    pen.min((was + 1.05 * rate * H).max(0.0) + ease * H)
+}
+
+#[inline(always)]
+fn spring(law: &Law, pen: f64, rate: f64, meff: f64) -> f64 {
+    let (k, damping) = law.springs(meff);
+    (k * pen + damping * rate).max(0.0)
 }

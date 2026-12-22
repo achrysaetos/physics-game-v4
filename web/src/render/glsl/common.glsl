@@ -4,8 +4,8 @@
 float sq(float x) { return x * x; }
 vec3 sq2(vec3 x) { return x * x; }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
-/** How light a stored colour is, black things and the empty sky kept in a usable range. */
-float paper(vec3 root) { float a = luma(root * root); return a < 1e-4 ? 0.5 : max(a, 0.02); }
+/** How much light a stored colour throws back, the shine every surface has included. The empty sky gets a middle value. */
+float paper(vec3 root) { float a = luma(root * root); return a < 1e-4 ? 0.5 : a + 0.04; }
 vec3 qrot(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 
 // Hashes: Jarzynski and Olano, "Hash Functions for GPU Rendering", pcg family.
@@ -29,6 +29,8 @@ float vnoise(vec3 p) {
                     mix(hash13(i + vec3(0,1,1)), hash13(i + vec3(1,1,1)), f.x), f.y), f.z);
   return a;
 }
+/** A turn onto no axis in particular, so that a flat face never cuts a noise along its grid. */
+const mat3 ASKEW = mat3(0.0, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64);
 float fbm(vec3 p) {
   float s = 0.0, a = 0.5;
   for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.03 + 17.1; a *= 0.5; }
@@ -99,6 +101,10 @@ float shIrradiance(vec4 c, vec3 n) {
 #define MAT_WOOL 21
 #define MAT_KEVLAR 22
 #define MAT_SHELL 23
+// What else a wall is made of inside: `BASE_COAT`, `ADHESIVE` and `CEMENT` of the failure crate.
+#define LOOK_BASE 24
+#define LOOK_ADHESIVE 25
+#define LOOK_CEMENT 26
 
 // Surface classes in the G-buffer.
 #define CLASS_STD 0

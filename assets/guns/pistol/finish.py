@@ -246,7 +246,7 @@ def follower(s):
     polymer(s, (0.46, 0.115, 0.020))
     # Rounds polish a track down the trough and leave their dirt either side of it.
     s.rub((0, 0, 1), (s.n[:, 1] > 0.5) * 0.6, [0.52, 0.16, 0.04], 0.26, 0.35, 0.6, across=0.7, length=30)
-    s.lay((s.n[:, 1] > 0.3) * step(0.40, 0.70, streaks(s.p, (0, 0, 1), 88, 0.9, 20)) * 0.30, [0.15, 0.055, 0.02], 0.45)
+    s.lay((s.n[:, 1] > 0.3) * step(0.40, 0.70, streaks(s.p, (0, 0, 1), 88, 0.9, 20, s.grain)) * 0.30, [0.15, 0.055, 0.02], 0.45)
     s.metal[:] = 0
 
 

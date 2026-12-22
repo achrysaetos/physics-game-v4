@@ -4,6 +4,7 @@ import type { PersonSpec } from './people';
 import type { Batch } from './surfaces';
 
 const QUAD = new Float32Array([-0.01, -0.01, 0.01, -0.01, 0.01, 0.01, -0.01, 0.01]);
+const UP = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]);
 const square = (z: number) => new Float32Array([-0.01, -0.01, z, 0.01, -0.01, z, 0.01, 0.01, z, -0.01, 0.01, z]);
 
 /** A scar the size of a fingernail on some face of a mesh, to try the look that mesh gives its scars. */
@@ -16,7 +17,8 @@ function scarOn(b: Batch, body: number, material: number): ScarView | null {
     if (n.length() < 1e-7) continue;
     n.normalize(); u.normalize();
     const o = a.clone().add(c).add(d).divideScalar(3), v = n.clone().cross(u);
-    return { material, body, frame: new Float32Array([...o, ...u, ...v, ...n]), cut: QUAD, positions: square(0.0005), index: [0, 1, 2, 0, 2, 3], layer: [0, 1, 2, 11] };
+    const frame = new Float32Array([...o, ...u, ...v, ...n]);
+    return { material, body, frame, through: false, cuts: [{ frame, deep: 0, outline: QUAD }], core: { seed: 1, radius: 0.01, pit: 0.004, lead: 1, powder: 1, ragged: 0, strata: [material, 1] }, positions: square(0.0005), normals: UP, index: [0, 1, 2, 0, 2, 3], layer: [0, 1, 2, 11] };
   }
   return null;
 }
@@ -27,7 +29,7 @@ function scarOn(b: Batch, body: number, material: number): ScarView | null {
  */
 export function rehearsal(world: WorldDefs, specs: readonly (PersonSpec | null)[], room: readonly Batch[], bodyBatches: (body: number) => readonly Batch[]): { world: WorldDefs; frames: FrameInput[]; camera: CameraState; overlay: OverlayItems } {
   const R: RoomSpec = world.room, mat = (id: string) => Math.max(world.materials.findIndex((m) => m.id.startsWith(id)), 0), still = [0, 0, 0, 1];
-  const shardDefs: ShardDef[] = [...new Set(['glass', 'plaster', 'pine'].map(mat))].map((material) => ({ material, positions: square(0), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), layer: [0, 1, 8, 11], index: [0, 1, 2, 0, 2, 3] }));
+  const shardDefs: ShardDef[] = [...new Set(['glass', 'plaster', 'pine'].map(mat))].map((material) => ({ material, positions: square(0), normals: UP, layer: [0, 1, 8, 11], index: [0, 1, 2, 0, 2, 3] }));
   shardDefs.push({ material: mat('glass'), raft: { outline: QUAD, centreU: 0, centreV: 0, thick: 0.01, pitch: 0.008, strikeU: 0, strikeV: 0, seed: 1 } });
   const fake: WorldDefs = { ...world, shardDefs };
 
@@ -39,6 +41,8 @@ export function rehearsal(world: WorldDefs, specs: readonly (PersonSpec | null)[
   };
   room.filter((b) => b.placement.kind === 'static').forEach((b) => wound(b, -1));
   world.room.props.forEach((_, i) => bodyBatches(i).forEach((b) => wound(b, i)));
+  // A chip off each of those faces.
+  for (const s of scars) shardDefs.push({ material: s.material, positions: square(0), normals: UP, layer: [0, 0, 1, 1], index: s.index, from: { body: s.body, face: s.frame, lay: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]) } });
 
   const people = specs.map((spec, i) => {
     const bones = new Float32Array(22 * 7), x = -2 + (i % 5), z = -1 + Math.floor(i / 5);

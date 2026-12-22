@@ -1,7 +1,7 @@
 //! C interface for the AudioWorklet. One engine per instance, plain numbers only.
 
 use crate::engine::{Engine, EVENT};
-use crate::score::part_class;
+use crate::score::contact_named;
 
 pub struct Handle {
     engine: Engine,
@@ -84,8 +84,8 @@ pub extern "C" fn sound_set_person(h: *mut Handle, id: i32, height: f32, mass: f
 #[no_mangle]
 pub extern "C" fn sound_set_gun_sound(h: *mut Handle, gun: i32, contact: i32) {
     let h = at(h);
-    let class = part_class(std::str::from_utf8(&h.text).unwrap_or(""));
-    h.engine.gun_sounds.insert((gun, contact), class);
+    let c = contact_named(std::str::from_utf8(&h.text).unwrap_or(""));
+    h.engine.gun_sounds.insert((gun, contact), c);
 }
 /// Queues `n` events from the event buffer, polled over simulated [t0, t1].
 #[no_mangle]
