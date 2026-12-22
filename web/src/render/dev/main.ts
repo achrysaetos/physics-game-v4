@@ -58,6 +58,25 @@ async function setup(q: URLSearchParams): Promise<RenderOptions> {
   return { ev: Number(q.get('ev') ?? 9.9), haze: Number(q.get('haze') ?? 1), detail: Number(q.get('detail') ?? 1), ...(q.has('debug') ? { debug: q.get('debug') as DebugView } : {}) };
 }
 
+/** Looks for pixels that are not numbers in what `n` frames leave behind. One is enough for a black square. */
+function bad(n: number, play: (i: number) => void): void {
+  const own = renderer as unknown as Record<'g' | 'aoRaw' | 'ao' | 'lit' | 'ssr' | 'hdr' | 'air', THREE.WebGLRenderTarget>;
+  const parts = [['normals', own.g, 1], ['movement', own.g, 2], ['baked light', own.g, 3], ['corner shade', own.aoRaw, 0], ['corner shade, filtered', own.ao, 0], ['light', own.lit, 0], ['reflections', own.ssr, 0], ['air', own.air, 0], ['picture', own.hdr, 0]] as const;
+  for (let i = 0; i < n; i++) {
+    play(i);
+    for (const [name, rt, k] of parts) {
+      const data = new Uint16Array(rt.width * rt.height * 4), at: string[] = []; let count = 0;
+      renderer.three.readRenderTargetPixels(rt, 0, 0, rt.width, rt.height, data, undefined, k);
+      for (let j = 0; j < data.length; j++) if ((data[j]! & 0x7c00) === 0x7c00) { count++; if (at.length < 4) at.push(`${(j >> 2) % rt.width}, ${rt.height - 1 - Math.floor((j >> 2) / rt.width)} channel ${j & 3}`); }
+      if (!count) continue;
+      const id = new Uint16Array(4), [x, y] = at[0]!.split(/[ ,]+/).map(Number) as [number, number], k2 = own.g.width / rt.width;
+      renderer.three.readRenderTargetPixels(own.g, x * k2, own.g.height - 1 - y * k2, 1, 1, id, undefined, 2);
+      const [kind, index] = [THREE.DataUtils.fromHalfFloat(id[2]!), THREE.DataUtils.fromHalfFloat(id[3]!)];
+      console.log(`frame ${i}: ${count} bad values in ${name} of ${rt.width}x${rt.height}, at ${at.join('; ')}, on a ${['room', 'prop', 'person', 'gun', 'round', 'shard', 'pane'][kind % 16]} ${index + 2048 * Math.floor(kind / 16)}`);
+    }
+  }
+}
+
 /** Renders each named view. `warm` plays that many frames up to the moment, with the camera moving `slide=x_z` metres a frame, every other frame thrice as far;
  * `samples` averages the frozen moment. */
 window.shoot = async (query) => {
@@ -89,6 +108,7 @@ window.shoot = async (query) => {
       const c = camera(name), d = i * 2 - (i & 1), back = ([x, y, z]: Vec3): Vec3 => [x - slide[0] * d, y, z - slide[1] * d];
       renderer.render(before(i), { ...c, position: back(c.position), target: back(c.target) }, options);
     }
+    if (q.has('bad')) bad(num('bad', 30), (i) => { const c = camera(name), o = (i % 7) * 0.003; renderer.render(before(i), { ...c, position: [c.position[0] + o, c.position[1], c.position[2] - o] }, options); });
     if (samples) renderer.capture(frame, camera(name), { ...options, samples });
     if (scene.has('pick')) for (const [x, y] of [[0.5, 0.5], [0.3, 0.6], [0.7, 0.4]] as const) console.log(name, x, y, JSON.stringify(renderer.pick(x * innerWidth, y * innerHeight)));
     shots.push({ name: cams.length ? String(k) : name.replaceAll('/', '~'), png: canvas.toDataURL('image/png') });

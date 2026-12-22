@@ -115,7 +115,7 @@ vec3 creases(vec3 n, vec3 p, vec2 uv) {
 void main() {
   Surf s;
   s.p = vPos;
-  vec3 ng = normalize(vNormal);
+  vec3 ng = unit(vNormal, normalize(uCam - vPos));
   bool cap = false; int cls = uClass;
 #ifdef CAP
   cap = true;
@@ -184,11 +184,11 @@ void main() {
   }
   #endif
   #ifdef SOFT
-  vec3 crease = creases(normalize(vNormalLocal), vLocal, vUv);
+  vec3 crease = creases(unit(vNormalLocal, vec3(1.0, 0.0, 0.0)), vLocal, vUv);
   nt = vec3(nt.xy - crease.xy * nt.z, nt.z);
   s.ao *= 1.0 - 0.4 * saturate(crease.z);
   #endif
-  s.n = normalize(tbn * nt);
+  s.n = unit(tbn * nt, ng);
   #endif
 #endif
 #ifdef PROCEDURAL
@@ -202,13 +202,13 @@ void main() {
   if (vAmount < 0.999 && vAmount < ign(gl_FragCoord.xy, uFrame)) discard;
   if (vLayer != LAYER_FACE) {
     vec3 bump = layerSurface(s, vLayer, vLocal);
-    s.n = normalize(ng + qrot(vTurn, bump));
+    s.n = unit(ng + qrot(vTurn, bump), ng);
   }
 #endif
 
 #ifdef SKINNED
   // Where the sun only grazes cloth or skin, threads and pores lie in each other's shade.
-  s.n = normalize(mix(ng, s.n, smoothstep(0.03, 0.35, abs(dot(ng, uSunDir)))));
+  s.n = unit(mix(ng, s.n, smoothstep(0.03, 0.35, abs(dot(ng, uSunDir)))), ng);
 #endif
 
 #ifdef MARKS_WORLD
@@ -217,7 +217,7 @@ void main() {
 #ifdef MARKS_BODY
   if (vExtra.x > 0.0) {
     // Marks on a body are stored in its own frame.
-    Surf l = s; l.n = normalize(vNormalLocal);
+    Surf l = s; l.n = unit(vNormalLocal, vec3(1.0, 0.0, 0.0));
     vec3 ln = l.n;
     // Rotation local to world from the normal and the position derivatives.
     vec3 lx = dFdx(vLocal), ly = dFdy(vLocal), wx = dFdx(vPos), wy = dFdy(vPos);
