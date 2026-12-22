@@ -17,7 +17,7 @@ export default ({ id = 'p01', x = 4.15, z = 0.62, back = 0.7, slant = 0.12, star
       { t: +start, do: 'walk', who: 1, args: [+back, +slant * +back, face, 0] },
       { t: 0, to: fire + 0.02, do: 'aim', who: 0, at: { who: 1, seg: +on, off: [+dx, +dy, +dz] }, args: [1] },
       ...Array.from({ length: +shots }, (_, k) => fire + k * +gap).flatMap((s) => +sure
-        ? [{ t: s, do: 'shot', at: { who: 1, seg: +on, off: [+dx - line[0], +dy - line[1], 0.03 + +dz - line[2]] }, args: line }]
+        ? [{ t: s, do: 'shot', at: { who: 1, seg: +on, off: [+dx - line[0], +dy - 0.03 - line[1], 0.02 + +dz - line[2]] }, args: line }]
         : [{ t: s, do: 'trigger', who: 0, args: [1] }, { t: s + 0.1, do: 'trigger', who: 0, args: [0] }]),
       { t: fire + +shots * +gap + 0.6, do: 'aim', who: 0, at: [2, 0.4, 0.4], args: [0.4] },
     ],
