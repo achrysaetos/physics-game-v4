@@ -72,13 +72,15 @@ pub struct Balance {
     fall: V3,
     /// Slow error of the balance sense, what makes a standing person sway.
     drift: V3,
+    /// Height of what the feet stand on.
+    pub floor: f64,
     pub rng: Rng,
 }
 
 impl Default for Balance {
     fn default() -> Self {
         let z = V3::ZERO;
-        Balance { on: true, k: DEFAULT, mode: Mode::Stand, t: 1.0, swing_t: 0.4, from: z, from_yaw: 0.0, from_q: Q::IDENTITY, to: z, to_yaw: 0.0, start_xi: z, hurry: false, last: 2, vel: z, past: vec![], hope: 1.0, xi: z, want: vec![], firm: 1.0, fall: z, drift: z, rng: Rng::new(1) }
+        Balance { on: true, k: DEFAULT, mode: Mode::Stand, t: 1.0, swing_t: 0.4, from: z, from_yaw: 0.0, from_q: Q::IDENTITY, to: z, to_yaw: 0.0, start_xi: z, hurry: false, last: 2, vel: z, past: vec![], hope: 1.0, xi: z, want: vec![], firm: 1.0, fall: z, drift: z, floor: 0.0, rng: Rng::new(1) }
     }
 }
 
@@ -99,6 +101,16 @@ fn below(s: usize) -> std::ops::Range<usize> {
 
 impl Balance {
     pub fn reset(&mut self) { *self = Balance { k: self.k, on: self.on, rng: self.rng.clone(), ..Default::default() }; }
+
+    /// Height of the ground the loaded foot stands on, followed as steps go up or down.
+    fn feel_floor(&self, p: &Person, w: &World) -> f64 {
+        let sole = p.def.joint(16).y;
+        let h = [16, 20].map(|s| w.origin(p.seg[s]).y - sole);
+        let l = [p.load[16] + p.load[17], p.load[20] + p.load[21]];
+        if l[0] + l[1] < 0.2 { return self.floor; }
+        let now = (h[0] * l[0] + h[1] * l[1]) / (l[0] + l[1]);
+        if (now - self.floor).abs() < 0.03 { self.floor } else { self.floor + (now - self.floor) * 0.15 }
+    }
 
     /// What the planner is doing, for the policy: swing left, swing right, shift left, shift right, phase, landing
     /// spot and fall line in the heading frame, hope.
@@ -125,7 +137,8 @@ impl Balance {
         let s = self.past[0].clone();
         let k = self.k;
         let leg = p.leg;
-        let floor = ground(p, w);
+        let floor = self.feel_floor(p, w);
+        self.floor = floor;
         let ahead = p.delay as f64 * dt + k[2];
 
         // Where the body will be when the muscles answer, falling as a pendulum over its present support.

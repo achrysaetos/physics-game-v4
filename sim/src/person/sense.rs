@@ -13,8 +13,7 @@ pub fn heading(p: &Person, w: &World) -> Frame {
     Frame { q: Q::from_rotation_y(-yaw), yaw, o: w.origin(p.seg[PELVIS]) }
 }
 
-/// Floor height under the body; flat for now, stairs and landings come from a ray when the room is loaded.
-pub fn ground(_p: &Person, _w: &World) -> f64 { 0.0 }
+pub fn ground(p: &Person, _w: &World) -> f64 { p.balance.floor }
 
 fn put(o: &mut Vec<f32>, v: V3, s: f64) { for x in [v.x, v.y, v.z] { o.push((x * s) as f32); } }
 

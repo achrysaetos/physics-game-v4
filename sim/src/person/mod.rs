@@ -216,6 +216,7 @@ impl Person {
         self.history.clear();
         self.balance.rng = Rng::new(self.id as u64 * 7919 + 17);
         self.balance.reset();
+        self.balance.floor = pos.y;
         for p in self.past.iter_mut() { *p = [V3::ZERO; JOINTS]; }
     }
 
