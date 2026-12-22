@@ -54,20 +54,27 @@ fn nobody_falls_like_a_plank() {
 
 #[test]
 fn most_get_up_again_with_the_pistol() {
-    let seen = each(|who| {
-        let (mut w, p) = pushed(who, true, 200.0);
-        let hz = 1.0 / w.rates.h;
-        let (mut fell, mut stood) = (false, None);
-        for i in 0..(10.0 * hz) as u64 {
-            w.step();
-            let q = &w.people[p];
-            let high = w.origin(q.seg[PELVIS]).y / q.leg;
-            fell |= high < 0.4;
-            if high < 0.85 { stood = None; } else if fell && stood.is_none() { stood = Some(i as f64 / hz); }
+    let (mut tries, mut up) = (0, 0);
+    for push in [180.0, 200.0, 220.0] {
+        for (who, (fell, stood, armed)) in each(|who| {
+            let (mut w, p) = pushed(who, true, push);
+            let hz = 1.0 / w.rates.h;
+            let (mut fell, mut stood) = (false, None);
+            for i in 0..(10.0 * hz) as u64 {
+                w.step();
+                let q = &w.people[p];
+                let high = w.origin(q.seg[PELVIS]).y / q.leg;
+                fell |= high < 0.4;
+                if high < 0.85 { stood = None; } else if fell && stood.is_none() { stood = Some(i as f64 / hz); }
+            }
+            (fell, stood, w.people[p].shooter.as_ref().unwrap().gun.is_some())
+        }) {
+            println!("{who} at {push} N s: down {fell}, up after {stood:?}");
+            assert!(armed, "{who} lost the pistol");
+            tries += fell as u32;
+            up += (fell && stood.is_some()) as u32;
         }
-        (fell, stood, w.people[p].shooter.as_ref().unwrap().gun.is_some())
-    });
-    for (who, s) in &seen { println!("{who}: {s:?}"); }
-    assert!(seen.iter().all(|s| s.1.0 && s.1.2), "all fall and nobody loses the pistol");
-    assert!(seen.iter().filter(|s| s.1.1.is_some()).count() >= 3);
+    }
+    println!("{up} of {tries} up again");
+    assert!(tries >= 12 && up * 10 >= tries * 6, "{up} of {tries} got up");
 }

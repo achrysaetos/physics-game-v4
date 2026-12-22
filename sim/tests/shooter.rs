@@ -172,8 +172,12 @@ fn slack_hands_jam_the_gun_and_clear_it() {
 fn a_dropped_gun_lies_on_the_floor_and_does_not_go_off() {
     let mut r = Range::new(16);
     r.ask(Act::Drop);
-    r.run(2.0, |_| {});
     let b = r.w.guns[0].body as usize;
+    let mut top = 0.0f64;
+    // It lands on its muzzle here: the floor stops the slide, and must not throw the gun back up.
+    r.run(2.5, |r| { let k = &r.w.kin[b]; if r.w.time() > 1.7 { top = top.max(k.x.y); } });
+    println!("bounced to {top:.2} m");
+    assert!(top < 0.6);
     println!("lies at {:.3?}", r.w.kin[b].x);
     assert!(r.w.people[r.me].shooter.as_ref().unwrap().gun.is_none());
     assert!(r.w.kin[b].x.y < 0.15 && r.w.kin[b].v.length() < 0.2 && r.w.guns[0].fired == 0);

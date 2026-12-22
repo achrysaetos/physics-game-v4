@@ -54,7 +54,7 @@ def action(t, gun, at, rng):
             part(0.42, "pump_rear_stop", 2.2, 2.6), part(0.43, "case_ejector", 0.05, 2.5), part(0.60, "round_chamber", 0.3, 1.5), part(0.63, "pump_forward_lock", 2.4, 2.4)]
 
 
-def drop(t, body, mat, mass, floor, at, h, e=0.55, radius=0.005, ident=100, rng=None, stop=0.12, spin=1.0):
+def drop(t, body, mat, mass, floor, at, h, e=0.55, along=None, ident=100, rng=None, stop=0.12, spin=1.0):
     """A thing falling from h and bouncing to rest, as the solver would report it."""
     rng = rng or np.random.default_rng(1)
     out = []
@@ -65,7 +65,7 @@ def drop(t, body, mat, mass, floor, at, h, e=0.55, radius=0.005, ident=100, rng=
         kick = e * rng.uniform(0.55, 1.25)
         for k in range(1 + (rng.random() < 0.6) * int(spin)):
             share = 1.0 if k == 0 else rng.uniform(0.2, 0.6)
-            out.append(ev(1, t + 0.003 * k * rng.uniform(0.4, 1.6), ident, 0, mat, floor, (x, at[1], z), (0, 1, 0), (mass * v * (1 + kick) * share, v * share, mass, radius)))
+            out.append(ev(1, t + 0.003 * k * rng.uniform(0.4, 1.6), ident, 0, mat, floor, (x, at[1], z), (0, 1, 0), (mass * v * (1 + kick) * share, v * share, mass, rng.uniform(-1, 1) if along is None else along)))
         v *= kick
         t += 2 * v / G
         x += rng.uniform(-0.02, 0.08) * v
