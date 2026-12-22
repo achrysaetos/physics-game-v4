@@ -12,38 +12,38 @@ pub struct Snap { com: V3, vel: V3, x: [V3; SEGS], o: [V3; SEGS], q: [Q; SEGS], 
 pub const TUNE: usize = 32;
 /// Hand-set starting values; `tune` in the training code searches around them.
 pub const DEFAULT: [f64; TUNE] = [
-    1.1,   // 0 centre-of-pressure gain while standing
-    0.9,   // 1 the same on one leg
-    0.045, // 2 extra look-ahead beyond the sensing delay, s
-    0.42,  // 3 swing time walking, s
-    0.34,  // 4 swing time catching a fall, s
-    0.07,  // 5 double support, s
-    0.10,  // 6 foot clearance, m
-    0.06,  // 7 swing tracking lead, s
-    1.0,   // 8 share of gravity carried feed-forward
-    0.19,  // 9 stance width, share of leg length
-    0.012, // 10 how far past the edge before a step
-    0.0,   // 11 step placement margin beyond the capture point, m
-    0.05,  // 12 trunk lean per m/s
-    0.55,  // 13 arm swing gain
-    1.0,   // 14 upright gain at the hips
-    0.12,  // 15 trunk rate damping, s
-    8.0,   // 16 height stiffness 1/s²
-    0.45,  // 17 foot yaw per step, rad
-    1.0,   // 18 lateral foot placement gain
-    1.0,   // 19 forward foot placement gain
-    1.0,   // 20 emergency speed-up of swing with urgency
-    0.3,   // 21 toe-off pitch, rad
-    0.1,   // 22 toe-up at landing, rad
-    0.5,   // 23 spine shares the lean
-    0.6,   // 24 share of the swing after which contact counts as landing
-    0.10,  // 25 foot turns flat this fast, share of swing
-    1.4,   // 26 leg stiffness while stepping
-    0.985, // 27 standing height
-    0.9,   // 28 swing damping made up for
-    0.7,   // 29 swing inertia made up for
-    0.15,  // 30 height kept per metre still to go
-    0.75,  // 31 share of the swing in which the landing spot may still change
+    0.9537,   // 0 centre-of-pressure gain while standing
+    1.584,   // 1 the same on one leg
+    0.0228, // 2 extra look-ahead beyond the sensing delay, s
+    0.2991,  // 3 swing time walking, s
+    0.3052,  // 4 swing time catching a fall, s
+    0.05842,  // 5 double support, s
+    0.2652,  // 6 foot clearance, m
+    0.07531,  // 7 swing tracking lead, s
+    0.9518,   // 8 share of gravity carried feed-forward
+    0.157,  // 9 stance width, share of leg length
+    0.02002, // 10 how far past the edge before a step
+    -0.01193,   // 11 step placement margin beyond the capture point, m
+    0.05084,  // 12 trunk lean per m/s
+    0.3734,  // 13 arm swing gain
+    1.201,   // 14 upright gain at the hips
+    0.1425,  // 15 trunk rate damping, s
+    17.67,   // 16 height stiffness 1/s²
+    0.4306,  // 17 foot yaw per step, rad
+    1.034,   // 18 lateral foot placement gain
+    0.9466,   // 19 forward foot placement gain
+    0.9306,   // 20 emergency speed-up of swing with urgency
+    0.2124,   // 21 toe-off pitch, rad
+    0.1971,   // 22 toe-up at landing, rad
+    0.4802,   // 23 spine shares the lean
+    0.4033,   // 24 share of the swing after which contact counts as landing
+    0.1147,  // 25 foot turns flat this fast, share of swing
+    0.9627,   // 26 leg stiffness while stepping
+    0.95, // 27 standing height
+    2.442,   // 28 swing damping made up for
+    0.4228,   // 29 swing inertia made up for
+    0.08206,  // 30 height kept per metre still to go
+    0.7417,  // 31 share of the swing in which the landing spot may still change
 ];
 
 #[derive(Clone)]

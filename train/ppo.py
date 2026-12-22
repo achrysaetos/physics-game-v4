@@ -248,7 +248,7 @@ def main():
                  f'style {style.mean():.2f} D {dr.mean().item():.2f}/{df.mean().item():.2f} kl {kl:.3f} lr {lr:.1e} std {ag.log_std.exp().mean():.2f} vl {np.mean(vls):.2f}')
             print(s, flush=True); log.write(s + '\n'); log.flush()
             if len(ends) > 400:
-                if fall < 0.22 and m[1] > 0.55 and lvl < a.top: lvl = min(a.top, lvl + 0.02)
+                if fall < 0.25 and m[1] > 0.5 and lvl < a.top: lvl = min(a.top, lvl + 0.03)
                 if fall > 0.45 and lvl > 0: lvl = max(0.0, lvl - 0.01)
                 task()
                 ends = ends[-400:]

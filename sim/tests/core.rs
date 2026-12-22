@@ -122,3 +122,16 @@ fn same_start_same_bits() {
     run(&mut c, 0.7);
     assert_eq!(a.hash(), c.hash());
 }
+
+#[test]
+fn hull_mass_matches_box() {
+    let h = v3(0.05, 0.03, 0.11);
+    let q = qexp(v3(0.3, -0.5, 0.8));
+    let at = v3(0.02, 0.4, -0.1);
+    let pts: Vec<V3> = (0..8).map(|i| at + q * v3(if i & 1 == 0 { h.x } else { -h.x }, if i & 2 == 0 { h.y } else { -h.y }, if i & 4 == 0 { h.z } else { -h.z })).collect();
+    let (_, c, i) = compound_mass(&[(SharedShape::convex_hull(&pts).unwrap(), Pose::IDENTITY)], 2.0);
+    let r = M3::from_quat(q);
+    let want = r * M3::from_diagonal(v3(h.y * h.y + h.z * h.z, h.x * h.x + h.z * h.z, h.x * h.x + h.y * h.y) * (2.0 / 3.0)) * r.transpose();
+    assert!((c - at).length() < 1e-9);
+    for k in 0..3 { assert!((i.col(k) - want.col(k)).length() < 1e-9, "{i:?} {want:?}"); }
+}

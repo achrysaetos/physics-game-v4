@@ -109,6 +109,7 @@ impl Env {
         w.rates = Rates::at(hz);
         w.rates.collide = (hz / 250.0).round().max(1.0) as u64;
         w.rates.muscles = (hz / 500.0).round().max(1.0) as u64;
+        w.rates.passes = 2;
         w.record_events = false;
         let c = w.mat("concrete");
         self.mu = 0.72 * r.range(1.0 - 0.45 * k.vary, 1.0 + 0.2 * k.vary);
