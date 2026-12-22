@@ -1,99 +1,151 @@
 import * as THREE from 'three';
-import { Pass, glsl, target, u } from './gl';
-import { SEGMENTS, STRIDE, type FrameInput } from './frame';
+import { DataTex, Pass, glsl, target, u } from './gl';
+import { SEGMENTS, STRIDE, type FrameInput, type Vec3 } from './frame';
 import type { PersonSpec } from './people';
+import woundsChunk from './glsl/wounds.glsl?raw';
+import mapVs from './glsl/bloodmap.vert.glsl?raw';
 import mapFs from './glsl/bloodmap.frag.glsl?raw';
-import dilateFs from './glsl/blooddilate.frag.glsl?raw';
 import stepFs from './glsl/blood.frag.glsl?raw';
 
-const SIZE = 768, STEP = 1 / 30, MOST = 12;
-export interface BloodMesh { geometry: THREE.BufferGeometry; tile: readonly [number, number, number]; skin: boolean }
-interface Sheet { map: THREE.WebGLRenderTarget; now: THREE.WebGLRenderTarget | null; time: number; lost: Map<number, number>; meshes: BloodMesh[]; uniform: THREE.IUniform<THREE.Texture | null>; drawn: boolean }
+// As in wounds.glsl.
+const GRID = 4, TEXELS = 192, MOST = 12, ROW = 64;
+/** The state goes to the second atlas and back, so moments come in pairs. */
+const PAIR = 1 / 60, LONGEST = 120;
+const PALM = 2;
+export interface BloodMesh { geometry: THREE.BufferGeometry; skin: boolean }
+/** The patch of body round one wound. */
+interface Patch { person: number; seed: number; time: number; lost: number; used: number }
 
-/** Blood on people, painted into one sheet a person. It can be thrown away and grown again from the wounds alone. */
+const at = new THREE.Vector3(), out = new THREE.Vector3(), up = new THREE.Vector3(), radial = new THREE.Vector3(), centre = new THREE.Vector3();
+const start = (spec: PersonSpec, seg: number): Vec3 => spec.joints[SEGMENTS[seg]!];
+/** The line a limb is unrolled round, for segments that are round enough. */
+function axis(spec: PersonSpec, seg: number): readonly [Vec3, Vec3] | null {
+  const name = SEGMENTS[seg]!, s = name.slice(-1);
+  if (/^(uarm|farm)/.test(name)) return [spec.joints[`uarm_${s}` as 'uarm_l'], spec.joints[`hand_${s}` as 'hand_l']];
+  if (/^(thigh|shank)/.test(name)) return [spec.joints[`thigh_${s}` as 'thigh_l'], spec.joints[`foot_${s}` as 'foot_l']];
+  if (/^(pelvis|abdomen|thorax|chest|neck|head)/.test(name)) { const j = start(spec, seg); return [[j[0], 0, j[2]], [j[0], -1, j[2]]]; }
+  return null;
+}
+
+/** Blood on people, a patch round each wound. It can be thrown away and grown again from the wounds alone. */
 export class Blood {
-  private readonly sheets = new Map<number, Sheet>();
-  private spare: THREE.WebGLRenderTarget | null = null;
+  private readonly now = target(GRID * TEXELS, GRID * TEXELS, [{}]);
+  private readonly next = target(GRID * TEXELS, GRID * TEXELS, [{}]);
+  private readonly map = target(GRID * TEXELS, GRID * TEXELS, [{ filter: THREE.NearestFilter }], true);
+  private readonly table = new DataTex(ROW, 4);
+  /** What the surfaces of people read. */
+  readonly uniforms = { uBlood: u<THREE.Texture>(this.now.texture), uWounds: u<THREE.Texture>(this.table.texture) };
+  private readonly patches = new Map<number, Patch>();
   private readonly step: Pass;
-  private readonly dilate: Pass;
   private readonly unwrap: THREE.RawShaderMaterial;
   private readonly scene = new THREE.Scene();
+  private readonly camera = new THREE.Camera();
   private specs: (PersonSpec | null)[] = [];
+  private meshes = new Map<number, BloodMesh[]>();
+  private bare = true;
 
-  constructor(bones: THREE.IUniform<THREE.Texture | null>, private readonly blank: THREE.Texture) {
-    this.step = new Pass('blood', glsl(stepFs), {
-      uBones: bones, uState: u(null), uPos: u(null), uNrm: u(null), uPerson: u(0), uWoundCount: u(0), uStep: u(STEP),
-      uWoundA: u(Array.from({ length: MOST }, () => new THREE.Vector4())), uWoundB: u(Array.from({ length: MOST }, () => new THREE.Vector4())),
+  constructor(bones: THREE.IUniform<THREE.Texture | null>) {
+    const uWounds = this.uniforms.uWounds;
+    this.step = new Pass('blood', glsl(woundsChunk, stepFs), {
+      uBones: bones, uWounds, uState: u(null), uMap: u(this.map.texture), uPerson: u(0), uWhich: u(0), uOrigin: u(new THREE.Vector2()), uStep: u(0), uInflow: u(0),
     });
-    this.dilate = new Pass('blood-dilate', glsl(dilateFs), { uPos: u(null), uNrm: u(null) });
     this.unwrap = new THREE.RawShaderMaterial({
-      name: 'blood-map', glslVersion: THREE.GLSL3, side: THREE.DoubleSide, depthTest: false, depthWrite: false, blending: THREE.NoBlending, uniforms: { uTile: u(new THREE.Vector3()), uSkin: u(0) },
-      vertexShader: glsl(`in vec3 position; in vec3 normal; in vec2 uv; in vec4 skinIndex; in vec4 skinWeight; uniform vec3 uTile; out vec3 vRest; out vec3 vN; flat out float vBone;
-        void main() { vRest = position; vN = normal; int k = skinWeight.x >= skinWeight.y ? (skinWeight.x >= skinWeight.z ? 0 : 2) : (skinWeight.y >= skinWeight.z ? 1 : 2);
-          vBone = floor(skinIndex[k] + 0.5); gl_Position = vec4((uTile.xy + fract(uv * 0.99999) * uTile.z) * 2.0 - 1.0, 0.0, 1.0); }`),
-      fragmentShader: glsl(mapFs),
+      name: 'blood-map', glslVersion: THREE.GLSL3, side: THREE.DoubleSide, blending: THREE.NoBlending, uniforms: { uWounds, uPerson: u(0), uWhich: u(0), uSkin: u(0) },
+      vertexShader: glsl(woundsChunk, mapVs), fragmentShader: glsl(woundsChunk, mapFs),
     });
     this.scene.matrixWorldAutoUpdate = false;
   }
 
-  uniform(person: number): THREE.IUniform<THREE.Texture | null> { return this.sheet(person).uniform; }
-  private sheet(person: number): Sheet {
-    let s = this.sheets.get(person);
-    if (!s) this.sheets.set(person, (s = { map: target(4, 4, [{}, {}]), now: null, time: -1, lost: new Map(), meshes: [], uniform: u<THREE.Texture | null>(this.blank), drawn: false }));
-    return s;
-  }
   setPeople(specs: (PersonSpec | null)[], meshes: Map<number, BloodMesh[]>): void {
-    this.specs = specs;
-    for (const [p, list] of meshes) { const s = this.sheet(p); s.meshes = list; s.drawn = false; s.time = -1; }
+    this.specs = specs; this.meshes = meshes;
+    if (this.table.ensure(Math.max(specs.length, 1) * ROW)) this.uniforms.uWounds.value = this.table.texture;
+    this.forget();
   }
 
-  private unwrapPerson(r: THREE.WebGLRenderer, s: Sheet): void {
-    const near = THREE.NearestFilter, raw = target(SIZE, SIZE, [{ type: THREE.FloatType, filter: near }, { filter: near }]);
-    s.map.dispose(); s.map = target(SIZE, SIZE, [{ type: THREE.FloatType, filter: near }, { filter: near }]);
-    r.setRenderTarget(raw); r.clear(true, false, false);
-    for (const m of s.meshes) {
-      const mesh = new THREE.Mesh(m.geometry, this.unwrap); mesh.frustumCulled = false;
-      (this.unwrap.uniforms.uTile!.value as THREE.Vector3).set(...m.tile); this.unwrap.uniforms.uSkin!.value = m.skin ? 1 : 0;
-      this.scene.children = [mesh];
-      r.setRenderTarget(raw); r.render(this.scene, new THREE.Camera());
+  /** Everybody is unhurt again. */
+  forget(): void { this.patches.clear(); this.table.data.fill(0); this.table.upload(); this.bare = true; }
+
+  /** The patch of a wound: its own, a free one, or the one that was looked after longest ago. */
+  private patch(person: number, seed: number, time: number): readonly [number, boolean] {
+    let pick = 0, oldest = Infinity;
+    for (let i = 0; i < GRID * GRID; i++) {
+      const p = this.patches.get(i);
+      if (p && p.person === person && p.seed === seed) return [i, false];
+      const used = p ? p.used : -Infinity;
+      if (used < oldest) { oldest = used; pick = i; }
     }
-    this.dilate.material.uniforms.uPos!.value = raw.textures[0]; this.dilate.material.uniforms.uNrm!.value = raw.textures[1];
-    this.dilate.run(r, s.map);
-    raw.dispose(); s.drawn = true;
+    this.patches.set(pick, { person, seed, time, lost: 0, used: 0 });
+    return [pick, true];
+  }
+
+  /** One line of the table. */
+  private describe(o: number, spec: PersonSpec, w: ArrayLike<number>, k: number, patch: number): void {
+    const seg = w[k]!, j = start(spec, seg), d = this.table.data, kind = w[k + 11]!;
+    at.set(j[0] + w[k + 1]!, j[1] + w[k + 2]!, j[2] + w[k + 3]!);
+    out.set(w[k + 8]!, w[k + 9]!, w[k + 10]!).normalize();
+    const line = kind === PALM ? null : axis(spec, seg);
+    let limb = 0, stretch = 1;
+    if (line) {
+      centre.set(...line[0]); up.set(line[0][0] - line[1][0], line[0][1] - line[1][1], line[0][2] - line[1][2]).normalize();
+      radial.copy(at).sub(centre).addScaledVector(up, -radial.dot(up)); limb = Math.max(radial.length(), 0.03); radial.normalize();
+      out.addScaledVector(up, -out.dot(up)).normalize();
+      stretch = 1 / THREE.MathUtils.clamp(radial.dot(out), 0.5, 1); out.copy(radial);
+    } else {
+      up.set(0, 1, 0); if (Math.abs(out.y) > 0.8) up.set(0, 0, 1);
+      up.addScaledVector(out, -out.dot(up)).normalize();
+    }
+    d.set([at.x, at.y, at.z, w[k + 4]!, up.x, up.y, up.z, limb, out.x, out.y, out.z, stretch, patch, w[k + 7]!, kind, seg], o);
+  }
+
+  private frame(rt: THREE.WebGLRenderTarget, i: number): THREE.WebGLRenderTarget {
+    const x = (i % GRID) * TEXELS, y = Math.floor(i / GRID) * TEXELS;
+    rt.viewport.set(x, y, TEXELS, TEXELS); rt.scissor.set(x, y, TEXELS, TEXELS); rt.scissorTest = true;
+    return rt;
   }
 
   update(r: THREE.WebGLRenderer, f: FrameInput): void {
+    const S = STRIDE.wounds, d = this.table.data, todo: { person: number; which: number; patch: number; fresh: boolean; lost: number; age: number }[] = [];
+    if (this.bare && !f.people.some((p) => p.wounds?.length)) return;
     f.people.forEach((p, person) => {
-      const w = p.wounds, s = this.sheet(person), spec = this.specs[person], S = STRIDE.wounds, n = w ? w.length / S : 0;
-      if (!w || !n || !spec || !s.meshes.length) { if (s.now) { s.now.dispose(); s.now = null; s.uniform.value = this.blank; s.time = -1; s.lost.clear(); } return; }
-      if (!s.drawn) this.unwrapPerson(r, s);
-      let oldest = 0;
-      for (let i = 0; i < n; i++) oldest = Math.max(oldest, w[i * S + 6]!);
-      if (!s.now || f.time < s.time - 1e-6) {
-        s.now ??= target(SIZE, SIZE, [{}]);
-        r.setRenderTarget(s.now); r.clear(true, false, false);
-        s.lost.clear(); s.time = f.time - oldest - STEP;
+      const w = p.wounds, spec = this.specs[person], n = w && spec && this.meshes.get(person)?.length ? Math.min(w.length / S, MOST) : 0;
+      if (person * ROW * 4 >= d.length) return;
+      d[person * ROW * 4] = n;
+      for (let which = 0; which < n; which++) {
+        const k = which * S, [patch, fresh] = this.patch(person, w![k + 7]!, f.time);
+        this.patches.get(patch)!.used = f.time;
+        this.describe((person * ROW + 1 + which * 4) * 4, spec!, w!, k, patch);
+        todo.push({ person, which, patch, fresh, lost: w![k + 5]!, age: w![k + 6]! });
       }
-      const behind = f.time - s.time, steps = Math.min(Math.floor(behind / STEP), behind > 1 ? 90 : 4);
-      if (steps < 1) return;
-      const dt = Math.max(behind / steps, STEP), U = this.step.material.uniforms;
-      const A = U.uWoundA!.value as THREE.Vector4[], B = U.uWoundB!.value as THREE.Vector4[], count = Math.min(n, MOST);
-      for (let i = 0; i < count; i++) {
-        const o = i * S, j = spec.joints[SEGMENTS[w[o]!]!], lost = w[o + 5]!;
-        A[i]!.set(j[0] + w[o + 1]!, j[1] + w[o + 2]!, j[2] + w[o + 3]!, w[o + 4]!);
-        B[i]!.set(Math.max(lost - (s.lost.get(i) ?? 0), 0) / steps, w[o + 7]!, 0, 0);
-        s.lost.set(i, lost);
-      }
-      U.uPerson!.value = person; U.uWoundCount!.value = count; U.uStep!.value = Math.min(dt, 0.25);
-      U.uPos!.value = s.map.textures[0]; U.uNrm!.value = s.map.textures[1];
-      this.spare ??= target(SIZE, SIZE, [{}]);
-      for (let k = 0; k < steps; k++) {
-        U.uState!.value = s.now!.texture;
-        this.step.run(r, this.spare);
-        [s.now, this.spare] = [this.spare, s.now!];
-      }
-      s.uniform.value = s.now!.texture;
-      s.time += steps * dt;
     });
+    this.bare = todo.length === 0;
+    this.table.upload();
+    const U = this.step.material.uniforms, M = this.unwrap.uniforms;
+    for (const t of todo) {
+      const p = this.patches.get(t.patch)!;
+      if (t.fresh) {
+        M.uPerson!.value = t.person; M.uWhich!.value = t.which;
+        r.setRenderTarget(this.frame(this.map, t.patch)); r.clear(true, true, false);
+        for (const m of this.meshes.get(t.person)!) {
+          const mesh = new THREE.Mesh(m.geometry, this.unwrap); mesh.frustumCulled = false;
+          M.uSkin!.value = m.skin ? 1 : 0; this.unwrap.uniformsNeedUpdate = true;
+          this.scene.children = [mesh]; r.render(this.scene, this.camera);
+        }
+      }
+      if (t.fresh || f.time < p.time - 1e-6) {
+        r.setRenderTarget(this.frame(this.now, t.patch)); r.clear(true, false, false);
+        p.time = f.time - t.age; p.lost = 0;
+      }
+      const behind = f.time - p.time, pairs = Math.min(Math.floor(behind / PAIR + 1e-3), LONGEST);
+      if (pairs < 1) continue;
+      const long = pairs === LONGEST ? behind / LONGEST : PAIR;
+      U.uPerson!.value = t.person; U.uWhich!.value = t.which; U.uStep!.value = long / 2; U.uInflow!.value = Math.max(t.lost - p.lost, 0) / (pairs * 2);
+      (U.uOrigin!.value as THREE.Vector2).set((t.patch % GRID) * TEXELS, Math.floor(t.patch / GRID) * TEXELS);
+      this.frame(this.now, t.patch); this.frame(this.next, t.patch);
+      for (let k = 0; k < pairs; k++) {
+        U.uState!.value = this.now.texture; this.step.run(r, this.next);
+        U.uState!.value = this.next.texture; this.step.run(r, this.now);
+      }
+      p.time += pairs * long; p.lost = t.lost;
+    }
   }
 }

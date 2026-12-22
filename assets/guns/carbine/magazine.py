@@ -45,8 +45,8 @@ def on_round(s):
 def body():
     s = tube(WALL, -TOP, END + 1.0)
     # Stouter below the well, where the hand takes it.
-    s = s + tube(WALL + 1.1, 62, END + 1.0, 2.6, 3.6)
-    inside = [tube(0.0, -TOP - 1, END)]
+    s = s + tube(WALL + 1.1, 66.5, END + 1.0, 2.6, 3.6)
+    inside = [tube(0.0, -TOP - 1, END, 0.8, 3.6)]
     s = s - inside
     # Lips: the wall closes over the top rounds.
     lips = []
@@ -62,6 +62,7 @@ def body():
     # Rear wall: open for the bolt's lugs, and at the left for the finger of the bolt catch.
     cuts.append(on_round(box(-6.6, 6.6, -1.4, 12, -6, 2.4)))
     cuts.append(on_round(box(1.6, 8.7, -14.5, 12, -6, 0.5)))
+    cuts.append(on_round(box(1.6, 12, -5.0, 12, -6, 0.6)))
     # Notch for the catch.
     z, y = d.catch.z + 21.0, d.catch.y
     cuts.append(box(d.HALF - 0.6, 30, y - 3.7, y + 3.4, z - 5.2, z + 5.2))
@@ -111,7 +112,7 @@ def follower():
     s = stack(rings)
     s = s if s.volume() > 0 else type(s)(s.v, [f[::-1] for f in s.f])
     # Lug that lifts the bolt catch, close along the back wall.
-    s = s + box(4.6, 7.8, -13.5, -2.0, -0.45, 1.5, 0.15)
+    s = s + box(4.6, 7.8, -9.0, -2.0, -0.4, 1.5, 0.15)
     # One round's bed on the left, a raised shoulder on the right for the round beside it, a shelf for the bolt catch behind.
     s = s - rod("z", (d.mag.half_width, 0), R + 0.1, -5, 70, n=64)
     s = s - box(-0.2, 20, -R + 1.2, 10, -5, 70)

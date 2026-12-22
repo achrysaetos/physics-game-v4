@@ -2,7 +2,10 @@ import * as THREE from 'three';
 import { Pass, daylightRGB, depthTexture, glsl, target, u, whiteBalance, type Uniforms } from './gl';
 import lightChunk from './glsl/light.glsl?raw';
 import probesChunk from './glsl/probes.glsl?raw';
+import airborneChunk from './glsl/airborne.glsl?raw';
 import postChunk from './glsl/post.glsl?raw';
+import holdChunk from './glsl/hold.glsl?raw';
+import meterFs from './glsl/meter.frag.glsl?raw';
 import lightingFs from './glsl/lighting.frag.glsl?raw';
 import faceChunk from './glsl/face.glsl?raw';
 import sunMaskFs from './glsl/sunmask.frag.glsl?raw';
@@ -30,6 +33,7 @@ import { Blood } from './blood';
 import { GpuClock } from './clock';
 import { Flash } from './flash';
 import { Glass } from './glass';
+import { Lenses } from './lenses';
 import { ProbeGi } from './gi';
 import { MarkTable } from './marks';
 import { Meter } from './meter';
@@ -41,11 +45,13 @@ import { Scars } from './scars';
 import { Shards } from './shards';
 import { Occluders } from './occluders';
 import { foldWeights, Skeletons } from './people';
+import { Drapery } from './soft/hang';
 import { PoseTable } from './poses';
 import { TexturePress } from './press';
 import { SunShadow, draw } from './sun';
 import { clearFilm, Kind, SurfaceFactory, type Batch } from './surfaces';
-import { FINEST, Governor, PICTURE, sharpness, type Tier } from './quality';
+import { FINEST, Governor, PICTURE, sharpness, TIERS, type Tier } from './quality';
+import { Veil } from './veil';
 import { View } from './view';
 import { levelsOf, pickLevel } from './lod';
 import { loadWorld, ROUND_STEPS, type Leaning } from './world';
@@ -62,12 +68,22 @@ export interface Renderer {
   /** Averages `samples` jittered frames of a frozen moment. */
   capture(frame: FrameInput, camera: CameraState, options?: RenderOptions & { samples?: number }): void;
   readonly readyPromise: Promise<void>;
+  /** Done when the world of the last frame has been loaded. */
+  readonly loading: Promise<void>;
   /** GPU time by section, where the browser has a timer. */
   readonly clock: GpuClock;
   readonly three: THREE.WebGLRenderer;
+  readonly state: PictureState;
+  /** Draws the moments in turn, `count` pictures at one level of quality, waiting for the GPU after each. With `split`, after every part of it. Milliseconds. */
+  time(moments: readonly FrameInput[], camera: CameraState, level: number, count: number, split?: boolean): Timing;
 }
+export interface Timing extends PictureState { whole: number[]; parts: Map<string, number> }
+/** What the last picture was made of. */
+export interface PictureState { /** Index into `TIERS`. */ level: number; width: number; height: number; draws: number; triangles: number; packed: boolean }
 
 const TILE = 24;
+/** Where in `PersonView.face` the weight of each blend shape of `FACE` stands. */
+const PULLS = [0, 1, 2, 6, 7, 8, 9, 10] as const;
 /** Anything wider than this many metres from its middle is a wall, a floor or the street. */
 const BROAD = 2.2;
 /** The camera is set for midday daylight, so the low sun stays warm and the sky a little blue. */
@@ -94,8 +110,6 @@ function filmGrain(): THREE.DataTexture {
   const t = new THREE.DataTexture(d, N, N, THREE.RedFormat); t.needsUpdate = true;
   return t;
 }
-
-function blank(): THREE.Texture { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true; return t; }
 
 function join(list: readonly Float32Array[]): Float32Array {
   const all = new Float32Array(list.reduce((n, a) => n + a.length, 0));
@@ -131,16 +145,20 @@ class ShopRenderer implements Renderer {
   private history!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private bloom: THREE.WebGLRenderTarget[] = [];
   private leaning: Leaning[] = [];
+  private meters = [0, 1].map(() => target(1, 1, [{ type: THREE.FloatType, filter: THREE.NearestFilter }])) as [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
+  private metered = false;
   private around!: THREE.WebGLRenderTarget; private near!: THREE.WebGLRenderTarget;
   private picture!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private tiles!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private occlusion!: THREE.WebGLRenderTarget; private air!: THREE.WebGLRenderTarget;
 
-  private readonly pass: Record<'ao' | 'aoFilter' | 'sunMask' | 'sunFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'copy' | 'dof' | 'near' | 'tiles' | 'motion' | 'down' | 'up' | 'around' | 'tone', Pass>;
+  private readonly pass: Record<'ao' | 'aoFilter' | 'sunMask' | 'sunFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'copy' | 'dof' | 'near' | 'tiles' | 'motion' | 'down' | 'up' | 'around' | 'meter' | 'tone', Pass>;
   private readonly tex: Record<'gAlbedo' | 'gNormal' | 'gMotion' | 'gIndirect' | 'gParams' | 'gDepth' | 'uAo' | 'uSun' | 'uRaw' | 'uLit' | 'uSsr' | 'uOcclusion' | 'uAir', THREE.IUniform<THREE.Texture | null>>;
   private readonly flash: Flash;
   private readonly haze: Air;
+  private readonly veil: Veil;
   private readonly glass: Glass;
+  private readonly lenses = new Lenses();
   private readonly occluders: Occluders;
   private readonly shards: Shards;
   private readonly scars: Scars;
@@ -149,7 +167,8 @@ class ShopRenderer implements Renderer {
   private readonly pickRt = target(2, 1, [{ type: THREE.FloatType, filter: THREE.NearestFilter }]);
   private readonly pickPass: Pass;
   private readonly skeletons = new Skeletons();
-  private readonly blood = new Blood(this.skeletons.uniform, blank());
+  private readonly drapery = new Drapery();
+  private readonly blood = new Blood(this.skeletons.uniform);
   private faces: THREE.IUniform<number[]>[] = [];
   private folds: Awaited<ReturnType<typeof loadWorld>>['folds'] = [];
   private readonly mirrors = new Reflections();
@@ -187,7 +206,7 @@ class ShopRenderer implements Renderer {
     this.press = new TexturePress(r, compress);
     this.scene.matrixWorldAutoUpdate = this.overlay.matrixWorldAutoUpdate = false;
 
-    this.shared = { ...this.view.uniforms, ...this.marks.uniforms, uSunDir: u(this.sun.dir), uPoses: this.poses.uniform, uBones: this.skeletons.uniform };
+    this.shared = { ...this.view.uniforms, ...this.marks.uniforms, uSunDir: u(this.sun.dir), uPoses: this.poses.uniform, uBones: this.skeletons.uniform, ...this.drapery.uniforms };
     this.lightU = {
       ...this.shared,
       uSunDepth: u(this.sun.map), uSunGlass: u<THREE.Texture | null>(null), uSunMatrix: u(this.sun.matrix), uSunScale: u(this.sun.scale), uSunRight: u(this.sun.right), uSunUp: u(this.sun.up), uSunE: u(new THREE.Vector3()), uSkyE: u(new THREE.Vector3()),
@@ -195,12 +214,13 @@ class ShopRenderer implements Renderer {
     };
     const t = () => u<THREE.Texture | null>(null);
     this.tex = { gAlbedo: t(), gNormal: t(), gMotion: t(), gIndirect: t(), gParams: t(), gDepth: t(), uAo: t(), uSun: t(), uRaw: t(), uLit: t(), uSsr: t(), uOcclusion: t(), uAir: t() };
-    this.flash = new Flash(this.lightU, this.tex, this.out);
+    this.flash = new Flash();
     this.gi = new ProbeGi(this.lightU, this.flash.uniforms);
     this.lightU.uFlashGi!.value = this.gi.flash.texture;
 
-    this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, (p) => this.blood.uniform(p), this.press);
+    this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, this.blood.uniforms, this.press);
     this.haze = new Air(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.out);
+    this.veil = new Veil({ ...this.lightU, ...this.flash.uniforms, ...this.haze.box, ...this.haze.lens }, this.tex, this.out, this.sun.dir);
     this.glass = new Glass(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.sun);
     this.occluders = new Occluders(this.lightU, this.tex);
     this.lightU.uSunGlass!.value = this.glass.map.texture;
@@ -221,8 +241,9 @@ class ShopRenderer implements Renderer {
       motion: new Pass('motion-blur', glsl(motionFs), { ...all, uSource: t(), uTiles: t(), uShutter: u(0.5) }),
       down: new Pass('bloom-down', glsl(bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
       up: new Pass('bloom-up', glsl(bloomUpFs), { ...all, uSource: t(), uWeight: u(0.5) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
-      around: new Pass('around', glsl(aroundFs), { ...all, ...this.tex, uSource: t() }),
-      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, ...this.tex, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
+      around: new Pass('around', glsl(airborneChunk, aroundFs), { ...all, ...this.tex, ...this.veil.drawn, uSource: t() }),
+      meter: new Pass('meter', glsl(holdChunk, meterFs), { uAround: t(), uWas: t(), uEase: u(1) }),
+      tone: new Pass('tone', glsl(postChunk, holdChunk, airborneChunk, toneFs), { ...all, uMeter: t(), ...this.tex, ...this.veil.drawn, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
     this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
@@ -248,6 +269,7 @@ class ShopRenderer implements Renderer {
       this.near?.dispose(); this.near = target(Math.ceil(width / 16), Math.ceil(height / 16), [{ format: THREE.RedFormat }]);
       this.around = target(this.bloom[3]!.width, this.bloom[3]!.height, [{ format: THREE.RGFormat, filter: THREE.NearestFilter }]);
       this.out.value.set(width, height);
+      this.veil.resize(width, height);
       this.reset = true;
     }
     this.retier();
@@ -265,15 +287,15 @@ class ShopRenderer implements Renderer {
       { type: THREE.UnsignedByteType, filter: near }, { type: half, filter: near }, { type: half, filter: near },
       { type: half, filter: near }, { type: THREE.UnsignedByteType, filter: near },
     ], this.depth);
-    this.aoRaw = target(w2, h2, [{ type: half, format: THREE.RGFormat, filter: near }]);
-    this.ao = target(w, h, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }]);
+    this.aoRaw = target(w2, h2, [{ type: half, filter: near }]);
+    this.ao = target(w2, h2, [{ type: half, filter: near }]);
     this.sunMask = [0, 1].map(() => target(w, h, [{ type: THREE.UnsignedByteType, filter: near }])) as [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
     this.lit = target(w, h, [{}]);
     this.ssr = target(w2, h2, [{}]);
     this.hdr = target(w, h, [{}]);
     const tw = Math.ceil(w / TILE), th = Math.ceil(h / TILE);
     this.tiles = [target(tw, th, [{ type: half, format: THREE.RGFormat, filter: near }]), target(tw, th, [{ type: half, format: THREE.RGFormat }])];
-    this.occlusion = target(w2, h2, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }]);
+    this.occlusion = target(w2, h2, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat, filter: near }]);
     this.air = target(w2, h2, [{}]);
     const [a, n, m, e, p] = this.g.textures;
     this.tex.gAlbedo.value = a!; this.tex.gNormal.value = n!; this.tex.gMotion.value = m!; this.tex.gIndirect.value = e!; this.tex.gParams.value = p!;
@@ -289,19 +311,51 @@ class ShopRenderer implements Renderer {
     this.retier();
   }
 
+  private fixedTier: Tier | null = null;
+  private get tier(): Tier { return this.fixedTier ?? (this.governor && this.mode !== 'capture' ? this.governor.tier : FINEST); }
+  get state(): PictureState { const { calls, triangles } = this.three.info.render; return { level: TIERS.indexOf(this.tier), width: this.w, height: this.h, draws: calls, triangles, packed: this.press.able }; }
+
+  time(moments: readonly FrameInput[], camera: CameraState, level: number, count: number, split = false): Timing {
+    const clock = this.clock, whole: number[] = [], parts = new Map<string, number[]>(), WARM = 4;
+    this.mode = 'trial'; this.fixedTier = TIERS[level]!; this.retier();
+    for (let k = 0; k < count + WARM; k++) {
+      const f = moments[k % moments.length]!;
+      clock.drain(); clock.blocking = split; clock.spent.clear();
+      const from = performance.now();
+      this.render({ ...f, time: this.lastTime + f.dt }, camera);
+      clock.drain();
+      if (k < WARM) continue;
+      whole.push(performance.now() - from);
+      for (const [name, ms] of clock.spent) if (name !== 'frame') parts.set(name, [...(parts.get(name) ?? []), ms]);
+    }
+    const state = this.state;
+    clock.blocking = false; clock.spent.clear();
+    this.mode = 'play'; this.fixedTier = null; this.retier(); this.lastFrame = 0;
+    return { ...state, whole, parts: new Map([...parts].map(([name, ms]) => [name, ms.sort((a, b) => a - b)[ms.length >> 1]!])) };
+  }
+
   private retier(): void {
-    const tier: Tier = this.governor && this.mode !== 'capture' ? this.governor.tier : FINEST;
+    const tier = this.tier;
     this.rescale(this.most * tier.scale);
     (this.view.uniforms.uEffort!.value as THREE.Vector4).set(...tier.effort);
   }
 
-  resetHistory(): void { this.reset = true; this.frame = 0; this.view.reset(); this.prev = null; this.skeletons.forget(); }
+  resetHistory(): void { this.reset = true; this.frame = 0; this.view.reset(); this.prev = null; this.skeletons.forget(); this.drapery.forget(); }
 
   private inner: THREE.Box3 | null = null;
+  /** What the loaded art was made for. */
+  private made = '';
   private setWorld(world: WorldDefs): void {
+    const { room, bodyMeshes, people, guns } = world, made = JSON.stringify([room, bodyMeshes, people, guns.map((g) => g.id)]);
+    if (this.open && made === this.made) {
+      // The same room from the start again: everything that was built for it still fits.
+      this.world = world; this.shards.forget(); this.blood.forget(); this.resetHistory(); this.lastTime = NaN;
+      return;
+    }
+    this.made = made;
+    for (const b of this.fixed) b.mesh.geometry.dispose();
     this.inner = null;
     this.world = world; this.open = false;
-    const room = world.room;
     this.sun.fit(room);
     (this.probesU.uRoomMin!.value as THREE.Vector3).set(-room.size[0] / 2, 0, -room.size[2] / 2);
     (this.probesU.uRoomMax!.value as THREE.Vector3).set(room.size[0] / 2, room.size[1], room.size[2] / 2);
@@ -324,13 +378,14 @@ class ShopRenderer implements Renderer {
     this.giDirty = true;
     this.haze.setRoom(room);
     this.glass.setRoom(room);
-    this.pending = Promise.all([loadWorld(world, this.assetsBase, this.factory, this.poses), this.glass.loadFilm(this.assetsBase, this.press)]).then(async ([loaded]) => {
+    this.pending = Promise.all([loadWorld(world, this.assetsBase, this.factory, this.poses, this.drapery), this.glass.loadFilm(this.assetsBase, this.press)]).then(async ([loaded]) => {
       if (this.world !== world) return;
       this.gi.setBaked(loaded.grid);
       this.fixed = loaded.batches; this.scars.clear(); this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces; this.folds = loaded.folds;
       this.skeletons.setPeople(loaded.specs);
       this.leaning = loaded.leaning;
       this.films = loaded.films.map((f) => clearFilm(f.geometry, f.person, { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU }));
+      this.lenses.set(loaded.lenses, { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU });
       this.blood.setPeople(loaded.specs, loaded.blood);
       this.occluders.setWorld(loaded.specs, loaded.capsules);
       this.press.release();
@@ -403,6 +458,9 @@ class ShopRenderer implements Renderer {
       if (g === 'west') this.glass.own.uWestCut!.value = THREE.MathUtils.lerp(top, low, a);
       this.factory.cutPlanes[g].value.set(0, 1, 0, THREE.MathUtils.lerp(top, low, a));
     }
+    const stands = this.factory.cutPlanes, V = this.view.uniforms, inner = this.inner!;
+    (V.uStands!.value as THREE.Vector4).set(stands.west.value.w, stands.east.value.w, stands.north.value.w, stands.south.value.w);
+    if (!inner.isEmpty()) (V.uStandsIn!.value as THREE.Vector4).set((inner.min.x + inner.max.x) / 2, (inner.max.x - inner.min.x) / 2, inner.min.z, stands.partition.value.w);
   }
 
   render(frame: FrameInput, camera: CameraState, options: RenderOptions = {}): void {
@@ -428,11 +486,12 @@ class ShopRenderer implements Renderer {
     this.marks.update(frame.marks, frame.scars);
     this.uploadPoses(frame);
     this.skeletons.update(frame.people, paused);
+    this.drapery.update(r, frame.people, paused);
     for (const b of this.fixed) if (b.placement.kind === 'skinned') b.bounds = this.skeletons.around(b.placement.person);
     this.simplify(options.detail ?? 1);
     this.occluders.update(frame);
     this.blood.update(r, frame);
-    frame.people.forEach((p, i) => { const f = this.faces[i]; if (f) for (let k = 0; k < 3; k++) f.value[k] = p.face[k] ?? 0; });
+    frame.people.forEach((p, i) => { const f = this.faces[i]; if (f) PULLS.forEach((at, k) => { f.value[k] = p.face[at] ?? 0; }); });
 
     for (const f of this.folds) { const p = frame.people[f.person]; if (p) foldWeights(p.bones, f.drive, f.weights); }
 
@@ -440,8 +499,10 @@ class ShopRenderer implements Renderer {
     this.flash.update(frame, this.view.uniforms.uExposure!.value, shutter);
     this.lightU.uFlashOn!.value = this.flash.lit ? 1 : 0;
     this.haze.update(frame, this.view.camera.position, options.haze ?? 1);
+    this.veil.update(frame, this.view.camera.position, this.view.uniforms.uExposure!.value, this.flash.open);
     this.glass.update(frame, this.view.camera.position);
     this.rafts.update(frame, this.view.camera.position);
+    const lenses = this.lenses.update(frame);
     this.lens(options);
 
     clock.mark('sun map');
@@ -468,7 +529,7 @@ class ShopRenderer implements Renderer {
     clock.mark('composite');
     this.pass.composite.run(r, this.hdr);
     clock.mark('glass, dust');
-    if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.shards.glass(), this.rafts.mesh, this.glass.mesh, ...this.haze.grains]);
+    if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.shards.glass(), ...lenses, this.rafts.mesh, this.glass.mesh, this.haze.grains]);
 
     clock.mark('anti-aliasing');
     const [now, last] = this.history;
@@ -492,6 +553,7 @@ class ShopRenderer implements Renderer {
   private async rehearse(world: WorldDefs, specs: Parameters<typeof rehearsal>[1]): Promise<void> {
     const r = this.three, play = rehearsal(world, specs, this.fixed, (i) => this.poses.batchesOf(`body:${world.bodyMeshes[i]}`)), cam = this.view.camera;
     const builds: Promise<unknown>[] = Object.values(this.pass).map((p) => p.compile(r));
+    builds.push(this.veil.compile(r, cam));
     for (const pick of [(b: Batch) => b.gbuffer, (b: Batch) => b.sun, (b: Batch) => b.cube]) {
       this.scene.children = this.batches.flatMap((b) => { const m = pick(b); if (!m) return []; b.mesh.material = m; return [b.mesh]; });
       builds.push(r.compileAsync(this.scene, cam));
@@ -591,16 +653,27 @@ class ShopRenderer implements Renderer {
         m.uTiles!.value = this.tiles[1].texture; into(this.pass.motion);
       }
       if (now === seen) into(this.pass.copy);
-      this.over(last, [this.haze.motes, this.flash.plume, this.flash.embers]);
+      this.over(last, [this.haze.motes]);
+      this.veil.draw(r, this.view.camera, last, shutter);
     }
     this.clock.mark('glow');
     let from = now;
     this.bloom.forEach((k, i) => { d.uSource!.value = from; d.uFirst!.value = i === 0 ? 1 : 0; this.pass.down.run(r, k); from = k.texture; });
     this.pass.around.material.uniforms.uSource!.value = this.bloom[3]!.texture; this.pass.around.run(r, this.around);
+    this.read(r);
     for (let i = this.bloom.length - 1; i > 0; i--) { up.uSource!.value = this.bloom[i]!.texture; this.pass.up.run(r, this.bloom[i - 1]!); }
     this.clock.mark('film');
     t.uSource!.value = now; t.uBloom!.value = this.bloom[0]!.texture; t.uAround!.value = this.around.texture;
     this.pass.tone.run(r, null);
+  }
+
+  /** Reads the light in the picture, as a camera does, and opens or closes the lens a little for it. */
+  private read(r: THREE.WebGLRenderer): void {
+    const m = this.pass.meter.material.uniforms, [now, was] = this.meters;
+    m.uAround!.value = this.around.texture; m.uWas!.value = was.texture; m.uEase!.value = this.metered ? 0.06 : 1;
+    this.pass.meter.run(r, now);
+    this.pass.tone.material.uniforms.uMeter!.value = now.texture;
+    this.meters = [was, now]; this.metered = this.mode === 'play';
   }
 
   /** Gives every mesh as many triangles as its size on screen can show: at most a quarter of a pixel off. */

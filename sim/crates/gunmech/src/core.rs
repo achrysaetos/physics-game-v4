@@ -36,6 +36,8 @@ pub struct Inputs {
     pub decocker: f64,
     /// Hand on the magazine while it is in the well, or on a shell in the loading port.
     pub magazine: DVec3,
+    /// Nose-up torque of the hand on that shell, which it holds between thumb and fingers.
+    pub tilt: f64,
 }
 
 impl Inputs {
@@ -51,13 +53,14 @@ impl Inputs {
             hammer: 0.0,
             decocker: 0.0,
             magazine: DVec3::ZERO,
+            tilt: 0.0,
         }
     }
 
-    fn touches(&self) -> [f64; 12] {
+    fn touches(&self) -> [f64; 13] {
         let (f, p) = self.slide.unwrap_or_default();
         let m = self.magazine;
-        [self.finger, f.x, f.y, f.z, p.y, self.slide_stop, self.mag_catch, self.hammer, self.decocker, m.x, m.y, m.z]
+        [self.finger, f.x, f.y, f.z, p.y, self.slide_stop, self.mag_catch, self.hammer, self.decocker, m.x, m.y, m.z, self.tilt]
     }
 }
 
@@ -153,7 +156,7 @@ struct Past {
 
 #[derive(Clone, Copy)]
 struct Asleep {
-    touches: [f64; 12],
+    touches: [f64; 13],
     felt: DVec3,
     /// How much harder than that it feels now, m/s2.
     jolt: f64,
@@ -352,6 +355,9 @@ pub(crate) trait Works<const N: usize>: Sized {
             if a.jolt < 30.0 && a.touches.iter().zip(&touches).all(|(a, b)| (a - b).abs() < 0.2) {
                 k.ext = (DVec3::ZERO, DVec3::ZERO);
                 self.touch(inp);
+                for c in self.split().1 {
+                    (c.f, c.t) = (DVec2::ZERO, 0.0);
+                }
                 let k = self.core_mut();
                 let (force, torque) = k.ext;
                 k.hand = push;
@@ -478,7 +484,7 @@ pub(crate) trait Works<const N: usize>: Sized {
         }
     }
 
-    fn settle(&mut self, touches: [f64; 12]) {
+    fn settle(&mut self, touches: [f64; 13]) {
         let slow = self.still() && (0..N).all(|i| self.core().v[i].abs() < Self::CRAWL[i]);
         let k = self.core_mut();
         k.calm = if slow { k.calm + 1 } else { 0 };

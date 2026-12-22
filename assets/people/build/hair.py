@@ -1,10 +1,12 @@
 """Head hair, brows and lashes as alpha cards. Strands run along u, root to tip, so u is also the highlight's tangent."""
 import pickle
 import numpy as np
+import scipy.sparse as sp
 import scipy.ndimage as nd
 from scipy.spatial import cKDTree
 import atlas as A
 import eyes as E
+import faces
 import flesh as Fl
 import skinpaint as K
 from atlas import unit
@@ -121,7 +123,7 @@ def cards(root, normal, grow, length, width, lift, band, rng, rows=3, droop=.35,
     V = np.stack([L, R], 2).reshape(-1, 3)                      # n, rows + 1, 2
     face = unit(np.cross(side[:, None] + 0 * P, np.gradient(P, axis=1)))
     face *= np.sign((face * normal[:, None]).sum(-1, keepdims=True) + 1e-9)
-    N = unit(normal[:, None] * .70 + face * .55)
+    N = unit(normal[:, None] * .85 + face * .22)
     N = np.repeat(N[:, :, None], 2, 2).reshape(-1, 3)
     uv = np.stack([np.broadcast_to(s[None, :, None], (n, rows + 1, 2)), row(band[:, None, None], np.arange(2)[None, None] + np.zeros((n, rows + 1, 2)))], -1)
     fl = rng.random(n) < .5
@@ -409,12 +411,12 @@ def build(P):
     # brows ride on the nearest skin, lashes on the lid margin itself
     skin = P.get("skin")[0]
     near = cKDTree(skin["v"]).query(br[0])[1]
-    F = P.form.F
+    every = np.arange(len(P.form.v))
     morph = {}
-    for name, units in Fl.MORPHS.items():
-        to = P.form.v + B.offsets(units, len(F["v"]))[:B.N_BODY] * P.form.k
-        d = E.clear_lids(to, P.form.v, F["balls"]) - P.form.v
-        morph[name] = np.vstack([skin["morph"][name][near], d[src]])
+    for name in faces.UNITS:
+        d = faces.shaped(name, P.form.v, sp.identity(len(every), format="csr"), every, P.form) - P.form.v
+        p, q = skin["morph"][name]
+        morph[name] = np.vstack([p[near], d[src]]), np.vstack([q[near], 0 * d[src]])
     out.append(dict(name="brows", v=v, n=n, uv=u, t=t, W=np.tile(head, (len(v), 1)), morph=morph, **base))
     print(f"hair {sum(len(d['t']) for d in out)} triangles", flush=True)
     return out

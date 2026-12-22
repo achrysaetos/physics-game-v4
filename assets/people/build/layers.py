@@ -58,13 +58,13 @@ def under_hem(inner, outer, give=.020, rim=.11, ramp=.054, way=None):
     return only(out, ~(inside > rim)[inner["t"]].all(1))
 
 
-def ride(part, who, shirt, on, near=.008, far=.030):
+def ride(part, who, shirt, on, near=.008, far=.030, share=None):
     """Where vertices `who` of a part lie close to vertices `on` of the shirt they move as those do, so neither sinks into the other."""
     who, on = np.flatnonzero(who), np.flatnonzero(on)
     d, i = cKDTree(shirt["v"][on]).query(part["v"][who], k=6)
     w = 1 / (d + .002) ** 2
     w = (w / w.sum(1, keepdims=True))[..., None]
-    s = 1 - smooth(d[:, :1], near, far)
+    s = (1 - smooth(d[:, :1], near, far)) * (1 if share is None else share[who][:, None])
     def carry(a, b):
         out = a.copy()
         out[who] = (1 - s) * a[who] + s * (b[on][i] * w).sum(1)
@@ -73,3 +73,24 @@ def ride(part, who, shirt, on, near=.008, far=.030):
     mine = part.get("fold") or {k: (still, still) for k in shirt["fold"]}
     fold = {k: tuple(carry(a, b) for a, b in zip(mine[k], shirt["fold"][k])) for k in mine}
     return part | dict(W=carry(part["W"], shirt["W"]), fold=fold, drive=shirt["drive"])
+
+
+def pinned(inner, outer, near=.014, far=.045, share=None):
+    """Cloth held under a strap, or lying on skin, moves with it and comes free a few centimetres past its edge."""
+    still = np.zeros(outer["v"].shape, np.float32)
+    stiff = outer | dict(fold={k: (still, still) for k in inner["fold"]}, drive=inner["drive"])
+    return ride(inner, np.ones(len(inner["v"]), bool), stiff, np.ones(len(outer["v"]), bool), near, far, share)
+
+
+def cuffed(shirt, skin, wrists):
+    """Cuffs move with the wrist and the heel of the hand, which would otherwise come through them when the hand bends back."""
+    at = np.min([np.linalg.norm(shirt["v"] - w, axis=1) for w in wrists], 0)
+    return pinned(shirt, skin, .012, .040, 1 - smooth(at, .050, .160))
+
+
+def shrunk(skin, shirt, above, give=.012):
+    """Skin round the neck sinks away beneath the shirt and moves with it, so that no bend brings it through."""
+    under = covered(skin, shirt) & (skin["v"][:, 1] > above) & (abs(skin["v"][:, 0]) < .22)
+    s = (smooth(apart(skin["v"], ~under), .006, .034) * under)[:, None].astype(np.float32)
+    held = ride(skin, under, shirt, np.ones(len(shirt["v"]), bool), .030, .060)["W"]
+    return skin | dict(v=skin["v"] - skin["n"] * give * s, W=skin["W"] * (1 - s) + held * s)

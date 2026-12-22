@@ -28,6 +28,8 @@ pub mod input {
     pub const DROP: u32 = 5;
     /// person, body of a gun, or 0 for the nearest.
     pub const FETCH: u32 = 10;
+    /// person, 1 to help him keep his balance a little, 0 to leave him to himself.
+    pub const STEADY: u32 = 11;
     /// body, point, strength in newtons.
     pub const GRAB: u32 = 6;
     /// point.
@@ -84,7 +86,7 @@ impl Play {
                 if self.world.tick % every == 0 {
                     let mut k = self.world.clone();
                     k.events.clear();
-                    k.damage.glow.clear();
+                    k.gas.glow.clear();
                     self.keys.push_back(k);
                     if self.keys.len() > KEYS { self.keys.pop_front(); }
                 }
@@ -105,7 +107,7 @@ impl Play {
         }
         while self.world.tick < tick { self.run(1); }
         self.world.events.clear();
-        self.world.damage.glow.clear();
+        self.world.gas.glow.clear();
         self.seen = self.world.tick;
     }
 }
@@ -134,6 +136,7 @@ fn apply(w: &mut World, i: Input) {
             s.ask(&w.people[a[0] as usize], w, match i.kind { input::RELOAD => Act::Ready, input::DROP if s.gun.is_some() => Act::Drop, input::DROP => Act::Fetch(0), _ => Act::Fetch(a[1] as u32) });
             w.people[a[0] as usize].shooter = Some(s);
         }
+        input::STEADY => if let Some(q) = w.people.get_mut(a[0] as usize) { q.steady = (a[1] > 0.5).then(Default::default); },
         input::GRAB => {
             let b = a[0] as u32;
             if b == 0 || b as usize >= w.bodies.len() { return; }
@@ -163,11 +166,11 @@ fn apply(w: &mut World, i: Input) {
     }
 }
 
-/// Put a loaded gun in someone's hands, 0 pistol or 1 carbine, and two full magazines on their belt. For a world not yet shown, before `play_new`.
+/// Put a loaded gun in someone's hands, 0 pistol, 1 carbine or 2 shotgun, and two full magazines or six shells on their belt. For a world not yet shown, before `play_new`.
 #[no_mangle]
 pub unsafe extern "C" fn sim_arm(host: *mut crate::ffi::Host, person: u32, rounds: u32, kind: u32) { arm(&mut (*host).world, person as usize, rounds as usize, kind as usize); }
 
-/// Puts a loaded gun in someone's hands and two spare magazines in their pouch.
+/// Puts a loaded gun in someone's hands and two spare magazines in their pouch, or loose shells where it takes no magazine.
 pub fn arm(w: &mut World, person: usize, rounds: usize, kind: usize) {
     use crate::gun::{self, gunmech::{AnyGun, AnyMagazine, Mechanism}};
     let seed = w.guns.len() as u64 + 1;
@@ -176,8 +179,8 @@ pub fn arm(w: &mut World, person: usize, rounds: usize, kind: usize) {
     let at = w.origin(k) + w.kin[k as usize].q * V3::Z * 0.5;
     let g = gun::add(w, mech, at, w.kin[k as usize].q);
     let ahead = at + w.kin[k as usize].q * v3(0.0, -0.3, 6.0);
-    let full = w.guns[g].mech.well().map_or(0, |m| m.capacity as usize);
-    let spares = [1, 2].map(|n| { gun::add_magazine(w, AnyMagazine::loaded(kind, full, seed * 100 + n), at, Q::IDENTITY); w.mags.len() - 1 });
+    let full = w.guns[g].mech.well().map(|m| m.capacity as usize);
+    let spares = full.map_or(vec![], |full| [1, 2].map(|n| { gun::add_magazine(w, AnyMagazine::loaded(kind, full, seed * 100 + n), at, Q::IDENTITY); w.mags.len() - 1 }).to_vec());
     person::shooter::arm(w, person, g, &spares, person::shooter::Order::at(ahead, 0.0));
 }
 

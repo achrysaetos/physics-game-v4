@@ -1,7 +1,6 @@
 //! The air in the room as a coarse grid: slow draughts, the shove of a muzzle blast, the wake of moving
 //! bodies, and the haze of dust and smoke it carries. Fine detail rides on top as puffs.
 use crate::body::Tag;
-use crate::damage::Muzzle;
 use crate::math::*;
 use crate::world::*;
 use std::sync::Arc;
@@ -64,11 +63,15 @@ impl Air {
             if x < 0 || y < 0 || z < 0 || x >= N[0] as i64 || y >= N[1] as i64 || z >= N[2] as i64 { continue; }
             let i = at(x as usize, y as usize, z as usize);
             if !self.open.is_empty() && self.open[i] == 0.0 { continue; }
-            let k = exp(-(v3(x as f64, y as f64, z as f64) - g).length_squared() / (r * r));
+            let d = (v3(x as f64, y as f64, z as f64) - g).length_squared();
+            let k = (1.0 - d / (4.0 * r * r)).max(0.0);
+            // Beside a wall every open cell can lie out of reach; then the nearest takes it all.
+            let k = k * k * k + 1e-9 * exp(-8.0 * d);
             near[n] = (i, k);
             n += 1;
             sum += k;
         } } }
+        if sum <= 0.0 { return; }
         for (i, k) in &near[..n] { self.haze[*i] += (area / (CELL * CELL * CELL) * k / sum) as f32; }
     }
 
@@ -90,17 +93,9 @@ impl Air {
         self.stir = 1.0;
     }
 
-    /// Momentum of the powder gas, handed to the air in a cone in front of the muzzle.
-    pub fn blast(&mut self, _tick: u64, m: &Muzzle) {
-        self.wake();
-        let push = m.gas_mass * 1300.0;
-        self.push(m.pos + m.dir * 0.35, m.dir * push, 0.35);
-        // The bubble of gas also drives air outward on every side.
-        for d in [V3::X, V3::Y, V3::Z] { for s in [-1.0, 1.0] { self.push(m.pos + d * (0.3 * s), d * (0.35 * s * push), 0.3); } }
-    }
-
     /// Spread an impulse (N s) over the air within `r` of a point.
     pub fn push(&mut self, p: V3, j: V3, r: f64) {
+        self.wake();
         let g = (p - ORG) / CELL;
         let reach = (r / CELL).max(1.0);
         let span = |c: f64, n: usize| ((c - reach).floor().max(0.0) as usize, ((c + reach).ceil() as usize).min(n - 1));

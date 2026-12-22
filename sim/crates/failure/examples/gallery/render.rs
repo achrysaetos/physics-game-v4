@@ -378,7 +378,7 @@ fn look(mat: Material, layer: Layer, p: DVec3) -> Look {
             Lead => Look { albedo: c(0.30, 0.31, 0.34), metal: 0.5, gloss: 0.6, rough: 0.5 },
             Tile => Look { albedo: c(0.74, 0.76, 0.75), metal: 0.0, gloss: 1.0, rough: 0.02 },
             GlassTempered | GlassAnnealed => Look { albedo: c(0.10, 0.17, 0.16), metal: 0.0, gloss: 1.0, rough: 0.01 },
-            Polymer => Look { albedo: c(0.55, 0.13, 0.07), metal: 0.0, gloss: 0.8, rough: 0.15 },
+            Polymer | Shell => Look { albedo: c(0.55, 0.13, 0.07), metal: 0.0, gloss: 0.8, rough: 0.15 },
             Rubber | Sole => matt(c(0.045, 0.045, 0.05) * (1.0 + 0.2 * grit(p, 0.0008, 12))),
             Cardboard => matt(c(0.52, 0.37, 0.22) * (1.0 + 0.05 * (p.x * 900.0).sin() + 0.04 * grit(p, 0.004, 13))),
             Cloth => {

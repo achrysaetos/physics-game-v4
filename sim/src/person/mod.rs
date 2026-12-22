@@ -11,9 +11,16 @@ pub mod hands;
 pub mod harm;
 pub mod limb;
 pub mod pickup;
+/// Floats in a face of the views.
+pub const FACE: usize = 11;
+pub mod mien;
+pub mod plight;
+
 pub mod policy;
+pub mod reflex;
 pub mod sense;
 pub mod shooter;
+pub mod steady;
 pub mod stoop;
 pub mod track;
 
@@ -106,8 +113,17 @@ pub struct Person {
     pub cmd: Command,
     /// 1 awake, 0 unconscious or dead: every active torque is multiplied by it.
     pub tone: f64,
+    /// Share of their strength that the legs, left and right, put into holding the body up.
+    pub stand: [f64; 2],
+    pub mien: mien::Mien,
+    /// Middle of each palm from the wrist, and the way it faces, in rest pose.
+    palms: [(V3, V3); 2],
+    /// The least that hips and ankles still do when the knees give, to push the back against a wall.
+    pub push: f64,
     /// Global multiplier on strength (fitness, blood loss).
     pub vigor: f64,
+    /// How much harder than usual they go at it, as people do to get off the floor.
+    pub strain: f64,
     /// Co-contraction of left leg, trunk, arms and right leg.
     pub brace: [f64; 4],
     brace_lag: [f64; 4],
@@ -139,6 +155,10 @@ pub struct Person {
     pub shooter: Option<Box<shooter::Shooter>>,
     pub harm: harm::Harm,
     pub instinct: Option<Box<instinct::Instinct>>,
+    /// The player's own shooter only.
+    pub steady: Option<steady::Steady>,
+    /// Clothes and flesh, when their cage was handed in.
+    pub soft: Option<Box<crate::soft::Soft>>,
 }
 
 pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
@@ -196,11 +216,12 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
     let (l, r) = (sole_of(FOOT_L), sole_of(FOOT_R));
     let sole = [flat(l.0), flat(r.0)];
     let tread = v3(l.1.x * 0.62, 0.0, l.1.z * 0.66);
+    let palms = [0, 1].map(|i| { let s = def.hand(i); (s.fingers[2][0] * 0.65 + s.palm * 0.012, s.palm) });
     let mut p = Person {
         harm: harm::Harm::new(&def, id), sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
         cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
-        tone: 1.0, vigor: 1.0, brace: [1.0; 4], brace_lag: [1.0; 4], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
-        action: vec![], policy: None, life: None, walls: vec![], wall_turn: 0, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None, instinct: None,
+        tone: 1.0, stand: [1.0; 2], mien: mien::Mien::new(id), palms, push: 0.0, vigor: 1.0, strain: 1.0, brace: [1.0; 4], brace_lag: [1.0; 4], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
+        action: vec![], policy: None, life: None, walls: vec![], wall_turn: 0, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None, instinct: None, steady: None, soft: None,
     };
     p.instinct = Some(Box::new(instinct::Instinct::new(&p, w)));
     p.build = Some(Arc::new(p.build(w)));
@@ -301,12 +322,11 @@ impl Person {
         self.shooter.as_ref().map_or(own, |s| { let (busy, b) = (s.busy(), s.bends()); [0, 1].map(|i| if busy[i] { b[i] } else { own[i] }) })
     }
 
-    /// Lids, jaw, grimace, gaze yaw, gaze pitch, pallor.
-    pub fn face(&self, tick: u64, h: f64) -> [f64; 6] {
-        let mut f = self.harm.face();
-        if let Some(d) = &self.instinct { (f[3], f[4]) = d.gaze(); f[0] = f[0].max(d.blinks(tick, h)); f[2] = f[2].max(0.5 * d.fear * self.harm.awake); }
-        if let Some(s) = &self.shooter { (f[3], f[4]) = s.gaze(); }
-        f
+    /// Lids, jaw, grimace, gaze yaw, gaze pitch, pallor, brows drawn together, brows up, squint, nose up, mouth corners back.
+    pub fn face(&self, tick: u64, h: f64) -> [f64; FACE] {
+        let [lids, jaw, grimace, knit, raise, squint, snarl, stretch] = self.mien.at(tick, h);
+        let (yaw, pitch) = self.shooter.as_ref().map(|s| s.gaze()).unwrap_or_else(|| { let (g, d) = (self.instinct.as_ref().map_or((0.0, 0.0), |d| d.gaze()), self.mien.dart()); (g.0 + d.0, g.1 + d.1) });
+        [lids, jaw, grimace, yaw, pitch, self.harm.pallor(), knit, raise, squint, snarl, stretch]
     }
 
     pub fn joint_pos(&self, w: &World, s: usize) -> V3 { w.origin(self.seg[s]) }
@@ -367,7 +387,13 @@ impl Person {
             self.shooter = Some(s);
         }
         self.suffer(w);
-        if w.tick % ms == 0 { self.activate(w, h * ms as f64); }
+        if w.tick % ms == 0 {
+            self.activate(w, h * ms as f64);
+            if let Some(mut s) = self.steady.take() {
+                s.hold(self, w, self.life.as_ref().map_or(self.cmd.vel, |l| l.going()), h * ms as f64);
+                self.steady = Some(s);
+            }
+        }
     }
 
     /// The learned controller: feel at 60 Hz, decide at 30.
@@ -515,7 +541,7 @@ impl Person {
             m.lag += (want - m.lag) * k_lag;
             let s = i + 1;
             let b = if s >= 18 { self.brace_lag[3] } else if s >= 14 { self.brace_lag[0] } else if s <= 5 { self.brace_lag[1] } else { self.brace_lag[2] };
-            let live = self.tone * self.vigor;
+            let live = self.tone * self.vigor * self.strain;
             let reflex = (old[i] * self.reflex_gain * m.quick * self.tone).clamp(V3::splat(-0.2), V3::splat(0.2));
             j.target = m.lag - reflex;
             for k in 0..3 {

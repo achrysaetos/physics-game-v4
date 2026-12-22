@@ -119,6 +119,8 @@ pub struct Task {
     pub wall: f64,
     /// Share of bodies that start as they came to lie after a fall and have to get into a clip that rises.
     pub fallen: f64,
+    /// Strength of a body as a share of its own.
+    pub zeal: f64,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -355,7 +357,7 @@ impl Lane {
             for _ in 0..1 + self.rng.next() % 2 { self.strength[(self.rng.next() % JOINTS as u64) as usize] = self.rng.range(0.1, 0.9) as f32; }
         }
         for j in 0..JOINTS { b.cap[j].set(l, self.strength[j]); }
-        b.vigor.set(l, (1.0 + k.vary * self.rng.range(-0.25, 0.25)) as f32);
+        b.vigor.set(l, (k.zeal * (1.0 + k.vary * self.rng.range(-0.25, 0.25))) as f32);
         self.held = [0.0; 2];
         self.busy = if self.rng.f() >= k.arms { Busy::No } else if g.aims.rows.is_empty() || self.rng.f() >= k.aim { Busy::Arms } else { Busy::Aiming };
         if self.busy == Busy::Aiming {
@@ -726,7 +728,7 @@ impl Lane {
         self.t += 0.02;
         self.since_push += 0.02;
         if g.lesson != Lesson::Obey {
-            if self.off > 0.17 && self.waited < 2.0 && g.tracks[self.track].f[self.at].down() { self.waited += 0.02; } else { self.at += 1; }
+            if self.off > 0.25 && self.waited < 0.8 && g.tracks[self.track].f[self.at].down() { self.waited += 0.02; } else { self.at += 1; }
         }
         let sn = snap(b, l, s);
         self.head = (self.head + 1) % RING;
@@ -947,7 +949,7 @@ impl Gym {
         }
         let mut g = Gym {
             blocks: (0..n / L).map(|i| (Batch::new(Rates::at(hz)), (0..L).map(|l| Lane::new(seed.wrapping_mul(7919).wrapping_add((i * L + l) as u64 * 104729))).collect())).collect(),
-            shapes, tracks, task: Task { push: 0.0, vary: 0.3, hurt: 0.0, load: 0.0, effort: 1.0, hop: 0.1, arms: 0.0, aim: 0.0, jolt: 0.0, fell: 0.0, fade: 0.0, wall: 0.0, fallen: 0.0 }, lesson: Lesson::Follow, aims: Aims::default(), threads, heaps: vec![], beds: vec![], fail: vec![0.1; bins.len()], cum: vec![], bins, steps: 0,
+            shapes, tracks, task: Task { push: 0.0, vary: 0.3, hurt: 0.0, load: 0.0, effort: 1.0, hop: 0.1, arms: 0.0, aim: 0.0, jolt: 0.0, fell: 0.0, fade: 0.0, wall: 0.0, fallen: 0.0, zeal: 1.0 }, lesson: Lesson::Follow, aims: Aims::default(), threads, heaps: vec![], beds: vec![], fail: vec![0.1; bins.len()], cum: vec![], bins, steps: 0,
         };
         g.weigh();
         let (shapes, tracks, task, cum, bins) = (&g.shapes, &g.tracks, g.task, &g.cum, &g.bins);
@@ -1006,6 +1008,20 @@ impl Gym {
             h.into_iter().flat_map(|h| h.join().unwrap()).collect()
         });
         println!("{} ways to lie, {} frames to rise from", self.heaps.len(), self.beds.len());
+    }
+
+    /// The state of body `n` as it would be had it kept to its clip.
+    pub fn ghost(&self, n: usize, state: &[f32]) -> Vec<f32> {
+        let e = &self.blocks[n / L].1[n % L];
+        let f = &self.tracks[e.track].f[e.at];
+        let (p, yaw) = e.goal(f);
+        let t = f.tip.map(|x| x as f64);
+        let q = (rot_y(yaw) * Quat::from_xyzw(t[0], t[1], t[2], t[3])).normalize();
+        let mut o = state.to_vec();
+        o[..3].copy_from_slice(&f3(p));
+        o[3..7].copy_from_slice(&[q.x as f32, q.y as f32, q.z as f32, q.w as f32]);
+        o[13..13 + ACTS].copy_from_slice(&f.c);
+        o
     }
 
     /// What each body is asked, for `Lesson::Rise`.

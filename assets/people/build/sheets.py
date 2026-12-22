@@ -2,7 +2,7 @@
 
 A Sheet is a dense (R, C) grid. Selected rows and columns survive in the low mesh; the rest only shape the normal map.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import numpy as np
 import scipy.interpolate as si
 import atlas as A
@@ -71,6 +71,20 @@ def from_garment(g, kind, keep=2):
         out[p.name] = Sheet(p.name, kind, pos, nrm, flat, edges_of(flat), np.unique(np.r_[np.arange(0, R, k), R - 1]),
                             np.unique(np.r_[np.arange(0, C, k), C - 1]), D.inside_out(p), p.name, np.zeros((R, C)))
     return out
+
+
+def calmed(g, near=.095, rounds=40):
+    """The trousers with the pinches at the foot of the fly ironed out: there cloth folds double, which no low mesh can follow."""
+    x, q, ids = D.garment_mesh(g)
+    fork = x[abs(x[:, 0]) < .012]
+    front = fork[fork[:, 1].argmin()] + [0, .070, .055]
+    ends = np.vstack([q[:, [0, 1]], q[:, [1, 2]], q[:, [2, 3]], q[:, [3, 0]]])
+    ends = np.vstack([ends, ends[:, ::-1]])
+    many = np.maximum(np.bincount(ends[:, 0], minlength=len(x)), 1)[:, None]
+    much = .5 * np.exp(-(np.linalg.norm(x - front, axis=1) / near) ** 4)[:, None]
+    for _ in range(rounds):
+        x = x + much * (np.stack([np.bincount(ends[:, 0], x[ends[:, 1], i], len(x)) for i in range(3)], 1) / many - x)
+    return replace(g, pieces=[replace(p, pos=x[ids[p.name]]) for p in g.pieces])
 
 
 def _insert(s, at, pos, nrm, flat, edge, inner=0.0):

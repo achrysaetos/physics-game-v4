@@ -291,7 +291,7 @@ impl Job<'_, '_> {
         };
         self.front(Face::Punched(punched), r * 4.0);
         let fan = self.back_fan(11.0, r, (0.0, 0.9));
-        self.dust(fan, mat, 0.10e-3, 30, 0.014, 0.9);
+        self.dust(fan.at(24.0), mat, 0.07e-3, 30, 0.012, 0.9);
         self.crumbs(fan, GrainKind::Crumb, mat, 10, (0.3e-3, 1.3e-3), 0.0);
         // A spent bullet still lifts the paper on the far side.
         let near_out = !self.through() && depth > 0.55 * t;
@@ -317,7 +317,10 @@ impl Job<'_, '_> {
             let volume = 0.45 * m::PI * wide * wide * blown.depth;
             self.chips(fan.at(0.05 * speed + 2.0), mat, volume * 0.55, 7, 0.6);
             self.crumbs(fan, GrainKind::Crumb, mat, 46, (0.4e-3, 2.6e-3), 0.0);
-            self.dust(fan, mat, volume * 700.0 * 0.35, 64, 0.022, 1.2);
+            // The plug goes with the bullet; the gypsum that breaks off around it only spills out behind.
+            let fines = volume * 700.0 * 0.15;
+            self.dust(fan, mat, fines * 0.6, 40, 0.022, 1.2);
+            self.dust(fan.at(0.02 * speed + 1.0), mat, fines * 0.4, 28, 0.018, 1.2);
         }
     }
 

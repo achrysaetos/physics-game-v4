@@ -14,8 +14,21 @@ pub struct Mesh { pub name: String, pos: Vec<V3>, nrm: Vec<V3>, idx: Vec<[u32; 3
 pub struct Model { pub meshes: Vec<Mesh>, bones: Vec<String> }
 
 impl Model {
+    /// Packed files go through `web/tools/unpack.mjs` once; the plain copy waits under `target/`.
     pub fn load(path: &str) -> Option<Model> {
-        let b = std::fs::read(path).ok()?;
+        let mut b = std::fs::read(path).ok()?;
+        if b.windows(23).any(|w| w == b"EXT_meshopt_compression") {
+            let root = env!("CARGO_MANIFEST_DIR");
+            let name = std::path::Path::new(path).file_name()?.to_str()?;
+            let plain = format!("{root}/target/plain/{:x}_{name}", b.len());
+            if !std::path::Path::new(&plain).exists() {
+                std::fs::create_dir_all(format!("{root}/target/plain")).ok()?;
+                let part = format!("{plain}.{}", std::process::id());
+                std::process::Command::new("node").arg(format!("{root}/../web/tools/unpack.mjs")).args([path, &part]).status().ok().filter(|s| s.success())?;
+                std::fs::rename(&part, &plain).ok()?;
+            }
+            b = std::fs::read(&plain).ok()?;
+        }
         let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
         let n = word(12);
         let j: Value = serde_json::from_slice(&b[20..20 + n]).ok()?;
@@ -129,6 +142,19 @@ impl Film {
         } }
     }
 
+    /// A disc on the picture wherever nothing stands in front of it.
+    pub fn dot(&mut self, at: V3, r: f64, col: [f64; 3]) {
+        let (rt, u, f, s) = self.basis();
+        let d = at - self.eye;
+        let z = d.dot(f);
+        if z < 0.05 { return; }
+        let (x, y, k) = (self.w as f64 * 0.5 + d.dot(rt) / z * s, self.h as f64 * 0.5 - d.dot(u) / z * s, (r / z * s).max(1.0));
+        for j in (y - k).max(0.0) as usize..((y + k).max(0.0) as usize + 1).min(self.h) { for i in (x - k).max(0.0) as usize..((x + k).max(0.0) as usize + 1).min(self.w) {
+            if (i as f64 - x).hypot(j as f64 - y) > k || self.z[j * self.w + i] < z as f32 - 0.03 { continue; }
+            for c in 0..3 { self.buf[(j * self.w + i) * 3 + c] = (col[c] * 255.0) as u8; }
+        } }
+    }
+
     fn placed(&mut self, m: &Mesh, at: V3, q: Q) {
         let r = M3::from_quat(q);
         self.mesh(m, |i| (at + r * m.pos[i], r * m.nrm[i]));
@@ -208,7 +234,7 @@ impl Film {
     pub fn arms(&mut self, w: &World, art: &Art) {
         for g in &w.guns { self.gun(w, g, art); }
         for m in &w.mags { self.magazine(w, m, art); }
-        for r in &w.rounds { let (x, q) = r.head(w); self.round(x, q, r.spent, art); }
+        for r in w.rounds.iter().filter(|r| w.bodies[r.body as usize].alive) { let (x, q) = r.head(w); self.round(x, q, r.spent, art); }
     }
 
     /// A line that is always on top, `wide` pixels across.

@@ -14,7 +14,7 @@ mod run {
     use sim::person::track::{Skills, ASK, OUT, SELF};
     use std::time::Instant;
 
-    const CLIPS: [(&str, f32); 12] = [("140_*", 4.0), ("77_16", 3.0), ("77_17", 3.0), ("77_18", 3.0), ("114_02", 3.0), ("114_11", 2.0), ("111_06", 3.0), ("111_07", 3.0), ("113_08", 2.0), ("111_03", 6.0), ("133_01", 0.0), ("*", 0.0)];
+    const CLIPS: [(&str, f32); 11] = [("140_*", 4.0), ("77_16*", 3.0), ("77_17*", 1.0), ("77_18*", 1.0), ("114_02*", 1.0), ("114_11*", 0.5), ("111_06*", 0.5), ("111_07*", 3.0), ("113_08*", 3.0), ("111_03*", 5.0), ("*", 0.0)];
     fn share(n: &str) -> f32 { CLIPS.iter().find(|(p, _)| p.strip_suffix('*').map_or(*p == n, |q| n.starts_with(q))).unwrap().1 }
 
     fn each<R: Send>(w: &mut [Worker], f: impl Fn(usize, &mut Worker) -> R + Sync) -> Vec<R> {
@@ -29,7 +29,7 @@ mod run {
         let last = format!("{dir}/last.net");
         let (out, feet) = (get("--export", ""), get("--feet", ""));
         if !out.is_empty() { std::fs::write(out, Skills::join(&std::fs::read(feet).unwrap(), &std::fs::read(last).unwrap())).unwrap(); return; }
-        let clip = clips::read(&std::fs::read(get("--clips", "/tmp/clips3.bin")).unwrap());
+        let clip = clips::read(&std::fs::read(get("--clips", "/tmp/clips4.bin")).unwrap());
         let w: Vec<f32> = clip.iter().map(|c| share(&c.name)).collect();
         let mats: Vec<sim::body::Material> = serde_json::from_str(include_str!("../../spec/materials.json")).unwrap();
         let mut f = std::io::BufReader::new(std::fs::File::open(get("--from", "")).unwrap());
@@ -38,7 +38,7 @@ mod run {
         let mut rng = Rng::new(7);
         let mut g = Gym::new(envs, threads, 1000.0, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(), &clip, &w, &mats);
         g.lesson = Lesson::Rise;
-        g.task = Task { push: 25.0, vary: 0.8, hurt: 0.15, load: 0.2, effort: 1.0, hop: 0.0, arms: 0.0, aim: 0.0, jolt: 0.1, fell: 0.0, fade: 0.0, wall: 0.0, fallen: 0.6 };
+        g.task = Task { push: 25.0, vary: 0.8, hurt: 0.15, load: 0.2, effort: 1.0, hop: 0.0, arms: 0.0, aim: 0.0, jolt: 0.1, fell: 0.0, fade: 0.0, wall: 0.0, fallen: 0.6, zeal: sim::person::track::ZEAL };
         g.drop(128);
         std::fs::create_dir_all(&dir).unwrap();
         let mut pupil = match std::fs::read(&last) { Ok(b) => Mind { kind: Kind::One, nets: vec![Net::import(&b, 3e7)] }, _ => Mind::one(&elder, &[512, 384, 256], &mut rng) };
