@@ -21,6 +21,7 @@ import { STRIDE } from './frame';
 
 import { Air } from './air';
 import { Flash } from './flash';
+import { Glass } from './glass';
 import { ProbeGi } from './gi';
 import { MarkTable } from './marks';
 import { PoseTable } from './poses';
@@ -80,6 +81,7 @@ class ShopRenderer implements Renderer {
   private readonly tex: Record<'gAlbedo' | 'gNormal' | 'gMotion' | 'gIndirect' | 'gParams' | 'gDepth' | 'uAo' | 'uRaw' | 'uLit' | 'uSsr' | 'uOcclusion' | 'uAir', THREE.IUniform<THREE.Texture | null>>;
   private readonly flash: Flash;
   private readonly haze: Air;
+  private readonly glass: Glass;
   private readonly probesU: Uniforms;
   private readonly debug = u(0);
   private readonly out = u(new THREE.Vector2());
@@ -99,11 +101,10 @@ class ShopRenderer implements Renderer {
     this.three = r;
     this.scene.matrixWorldAutoUpdate = this.overlay.matrixWorldAutoUpdate = false;
 
-    const pixel = (v: number[]) => { const t = new THREE.DataTexture(new Float32Array(v), 1, 1, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; return t; };
     this.shared = { ...this.view.uniforms, ...this.marks.uniforms, uPoses: this.poses.uniform, uBones: u<THREE.Texture | null>(null) };
     this.lightU = {
       ...this.shared,
-      uSunDepth: u(this.sun.map), uSunGlass: u<THREE.Texture>(pixel([2, 1, 0, 0])), uSunMatrix: u(this.sun.matrix), uSunScale: u(this.sun.scale), uSunDir: u(this.sun.dir), uSunRight: u(this.sun.right), uSunUp: u(this.sun.up), uSunE: u(new THREE.Vector3()),
+      uSunDepth: u(this.sun.map), uSunGlass: u<THREE.Texture | null>(null), uSunMatrix: u(this.sun.matrix), uSunScale: u(this.sun.scale), uSunDir: u(this.sun.dir), uSunRight: u(this.sun.right), uSunUp: u(this.sun.up), uSunE: u(new THREE.Vector3()),
       uFlashOn: u(0), uGi: u<THREE.Texture | null>(null), uFlashGi: u<THREE.Texture | null>(null),
     };
     const t = () => u<THREE.Texture | null>(null);
@@ -121,6 +122,8 @@ class ShopRenderer implements Renderer {
 
     this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, () => u<THREE.Texture | null>(this.blank()));
     this.haze = new Air(this.lightU, this.tex, this.flash.uniforms, this.out);
+    this.glass = new Glass(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.sun);
+    this.lightU.uSunGlass!.value = this.glass.map.texture;
     const all = { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU, uDebug: this.debug, uOutSize: this.out };
     this.pass = {
       ao: new Pass('ao', glsl(aoFs), { ...all, uRadius: u(0.42) }),
@@ -206,6 +209,7 @@ class ShopRenderer implements Renderer {
     ]);
     this.giDirty = true;
     this.haze.setRoom(room);
+    this.glass.setRoom(room);
     this.pending = loadWorld(world, this.assetsBase, this.factory, this.poses).then((batches) => {
       if (this.world !== world) return;
       this.batches = batches;
@@ -217,10 +221,11 @@ class ShopRenderer implements Renderer {
   private exposure(ev: number, room: RoomSpec): void {
     const k = 1 / (1.2 * 2 ** ev);
     this.view.uniforms.uExposure!.value = k;
-    const c = kelvinRGB(room.sun.kelvin), e = room.sun.lux * k * 0.74;
+    const c = kelvinRGB(room.sun.kelvin), e = room.sun.lux * k;
     (this.lightU.uSunE!.value as THREE.Vector3).set(c.r * e, c.g * e, c.b * e);
-    const s = kelvinRGB(6200), l = 5200 * k * 0.74;
-    this.gi.skyL.value.setRGB(s.r * l, s.g * l, s.b * l);
+    const s = kelvinRGB(6200), l = 5200 * k;
+    (this.glass.own.uSkyE!.value as THREE.Vector3).set(s.r * l, s.g * l, s.b * l);
+    this.gi.skyL.value.setRGB(s.r * l, s.g * l, s.b * l).multiplyScalar(0.62);
     if (ev !== this.lastEv) { this.giDirty = true; this.reset = true; this.lastEv = ev; }
   }
 
@@ -237,6 +242,7 @@ class ShopRenderer implements Renderer {
     for (const g of Object.keys(amount) as CutGroup[]) {
       const a = options.cut?.[g] ?? amount[g];
       const top = g === 'ceiling' ? H + 1 : H - 0.004, low = g === 'ceiling' ? -1 : 0.16;
+      if (g === 'west') this.glass.own.uWestCut!.value = THREE.MathUtils.lerp(H + 1, low, a);
       this.factory.cutPlanes[g].value.set(0, 1, 0, THREE.MathUtils.lerp(top, low, a));
     }
   }
@@ -262,9 +268,11 @@ class ShopRenderer implements Renderer {
     this.flash.update(frame, this.view.uniforms.uExposure!.value, shutter);
     this.lightU.uFlashOn!.value = this.flash.lit ? 1 : 0;
     this.haze.update(frame, this.view.camera.position, NONE);
+    this.glass.update(frame, this.view.camera.position);
     this.lens(options);
 
     this.sun.render(r, this.batches);
+    this.glass.renderSun(r);
     if (this.flash.lit) { this.flash.renderShadow(r, this.batches); this.gi.solve(r, 'flash', 2); }
     if (this.giDirty) { this.gi.solve(r, 'sun', 4); this.giDirty = false; }
 
@@ -277,7 +285,7 @@ class ShopRenderer implements Renderer {
     this.pass.ssr.run(r, this.ssr);
     this.haze.pass.run(r, this.air);
     this.pass.composite.run(r, this.hdr);
-    if (this.debug.value === 0) this.over(this.hdr, [this.haze.grains]);
+    if (this.debug.value === 0) this.over(this.hdr, [this.glass.mesh, this.haze.grains]);
 
     const [now, last] = this.history;
     const tu = this.pass.taa.material.uniforms;

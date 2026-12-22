@@ -1,11 +1,11 @@
 // Sun visibility and probe volumes, shared by every pass that lights something.
 uniform sampler2D uSunDepth;
-uniform sampler2D uSunGlass;   // depth of the innermost pane, what it lets through
+uniform sampler2D uSunGlass;   // depth of a pane inside the room, what it lets through, what the shop front lets through
 uniform mat4 uSunMatrix;       // world to [0,1]^3 of the shadow map
 uniform vec4 uSunScale;        // uv per metre x, y; metres of depth; texel in metres
 uniform vec3 uSunDir;          // toward the sun
 uniform vec3 uSunRight, uSunUp;
-uniform vec3 uSunE;            // exposed irradiance on a surface facing the sun, after the shop front's glass
+uniform vec3 uSunE;            // exposed irradiance on a surface facing the sun, before any glass
 
 uniform sampler2D uGi;         // probe atlas: nx*ny by nz*3; rows of R, G, B; texel = SH L0, L1xyz
 uniform sampler2D uFlashGi;
@@ -42,8 +42,8 @@ vec4 giDirection(sampler2D atlas, vec3 p) { // dominant direction, share of the 
 
 vec3 sunCoord(vec3 p) { return (uSunMatrix * vec4(p, 1.0)).xyz; }
 float sunGlass(vec3 c) {
-  vec2 g = textureLod(uSunGlass, c.xy, 0.0).rg;
-  return c.z > g.r ? g.g : 1.0;
+  vec3 g = textureLod(uSunGlass, c.xy, 0.0).rgb;
+  return (c.z > g.r + 0.0002 ? g.g : 1.0) * g.b;
 }
 /** One tap: hard shadow. */
 float sunHard(vec3 p) {

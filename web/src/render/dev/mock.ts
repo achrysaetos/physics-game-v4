@@ -90,10 +90,12 @@ export function mockFrame(time: number, dt: number): FrameInput {
     for (let i = 0; i < 5; i++) mark(6, [-1.4 + i * 0.35, 0, 1.0 + 0.3 * hash(i + 5)], [0, 1, 0], [1, 0, 0], 0.05 + 0.12 * hash(i + 8), 0.0002 + 0.001 * hash(i + 2), i + 90);
     mark(7, [0.8, 0, 1.0], [0, 1, 0], [0.9, 0, 0.436], 0.12, 0.0002, 99);
   }
+  const panes = new Float32Array(room.panes.length * 8);
+  if (scene.has('craze')) { panes.set([1, 0.25, 0.3, 0.37, 0.01], (room.panes.length - 1) * 8); panes.set([1, 0.1, 0.2, 0.61, 0.01], 0); }
   return {
     time, dt, world, bodies, people, guns: [], rounds: new Float32Array(rounds), bullets: new Float32Array(0), shards: new Float32Array(0),
     marks: new Float32Array(marks), grains: new Float32Array(grains), light: new Float32Array(light), events: new Float32Array(events), air: null,
-    panes: new Float32Array(room.panes.length * 8),
+    panes,
   };
 }
 
@@ -111,5 +113,6 @@ export const views: Record<string, CameraState> = {
   plume: orbit([-3.92, 1.43, 0.1], 15, 10, 4, 6),
   hole: orbit([1.55, 1.3, 2.1], -70, 12, 4, 9),
   floor: orbit([0, 0, 0.9], 10, 38, 6, 12),
+  glass: orbit([-3, 1.4, 2.4], 60, 16, 9, 16),
   port: orbit([-3.7, 0.1, 1.2], -40, 30, 3, 8),
 };

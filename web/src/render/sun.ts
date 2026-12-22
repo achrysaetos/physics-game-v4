@@ -10,7 +10,7 @@ export class SunShadow {
   readonly dir = new THREE.Vector3();   // toward the sun
   readonly map = depthTexture(SUN_MAP, SUN_MAP);
   private readonly rt = target(SUN_MAP, SUN_MAP, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }], this.map);
-  private readonly camera = new THREE.OrthographicCamera();
+  readonly camera = new THREE.OrthographicCamera();
   private readonly scene = new THREE.Scene();
   readonly viewProj = new THREE.Matrix4();
   readonly casterUniforms: Uniforms = { uShadowViewProj: u(this.viewProj) };
