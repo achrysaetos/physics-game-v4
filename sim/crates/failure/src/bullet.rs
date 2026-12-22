@@ -43,7 +43,7 @@ impl Kind {
         match self {
             Kind::Nine => Load { mass: 8.0e-3, calibre: 9.01e-3, length: 15.2e-3, twist: 0.250, muzzle: 360.0, yield_pa: 120e6, plate_k: 4.4, overturn: 2100.0, nose: 1.0 },
             Kind::FiveFiveSix => Load { mass: 4.0e-3, calibre: 5.69e-3, length: 23.0e-3, twist: 0.178, muzzle: 900.0, yield_pa: 230e6, plate_k: 2.2, overturn: 1100.0, nose: 0.75 },
-            Kind::Buck => Load { mass: 3.5e-3, calibre: 8.38e-3, length: 8.38e-3, twist: f64::INFINITY, muzzle: 400.0, yield_pa: 45e6, plate_k: 6.0, overturn: 0.0, nose: 1.25 },
+            Kind::Buck => Load { mass: 3.5e-3, calibre: 8.38e-3, length: 8.38e-3, twist: f64::INFINITY, muzzle: 400.0, yield_pa: 45e6, plate_k: 6.0, overturn: 0.0, nose: 1.60 },
             Kind::Wad => Load { mass: 2.6e-3, calibre: 18.5e-3, length: 40.0e-3, twist: f64::INFINITY, muzzle: 390.0, yield_pa: 4e6, plate_k: 40.0, overturn: 60.0, nose: 2.5 },
             Kind::LeadFragment => Load { mass: 1.0e-3, calibre: 5.5e-3, length: 6.0e-3, twist: f64::INFINITY, muzzle: 0.0, yield_pa: 40e6, plate_k: 6.0, overturn: 900.0, nose: 1.6 },
             Kind::JacketFragment => Load { mass: 0.4e-3, calibre: 6.0e-3, length: 7.0e-3, twist: f64::INFINITY, muzzle: 0.0, yield_pa: 90e6, plate_k: 5.0, overturn: 900.0, nose: 1.6 },

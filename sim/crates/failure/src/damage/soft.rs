@@ -43,7 +43,7 @@ impl Lip {
         let nz = RimNoise::new(rng, 0.6);
         let points = rng.int(3, 5);
         let turn = rng.int(0, N - 1);
-        let split = |i: usize| (i + turn) % (N / points) == 0;
+        let split = |i: usize| (i + turn).is_multiple_of(N / points);
         // The rim rises from flat to its height and rolls into the hole.
         let rise = |k: f64| self.lip * m::smooth(2.4, 1.15, k) * (1.0 - 0.55 * m::smooth(1.12, 1.0, k));
         let ring = |k: f64| -> Vec<DVec3> {

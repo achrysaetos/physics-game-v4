@@ -50,7 +50,7 @@ pub fn march(b: &mut Bullet, med: &Medium, length: f64, edges: Option<Edges>, mu
         let force = b.area() * nose_pa;
         let e = 0.5 * b.mass * v * v;
         let left = length - x;
-        let dx = (0.05 * e / force).max(2e-5).min(0.004).min(left);
+        let dx = (0.05 * e / force).clamp(2e-5, 0.004).min(left);
         let e1 = e - force * dx;
         // Below walking pace the static term ends it within this step.
         if e1 <= 0.5 * b.mass * STOPPED * STOPPED {

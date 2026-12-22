@@ -217,7 +217,7 @@ fn pane_scene(b: &Break) -> Scene {
             sc.add_mesh(&f.shard.mesh(), &on(c, turn), glass);
             continue;
         }
-        let flat = |rng: &mut Rng| glam::DQuat::from_axis_angle(DVec3::Y, rng.range(0.0, 6.28)) * glam::DQuat::from_axis_angle(DVec3::X, -1.5708 + rng.gauss() * 0.08);
+        let flat = |rng: &mut Rng| glam::DQuat::from_axis_angle(DVec3::Y, rng.range(0.0, std::f64::consts::TAU)) * glam::DQuat::from_axis_angle(DVec3::X, -std::f64::consts::FRAC_PI_2 + rng.gauss() * 0.08);
         match f.shard.shatter(0.5 * f.shard.mass() * (f.vel.length_squared() + 19.6 * f.pos.y), rng) {
             Some(br) => {
                 for s in &br.shards {
@@ -324,6 +324,16 @@ fn main() {
             render(&down, &view(DVec3::new(0.2, 0.8, 1.3), DVec3::new(0.1, 0.0, 0.05), 0.75), 760, 620, 14),
         ];
         sheet(cells, 2, &format!("{dir}/glass_dice.png"));
+    }
+    if want("clumps") {
+        let front = view(DVec3::new(-0.7, 1.5, 4.2), DVec3::new(0.0, 1.15, 0.0), 2.9);
+        // When half of each pane has come away, and a little later.
+        let cells = [0.0, 0.14]
+            .iter()
+            .flat_map(|&late| [(0.06, 0.85), (0.085, 0.92), (0.13, 1.28)].map(|(clump, half)| (half + late, clump)))
+            .map(|(t, clump)| render(&pane_scene(&smash(PaneSpec { clump, ..pane(GlassTempered, 2.0, 2.4, 0.010) }, DVec3::new(0.25, 1.45, 0.0), 1, 60.0, t)), &front, 420, 480, 8))
+            .collect();
+        sheet(cells, 3, &format!("{dir}/glass_clumps.png"));
     }
     if want("annealed") {
         let spec = pane(GlassAnnealed, 1.8, 2.2, 0.006);

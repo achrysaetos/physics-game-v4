@@ -614,8 +614,8 @@ impl Pane {
             let reach = cell.iter().map(|p| (*p - at).length()).fold(0.0, f64::max);
             self.lines.push(self.line(at, at + da * reach_to(whole, at, da), t0));
             for (k, r) in rings.iter().enumerate() {
-                // Rings close to the hole are common, far ones rare.
-                if !rng.chance((0.95 - 0.24 * k as f64) * (0.45 + 0.55 * force)) {
+                // The hole is always chipped out. Rings close to it are common, far ones rare.
+                if k > 0 && !rng.chance((0.95 - 0.22 * k as f64) * (0.65 + 0.35 * force)) {
                     continue;
                 }
                 let r = r * rng.range(0.85, 1.18);
@@ -775,7 +775,7 @@ impl Pane {
         }
         let polys = self.radials(at, &whole, energy * 0.6, rng);
         self.nodes[i].standing = false;
-        self.shards[i].poly.truncate(0);
+        self.shards[i].poly.clear();
         self.shards[i].area = 0.0;
         self.bonds.retain(|b| b.a != i as u32 && b.b != i as u32);
         self.adopt(polys, at, rng);
