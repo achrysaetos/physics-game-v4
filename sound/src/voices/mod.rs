@@ -7,7 +7,7 @@ mod crackle;
 mod grains;
 mod knocks;
 mod panel;
-mod scuff;
+mod press;
 mod shock;
 mod whine;
 
@@ -18,7 +18,7 @@ pub use crackle::*;
 pub use grains::*;
 pub use knocks::*;
 pub use panel::*;
-pub use scuff::*;
+pub use press::*;
 pub use shock::*;
 pub use whine::*;
 

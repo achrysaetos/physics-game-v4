@@ -6,7 +6,7 @@ use crate::materials::{Family, Mat};
 use crate::objects::*;
 use crate::room::*;
 use crate::voices::*;
-use super::{default_dims, hash_place, key, soft, FIXED, LOOSE, PAIR};
+use super::{default_dims, hash_place, key, soft, FIXED, LOOSE};
 
 impl Engine {
     #[allow(clippy::too_many_arguments)]
@@ -17,8 +17,7 @@ impl Engine {
         }
         let (ma, mb) = (self.mats.list[mats.0], self.mats.list[mats.1]);
         if soft(&ma) || soft(&mb) {
-            let (soft_side, other, other_id, other_mat) = if soft(&ma) { (mats.0, mb, ids.1, mats.1) } else { (mats.1, ma, ids.0, mats.0) };
-            self.thud(t, soft_side, other, other_id, other_mat, at, j, v, mass, rng);
+            self.thud(t, ids, mats, at, j, v, mass, rng);
             return;
         }
         let stiff = pair_stiffness(&ma, &mb);
@@ -177,24 +176,6 @@ impl Engine {
             return;
         }
         let until = t + (dur.clamp(0.0, 0.1) as f64 * 1.6).max(0.006);
-        if soft(&ma) || soft(&mb) {
-            let sole = [mats.0, mats.1].iter().any(|m| matches!(self.mats.name(*m), "sole" | "rubber"));
-            let pa = if sole { 0.0022 } else { 0.0011 } * (force / 50.0).powf(0.4) * speed.min(4.0).powf(0.9);
-            if self.lost(at, pa * 2.0) {
-                return;
-            }
-            let g = self.loud(pa * 3.0);
-            let e = self.emitter(at, None);
-            let k = key(PAIR, ids.0.wrapping_mul(7919) ^ ids.1);
-            let i = self.scuff(k, e);
-            let s = &mut self.scuffs[i];
-            s.until = until;
-            s.rms = pa * g;
-            s.f = if sole { 900.0 + 1300.0 * speed.min(2.0) } else { 700.0 + 900.0 * speed.min(2.5) };
-            s.q = 0.45;
-            s.crackle = if sole { 0.8 } else { 0.6 };
-            return;
-        }
         let mass = force / 9.81;
         let grain = (ma.grain + mb.grain) * if radius > 0.0 { 3.2 } else { 1.3 };
         let len = contact_time(mass.max(2e-4), 1.0e-3, pair_stiffness(&ma, &mb), (0.12 * speed).max(0.02));
