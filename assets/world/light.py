@@ -2,14 +2,14 @@
 
 Needs the area's meshes from <area>_art.py in /tmp/world/<area>.pkl.
 """
-import json, os, pickle, sys
+import json, os, pickle, subprocess, sys
 import bpy
 import numpy as np
 import site_plan as SP, scene as SC, bake as B, concept
 from mesh import Convex
 
 AREAS = dict(street=dict(cells=(28, 6, 34), origin=(-33.5, .3, -16.5), step=1.0, near=()), yard=dict(cells=(12, 5, 13), origin=(6.0, 1.3, -5.0), step=1.0, near=('street',)))
-id = next((a for a in sys.argv[1:] if a in AREAS), 'street'); A = AREAS[id]; DIR = os.path.join(SP.SHOP.REPO, 'web', 'areas', id)
+HERE = os.path.dirname(os.path.abspath(__file__)); id = next((a for a in sys.argv[1:] if a in AREAS), 'street'); A = AREAS[id]; DIR = os.path.join(SP.SHOP.REPO, 'web', 'areas', id)
 B.OUT, B.TMP, B.CELLS, B.ORIGIN, B.STEP, B.REACH = os.path.join(DIR, 'light'), f'/tmp/world/{id}', A['cells'], A['origin'], A['step'], .26
 os.makedirs(B.TMP, exist_ok=True); AREA = __import__(id); TEX = os.path.join(SP.SHOP.REPO, 'web', 'areas', 'street', 'tex'); LOOKS = __import__(f'{id}_art').LOOKS
 
@@ -42,8 +42,8 @@ def beside(img):
 
 def fixed():
     """What the area's things add: they shade and reflect, their own light comes from the grid."""
-    p = os.path.join(DIR, 'fixed.glb')
-    if os.path.exists(p): bpy.ops.import_scene.gltf(filepath=p)
+    p, plain = os.path.join(DIR, 'fixed.glb'), f'/tmp/world/{id}_fixed.glb'
+    if os.path.exists(p): subprocess.run(['node', os.path.join(HERE, 'unpack.mjs'), p, plain], check=True); bpy.ops.import_scene.gltf(filepath=plain)
 
 
 def inside(P):

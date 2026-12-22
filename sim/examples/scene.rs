@@ -71,7 +71,7 @@ fn main() {
     }
     let mut on: Vec<Option<(usize, usize)>> = vec![None; acts.len()];
     for a in take["acts"].as_array().unwrap_or(&vec![]) {
-        let kind = match a["do"].as_str().unwrap() { "walk" => 1, "aim" => 2, "trigger" => 3, "reload" => 4, "drop" => 5, "steady" => 11, "shot" => 100, x => panic!("{x}?") };
+        let kind = match a["do"].as_str().unwrap() { "walk" => 1, "aim" => 2, "trigger" => 3, "reload" => 4, "drop" => 5, "shot" => 100, x => panic!("{x}?") };
         let (at, sits) = (&a["at"], a["at"]["who"].is_u64());
         let p = if sits { &at["off"] } else { at };
         let mut args = vec![of(&a["who"])];
@@ -169,7 +169,7 @@ fn main() {
             }
             for c in &w.gas.clouds {
                 let r = (c.spread.trace() / 3.0).sqrt();
-                film.haze(c.now(w), r, 1.0 - (-c.area / (2.0 * PI * r * r)).exp(), if c.of == sim::gas::SMOKE { [0.93, 0.93, 0.95] } else { [0.80, 0.72, 0.64] });
+                film.haze(c.now(w.tick, w.rates.h).0, r, 1.0 - (-c.area / (2.0 * PI * r * r)).exp(), if c.of == sim::gas::SMOKE { [0.93, 0.93, 0.95] } else { [0.80, 0.72, 0.64] });
             }
         }
         let px = film.frame();

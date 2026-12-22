@@ -124,18 +124,18 @@ fn smoke(ids: &[&str], what: &str, secs: f64) {
     let mut cost = 0.0;
     for k in 0..=(secs * 2.0) as u64 {
         let (mut sum, mut at, mut sq, mut dust) = (0.0, V3::ZERO, 0.0, 0.0);
-        for c in &p.world.gas.clouds { sum += c.area; at += c.now(&p.world) * c.area; if c.of != sim::gas::SMOKE { dust += c.area; } }
+        for c in &p.world.gas.clouds { sum += c.area; at += c.now(p.world.tick, p.world.rates.h).0 * c.area; if c.of != sim::gas::SMOKE { dust += c.area; } }
         let at = at / f64::max(sum, 1e-12);
-        for c in &p.world.gas.clouds { sq += c.area * ((c.now(&p.world) - at).length_squared() + c.spread.trace()); }
+        for c in &p.world.gas.clouds { sq += c.area * ((c.now(p.world.tick, p.world.rates.h).0 - at).length_squared() + c.spread.trace()); }
         // Optical depth looking straight down through the middle of each, and the most of it that lies under the ground.
         let mut deep = 0.0f64;
-        for q in p.world.gas.clouds.iter().map(|c| c.now(&p.world)) {
-            let t: f64 = p.world.gas.clouds.iter().map(|c| { let (x, s) = (c.now(&p.world) - q, c.spread.0); let v = (s[0] + s[2]) * 0.5; c.area / (2.0 * PI * v) * exp(-0.5 * (x.x * x.x + x.z * x.z) / v) }).sum();
+        for q in p.world.gas.clouds.iter().map(|c| c.now(p.world.tick, p.world.rates.h).0) {
+            let t: f64 = p.world.gas.clouds.iter().map(|c| { let (x, s) = (c.now(p.world.tick, p.world.rates.h).0 - q, c.spread.0); let v = (s[0] + s[2]) * 0.5; c.area / (2.0 * PI * v) * exp(-0.5 * (x.x * x.x + x.z * x.z) / v) }).sum();
             deep = deep.max(t);
         }
-        let under: f64 = p.world.gas.clouds.iter().filter(|c| { let q = c.now(&p.world); p.world.air.outside(q).is_some_and(|o| o.ground(q.x, q.z).is_some_and(|g| q.y < g - 0.02 && g < 1.2)) }).map(|c| c.area).sum::<f64>() / f64::max(sum, 1e-12);
+        let under: f64 = p.world.gas.clouds.iter().filter(|c| { let q = c.now(p.world.tick, p.world.rates.h).0; p.world.air.outside(q).is_some_and(|o| o.ground(q.x, q.z).is_some_and(|g| q.y < g - 0.02 && g < 1.2)) }).map(|c| c.area).sum::<f64>() / f64::max(sum, 1e-12);
         let (mut go, mut air) = (V3::ZERO, V3::ZERO);
-        for c in &p.world.gas.clouds { go += c.v * c.area / f64::max(sum, 1e-12); air += p.world.air.at(c.now(&p.world)) * c.area / f64::max(sum, 1e-12); }
+        for c in &p.world.gas.clouds { go += c.v * c.area / f64::max(sum, 1e-12); air += p.world.air.at(c.now(p.world.tick, p.world.rates.h).0) * c.area / f64::max(sum, 1e-12); }
         println!("{:4.1} s: {:4} clouds, {:3} of them banks, goes {:5.2} {:5.2} {:5.2} in {:5.2} {:5.2}, {:.4} m2 ({:.4} dust), middle ({:6.2} {:5.2} {:6.2}), {:.2} m wide, thickest {:.4}, {:.0}% under, {:.2} ms", k as f64 * 0.5, p.world.gas.clouds.len(), p.world.gas.clouds.iter().filter(|c| c.bank).count(), go.x, go.y, go.z, air.x, air.z, sum, dust, at.x, at.y, at.z, (sq / f64::max(sum, 1e-12) / 3.0).sqrt(), deep, under * 100.0, cost);
         if p.world.gas.clouds.is_empty() && k > 1 { break; }
         let t = std::time::Instant::now();

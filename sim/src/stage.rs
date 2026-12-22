@@ -8,12 +8,12 @@ use std::sync::Arc;
 
 /// Someone on the stage. `file` is one of spec/people.
 #[derive(Clone, Debug)]
-pub struct Part { pub file: String, pub at: V3, pub yaw: f64, /** Moved by the learned body. */ pub taught: bool, pub soft: bool, /** Rounds, and which gun. */ pub armed: Option<(usize, usize)>, /** The hidden help with balance that only the player gets. */ pub steady: bool }
+pub struct Part { pub file: String, pub at: V3, pub yaw: f64, /** Moved by the learned body. */ pub taught: bool, pub soft: bool, /** Rounds, and which gun. */ pub armed: Option<(usize, usize)> }
 
 impl Part {
-    pub fn new(file: &str, at: V3, yaw: f64) -> Part { Part { file: file.into(), at, yaw, taught: true, soft: false, armed: None, steady: false } }
+    pub fn new(file: &str, at: V3, yaw: f64) -> Part { Part { file: file.into(), at, yaw, taught: true, soft: false, armed: None } }
     /// The player's own shooter with a full pistol.
-    pub fn player(at: V3, yaw: f64) -> Part { Part { armed: Some((15, 0)), steady: true, ..Part::new("shooter", at, yaw) } }
+    pub fn player(at: V3, yaw: f64) -> Part { Part { armed: Some((15, 0)), ..Part::new("shooter", at, yaw) } }
 }
 
 pub fn read(p: &str) -> Vec<u8> { std::fs::read(format!("{}/../{p}", env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|e| panic!("{p}: {e}")) }
@@ -42,7 +42,6 @@ pub fn enter(w: &mut World, parts: &[Part]) -> Vec<usize> {
         if p.taught { w.people[i].set_brain(Some(brain.clone())); }
         if p.soft { crate::soft::dress(w, i, &read(&format!("web/public/assets/people/soft/{}.cage", p.file))); }
         if let Some((n, kind)) = p.armed { play::arm(w, i, n, kind); }
-        if p.steady { w.people[i].steady = Some(Default::default()); }
         i
     }).collect()
 }
