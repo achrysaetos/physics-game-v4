@@ -56,7 +56,8 @@ async function play(): Promise<void> {
   for (;;) {
     const game = await Game.start(base, null, 1.2, await brain(base));
     if (sound) introduce(sound, game);
-    await round(game, () => sound);
+    hands.take();
+    try { await round(game, () => sound); } finally { game.close(); }
     crane.home();
   }
 
@@ -66,7 +67,7 @@ async function play(): Promise<void> {
     /** What is under the pointer, the last thing there that is not himself, where that was when the pointer last rested, what was zoomed in on, and what the hand touched. */
     const under = new Mark(), aim = new Mark(), meant = new Mark(), close = new Mark(), touched = new Mark();
     let now: Moment = await game.ask({ run: 0 }, [[DO.steady, ME, +steady]]), drawn = now, view = crane.state();
-    let overlay = false, firing = false, away = false, met = false, resting = false, clock = performance.now();
+    let overlay = false, firing = false, away = false, met = false, resting = false, looks = false, clock = performance.now();
     let asked = 0, answered = 0, last = [hands.x, hands.y], from = last, rests = 0, lens = crane.goal;
 
     const find = (p: PickResult | null, at: Poses) => {
@@ -83,15 +84,16 @@ async function play(): Promise<void> {
 
       const presses = hands.take(), aspect = canvas.clientWidth / canvas.clientHeight, winding = down.has('ArrowLeft') || down.has('ArrowRight');
       // What is done by hand is done to exactly what the last picture shows there.
-      if (presses.some((p) => p.down && (p.key === 'Fire' || p.key === 'KeyV'))) { find(renderer.pick(hands.x * canvas.clientWidth, hands.y * canvas.clientHeight), posesOf(drawn.frame)); answered = asked; }
+      if (presses.some((p) => p.down && (p.key === 'Fire' || p.key === 'KeyV'))) { resting = hands.steering || down.has('KeyF') || grip.busy || looks; find(renderer.pick(hands.x * canvas.clientWidth, hands.y * canvas.clientHeight), posesOf(drawn.frame)); answered = asked; }
       const poses = posesOf(now.frame), eye = sight(view, hands.x, hands.y, aspect), tool = down.has('KeyF');
       const spot = under.slide(poses, eye, crane.tall), chest = bone(now, ME, CHEST), riding = close.spot(poses);
       const gun = ownGun(poses), self = riding !== null && mine(riding, poses), off = ([x, y]: readonly number[]) => Math.hypot((x! - hands.x) * aspect, y! - hands.y);
-      const onGun = gun !== null && off(seen(view, gun.point, aspect)) < ON_GUN && !inSights(gun, aim.spot(poses), eye) && !(spot?.hit.kind === 'person' && spot.hit.index !== ME);
+      const onGun = gun !== null && off(seen(view, gun.point, aspect)) < ON_GUN && !inSights(gun, meant.spot(poses), eye) && !(spot?.hit.kind === 'person' && spot.hit.index !== ME);
       rests = off(last) > SLOW ? 0 : rests + dt;
       last = [hands.x, hands.y];
       // Turning the view, using the hand or looking at his own gun leaves his aim where it is.
-      resting = hands.turning || tool || grip.busy || onGun || self;
+      looks = onGun || self;
+      resting = hands.steering || tool || grip.busy || looks;
       const target = resting ? aim.spot(poses) : aim.slide(poses, eye, crane.tall), goal = target?.point;
       if (target && !resting && rests > RESTS) meant.set(target, poses);
       const handled = touched.spot(poses), subject = riding && off(from) < LEAVES ? riding : onGun ? gun : spot;
@@ -121,8 +123,7 @@ async function play(): Promise<void> {
       const past = now.tick < now.head, [right, up] = hands.stride, moving = right !== 0 || up !== 0;
       // Watching what has been, only something new takes over. From then on it is the present.
       const takes = acts.some(([kind, , on]) => kind !== DO.release && !(kind === DO.trigger && !on)) || presses.some((p) => p.down && /^Key[WASDC]$/.test(p.key));
-      if (past && takes) reins.act();
-      const move = reins.move(dt, now, down, held), deeds: Deed[] = [];
+      const move = reins.move(dt, now, down, held, takes), deeds: Deed[] = [];
       if ('look' in move) { if (grip.busy) grip.release(); away = true; } else if (!past || takes) {
         if (away) { deeds.push([DO.steady, ME, +steady], [DO.trigger, ME, 0]); if (!grip.busy) deeds.push([DO.release]); away = false; }
         if (move.run) {
@@ -132,14 +133,14 @@ async function play(): Promise<void> {
           deeds.push([DO.walk, ME, (Math.sin(a) * up - Math.cos(a) * right) * v, (Math.cos(a) * up + Math.sin(a) * right) * v, face, crouch]);
         }
         deeds.push(...acts);
-        const haul = grip.haul(eye, down.has('ShiftLeft') || down.has('ShiftRight'), hands.turning);
+        const haul = grip.haul(eye, down.has('ShiftLeft') || down.has('ShiftRight'), hands.steering);
         if (haul) deeds.push(haul);
       } else if (acts.length) away = true;
 
       // The next moment is worked out while this one is drawn.
       const next = game.ask(move, deeds, overlay), wanted = crane.goal;
       if (moving && riding && !self || crane.goal > CLOSE) close.clear();
-      view = crane.update(dt, { aspect, room: game.room.size, pointer: [hands.x, hands.y], under: subject?.point ?? null, self: chest, walking: moving && !past, ride: close.spot(poses)?.point ?? null, centre: self, turning: hands.turning });
+      view = crane.update(dt, { aspect, room: game.room.size, pointer: [hands.x, hands.y], under: subject?.point ?? null, level: (subject?.normal[1] ?? 1) > 0.7, self: chest, walking: moving && !past, ride: close.spot(poses)?.point ?? null, centre: self, turning: hands.turning });
       if (wanted < lens && wanted < CLOSE && subject) {
         if (subject.hit.kind === 'room') close.clear(); else close.set(subject, poses);
         // On the way to his gun the pointer led his aim to the floor beside him.

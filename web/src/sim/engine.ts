@@ -1,6 +1,6 @@
 import type { DamageMesh, ScarView, ShardDef } from '../render/frame';
 import { DO, VIEW, type Ask, type Cue, type Deed, type Move, type Reply, type Setup } from './protocol';
-import { EVENTS, GLOW, join, LIGHT, Reel, type Kept } from './reel';
+import { Reel, rewound, run, type Kept } from './reel';
 
 interface Exports {
   memory: WebAssembly.Memory;
@@ -25,13 +25,13 @@ interface Exports {
   play_hash(p: number, high: number): number;
 }
 
-/** A stretch of the past worked out again, one picture every `gap` base steps, for looking at it slowly. */
+/** A stretch of the past worked out again, a picture at every multiple of `gap` base steps and at the end of time, for looking at it slowly. */
 interface Strip { from: number; to: number; gap: number; overlay: boolean; kept: Kept[]; /** The world stands at the last picture or on the way to the next. */ begun: boolean }
-/** What is looked at in the past, and which way time is being wound. */
-interface Wish { tick: number; gap: number; way: number; moved: number; overlay: boolean }
+/** What is looked at in the past, and which way time was wound last. While it is being wound, the nearest picture will do. */
+interface Wish { tick: number; gap: number; way: number; moved: number; loose: boolean; overlay: boolean; /** The picture on screen is the one. */ met: boolean }
 
-/** Pictures this far apart, in base steps, are kept as they are shown. Anything slower is worked out again when it is looked back on. */
-const KEEP = 50;
+/** Pictures wanted this far apart, in base steps, are looked for among those that were shown. Anything slower is worked out again. */
+const COARSE = 50;
 /** Lengths of a strip, about two dozen pictures at least, and how many are held. */
 const STRIPS = [100, 200, 300, 600] as const, HELD = 4;
 /** Base steps in one bite of work, and ms the player waits for a moment that is not ready. */
@@ -123,10 +123,9 @@ export class Engine {
   answer(a: Ask): Reply {
     const t0 = performance.now(), was = this.now;
     const next = 'run' in a.move ? this.go(a.move, a.deeds, a.overlay) : this.look(a.move.look, a.move.spacing, a.overlay);
-    const passed = next && was && next.span >= KEEP && !('run' in a.move) ? this.reel.between(was.tick, next.tick) : [];
     if (next) this.now = next;
     const now = this.now!, reply: Reply = {
-      n: a.n, ...(next ? this.pack(next, passed, !was || next.tick > was.tick, a.spare) : { data: null, ends: [], span: 0, spare: a.spare }), tick: now.tick, head: this.head, oldest: this.oldest,
+      n: a.n, ...(next ? this.pack(!was || 'run' in a.move ? next : this.crossed(was, next), a.spare) : { data: null, ends: [], span: 0, spare: a.spare }), tick: now.tick, head: this.head, oldest: this.oldest,
       passed: now.tick - (was ?? now).tick, ...this.news(now.scars), overlay: a.overlay ? now.overlay : null, cost: 0,
     };
     reply.cost = performance.now() - t0;
@@ -137,7 +136,8 @@ export class Engine {
   private go(move: Extract<Move, { run: number }>, deeds: readonly Deed[], overlay: boolean): Kept | null {
     const x = this.x, was = this.now;
     if (was && !move.run && !deeds.length && !move.cues?.length) {
-      if (overlay && !was.overlay && was.tick === this.tick) was.overlay = this.sketch();
+      if (this.wish) this.wish = { ...this.wish, tick: was.tick, way: 0, loose: false, overlay, met: true };
+      if (overlay) this.trace(was, performance.now() + WAIT);
       return null;
     }
     this.wish = this.half = null;
@@ -154,7 +154,7 @@ export class Engine {
     if (move.run > done) x.play_run(this.play, move.run - done);
     if (was && this.tick === was.tick) return null;
     const next = this.take(was ? this.tick - was.tick : 1, overlay, false);
-    if (next.span >= KEEP) this.reel.add(next);
+    this.reel.add(next, this.step);
     this.reel.forget(this.oldest, Infinity);
     if (next.tick === this.head) this.latest = next;
     return next;
@@ -165,6 +165,17 @@ export class Engine {
     this.reel.forget(0, this.tick);
     this.strips = [];
     this.latest = this.now;
+  }
+
+  /** Adds the overlay to a picture as soon as the world stands there. */
+  private trace(k: Kept, until: number): void {
+    if (k.overlay) return;
+    if (this.half) this.half.begun = false;
+    while (this.tick !== k.tick) {
+      if (performance.now() > until) return;
+      this.x.play_toward(this.play, k.tick, BITE);
+    }
+    k.overlay = this.sketch();
   }
 
   private sketch(): Float32Array { return this.blob(this.x.play_describe(this.play, 2, 0)); }
@@ -184,26 +195,21 @@ export class Engine {
     return { tick: this.tick, span, views, scars: this.scarNames, overlay: overlay ? this.sketch() : null };
   }
 
-  /** One buffer to send. Light of pictures passed over on the way is still seen; noises are only heard forward. */
-  private pack(k: Kept, passed: readonly Kept[], forward: boolean, spare: ArrayBuffer | null): Pick<Reply, 'data' | 'ends' | 'span' | 'spare'> {
-    const row = forward ? [...passed, k] : [k, ...passed];
-    const views = k.views.map((v, i) => (i === LIGHT || i === GLOW ? join(row.map((s) => s.views[i]!)) : i !== EVENTS ? v : forward ? this.noises(row) : NONE));
+  /** A picture of the past, with what flashed and sounded in those passed over on the way there from `was`. */
+  private crossed(was: Kept, k: Kept): Kept {
+    const gap = this.strips.find((s) => s.kept.includes(k))?.gap, all = gap === undefined ? this.reel.pictures : this.strips.filter((s) => s.gap === gap).sort((a, b) => a.from - b.from).flatMap((s) => s.kept);
+    const [a, b] = k.tick > was.tick ? [was, k] : [k, was], passed = all.filter((p) => p.tick > a.tick && p.tick <= b.tick - b.span / 2);
+    return k === b ? run([...passed, k], this.step) : rewound([k, ...passed]);
+  }
+
+  /** One buffer to send. */
+  private pack({ views, span }: Kept, spare: ArrayBuffer | null): Pick<Reply, 'data' | 'ends' | 'span' | 'spare'> {
     const ends: number[] = [];
     let n = 0;
     for (const v of views) ends.push((n += v.length));
     const fits = spare && spare.byteLength >= n * 4, data = new Float32Array(fits ? spare : new ArrayBuffer(Math.ceil(n * 1.25) * 4));
     views.forEach((v, i) => data.set(v, ends[i]! - v.length));
-    return { data: data.buffer as ArrayBuffer, ends, span: row.reduce((n, s) => n + s.span, 0), spare: fits ? null : spare };
-  }
-
-  /** Events of several pictures in a row, their times counted from the start of the first. */
-  private noises(row: readonly Kept[]): Float32Array {
-    const all = join(row.map((k) => k.views[EVENTS]!));
-    if (row.length === 1) return all;
-    const start = row[0]!.tick - row[0]!.span;
-    let o = 0;
-    for (const k of row) for (const end = o + k.views[EVENTS]!.length; o < end; o += 16) all[o + 1]! += (k.tick - k.span - start) * this.step;
-    return all;
+    return { data: data.buffer as ArrayBuffer, ends, span, spare: fits ? null : spare };
   }
 
   private fresh: ShardDef[] = [];
@@ -250,42 +256,48 @@ export class Engine {
 
   /** A moment that has been. When it takes longer than the player should wait, the picture stays and it comes with a later question. */
   private look(tick: number, spacing: number, overlay: boolean): Kept | null {
-    const t0 = performance.now(), last = this.wish, t = Math.min(this.head, Math.max(this.oldest, Math.round(tick))), way = Math.sign(t - (last?.tick ?? this.now!.tick));
+    const t0 = performance.now(), last = this.wish, now = this.now!, t = Math.min(this.head, Math.max(this.oldest, Math.round(tick))), way = Math.sign(t - (last?.tick ?? now.tick));
     // From here on the newest picture is kept, so nothing may write over it.
     if (!last) this.room = null;
     const resting = !way && (!last || t0 - last.moved > 300);
-    const w = this.wish = { tick: t, gap: Math.min(200, Math.max(1, Math.round(spacing))), way: way || (resting ? 0 : last!.way), moved: way ? t0 : last?.moved ?? 0, overlay };
+    const w = this.wish = { tick: t, gap: Math.min(200, Math.max(1, Math.round(spacing))), way: way || (resting ? 0 : last!.way), moved: way ? t0 : last?.moved ?? 0, loose: way !== 0, overlay, met: t === now.tick || !way && last?.met === true };
+    if (w.met) {
+      if (overlay && !way) this.trace(now, t0 + WAIT);
+      return null;
+    }
     let k = this.find(w);
     while (!k && performance.now() < t0 + WAIT) { this.bite(this.strip(w, t)); k = this.find(w); }
-    return k && (k.tick !== this.now!.tick || k.overlay !== this.now!.overlay && overlay) ? k : null;
+    w.met = k !== null && !w.loose;
+    return k && (k.tick !== now.tick || k.overlay !== now.overlay && overlay) ? k : null;
   }
 
-  private find({ tick, gap, overlay }: Wish): Kept | null {
+  private find({ tick, gap, loose, overlay }: Wish): Kept | null {
     if (this.latest?.tick === tick && (!overlay || this.latest.overlay)) return this.latest;
     for (const s of this.strips) {
-      if (tick < s.from || tick >= s.to || s.gap > gap || overlay && !s.overlay) continue;
+      if (s.gap > gap || overlay && !s.overlay) continue;
       const k = s.kept.reduce((a, b) => (Math.abs(b.tick - tick) < Math.abs(a.tick - tick) ? b : a));
-      // A strip made when this was the end of time stops short.
-      if (Math.abs(k.tick - tick) <= s.gap) return k;
+      if (Math.abs(k.tick - tick) <= s.gap / 2) return k;
     }
-    return gap >= KEEP ? this.reel.at(tick, Math.max(250, 1.5 * gap), overlay) : null;
+    const k = gap >= COARSE ? this.reel.at(tick, overlay) : null;
+    return k && (loose || Math.abs(k.tick - tick) <= gap / 2) ? k : null;
   }
 
+  /** The strip with the picture nearest to a moment. */
   private strip(w: Wish, tick: number): Strip {
-    const long = STRIPS.find((l) => l >= 24 * w.gap) ?? STRIPS.at(-1)!, from = Math.floor(tick / long) * long;
+    const long = STRIPS.find((l) => l >= 24 * w.gap) ?? STRIPS.at(-1)!, from = Math.floor(Math.min(Math.round(tick / w.gap) * w.gap, this.head) / long) * long;
     return { from, to: from + long, gap: w.gap, overlay: w.overlay, kept: [], begun: false };
   }
 
   /** One bite of the work that will be wanted next. False when there is none. */
   idle(): boolean {
-    const w = this.wish;
+    const w = this.wish, now = this.now!, exact = (tick: number) => this.find({ ...w!, tick, loose: false }) !== null;
     if (!w) return false;
-    if (!this.find(w)) return this.bite(this.strip(w, w.tick));
-    const ahead = w.tick + w.way * (STRIPS.find((l) => l >= 24 * w.gap) ?? STRIPS.at(-1)!);
-    if (w.way && ahead > this.oldest && ahead < this.head && !this.find({ ...w, tick: ahead })) return this.bite(this.strip(w, ahead));
-    if (w.way || this.tick === this.now!.tick) return false;
+    if (!w.met && !exact(w.tick)) return this.bite(this.strip(w, w.tick));
+    const stays = !w.way || w.met && w.overlay && !now.overlay, ahead = w.tick + w.way * (STRIPS.find((l) => l >= 24 * w.gap) ?? STRIPS.at(-1)!);
+    if (!stays && ahead > this.oldest && ahead < this.head && !exact(ahead)) return this.bite(this.strip(w, ahead));
+    if (!stays || this.tick === now.tick) return false;
     if (this.half) this.half.begun = false;
-    this.x.play_toward(this.play, this.now!.tick, BITE);
+    this.x.play_toward(this.play, now.tick, BITE);
     return true;
   }
 
@@ -293,7 +305,7 @@ export class Engine {
     const x = this.x, h = this.half, s = h && h.from === want.from && h.gap === want.gap && h.overlay === want.overlay ? h : (this.half = want);
     const oldest = this.oldest, head = this.head, first = Math.min(head, Math.max(oldest, Math.ceil(s.from / s.gap) * s.gap)), last = s.kept.at(-1);
     // Every picture shows what flashed on the way to it, the first one too.
-    const from = last?.tick ?? Math.max(oldest, first - s.gap), to = last ? last.tick + s.gap : first;
+    const from = last?.tick ?? Math.max(oldest, first - s.gap), to = last ? Math.min(last.tick + s.gap, head) : first;
     if (this.tick < from || this.tick > to || !s.begun) {
       s.begun = x.play_toward(this.play, from, BITE) > 0;
       return true;
@@ -301,17 +313,13 @@ export class Engine {
     x.play_run(this.play, Math.min(BITE, to - this.tick));
     if (this.tick < to) return true;
     s.kept.push(this.take(Math.max(1, to - from), s.overlay, true));
-    const next = s.kept.at(-1)!.tick + s.gap;
-    if (next < s.to && next <= head) return true;
-    this.strips = [...this.strips.filter((o) => o.from !== s.from || o.to !== s.to || o.gap !== s.gap), s];
+    if (to < head && Math.min(to + s.gap, head) < s.to) return true;
+    const tick = this.wish?.tick ?? s.from, far = (o: Strip) => Math.max(0, o.from - tick, tick - o.to);
+    this.strips = [s, ...this.strips.filter((o) => o.from !== s.from || o.to !== s.to || o.gap !== s.gap).sort((a, b) => far(a) - far(b))].slice(0, HELD);
     this.half = null;
-    const mid = this.wish?.tick ?? s.from, far = (s: Strip) => Math.abs((s.from + s.to) / 2 - mid);
-    if (this.strips.length > HELD) this.strips = this.strips.sort((a, b) => far(a) - far(b)).slice(0, HELD);
     return true;
   }
 }
-
-const NONE = new Float32Array(0);
 
 function sharedLength(have: number, now: number, same: (i: number) => boolean): number {
   let n = Math.min(have, now);

@@ -85,8 +85,9 @@ const does = {
   move: (x, y) => [go(x * w, y * h)],
   glide: (x, y, s, t) => { glides = [{ from: t, to: t + s, a: [pointer.x, pointer.y], b: [x * w, y * h] }]; return []; },
   onto: (place, s, t) => { onto = { place, from: t, to: t + Math.max(s, 1 / rate), a: [pointer.x, pointer.y] }; return []; },
-  mouse: (b) => { pointer.buttons |= BIT[b]; return [send('pointer', 'pointerdown', at({ button: b }))]; },
-  free: (b) => { pointer.buttons &= ~BIT[b]; return [send('pointer', 'pointerup', at({ button: b }))]; },
+  // While one button is down, browsers tell of others as movements.
+  mouse: (b) => { const first = !pointer.buttons; pointer.buttons |= BIT[b]; return [send('pointer', first ? 'pointerdown' : 'pointermove', at({ button: b }))]; },
+  free: (b) => { pointer.buttons &= ~BIT[b]; return [send('pointer', pointer.buttons ? 'pointermove' : 'pointerup', at({ button: b }))]; },
   down: (code) => [send('key', 'keydown', { code })],
   up: (code) => [send('key', 'keyup', { code })],
   press: (code) => [send('key', 'keydown', { code }), send('key', 'keyup', { code })],

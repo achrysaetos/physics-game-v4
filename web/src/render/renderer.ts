@@ -447,14 +447,19 @@ class ShopRenderer implements Renderer {
     return most;
   }
 
-  private cuts(options: RenderOptions, frame: FrameInput): void {
+  /** Opens the walls in the way. True while one of them is still on its way. */
+  private cuts(options: RenderOptions, frame: FrameInput): boolean {
     const room = this.world!.room, cam = this.view.camera.position, H = room.size[1], inner = this.inner ??= this.stand('partition'), pillar = this.pillar ??= this.stand('column'), keep = options.keep ?? [];
     const auto = (nx: number, nz: number, d: number) => {
       const v = new THREE.Vector2(cam.x - nx * d, cam.z - nz * d);
       return THREE.MathUtils.smoothstep((v.x * nx + v.y * nz) / Math.max(v.length(), 0.01), -0.05, 0.12);
     };
     const soon = options.dt === undefined ? 1 : 1 - Math.exp(-9 * options.dt);
-    for (const [g, box] of [['partition', inner], ['column', pillar]] as const) this.away[g] += (this.between(keep, box) - this.away[g]) * soon;
+    let moving = false;
+    for (const [g, box] of [['partition', inner], ['column', pillar]] as const) {
+      const d = this.between(keep, box) - this.away[g];
+      if (Math.abs(d) < 1e-3) this.away[g] += d; else { this.away[g] += d * soon; moving = true; }
+    }
     const amount: Record<CutGroup, number> = {
       west: auto(-1, 0, room.size[0] / 2), east: auto(1, 0, room.size[0] / 2), north: auto(0, -1, room.size[2] / 2), south: auto(0, 1, room.size[2] / 2),
       ceiling: THREE.MathUtils.smoothstep(cam.y, H - 0.5, H + 0.1), ...this.away,
@@ -481,6 +486,7 @@ class ShopRenderer implements Renderer {
     (V.uStands!.value as THREE.Vector4).set(stands.west.value.w, stands.east.value.w, stands.north.value.w, stands.south.value.w);
     if (!inner.isEmpty()) (V.uStandsIn!.value as THREE.Vector4).set((inner.min.x + inner.max.x) / 2, (inner.max.x - inner.min.x) / 2, inner.min.z, stands.partition.value.w);
     if (!pillar.isEmpty()) (V.uPillar!.value as THREE.Vector4).set((pillar.min.x + pillar.max.x) / 2, (pillar.min.z + pillar.max.z) / 2, (pillar.max.x - pillar.min.x) / 2, stands.column.value.w);
+    return moving;
   }
 
   render(frame: FrameInput, camera: CameraState, options: RenderOptions = {}): void {
@@ -498,12 +504,10 @@ class ShopRenderer implements Renderer {
     if (this.mirrorsDirty && this.fixed.length) this.photograph(frame);
     this.view.update(camera, room, this.w, this.h, this.frame);
     this.view.uniforms.uTime!.value = frame.time;
-    const paused = frame.paused === true, still = this.view.still && paused && !this.reset;
+    const paused = frame.paused === true, opening = this.cuts(options, frame), still = this.view.still && paused && !opening && !this.reset;
     if (paused) this.prev = null;
     this.debug.value = options.debug && options.debug !== 'linear' ? DEBUG[options.debug] : 0;
     this.pass.tone.material.uniforms.uLinear!.value = options.debug === 'linear' ? 1 : 0;
-    this.cuts(options, frame);
-
     this.marks.update(frame.marks, frame.scars);
     this.uploadPoses(frame);
     this.skeletons.update(frame.people, paused);

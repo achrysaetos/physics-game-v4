@@ -6,7 +6,7 @@ export default {
   seconds: 8,
   play: [
     [0, 'onto', { who: 1, seg: 6 }, 0.6], [0.7, 'onto', port, 0.35],
-    ...Array.from({ length: 66 }, (_, i) => [1.1 + i / 60, 'wheel', -5.2, 0, true]),
+    ...Array.from({ length: 66 }, (_, i) => [1.35 + i / 60, 'wheel', -5.2, 0, true]),
     [3, 'press', 'Digit6'], [3.1, 'mouse', 0], [3.1, 'free', 0],
     [3.6, 'press', 'Digit5'],
     [6, 'press', 'Space'], [6.2, 'mouse', 2], [6.2, 'glide', 0.9, 0.7, 1], [7.4, 'free', 2],
