@@ -96,8 +96,8 @@ struct Arm {
     prop: Option<Prop>,
     /// Where on the floor it has been put down to hold the trunk up.
     plant: Option<V3>,
-    /// Whether it still has to come round from behind the back.
-    round: bool,
+    /// For how long it still tries to come round from behind the back, s.
+    round: f64,
     /// Until when it hangs dead: a bullet through or near its nerves takes the feeling and the strength at once.
     numb: u64,
 }
@@ -124,8 +124,6 @@ pub struct Instinct {
     balk: u64,
     /// How long they have been too low on the feet to come up again, s.
     sunk: f64,
-    /// When someone hiding on their feet will have had enough of that.
-    settle: Option<u64>,
     posture: Posture,
     /// What the hand that does not press does.
     other: Task,
@@ -186,11 +184,11 @@ impl Instinct {
 
     pub fn new(p: &Person, w: &World) -> Self {
         let mut rng = Rng::new(p.id as u64 * 15_485_863 + 11);
-        let still = Arm { task: Task::Free, rest: Task::Free, doing: Task::Free, from: 0, share: 0.0, at: V3::ZERO, v: V3::ZERO, was: Plan::still(HANG), bend: LAX, prop: None, plant: None, round: false, numb: 0 };
+        let still = Arm { task: Task::Free, rest: Task::Free, doing: Task::Free, from: 0, share: 0.0, at: V3::ZERO, v: V3::ZERO, was: Plan::still(HANG), bend: LAX, prop: None, plant: None, round: 0.0, numb: 0 };
         Instinct {
             chain: [[5, 6, 7, 8], [9, 10, 11, 12]].map(|j| Chain::new(p, w, CHEST, &j)), shape: [p.def.hand(0), p.def.hand(1)],
             front: std::array::from_fn(|s| p.def.hulls[NAMES[s]].iter().map(|x| x[2]).fold(f64::NEG_INFINITY, f64::max) - p.def.joint(s).z), arm: [still.clone(), still],
-            jolts: vec![], sore: None, fold: [V3::ZERO; JOINTS], low: 0.0, giving: None, stagger: None, leans: false, there: false, sunk: 0.0, balk: 0, settle: None, posture: Posture::new(p, w, &mut rng), other: Task::Hang, wounds: 0, heard: 0, used: 0.0, fear: 0.0, threat: None, look: None, gaze: (0.0, 0.0), turn: (0.0, 0.0), looking: 0.0, tip: 0.0, heed: None, felt: vec![], lean: V3::ZERO, unsteady: 0, falling: 0.0, down: false,
+            jolts: vec![], sore: None, fold: [V3::ZERO; JOINTS], low: 0.0, giving: None, stagger: None, leans: false, there: false, sunk: 0.0, balk: 0, posture: Posture::new(p, w, &mut rng), other: Task::Hang, wounds: 0, heard: 0, used: 0.0, fear: 0.0, threat: None, look: None, gaze: (0.0, 0.0), turn: (0.0, 0.0), looking: 0.0, tip: 0.0, heed: None, felt: vec![], lean: V3::ZERO, unsteady: 0, falling: 0.0, down: false,
             bold: rng.f(), bang: (0, 0.0), mood: Mood::Calm, reel: (0.8, 0.0, [0.0; 2]), decide: None, way: Way::default(), mark: (V3::ZERO, 0), glance: rng.range(0.0, 20000.0) as u64, pace: 0.0, others: vec![], aimed: None, covered: 0.0, rng,
         }
     }
@@ -320,8 +318,10 @@ impl Instinct {
                 self.arm[i].numb = self.arm[i].numb.max(after(long));
             }
             // The other wounds of a volley change nothing until the hands are free again.
-            if self.sore.map_or(false, |s| s.1 > x.pain) { continue; }
-            self.sore = Some((place, x.pain));
+            // Through the hand and into the shoulder, it is the shoulder that is held.
+            let worse = if place.part == Part::Hand { 0.5 } else { 1.0 } * x.pain;
+            if self.sore.map_or(false, |s| s.1 > worse) { continue; }
+            self.sore = Some((place, worse));
             (self.fold, self.low) = nurse(&place, &mut self.rng);
             self.other = self.second(&place);
             if let Some((_, i, k)) = reach {
@@ -539,8 +539,8 @@ impl Instinct {
                     self.mood = Mood::Freeze;
                     self.decide = Some(after(self.rng.range(0.5, 2.0)));
                 } else if able && r < freeze + drop {
-                    // Down flat: the knees are let go and the hands go out in front.
-                    self.giving = Some(Giving { from: w.tick, over: self.rng.range(0.4, 0.8), left: [self.rng.range(0.10, 0.30), self.rng.range(0.10, 0.30)] });
+                    // Small, right there. Nobody unhurt lets the knees go for it: that looks like being hit.
+                    self.mood = Mood::Hide;
                 } else {
                     let way = if able { escape(w, at, threat, p.balance.floor, self.bold, &self.others, &mut self.rng) } else { None };
                     self.mood = if way.as_ref().map_or(false, |x| !x.turns.is_empty()) { Mood::Run } else { Mood::Hide };
@@ -622,31 +622,16 @@ impl Instinct {
                 p.cmd.crouch = ease(p.cmd.crouch, if sore > 0.0 { low } else if self.fear > 0.2 { 0.25 + 0.3 * self.fear } else { 0.0 }, 1.5);
                 // The bold keep an eye on the danger, the others turn from it.
                 if let Some(t) = self.threat.filter(|_| sore == 0.0) {
-                    let d = (t - at) * if self.bold > 0.45 { 1.0 } else { -1.0 };
+                    let d = t - at;
                     let turn = yaw_near(atan2(d.x, d.z), p.cmd.heading);
+                    // A shoulder towards it is enough: whoever turns about in a crouch does not see what lies behind.
+                    let turn = if self.bold > 0.45 { turn } else { turn + if p.cmd.heading < turn { -1.7 } else { 1.7 } };
                     p.cmd.heading = ease(p.cmd.heading, turn, 2.5);
                 }
                 if self.fear < 0.12 && p.cmd.crouch < 0.02 + low { self.mood = Mood::Calm; }
-                self.sink(p, w);
             }
         }
         if self.mood != Mood::Wall { self.there = false; }
-        if self.mood != Mood::Hide || self.fear < 0.3 { self.settle = None; }
-    }
-
-    /// Nobody stays in a half crouch for long. With something solid close by they get their back against it and slide down,
-    /// in the open they go flat, and the cool ones stay as they are and watch.
-    fn sink(&mut self, p: &mut Person, w: &World) {
-        if self.sore.is_some() || self.down || self.fear < 0.3 || rises(p) { return; }
-        let after = |s: f64| w.tick + (s / w.rates.h) as u64;
-        let Some(t) = self.settle else { self.settle = Some(after(self.rng.range(0.15, 1.1) + 1.2 * self.bold)); return };
-        if w.tick < t { return; }
-        self.settle = Some(u64::MAX);
-        if self.rng.f() > 1.15 - 0.6 * self.bold { return; }
-        let wall = p.drives.wall[2] < 1.1;
-        let gives = Giving { from: after(if wall { 1.5 } else { 0.0 }), over: self.rng.range(0.6, 1.3), left: [self.rng.range(0.16, 0.42), self.rng.range(0.16, 0.42)] };
-        self.giving = Some(gives);
-        if wall { (self.mood, self.mark) = (Mood::Wall, (p.com(w).0, w.tick)); }
     }
 
     /// The way `d` bent aside for whoever is in it, on the side they leave free.
@@ -944,8 +929,8 @@ impl Instinct {
         let is = chest.inverse_transform_point(ho + hq * palm);
         if matches!(task, Task::Guard(_) | Task::Join(_) | Task::Tuck) {
             let caught = (is - a.at).length() > 0.20;
-            if (a.doing != task || caught) && !a.round && is.z < 0.14 && is.x * s < 0.30 { a.round = true; (a.at, a.v) = (is, V3::ZERO); }
-        } else { a.round = false; }
+            if (a.doing != task || caught) && a.round <= 0.0 && is.z < 0.14 && is.x * s < 0.30 { a.round = 0.8; (a.at, a.v) = (is, V3::ZERO); }
+        } else { a.round = 0.0; }
         a.doing = task;
         a.share += (want - a.share) * (dt / if task == Task::Hang { 0.12 } else { 0.05 }).min(1.0);
         if a.share < 0.02 {
@@ -965,13 +950,15 @@ impl Instinct {
             });
             a.was = Plan::still(goal);
             for (n, &j) in self.chain[i].joints.iter().enumerate() { let m = &mut p.muscles[j]; m.over = goal[n]; m.push *= exp(-dt / 0.06); }
-        } else if want > 0.0 && a.round {
+        } else if want > 0.0 && a.round > 0.0 {
             let c: [V3; MAX] = std::array::from_fn(|n| a.was.c[n] + (AHEAD[n] - a.was.c[n]).clamp(V3::splat(-7.0 * dt), V3::splat(7.0 * dt)));
             let next = a.was.next(&c, self.chain[i].len(), dt);
             let l = self.chain[i].lay(&chest, &c);
             drive(p, w, &self.chain[i], &next, &l, &Load::default(), Drive { eager: 0.6, lead: 1.0, taken: 1.0 });
             a.was = next;
-            if is.z > 0.18 { (a.round, a.at, a.v) = (false, is, V3::ZERO); }
+            // Folded up on the floor the thighs are in the way, and it goes for the wound from where it has got to.
+            a.round -= dt;
+            if is.z > 0.18 || a.round <= 0.0 { (a.round, a.at, a.v) = (0.0, is, V3::ZERO); }
         } else if want > 0.0 {
             // The hand heads for its goal the way hands do: fast off the mark, slowing as it arrives.
             // Held up in the air no hand is still: it wanders, and it shakes with fear.

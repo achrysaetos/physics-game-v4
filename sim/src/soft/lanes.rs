@@ -188,6 +188,7 @@ impl Flock {
     #[inline(always)] pub fn all(p: F3) -> Flock { Flock { x: Four(reg::lane::<0>(p.0)), y: Four(reg::lane::<1>(p.0)), z: Four(reg::lane::<2>(p.0)) } }
     #[inline(always)] pub fn dot(self, o: Flock) -> Four { self.x * o.x + self.y * o.y + self.z * o.z }
     #[inline(always)] pub fn square(self) -> Four { self.dot(self) }
+    #[inline(always)] pub fn cross(self, o: Flock) -> Flock { Flock { x: self.y * o.z - self.z * o.y, y: self.z * o.x - self.x * o.z, z: self.x * o.y - self.y * o.x } }
     /// The turn of a frame undone.
     #[inline(always)] pub fn back(self, f: &Frame) -> Flock { Flock { x: self.dot(Flock::all(f.m[0])), y: self.dot(Flock::all(f.m[1])), z: self.dot(Flock::all(f.m[2])) } }
 }

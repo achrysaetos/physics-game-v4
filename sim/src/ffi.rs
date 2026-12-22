@@ -102,9 +102,12 @@ pub unsafe extern "C" fn sim_person_brain(h: *mut Host, p: u32, net: *const u8, 
     w.people[p as usize].set_brain(Some(b));
     1
 }
-/// A person's clothes and flesh: the bytes of `people/soft/<id>.cage`.
+/// A person's clothes or flesh: the bytes of `people/soft/<id>.cage` or `.flesh`.
 #[no_mangle]
 pub unsafe extern "C" fn sim_person_soft(h: *mut Host, p: u32, cage: *const u8, n: usize) -> u32 { crate::soft::dress(&mut (*h).world, p as usize, bytes(cage, n)) as u32 }
+/// How far every point near a kind of gun is from its metal: the bytes of `guns/<name>.field`.
+#[no_mangle]
+pub unsafe extern "C" fn sim_gun_field(h: *mut Host, kind: u32, field: *const u8, n: usize) -> u32 { (*h).world.know(kind as usize, bytes(field, n)) as u32 }
 /// Ground velocity (world x, z), heading, crouch 0..1. Standing still holds the spot where it was asked.
 #[no_mangle]
 pub unsafe extern "C" fn sim_person_command(h: *mut Host, p: u32, vx: f64, vz: f64, heading: f64, crouch: f64) {

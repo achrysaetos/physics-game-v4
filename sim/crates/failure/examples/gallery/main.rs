@@ -54,9 +54,10 @@ fn scene(s: &Shot, r: &Response) -> Scene {
     let g = r.scar.geometry();
     let mut sc = Scene::new();
     let f = r.scar.frame;
-    sc.walls.push(Wall { frame: f, cut: g.cut_front, mat: s.mat, half: 0.6, tex: f });
+    sc.walls.push(Wall { frame: f, cut: g.cuts[0].outline.clone(), mat: s.mat, half: 0.6, tex: f });
+    let s_back = r.scar.back.as_ref().and_then(|_| g.cuts.last()).map_or(vec![], |c| c.outline.clone());
     let back = r.scar.back.as_ref().map_or(Frame::on(DVec3::NEG_Z * s.thick, DVec3::NEG_Z, f.u), |b| b.0);
-    sc.walls.push(Wall { frame: back, cut: g.cut_back, mat: s.mat, half: 0.6, tex: f });
+    sc.walls.push(Wall { frame: back, cut: s_back, mat: s.mat, half: 0.6, tex: f });
     sc.add_mesh(&g.mesh, &f, s.mat);
     sc
 }

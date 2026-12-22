@@ -81,7 +81,7 @@ def row_at(s, metres, from_bottom=False):
     return int(np.argmin(abs(e - metres)))
 
 
-def jeans(form, g, knee=False, pocket=dict(width=.150, height=.155, tip=.022, taper=.014), wide=.036):
+def jeans(form, g, knee=False, pocket=dict(width=.150, height=.155, tip=.022, taper=.014), wide=.036, loops=True):
     """Sheets of a pair of five-pocket trousers and what the painter needs to know about the cut."""
     k, g = form.k, S.calmed(g)
     base = S.from_garment(g, "leg")
@@ -111,7 +111,7 @@ def jeans(form, g, knee=False, pocket=dict(width=.150, height=.155, tip=.022, ta
             xy = np.stack([x0[:, None] * (1 - u) + x1[:, None] * u, np.repeat(ys[:, None], 61, 1)], -1)
             leg.covered.append(S.ring_of(xy))
             parts.append([S.patch(f"knee_{s}", "pocket", look, xy, .0011, f"leg_{s}", (5, 6))])
-        for j, x in enumerate((-.118, -.004, .172)):
+        for j, x in enumerate((-.118, -.004, .172) if loops else ()):
             xy = S.outline_patch(sg * x * k, yw - .0005, .0115, .048 * k, step=.003)
             v = np.linspace(0, 1, len(xy))[:, None]
             lift = .0026 + .0058 * smooth(v, .06, .16) * (1 - smooth(v, .84, .96))

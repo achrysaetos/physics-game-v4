@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { CutGroup, WorldDefs } from './frame';
+import type { CutGroup, PropShape, WorldDefs } from './frame';
 import { bake, classify, extra, loadBake, loadGlb, loadTexture, meshes, surfaceOf } from './art';
 import { blockoutLook, propGeometry, roomCaps, roomChunks } from './blockout';
 import type { BloodMesh } from './blood';
@@ -11,7 +11,7 @@ import { BONE_NAMES, hullPerson, type FoldDrive, type PersonSpec } from './peopl
 import { Cls, instanced, Kind, type Batch, type Surface, type SurfaceFactory } from './surfaces';
 import type { PropCapsule } from './occluders';
 import type { PoseTable, Spring } from './poses';
-import { loadHang, tiles, type Drapery, type Hang } from './soft/hang';
+import { loadHang, SKIN_TILE, tiles, type Drapery, type Hang } from './soft/hang';
 
 /** Bodies of one mesh that stood against a wall at the start: which wall, where they stood, and the plane that cuts them. */
 export interface Leaning { mesh: string; wall: CutGroup; home: THREE.Vector3[]; plane: THREE.IUniform<THREE.Vector4> }
@@ -82,13 +82,15 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     // The flash's shadows are drawn six ways round, so for them the room is a few large pieces.
     const pieces = new Map<string, { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }[]>(), at = new THREE.Vector3();
     for (const m of meshes(roomArt)) {
-      if (extra(m, 'pane')) continue;
+      // A street of its own takes the place of the shop's view of one.
+      const view = (m.name || m.parent?.name || '').startsWith('street__');
+      if (extra(m, 'pane') || (view && world.areas?.some((a) => a.replaces.includes('pavement')))) continue;
       const material = Array.isArray(m.material) ? m.material[0]! : m.material;
       const look = surfaceOf(material, id(extra(m, 'mat')), Cls.Std);
       const b = factory.batch(coarsen(m.geometry), { ...look, ...detail(material), ...cut(cutOf(m), String(extra(m, 'core') ?? `core_${extra(m, 'mat')}`)), lightMap: light?.map ?? null, lightMapScale: 1000 }, { kind: 'static' }, { cube: !!look.alpha });
       b.mesh.matrix.copy(m.matrixWorld); b.mesh.matrixWorld.copy(m.matrixWorld);
       batches.push(b);
-      if (look.alpha) continue;
+      if (look.alpha || view) continue;
       m.geometry.computeBoundingSphere(); at.copy(m.geometry.boundingSphere!.center).applyMatrix4(m.matrixWorld);
       const key = `${cutOf(m)}|${Math.floor(at.x / 4)}|${look.twoSided ? 2 : 1}`, list = pieces.get(key) ?? [];
       pieces.set(key, list); list.push({ geometry: m.geometry, matrix: m.matrixWorld });
@@ -105,9 +107,12 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   const props = new Map([world.room, ...(world.areas ?? [])].flatMap((r) => r.props.map((p) => [p.mesh, p] as const)));
   const capsuleOf = new Map<string, PropCapsule | null>();
   const leaning: Leaning[] = [], [W, , D] = world.room.size, box = new THREE.Box3(), pose = new THREE.Matrix4();
-  /** The wall that every body of this mesh leans on, if there is one. */
+  /** How much of a wall a thing can hide, in square metres. */
+  const cover = (shapes: readonly PropShape[]) => shapes.reduce((sum, s) => { const h = 'box' in s && s.box ? [...s.box].sort((a, b) => b - a) : [0, 0]; return sum + 4 * h[0]! * h[1]!; }, 0);
+  /** The wall that every body of this mesh leans on, if there is one: it goes with that wall. What is too slender to hide anything, such as a broom, stays. */
   const leans = (mesh: string, parts: readonly THREE.BufferGeometry[]): Leaning | null => {
     const homes = world.room.props.filter((p) => p.mesh === mesh);
+    if (homes.every((p) => cover(p.shapes ?? []) < 0.5)) return null;
     const walls = homes.map((p): CutGroup | null => {
       // What stands upright by itself stays when the wall behind it goes.
       if (new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(...p.quat)).y > 0.999) return null;
@@ -183,7 +188,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
 
   const specs = await Promise.all(world.people.map(personSpec));
   const art = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadGlb(`${base}people/${p}.glb`)] as const)));
-  const hangs = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadHang(`${base}people/soft/${p}.hang`)] as const)));
+  const hangs = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadHang(`${base}people/soft/${p}`)] as const)));
   const creases = await loadTexture(`${base}people/tex/crease.webp`, false);
   drapery.clear();
   const blood = new Map<number, BloodMesh[]>(), films: Loaded['films'] = [], folds: Loaded['folds'] = [];
@@ -198,6 +203,9 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, lenses, folds, leaning, cartons, grid: light?.grid ?? null };
 }
 
+/** m a soft armour vest, which only follows the bones, is drawn in front of the sweater under it, which the simulation moves. */
+const VEST_OVER = 0.008;
+
 function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], folds: Loaded['folds'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>, drapery: Drapery, hang: Hang | null, creases: THREE.Texture | null): Batch[] {
   return meshes(root).flatMap((o) => {
     const m = o as THREE.SkinnedMesh, material = Array.isArray(m.material) ? m.material[0]! : m.material;
@@ -205,7 +213,9 @@ function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, 
     if (!g.userData.remapped) {
       g.userData.remapped = true;
       const from = g.getAttribute('skinIndex'), weight = g.getAttribute('skinWeight');
-      const names = m.skeleton.bones.map((b) => Math.max(BONE_NAMES.indexOf(b.name), 0));
+      // Sleeves that the simulation moves end at the wrist and go with the forearm (WRIST in assets/people/build/soft.py).
+      const cloth = m.name !== 'skin' && hang?.sheets.some((s) => s.mesh === m.name);
+      const names = m.skeleton.bones.map((b) => Math.max(BONE_NAMES.indexOf(cloth ? b.name.replace(/^(?:hand|finger)_([lr]).*/, 'farm_$1') : b.name), 0));
       const idx = new Float32Array(from.count * 4), w = new Float32Array(from.count * 4);
       for (let v = 0; v < from.count; v++) for (let k = 0; k < 4; k++) {
         idx[v * 4 + k] = names[from.getComponent(v, k)] ?? 0;
@@ -217,8 +227,12 @@ function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, 
     if (material.userData.clear) { films.push({ geometry: g, person }); return []; }
     const surface: Surface = { ...surfaceOf(material, id(cls === Cls.Skin ? 'skin' : 'cloth'), cls), ...detail(material) };
     if (cls !== Cls.Eye && cls !== Cls.Hair) { surface.bleeds = true; blood.push({ geometry: g, skin: cls === Cls.Skin }); }
-    const sheet = hang?.find((s) => s.mesh === m.name && s.vertices === g.getAttribute('position').count);
-    if (sheet && creases) surface.soft = { ...drapery.add(person, sheet), crease: creases, tiles: tiles(g) };
+    const sheet = hang?.sheets.find((s) => s.mesh === m.name && s.vertices === g.getAttribute('position').count);
+    if (hang && sheet && creases) {
+      const { over, ...place } = drapery.add(person, hang, sheet);
+      surface.soft = { ...place, crease: creases, tiles: tiles(g, cls === Cls.Skin ? SKIN_TILE : undefined) };
+      surface.over = over;
+    } else if (m.name === 'vest') surface.over = VEST_OVER;
     const drive = m.userData.drive as FoldDrive | undefined;
     if (drive) {
       const weights: number[] = new Array(16).fill(0);
