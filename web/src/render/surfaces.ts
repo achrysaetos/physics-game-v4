@@ -77,6 +77,8 @@ export interface Batch {
   cut: CutGroup | null;
   base: THREE.IUniform<number>;
   hidden: boolean;
+  /** Out of the lens's sight in this frame. It still throws shadows. */
+  unseen: boolean;
   /** Where it is this frame. Null means it may be anywhere; static batches leave this to three. */
   bounds: THREE.Sphere | null;
   /** Metres from the eye to its nearest copy, for meshes drawn many times. */
@@ -96,7 +98,7 @@ const EVERY: Passes = { seen: true, sun: true, cube: true };
 
 export class SurfaceFactory {
   readonly cutPlanes: Record<CutGroup, THREE.IUniform<THREE.Vector4>>;
-  constructor(readonly shared: Uniforms, readonly sunU: Uniforms, readonly cubeU: Uniforms, readonly blood: Uniforms, private readonly press: TexturePress) {
+  constructor(readonly shared: Uniforms, readonly sunU: Uniforms, readonly cubeU: Uniforms, readonly blood: Uniforms, private readonly press: TexturePress, private readonly extra: Record<string, string> = {}) {
     const plane = () => u(new THREE.Vector4(0, 1, 0, 1e6));
     this.cutPlanes = { west: plane(), east: plane(), north: plane(), south: plane(), ceiling: plane(), partition: plane() };
   }
@@ -112,7 +114,7 @@ export class SurfaceFactory {
   batch(geometry: THREE.BufferGeometry, surface: Surface, placement: Placement, passes: Partial<Passes> = {}): Batch {
     const { seen, sun: sunny, cube: near } = { ...EVERY, ...passes };
     const s = this.pressed(surface);
-    const defines: Record<string, string> = {};
+    const defines: Record<string, string> = { ...this.extra };
     const has = (n: string) => geometry.hasAttribute(n);
     if (has('uv')) defines.HAS_UV = '';
     if (has('color')) defines.HAS_COLOR = '';
@@ -169,7 +171,7 @@ export class SurfaceFactory {
     mesh.matrixAutoUpdate = false;
     if (placement.kind !== 'static') mesh.frustumCulled = false;
     const levels = levelsOf(geometry), level = levels?.[0] ?? null;
-    const batch: Batch = { mesh, surface: s, gbuffer, sun, cube, placement, cut: s.cut ?? null, base, hidden: false, bounds: null, near: null, turn: 0, rest: 0, level, drawn: level };
+    const batch: Batch = { mesh, surface: s, gbuffer, sun, cube, placement, cut: s.cut ?? null, base, hidden: false, unseen: false, bounds: null, near: null, turn: 0, rest: 0, level, drawn: level };
     if (levels) {
       // People of one model share a geometry, so the range is set at the moment of drawing.
       mesh.onBeforeRender = () => geometry.setDrawRange(batch.drawn!.start, batch.drawn!.count);

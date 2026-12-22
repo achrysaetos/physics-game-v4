@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Pass, daylightRGB, depthTexture, glsl, target, u, whiteBalance, type Uniforms } from './gl';
+import { build, Pass, daylightRGB, depthTexture, glsl, target, u, whiteBalance, type Uniforms } from './gl';
 import lightChunk from './glsl/light.glsl?raw';
 import probesChunk from './glsl/probes.glsl?raw';
 import airborneChunk from './glsl/airborne.glsl?raw';
@@ -24,6 +24,7 @@ import nearTilesFs from './glsl/neartiles.frag.glsl?raw';
 import dofFs from './glsl/dof.frag.glsl?raw';
 import tileFs from './glsl/tilemax.frag.glsl?raw';
 import pickFs from './glsl/pick.frag.glsl?raw';
+import skyChunk from './glsl/sky.glsl?raw';
 import motionFs from './glsl/motionblur.frag.glsl?raw';
 import type { CameraState, CutGroup, DebugView, FrameInput, PickResult, RenderOptions, RoomSpec, Vec3, WorldDefs } from './frame';
 import { STRIDE } from './frame';
@@ -37,6 +38,7 @@ import { Lenses } from './lenses';
 import { ProbeGi } from './gi';
 import { MarkTable } from './marks';
 import { Meter } from './meter';
+import { Outside } from './outside';
 import { Reflections } from './reflections';
 import { rehearsal } from './rehearse';
 import { Overlay } from './overlay';
@@ -98,8 +100,11 @@ export interface RendererSetup {
   budget?: number;
   /** false skips the hidden first run that builds every shader, for tools that only want a still. */
   rehearse?: boolean;
+  /** true also draws the places round the shop that a world names in `areas`. */
+  outside?: boolean;
 }
 export function createRenderer(canvas: HTMLCanvasElement, assetsBase: string, setup: RendererSetup = {}): Renderer {
+  build.outside = setup.outside ?? false;
   return new ShopRenderer(canvas, assetsBase, setup.compress ?? true, setup.budget, setup.rehearse ?? true);
 }
 
@@ -126,6 +131,8 @@ class ShopRenderer implements Renderer {
   private readonly poses = new PoseTable();
   private readonly gi: ProbeGi;
   private readonly factory: SurfaceFactory;
+  private readonly outside = build.outside ? new Outside() : null;
+  private readonly outsideFactory: SurfaceFactory;
   private readonly shared: Uniforms;
   private readonly lightU: Uniforms;
   private readonly scene = new THREE.Scene();
@@ -206,6 +213,7 @@ class ShopRenderer implements Renderer {
     this.press = new TexturePress(r, compress);
     this.scene.matrixWorldAutoUpdate = this.overlay.matrixWorldAutoUpdate = false;
 
+    if (this.outside) Object.assign(this.view.uniforms, this.outside.uniforms);
     this.shared = { ...this.view.uniforms, ...this.marks.uniforms, uSunDir: u(this.sun.dir), uPoses: this.poses.uniform, uBones: this.skeletons.uniform, ...this.drapery.uniforms };
     this.lightU = {
       ...this.shared,
@@ -219,6 +227,7 @@ class ShopRenderer implements Renderer {
     this.lightU.uFlashGi!.value = this.gi.flash.texture;
 
     this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, this.blood.uniforms, this.press);
+    this.outsideFactory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, this.blood.uniforms, this.press, { AREA: '' });
     this.haze = new Air(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.out);
     this.veil = new Veil({ ...this.lightU, ...this.flash.uniforms, ...this.haze.box, ...this.haze.lens }, this.tex, this.out, this.sun.dir);
     this.glass = new Glass(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.sun);
@@ -230,7 +239,7 @@ class ShopRenderer implements Renderer {
       aoFilter: new Pass('ao-filter', glsl(aoFilterFs), all),
       sunMask: new Pass('sun-mask', glsl(lightChunk, faceChunk, sunMaskFs), all),
       sunFilter: new Pass('sun-filter', glsl(sunFilterFs), { ...all, uRaw2: t(), uStride: u(new THREE.Vector2()) }),
-      light: new Pass('lighting', glsl(lightChunk, faceChunk, lightingFs), { ...all, uBackdrop: u(new THREE.Color(0.010, 0.0086, 0.0074)) }),
+      light: new Pass('lighting', glsl(lightChunk, faceChunk, ...(this.outside ? [skyChunk] : []), lightingFs), { ...all, uBackdrop: u(new THREE.Color(0.010, 0.0086, 0.0074)) }),
       ssr: new Pass('ssr', glsl(ssrFs), all),
       composite: new Pass('composite', glsl(lightChunk, probesChunk, compositeFs), all),
       taa: new Pass('taa', glsl(postChunk, taaFs), { ...all, ...this.haze.lens, uColor: t(), uHistory: t(), uWho: t(), uStill: u(0), uReset: u(1), uHistoryScale: u(1) }),
@@ -340,13 +349,13 @@ class ShopRenderer implements Renderer {
     (this.view.uniforms.uEffort!.value as THREE.Vector4).set(...tier.effort);
   }
 
-  resetHistory(): void { this.reset = true; this.frame = 0; this.view.reset(); this.prev = null; this.skeletons.forget(); this.drapery.forget(); }
+  resetHistory(): void { this.reset = true; this.frame = 0; this.view.reset(); this.prev = null; this.skeletons.forget(); this.drapery.forget(); this.outside?.reset(); }
 
   private inner: THREE.Box3 | null = null;
   /** What the loaded art was made for. */
   private made = '';
   private setWorld(world: WorldDefs): void {
-    const { room, bodyMeshes, people, guns } = world, made = JSON.stringify([room, bodyMeshes, people, guns.map((g) => g.id)]);
+    const { room, areas = [], bodyMeshes, people, guns } = world, made = JSON.stringify([room, bodyMeshes, people, guns.map((g) => g.id), ...areas.map((a) => a.id)]);
     if (this.open && made === this.made) {
       // The same room from the start again: everything that was built for it still fits.
       this.world = world; this.shards.forget(); this.blood.forget(); this.resetHistory(); this.lastTime = NaN;
@@ -378,10 +387,10 @@ class ShopRenderer implements Renderer {
     this.giDirty = true;
     this.haze.setRoom(room);
     this.glass.setRoom(room);
-    this.pending = Promise.all([loadWorld(world, this.assetsBase, this.factory, this.poses, this.drapery), this.glass.loadFilm(this.assetsBase, this.press)]).then(async ([loaded]) => {
+    this.pending = Promise.all([loadWorld(world, this.assetsBase, this.factory, this.poses, this.drapery), this.glass.loadFilm(this.assetsBase, this.press), this.outside?.load(world, areas, this.outsideFactory)]).then(async ([loaded]) => {
       if (this.world !== world) return;
       this.gi.setBaked(loaded.grid);
-      this.fixed = loaded.batches; this.scars.clear(); this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces; this.folds = loaded.folds;
+      this.fixed = [...loaded.batches, ...(this.outside?.batches ?? [])]; this.scars.clear(); this.batches = [...this.fixed, ...this.shards.batches()]; this.faces = loaded.faces; this.folds = loaded.folds;
       this.skeletons.setPeople(loaded.specs);
       this.leaning = loaded.leaning;
       this.films = loaded.films.map((f) => clearFilm(f.geometry, f.person, { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU }));
@@ -430,7 +439,7 @@ class ShopRenderer implements Renderer {
     return most;
   }
 
-  private cuts(options: RenderOptions, frame: FrameInput): void {
+  private cuts(options: RenderOptions, frame: FrameInput, camera: CameraState): void {
     const room = this.world!.room, cam = this.view.camera.position, H = room.size[1];
     const auto = (nx: number, nz: number, d: number) => {
       const v = new THREE.Vector2(cam.x - nx * d, cam.z - nz * d);
@@ -458,6 +467,7 @@ class ShopRenderer implements Renderer {
       if (g === 'west') this.glass.own.uWestCut!.value = THREE.MathUtils.lerp(top, low, a);
       this.factory.cutPlanes[g].value.set(0, 1, 0, THREE.MathUtils.lerp(top, low, a));
     }
+    if (this.outside) { this.outside.stand(camera, cam, this.w / this.h, options.keep ?? [], this.factory.cutPlanes); this.glass.own.uWestCut!.value = this.factory.cutPlanes.west.value.w; }
     const stands = this.factory.cutPlanes, V = this.view.uniforms, inner = this.inner!;
     (V.uStands!.value as THREE.Vector4).set(stands.west.value.w, stands.east.value.w, stands.north.value.w, stands.south.value.w);
     if (!inner.isEmpty()) (V.uStandsIn!.value as THREE.Vector4).set((inner.min.x + inner.max.x) / 2, (inner.max.x - inner.min.x) / 2, inner.min.z, stands.partition.value.w);
@@ -472,16 +482,16 @@ class ShopRenderer implements Renderer {
     clock.split = options.perf === true;
     clock.begin();
     this.frame++;
-    this.exposure(options.ev ?? 9.9, room);
+    this.exposure(this.outside?.aim(camera, room, options.ev ?? 9.9) ?? options.ev ?? 9.9, room);
     if (frame.time < this.lastTime) this.resetHistory();
     if (this.mirrorsDirty && this.fixed.length) this.photograph(frame);
-    this.view.update(camera, room, this.w, this.h, this.frame);
+    this.view.update(camera, room, this.w, this.h, this.frame, this.outside?.box);
     this.view.uniforms.uTime!.value = frame.time;
     const paused = frame.paused === true, still = this.view.still && paused && !this.reset;
     if (paused) this.prev = null;
     this.debug.value = options.debug && options.debug !== 'linear' ? DEBUG[options.debug] : 0;
     this.pass.tone.material.uniforms.uLinear!.value = options.debug === 'linear' ? 1 : 0;
-    this.cuts(options, frame);
+    this.cuts(options, frame, camera);
 
     this.marks.update(frame.marks, frame.scars);
     this.uploadPoses(frame);
@@ -489,6 +499,7 @@ class ShopRenderer implements Renderer {
     this.drapery.update(r, frame.people, paused);
     for (const b of this.fixed) if (b.placement.kind === 'skinned') b.bounds = this.skeletons.around(b.placement.person);
     this.simplify(options.detail ?? 1);
+    this.outside?.hide(this.batches, this.view.camera.position);
     this.occluders.update(frame);
     this.blood.update(r, frame);
     frame.people.forEach((p, i) => { const f = this.faces[i]; if (f) PULLS.forEach((at, k) => { f.value[k] = p.face[at] ?? 0; }); });
@@ -513,7 +524,7 @@ class ShopRenderer implements Renderer {
     if (this.giDirty) this.settle(r);
 
     clock.mark('surfaces');
-    draw(r, this.scene, this.view.camera, this.g, this.batches, (b) => b.gbuffer, true);
+    draw(r, this.scene, this.view.camera, this.g, this.batches, (b) => (b.unseen ? null : b.gbuffer), true);
     clock.mark('occlusion');
     this.pass.ao.run(r, this.aoRaw);
     this.pass.aoFilter.run(r, this.ao);

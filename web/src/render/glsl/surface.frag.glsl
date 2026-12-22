@@ -129,8 +129,17 @@ void main() {
   // A strip of hair is lit like the scalp it grows from, whichever side of it shows.
   if (!gl_FrontFacing && uClass != CLASS_HAIR) ng = -ng;
 #endif
-#ifdef STATIC
+#ifdef AREA
+  if (uOut < 0.5 && vPos.x < -0.5 * uRoom.x - 0.7 && behindWalls(vPos)) discard;
+#elif defined(OUTSIDE) && defined(STATIC)
+  // The street that is open stands in for the bit of one that belongs to the shop.
+  if (vPos.x < -0.5 * uRoom.x - (ng.y > 0.7 ? 0.328 : 0.335)) discard;
+#elif defined(STATIC)
   if (strayStreet(vPos, ng)) discard;
+#endif
+#if defined(OUTSIDE) && defined(STATIC) && !defined(AREA)
+  cap = cap || (uOut < 0.5 && ((ng.y > 0.7 && vPos.y > uRoom.y - 0.02) || (abs(ng.x) > 0.7 && vPos.x * sign(ng.x) > 0.5 * uRoom.x - 0.006) || (abs(ng.z) > 0.7 && vPos.z * sign(ng.z) > 0.5 * uRoom.z - 0.006)));
+#elif defined(STATIC) && !defined(AREA)
   // Tops of walls and whatever leans on the shell from outside or in: only a cutaway ever shows them.
   cap = cap || (vPos.x > -0.5 * uRoom.x - 0.5 && ((ng.y > 0.7 && vPos.y > uRoom.y - 0.02) || (abs(ng.x) > 0.7 && vPos.x * sign(ng.x) > 0.5 * uRoom.x - 0.006) || (abs(ng.z) > 0.7 && vPos.z * sign(ng.z) > 0.5 * uRoom.z - 0.006)));
 #endif
