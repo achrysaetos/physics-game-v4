@@ -239,10 +239,12 @@ impl What {
         out
     }
     /// What it does to the air when it is thrown back whole, as a ball that takes up as much room. Over all
-    /// directions a figure of eight has 0.58 of its loudest.
+    /// directions a figure of eight has 0.58 of its loudest, and half of that is lost to its reflection in the
+    /// surface it leaps from, which moves the other way. Without that half, screws and cases click 6 dB too
+    /// loud for their ring (`/tmp/ref/impacts/facts.md`, screws).
     pub fn thrown(&self) -> Thrown {
         let tau = (3.0 * self.bulk / (4.0 * PI)).cbrt() / SOUND;
-        Thrown { gain: AIR * 1.5 * self.bulk * 0.58 / (4.0 * PI * SOUND * self.ring.mass), tau }
+        Thrown { gain: AIR * 1.5 * self.bulk * 0.29 / (4.0 * PI * SOUND * self.ring.mass), tau }
     }
     /// Speed per newton at which waves carry energy off through a thing that is wide against the blow.
     pub fn drain(&self) -> f32 {

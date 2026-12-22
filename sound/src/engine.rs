@@ -64,9 +64,9 @@ pub struct Engine {
     queue: Vec<(f64, Event)>,
     pub known: BTreeMap<i32, Known>,
     pub persons: BTreeMap<i32, (f32, f32, bool)>,
-    /// Contacts by gun (-1 for all) and the id its spec gives them, and which guns are which.
+    /// Contacts by gun (-1 for all) and the id its spec gives them, and what gun each body turned out to be.
     pub gun_sounds: BTreeMap<(i32, i32), &'static Contact>,
-    pub guns: BTreeMap<i32, &'static str>,
+    pub(crate) guns: BTreeMap<i32, &'static str>,
     /// Physical output in pascal at the ears: no loudness law, no ear, no room tone.
     pub raw: bool,
     /// What the sources give off at one metre in open air, all added up, in place of what the ears hear.

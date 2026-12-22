@@ -17,13 +17,15 @@ fn give_way(m: &Mat, thick: f32) -> f32 {
 }
 
 /// One side of a contact: the voice that rings, if any, and what its surface is like.
-struct End {
-    body: Option<usize>,
-    what: Option<Rc<What>>,
-    along: f32,
-    face: Face<'static>,
+pub(super) struct End {
+    pub body: Option<usize>,
+    pub what: Option<Rc<What>>,
+    pub along: f32,
+    pub face: Face<'static>,
     /// Pressure per newton, for the ground.
-    direct: f32,
+    pub direct: f32,
+    /// The gun whose part this is.
+    pub gun: Option<i32>,
 }
 
 /// How one end takes the blow.
@@ -74,14 +76,16 @@ impl Engine {
             let direct = give_way(&m, dims[2]);
             // Tiles too: bedded in mortar they have no bending waves of their own that anyone could hear.
             if m.family == Family::Stone {
-                return End { body: None, what: None, along: 0.0, face, direct };
+                return End { body: None, what: None, along: 0.0, face, direct, gun: None };
             }
             let i = self.fixed_body(sid, mat, dims, at);
             let what = self.bodies[i].what.clone();
             face.drain = what.as_ref().map_or(0.0, |w| w.drain());
-            return End { body: Some(i), what, along: 2.0 * hash_place(at) - 1.0, face, direct: 0.3 * direct };
+            return End { body: Some(i), what, along: 2.0 * hash_place(at) - 1.0, face, direct: 0.3 * direct, gun: None };
         }
-        let i = self.loose_body(id, mat, light.map(|l| l.0), at);
+        let gun = (m.family == Family::Metal && (self.guns.contains_key(&id) || light.is_some_and(|l| matches!(kind_of(&m, self.mats.name(mat), l.0, self.known.get(&id)), Kind::Gun { .. })))).then_some(id);
+        let part = gun.and_then(|g| self.outside(g, at, rng));
+        let i = part.unwrap_or_else(|| self.loose_body(id, mat, light.map(|l| l.0), at));
         let what = self.bodies[i].what.clone();
         let along = light.map_or_else(|| 2.0 * hash_place(at) - 1.0, |l| l.1);
         if let Some(w) = &what {
@@ -89,7 +93,7 @@ impl Engine {
             face.round = w.side * (w.edge / w.side).powf(end) * rng.spread(0.35);
             face.drain = w.drain();
         }
-        End { body: Some(i), what, along, face, direct: 0.0 }
+        End { body: Some(i), what, along, face, direct: 0.0, gun }
     }
 
     fn solid(&self, at: V3, mat: usize) -> (i32, V3) {
@@ -107,7 +111,7 @@ impl Engine {
 
     /// Two ends meet at speed `v`, feeling `felt` kilograms and passing on `j` newton seconds.
     #[allow(clippy::too_many_arguments)]
-    fn meet(&mut self, t: f64, ends: [End; 2], felt: f32, j: f32, v: f32, light: (f32, V3), rng: &mut Rng) {
+    pub(super) fn meet(&mut self, t: f64, ends: [End; 2], felt: f32, j: f32, v: f32, light: (f32, V3), rng: &mut Rng) {
         let (mass, at) = light;
         let guess: f32 = ends.iter().map(|e| e.what.as_ref().map_or(0.0, |w| w.loudness() * j)).sum::<f32>() + ends[0].direct.max(ends[1].direct) * j / 5e-5;
         if self.lost(at, guess) {
@@ -177,6 +181,11 @@ impl Engine {
                 body.spin(x.spin.min(90.0));
                 // Too slow to leave the floor again: the thing is resting and its ring is choked.
                 body.held_until = if j / mass < 0.12 { t + 0.4 } else { 0.0 };
+            }
+            // Whatever is loose in a gun flies on when the gun stops.
+            if let Some(gun) = e.gun {
+                let kind = self.guns.get(&gun).copied().unwrap_or("pistol");
+                self.rattle(t, (gun, kind), |_| j / mass, g, at, rng);
             }
         }
     }

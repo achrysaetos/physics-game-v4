@@ -4,11 +4,12 @@
 //!   "room": null | "path.json" | {...},
 //!   "listener": {"pos":[],"fwd":[],"up":[]} | [[t_heard, px,py,pz, fx,fy,fz], ...],
 //!   "raw": false, "tone": true, "ear": true, "people": 2 | [{"id":0,"height":1.8,"mass":80,"female":false}], "panes_broken": [],
-//!   "gun_sounds": ["trigger", ...], "props": [body id of each prop of the room],
+//!   "gun_sounds": ["sear_break", ...], "props": [body id of each prop of the room],
 //!   "bodies": [{"id":1,"mat":"steel","mass":1,"half":[],"hollow":false,"mesh":"screw"}],
 //!   "events": [[kind, t, idA, idB, matA, matB, px,py,pz, nx,ny,nz, p0,p1,p2,p3], ...] }
 //!
-//! Materials may be given by name. `raw` writes pascal at the ears with no ear model; without `ear`
+//! Materials may be given by name. `raw` writes pascal at the ears with no ear model,
+//! `dry` pascal at one meter from the sources with no room and no ears; without `ear`
 //! the mix is written before the overloaded ear bends it.
 
 use sound::engine::{Engine, EVENT};
