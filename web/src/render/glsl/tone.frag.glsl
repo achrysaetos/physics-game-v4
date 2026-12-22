@@ -30,22 +30,23 @@ vec3 agx(vec3 v) {
 }
 // Holds back large bright areas, as a printer burns in a window: where the light is a stop above white paper in the shade it is
 // drawn in to a quarter. It goes by the light and not by the brightness, so a dark thing in the sun stays as dark beside the floor.
+// Smoke hides the thing behind it and counts as white; a flame lights nothing here, so it never raises what it is held back by.
 float held(vec3 c) {
   const float KNEE = 1.0, SLOPE = 0.26;
-  float y = log2(max(luma(c), 1e-4)), own = 0.0, lo = 1e3, hi = -1e3;
+  float air = airborne(vUv, luma(c)), y = log2(max(luma(c), 1e-4)), own = 0.0, lo = 1e3, hi = -1e3;
   for (int i = 0; i < 5; i++) {
     vec2 d = i == 0 ? vec2(0.0) : i < 3 ? vec2(float(i * 2 - 3), 0.0) : vec2(0.0, float(i * 2 - 7));
-    float a = log2(paper(textureLod(gAlbedo, vUv + d * uRes.zw, 0.0).rgb));
+    float a = log2(mix(paper(textureLod(gAlbedo, vUv + d * uRes.zw, 0.0).rgb), 1.0, air));
     if (i == 0) own = a;
     lo = min(lo, y - a); hi = max(hi, y - a);
   }
   vec2 size = vec2(textureSize(uAround, 0)), at = vUv * size - 0.5, f = fract(at); ivec2 b = ivec2(floor(at)), last = ivec2(size) - 1;
-  vec2 sum = vec2(y - own, own) * 0.02; float w = 0.02;
+  vec2 sum = vec2(0.0); float w = 0.02, most = -1e3;
   for (int j = -1; j <= 2; j++) for (int i = -1; i <= 2; i++) {
     vec2 a = texelFetch(uAround, clamp(b + ivec2(i, j), ivec2(0), last), 0).rg;
-    vec2 d = vec2(i, j) - f; float k = exp(-0.7 * dot(d, d) - sq((a.x - clamp(a.x, lo, hi)) / 1.1)); sum += a * k; w += k;
+    vec2 d = vec2(i, j) - f; float k = exp(-0.7 * dot(d, d) - sq((a.x - clamp(a.x, lo, hi)) / 1.1)); sum += a * k; w += k; most = max(most, a.x);
   }
-  sum /= w;
+  sum += vec2(mix(y - own, min(y - own, most + 1.0), air), own) * 0.02; sum /= w;
   float over = min(log2(1.0 + exp2(3.0 * (sum.x - KNEE))) / 3.0, 3.6);   // whatever outshines plaster in the sun is a light, and stays one
   // The film's own shoulder flattens what is left of the detail up there, so it is given a little more.
   return exp2(-(1.0 - SLOPE) * over + 0.6 * clamp(y - sum.x - sum.y, -1.0, 1.0) * min(over / 3.0, 1.0));
