@@ -34,7 +34,7 @@ vec3 evalLight(Pixel s, vec3 l, vec3 e, float shadow) {
     float tl = dot(t, l), tv = dot(t, s.v), th = dot(t, h);
     float sinTH1 = sqrt(saturate(1.0 - sq(th + 0.06))), sinTH2 = sqrt(saturate(1.0 - sq(th - 0.10)));
     float wrap = saturate((nl + 0.4) / 1.96);
-    vec3 r = vec3(0.046) * pow(sinTH1, 90.0) * 3.0 + s.albedo * pow(sinTH2, 18.0) * 0.9;
+    vec3 r = vec3(0.046) * pow(sinTH1, 90.0) * 0.8 + s.albedo * pow(sinTH2, 18.0) * 0.45;
     return e * shadow * (diffuse * wrap / PI + r * wrap * (0.5 + 0.5 * saturate(1.0 - tv * tv)));
   }
   if (nl <= 0.0) return vec3(0.0);
@@ -71,8 +71,12 @@ void main() {
   s.p = worldAt(vUv, depth);
   s.n = octDecode(g1.xy); s.rough = g1.z; s.metal = g1.w;
   s.albedo = g0.rgb * g0.rgb; s.cls = int(g0.a * 255.0 + 0.5);
-  // The slice is a drawing, not a surface in the room: even light, dim enough to frame the picture.
-  if (s.cls == CLASS_CUT && uDebug == 0) { oColor = vec4(mix(vec3(luma(s.albedo)), s.albedo, 0.6) * uSkyE * (0.045 + 0.035 * s.n.y), 1.0); return; }
+  if (s.cls == CLASS_CUT && uDebug == 0) {
+    // The slice is a drawing, not a surface in the room: even light, dim enough to frame the picture. A stud's end that met the cut wall takes the light beside it.
+    bool met = s.n.y < 0.7 && all(lessThan(abs(s.p.xz), 0.5 * uRoom.xz + 0.006));
+    vec3 e = met ? 0.6 * giIrradiance(uGi, s.p, s.n) : luma(uSkyE) * vec3(1.12, 0.98, 0.78) * PI * (0.03 + 0.04 * s.n.y);
+    oColor = vec4(mix(vec3(luma(s.albedo)), s.albedo, met ? 1.0 : 0.7) * e / PI, 1.0); return;
+  }
   s.v = normalize(uCam - s.p); s.nv = clamp(dot(s.n, s.v), 1e-3, 1.0);
   s.f0 = mix(vec3(0.04), s.albedo, s.metal); s.params = g4;
 

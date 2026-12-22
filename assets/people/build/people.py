@@ -1,4 +1,4 @@
-"""Builds one person: python people.py <id> [stage ...]. Stages: skin, clothes, boots, hair, glb (default all).
+"""Builds one person: python people.py <id> [stage ...]. Stages: skin, under, clothes, boots, eyes, hair, glb (default all).
 
 Each stage leaves its meshes and images in /tmp/people/out/<id>/, so one can be repainted without the others.
 """
@@ -105,7 +105,7 @@ def skin_stage(P):
     ao = A.grow(R, m, 12)[..., 0] * pt["ao"]
     im = P.images("skin", dict(color=pt["color"], normal=nm, orm=np.stack([ao, pt["rough"], 0 * ao], -1)), (92, 90, 85))
     W = Fl.from_body(sk, P.Wb)[low["src"]]
-    P.put("skin", [dict(name="skin", material="skin", v=low["P"], n=low["N"], uv=low["UV"], t=low["T"], W=W, morph={k: d[low["src"]] for k, d in sk["morph"].items()}, images=im)])
+    P.put("skin", [dict(name="skin", material="skin", v=low["P"], n=low["N"], uv=low["UV"], t=low["T"], W=W, morph={k: d[low["src"]] for k, d in sk["morph"].items()}, images=im, extras=dict(detail=["skin", 30, 30, .20]))])
     pickle.dump(sk, open(f"{P.dir}/flesh.pkl", "wb"))
 
 
@@ -211,6 +211,11 @@ def hair_stage(P):
     P.put("hair", hair.build(P))
 
 
+def under_stage(P):
+    import under
+    P.put("under", [under.build(P, **P.look["under"])] if "under" in P.look else [])
+
+
 def eyes_stage(P):
     import eyes as E, eyepaint
     f, lk = P.form, P.look["eyes"]
@@ -253,7 +258,7 @@ def glb_stage(P, path=None):
     g = glb.Glb()
     tri = 0
     mats = {}
-    for stage in ("skin", "eyes", "hair", "top", "legs", "boots"):
+    for stage in ("skin", "eyes", "hair", "under", "top", "legs", "boots"):
         for d in P.get(stage):
             key = (d["material"], tuple(sorted(d.get("images", {}).items())))
             if key not in mats:
@@ -269,7 +274,7 @@ def glb_stage(P, path=None):
     print(f"{path}: {tri} triangles, {os.path.getsize(path) / 1e6:.1f} MB", flush=True)
 
 
-STAGES = dict(skin=skin_stage, clothes=clothes_stage, boots=boots_stage, eyes=eyes_stage, hair=hair_stage, glb=glb_stage)
+STAGES = dict(skin=skin_stage, under=under_stage, clothes=clothes_stage, boots=boots_stage, eyes=eyes_stage, hair=hair_stage, glb=glb_stage)
 
 if __name__ == "__main__":
     P = Person(sys.argv[1])

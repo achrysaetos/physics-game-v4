@@ -160,6 +160,7 @@ class ShopRenderer implements Renderer {
   constructor(canvas: HTMLCanvasElement, private readonly assetsBase: string, compress: boolean, budget: number | undefined, private readonly rehearses: boolean) {
     const r = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
     r.autoClear = false;
+    r.sortObjects = false;
     r.info.autoReset = false;
     r.setPixelRatio(1);
     r.setClearColor(0x000000, 0);
@@ -388,6 +389,7 @@ class ShopRenderer implements Renderer {
     this.marks.update(frame.marks, frame.scars);
     this.uploadPoses(frame);
     this.skeletons.update(frame.people, paused);
+    for (const b of this.fixed) if (b.placement.kind === 'skinned') b.bounds = this.skeletons.around(b.placement.person);
     this.occluders.update(frame);
     this.blood.update(r, frame);
     frame.people.forEach((p, i) => { const f = this.faces[i]; if (f) for (let k = 0; k < 3; k++) f.value[k] = p.face[k] ?? 0; });
