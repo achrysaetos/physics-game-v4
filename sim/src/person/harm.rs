@@ -241,7 +241,7 @@ impl Person {
                 if s.up { pos[s.axis] *= k } else { neg[s.axis] *= k }
             }
             // Only what straightens the leg is let go.
-            if j >= 13 { let k = self.stand[(j >= 17) as usize]; neg.x *= k; neg.y *= k; pos.y *= k; }
+            if j >= 13 { let k = self.stand[(j >= 17) as usize]; let k = if matches!(j, 14 | 18) { k } else { k.max(self.push) }; neg.x *= k; neg.y *= k; pos.y *= k; }
             self.muscles[j].cap_neg = neg;
             self.muscles[j].cap_pos = pos;
         }

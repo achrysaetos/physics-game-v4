@@ -76,6 +76,16 @@ struct Effort {
 /// Which way up a body lies: 1 on its back, -1 on its face, and 1 with its left side up.
 fn lies(p: &Person, w: &World) -> (f64, f64) { let up = w.kin[p.seg[PELVIS] as usize].q.conjugate() * V3::Y; (up.z, up.x) }
 
+/// Whether someone who is down sits rather than lies.
+fn sits(p: &Person, w: &World) -> bool { (w.kin[p.seg[1] as usize].q * V3::Y).y > 0.72 && (w.kin[p.seg[CHEST] as usize].q * V3::Y).y > 0.6 }
+
+/// Slumped on the floor, one knee up, chin sinking.
+fn seated(at: &Place, knee: usize) -> [V3; JOINTS] {
+    let mut b = Bow([V3::ZERO; JOINTS]);
+    b.trunk([8.0, 10.0, 9.0], 7.0 * at.side, 0.0).leg(knee, 92.0, 78.0, -5.0).leg(1 - knee, 66.0, 22.0, -12.0);
+    b.0
+}
+
 /// The pose an effort goes for. `heel` is a leg and how far it is drawn up.
 fn curled_up(at: &Place, back: f64, left: f64, tight: f64, heel: (usize, f64)) -> [V3; JOINTS] {
     let mut b = Bow([V3::ZERO; JOINTS]);
@@ -102,9 +112,9 @@ fn curled_up(at: &Place, back: f64, left: f64, tight: f64, heel: (usize, f64)) -
 impl Posture {
     pub fn new(rng: &mut Rng) -> Self { Posture { c: [V3::ZERO; JOINTS], share: [0.0; JOINTS], firm: 1.0, lain: 0.0, turn: [rng.f() * 6.0, rng.f() * 6.0, rng.f() * 6.0], effort: None, rest: 0.0 } }
 
-    /// `fold` is the trunk's pose while on the feet, if it has one.
+    /// `fold` is the trunk's pose while on the feet, if it has one. Someone who `slides` pushes the back against the wall behind while the knees give.
     #[allow(clippy::too_many_arguments)]
-    pub fn hold(&mut self, p: &mut Person, w: &World, at: Option<&Place>, fold: Option<[V3; JOINTS]>, down: bool, pain: f64, breath: f64, dt: f64, rng: &mut Rng) {
+    pub fn hold(&mut self, p: &mut Person, w: &World, at: Option<&Place>, fold: Option<[V3; JOINTS]>, down: bool, slides: bool, pain: f64, breath: f64, dt: f64, rng: &mut Rng) {
         self.lain = if down { self.lain + dt } else { 0.0 };
         // There is less and less strength to answer the pain with.
         let life = pain * p.harm.awake * p.vigor.min(1.0) * exp(-self.lain / 20.0);
@@ -121,9 +131,12 @@ impl Posture {
                 }
                 let e = self.effort.unwrap_or(Effort { at: 0.0, long: 1.0, leg: 0, curl: 0.0, twist: 0.0 });
                 let hard = sin(PI * e.at.powf(0.7)).max(0.0);
+                let up = sits(p, w);
                 let (back, left) = lies(p, w);
-                let mut g = curled_up(at, back, left, e.curl, (e.leg, hard * e.curl.max(0.0)));
+                let mut g = if up { seated(at, 1 - at.limb()) } else { curled_up(at, back, left, e.curl, (e.leg, hard * e.curl.max(0.0))) };
                 for j in TRUNK { g[j] += v3(wave(j, 0.06), wave(j + 1, 0.07), wave(j + 2, 0.06) + e.twist * 0.5) * hard; }
+                // Sitting up takes work all the time, lying only in the efforts.
+                let hard = if up { hard.max(0.5) } else { hard };
                 (g, hard.sqrt() * (life * 4.0).min(1.0), 0.14 + 0.36 * hard * life, 1.1)
             }
             _ => {
@@ -134,12 +147,19 @@ impl Posture {
         };
         self.firm += (firm - self.firm) * (dt / 0.12).min(1.0);
         for j in TRUNK.into_iter().chain(LEGS) {
-            let to = if j >= 13 && !down { 0.0 } else { on };
+            let to = if j >= 13 && !down { if slides { 0.85 } else { 0.0 } } else { on };
             if self.share[j] < 0.01 && to > 0.0 { self.c[j] = w.joints[p.joint[j] as usize].c; }
             self.share[j] += (to - self.share[j]) * (dt / if down { 0.25 } else { 0.18 }).min(1.0);
             let m = &mut p.muscles[j];
             m.stiff = V3::splat(1.0 + (self.firm - 1.0) * self.share[j]);
             if self.share[j] < 0.01 { m.over_w = V3::ZERO; self.share[j] = 0.0; continue; }
+            if slides && !down && j >= 13 {
+                let c = w.joints[p.joint[j] as usize].c;
+                self.c[j] = c + v3(match j { 13 | 17 => -0.30, 14 | 18 => 0.0, _ => -0.18 }, 0.0, 0.0);
+                m.over = self.c[j];
+                m.over_w = V3::splat(self.share[j]);
+                continue;
+            }
             self.c[j] += (goal[j] - self.c[j]).clamp(V3::splat(-pace * dt), V3::splat(pace * dt));
             m.over = self.c[j];
             m.over_w = V3::splat(self.share[j]);

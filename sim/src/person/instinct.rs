@@ -32,9 +32,9 @@ impl Jolt {
     /// Share of the bend at joint `j`.
     fn now(&self, j: usize, tick: u64, h: f64) -> f64 {
         let t = (tick as f64 - self.from as f64) * h - LATE[j];
-        if t < 0.0 { 0.0 } else if t < self.hold { self.size } else { self.size * exp(-(t - self.hold) / self.fade) }
+        if t < 0.0 { 0.0 } else if t < self.hold { self.size } else { self.size * exp(-(t - self.hold) / (self.fade * if j < 3 { 1.7 } else { 1.0 })) }
     }
-    fn over(&self, tick: u64, h: f64) -> bool { (tick as f64 - self.from as f64) * h > self.hold + 5.0 * self.fade + 0.1 }
+    fn over(&self, tick: u64, h: f64) -> bool { (tick as f64 - self.from as f64) * h > self.hold + 8.0 * self.fade + 0.1 }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,7 +67,10 @@ struct Prop { body: u32, at: V3, n: V3, slim: bool, hold: Option<u32> }
 
 /// What fright has made of someone.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Mood { Calm, Run, Hide }
+enum Mood { Calm, Run, Hide,
+    /// Back up against the wall and slide down it.
+    Wall,
+}
 
 #[derive(Clone, Debug)]
 struct Arm {
@@ -204,11 +207,15 @@ impl Instinct {
 
         if p.shooter.is_none() {
             let breath = p.harm.fill / 0.5;
-            let k = 1.0 + 0.45 * self.failing(w);
+            // Someone with a wall at the back leans on it instead of folding.
+            let leans = self.mood == Mood::Wall && p.drives.wall[2] < 0.45;
+            let k = if leans { -0.15 } else { 1.0 + 0.45 * self.failing(w) };
             let at = self.sore.map(|s| s.0);
             let cowers = at.is_none() && self.mood == Mood::Hide && self.fear > 0.2 && !self.down;
             let fold = if at.is_some() { Some(self.fold.map(|b| b * k)) } else if cowers { Some(cower(self.fear)) } else { None };
-            self.posture.hold(p, w, at.as_ref(), fold, self.down, pain, breath, dt, &mut self.rng);
+            p.push = if self.mood == Mood::Wall && !self.down { 0.6 } else { 0.0 };
+            let slides = leans && self.giving.map_or(false, |g| w.tick >= g.from);
+            self.posture.hold(p, w, at.as_ref(), fold, self.down, slides, pain, breath, dt, &mut self.rng);
             self.flee(p, w, dt);
             for j in [3, 4] { p.muscles[j].stiff = V3::ONE; }
             // In a flinch both sides of every joint pull, which is what makes it so abrupt.
@@ -386,7 +393,7 @@ impl Instinct {
         p.stand = self.giving.map_or([1.0; 2], |g| g.now(w.tick, w.rates.h));
         if sore > 0.0 && self.down && self.giving.is_none() { self.giving = Some(Giving { from: w.tick, over: 0.8, left: [0.25; 2] }); }
         if self.giving.map_or(false, |g| w.tick >= g.from) {
-            self.mood = Mood::Hide;
+            if self.mood != Mood::Wall { self.mood = Mood::Hide; }
             self.decide = None;
             p.cmd.vel = p.cmd.vel.map(|v| v * exp(-dt / 0.25));
             if p.cmd.vel[0].hypot(p.cmd.vel[1]) < 0.1 && p.cmd.vel != [0.0; 2] { p.cmd.vel = [0.0; 2]; p.cmd.anchor = [at.x, at.z]; }
@@ -401,7 +408,13 @@ impl Instinct {
             let threat = self.threat.unwrap_or(at + w.kin[p.seg[CHEST] as usize].q * V3::Z * 3.0);
             let open = seen(w, v3(threat.x, p.balance.floor + 1.5, threat.z), at);
             // Doubled up over a wound in the trunk or a leg few get far: they back off a step and turn it away.
-            if let Some((place, _)) = self.sore.filter(|s| !s.0.on_arm() && self.rng.f() > 0.55 * self.bold) {
+            let wall = p.drives.wall;
+            if self.sore.map_or(false, |s| !s.0.on_arm()) && wall[2] < 1.1 && self.rng.f() < 0.8 {
+                self.mood = Mood::Wall;
+                // The legs hold just long enough to get there.
+                if let Some(g) = &mut self.giving { if g.from > w.tick { g.from = g.from.max(w.tick + ((0.5 + 1.6 * wall[2]) / w.rates.h) as u64); } }
+                self.mark = (at, w.tick);
+            } else if let Some((place, _)) = self.sore.filter(|s| !s.0.on_arm() && self.rng.f() > 0.55 * self.bold) {
                 let off = flat(at - threat).normalize_or_zero() * self.rng.range(0.15, 0.6);
                 p.cmd.anchor = [at.x + off.x, at.z + off.z];
                 p.cmd.heading += self.rng.range(0.1, 0.8) * if place.side.abs() < 0.2 { if self.rng.f() < 0.5 { 1.0 } else { -1.0 } } else { place.side.signum() };
@@ -433,6 +446,21 @@ impl Instinct {
                 if (at - self.mark.0).length() > 0.25 { self.mark = (at, w.tick); }
                 if (w.tick - self.mark.1) as f64 * w.rates.h > 3.0 { stop = true; }
                 if stop { self.mood = Mood::Hide; p.cmd.vel = [0.0; 2]; p.cmd.anchor = [at.x, at.z]; }
+            }
+            Mood::Wall => {
+                let [x, z, gap] = p.drives.wall;
+                let turn = yaw_near(atan2(-x, -z), p.cmd.heading);
+                p.cmd.heading = ease(p.cmd.heading, turn, 2.5);
+                p.cmd.crouch = ease(p.cmd.crouch, low, 0.8);
+                let back = -(w.kin[p.seg[PELVIS] as usize].q * V3::Z);
+                let turned = back.x * x + back.z * z;
+                let late = (w.tick - self.mark.1) as f64 * w.rates.h;
+                if gap < 0.19 || late > 3.5 || turned < 0.5 {
+                    p.cmd.vel = p.cmd.vel.map(|v| ease(v, 0.0, 2.0));
+                    if gap < 0.35 { p.cmd.anchor = [at.x + 0.3 * x, at.z + 0.3 * z]; }
+                } else {
+                    p.cmd.vel = [ease(p.cmd.vel[0], 0.95 * x, 3.0), ease(p.cmd.vel[1], 0.95 * z, 3.0)];
+                }
             }
             Mood::Hide => {
                 p.cmd.vel = [0.0; 2];
@@ -524,7 +552,7 @@ impl Instinct {
             }
             // The hand on a wound stays there unless the fall is a hard one.
             let busy = matches!(self.arm[i].task, Task::Guard(_) | Task::Tuck);
-            if self.lean.length() > if busy { 0.14 } else if self.arm[i].task != Task::Land { 0.05 } else { 0.10 } && !self.down {
+            if !(busy && self.mood == Mood::Wall) && self.lean.length() > if busy { 0.14 } else if self.arm[i].task != Task::Land { 0.05 } else { 0.10 } && !self.down {
                 if let Some(x) = self.support(i, p, w) {
                     let a = &mut self.arm[i];
                     if a.prop.is_none() { a.task = Task::Brace; a.from = soon; a.prop = Some(x); continue; }
