@@ -22,5 +22,5 @@ void main() {
   vec3 x = l > 1e-3 ? along / l : normalize(cross(v, vec3(0.0, 1.0, 0.0))), y = cross(x, v);
   float reach = 1.7 * grown, s = position.x < 0.0 ? -reach : reach + vSun.y * l;
   vWorld = aPos.xyz + x * s + y * position.y * reach;
-  gl_Position = uViewProj * vec4(vWorld, 1.0);
+  gl_Position = unwalled(aPos.xyz) ? vec4(2.0, 2.0, 2.0, 1.0) : uViewProj * vec4(vWorld, 1.0);
 }

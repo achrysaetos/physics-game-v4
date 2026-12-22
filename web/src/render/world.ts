@@ -10,6 +10,7 @@ import { BONE_NAMES, hullPerson, type FoldDrive, type PersonSpec } from './peopl
 import { Cls, instanced, Kind, type Batch, type Surface, type SurfaceFactory } from './surfaces';
 import type { PropCapsule } from './occluders';
 import type { PoseTable, Spring } from './poses';
+import { loadHang, tiles, type Drapery, type Hang } from './soft/hang';
 
 /** Bodies of one mesh that stood against a wall at the start: which wall, where they stood, and the plane that cuts them. */
 export interface Leaning { mesh: string; wall: CutGroup; home: THREE.Vector3[]; plane: THREE.IUniform<THREE.Vector4> }
@@ -34,7 +35,7 @@ export interface Loaded {
 /** Rounds and cases are drawn in groups by distance, in metres, so that near ones do not make the far ones costly. */
 export const ROUND_STEPS = [0, 0.7, 2, 6] as const;
 /** Blend shapes this renderer drives, by the names it accepts in the GLB. */
-export const FACE: readonly RegExp[] = [/lid|blink/i, /jaw|mouth_?open/i, /grimace|pain/i];
+export const FACE: readonly RegExp[] = [/lid|blink/i, /jaw|mouth_?open/i, /grimace|pain/i, /brow_knit/, /brow_raise/, /squint/, /snarl/, /mouth_stretch/];
 
 const specFiles = import.meta.glob<PersonSpec>('../../../spec/people/*.json', { import: 'default' });
 const personSpec = async (id: string): Promise<PersonSpec | null> => (await specFiles[`../../../spec/people/${id}.json`]?.()) ?? null;
@@ -55,7 +56,7 @@ function squeezable(node: THREE.Object3D): void {
 }
 
 /** Builds every batch for a world: real art where the files exist, blockout where they do not. */
-export async function loadWorld(world: WorldDefs, base: string, factory: SurfaceFactory, poses: PoseTable): Promise<Loaded> {
+export async function loadWorld(world: WorldDefs, base: string, factory: SurfaceFactory, poses: PoseTable, drapery: Drapery): Promise<Loaded> {
   const matId = new Map(world.materials.map((m, i) => [m.id, i]));
   const id = (m: unknown) => matId.get(String(m)) ?? 0;
   const batches: Batch[] = [];
@@ -169,11 +170,14 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
 
   const specs = await Promise.all(world.people.map(personSpec));
   const art = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadGlb(`${base}people/${p}.glb`)] as const)));
+  const hangs = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadHang(`${base}people/soft/${p}.hang`)] as const)));
+  const creases = await loadTexture(`${base}people/tex/crease.webp`, false);
+  drapery.clear();
   const blood = new Map<number, BloodMesh[]>(), films: Loaded['films'] = [], folds: Loaded['folds'] = [];
   const faces = world.people.map(() => u([0, 0, 0, 0, 0, 0, 0, 0]));
   world.people.forEach((name, person) => {
     const root = art.get(name), spec = specs[person];
-    if (root) { const list: BloodMesh[] = []; blood.set(person, list); batches.push(...skinned(root, person, factory, id, faces[person]!, list, films, folds, detail)); }
+    if (root) { const list: BloodMesh[] = []; blood.set(person, list); batches.push(...skinned(root, person, factory, id, faces[person]!, list, films, folds, detail, drapery, hangs.get(name) ?? null, creases)); }
     else if (spec) batches.push(factory.batch(hullPerson(spec), { mat: id('cloth'), ...blockoutLook('cloth'), cls: Cls.Cloth, sheen: 0.4 }, { kind: 'skinned', person }));
   });
 
@@ -181,9 +185,8 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, lenses, folds, leaning, grid: light?.grid ?? null };
 }
 
-function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], folds: Loaded['folds'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>): Batch[] {
-  const list = meshes(root), side = Math.ceil(Math.sqrt(list.length));
-  return list.flatMap((o, i) => {
+function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], folds: Loaded['folds'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>, drapery: Drapery, hang: Hang | null, creases: THREE.Texture | null): Batch[] {
+  return meshes(root).flatMap((o) => {
     const m = o as THREE.SkinnedMesh, material = Array.isArray(m.material) ? m.material[0]! : m.material;
     const cls = classify(`${material.name} ${m.name}`), g = m.geometry;
     if (!g.userData.remapped) {
@@ -200,10 +203,9 @@ function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, 
     }
     if (material.userData.clear) { films.push({ geometry: g, person }); return []; }
     const surface: Surface = { ...surfaceOf(material, id(cls === Cls.Skin ? 'skin' : 'cloth'), cls), ...detail(material) };
-    if (cls !== Cls.Eye && cls !== Cls.Hair && g.hasAttribute('uv')) {
-      const tile = [(i % side) / side, Math.floor(i / side) / side, 1 / side] as const;
-      surface.bloodTile = tile; blood.push({ geometry: g, tile, skin: cls === Cls.Skin });
-    }
+    if (cls !== Cls.Eye && cls !== Cls.Hair) { surface.bleeds = true; blood.push({ geometry: g, skin: cls === Cls.Skin }); }
+    const sheet = hang?.find((s) => s.mesh === m.name && s.vertices === g.getAttribute('position').count);
+    if (sheet && creases) surface.soft = { ...drapery.add(person, sheet), crease: creases, tiles: tiles(g) };
     const drive = m.userData.drive as FoldDrive | undefined;
     if (drive) {
       const weights: number[] = new Array(16).fill(0);

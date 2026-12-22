@@ -1,7 +1,7 @@
 // Ground-truth ambient occlusion (Jimenez 2016) at half resolution, one or two slices a frame. Most light in a room comes
 // from one side, so the share that does is shaded by what stands on that side: that is what sets small things on the floor.
 in vec2 vUv;
-layout(location = 0) out vec4 oAo;   // visibility, linear depth
+layout(location = 0) out vec4 oAo;   // visibility, linear depth, normal
 uniform sampler2D gDepth, gNormal;
 uniform float uRadius;
 vec3 viewPos(vec2 uv) {
@@ -14,14 +14,14 @@ void main() {
   float d = textureLod(gDepth, uv, 0.0).r;
   if (d >= 1.0) { oAo = vec4(1.0, 1e4, 0.0, 0.0); return; }
   vec3 p = viewPos(uv), v = normalize(-p);
-  vec3 n = mat3(uView) * octDecode(textureLod(gNormal, uv, 0.0).xy);
+  vec2 oct = textureLod(gNormal, uv, 0.0).xy; vec3 world = octDecode(oct), n = mat3(uView) * world;
   p += n * 0.002;
   float rpx = uRadius / (-p.z * uProjInfo.y) * 0.5 * uRes.y;
-  if (rpx < 1.5) { oAo = vec4(1.0, -p.z, 0.0, 0.0); return; }
+  if (rpx < 1.5) { oAo = vec4(1.0, -p.z, oct); return; }
   rpx = min(rpx, 160.0);
   float n1 = ign(gl_FragCoord.xy, uFrame), n2 = ign(gl_FragCoord.yx + 31.7, uFrame);
   float vis = 0.0, seen = 0.0, weight = 1e-3;
-  vec4 key = giDirection(uGi, worldAt(uv, d) + octDecode(textureLod(gNormal, uv, 0.0).xy) * 0.15);
+  vec4 key = giDirection(uGi, worldAt(uv, d) + world * 0.15);
   vec3 from = mat3(uView) * key.xyz;
   const int STEPS = 6;
   for (int s = 0; s < uEffort.y; s++) {
@@ -56,5 +56,5 @@ void main() {
     float sg = sin(gamma);
     vis += pl * 0.25 * ((cosN + 2.0 * h1 * sg - cos(2.0 * h1 - gamma)) + (cosN + 2.0 * h2 * sg - cos(2.0 * h2 - gamma)));
   }
-  oAo = vec4(saturate(mix(vis / float(uEffort.y), seen / weight, min(1.7 * key.w, 0.9))), -p.z, 0.0, 0.0);
+  oAo = vec4(saturate(mix(vis / float(uEffort.y), seen / weight, min(1.7 * key.w, 0.9))), -p.z, oct);
 }

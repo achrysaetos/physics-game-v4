@@ -1,4 +1,5 @@
 import type { FrameInput, PersonView, RoomSpec, ScarView, ShardDef, WorldDefs } from '../render/frame';
+import { STRIDE } from '../render/frame';
 import materialsText from '../../../spec/materials.json?raw';
 import roomText from '../../../spec/room.json?raw';
 import { VIEW, type Ask, type Cast, type Deed, type FromWorker, type Move, type Reply, type Setup, type ToWorker, type ViewName } from './protocol';
@@ -54,7 +55,7 @@ export class Game {
     const all: readonly Spot[] = spots ?? [{ id: 'shooter', at: shooter.pos, yaw: shooter.yaw, armed: 15 }, ...people.slice(0, 4).map((s, i) => ({ id: `p0${i + 1}`, at: s.pos, yaw: s.yaw }))];
     const cast = all.map(({ id, at = [0, 0, 0], yaw = 0, limp, armed, untaught }): Cast => ({ id, def: personFile(id), x: at[0], y: at[1], z: at[2], yaw, limp, armed, untaught }));
     const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-    const setup: Setup = { wasm: new URL(`${base}sim.wasm`, document.baseURI).href, materials: materialsText, room: roomText, people: cast, brain: brain && new URL(brain, document.baseURI).href, settle };
+    const setup: Setup = { wasm: new URL(`${base}sim.wasm`, document.baseURI).href, materials: materialsText, room: roomText, people: cast, brain: brain && new URL(brain, document.baseURI).href, soft: new URL(`${base}people/soft/`, document.baseURI).href, settle };
     const ready = await new Promise<{ step: number; props: number[]; segments: number[][] }>((yes, no) => {
       worker.onmessage = ({ data }: MessageEvent<FromWorker>) => { if ('ready' in data) yes(data.ready); else if ('failed' in data) no(new Error(data.failed)); };
       worker.onerror = (e) => no(new Error(e.message));
@@ -86,11 +87,15 @@ export class Game {
       this.scarList = r.scars.map((s) => this.scars.get(s.name)!);
     }
     const view = (n: ViewName) => { const i = VIEW.indexOf(n), from = i ? r.ends[i - 1]! : 0; return new Float32Array(r.data, from * 4, r.ends[i]! - from); };
-    const bones = view('bones'), fingers = view('fingers'), face = view('face'), wounds = view('wounds'), guns = view('guns'), haze = view('air');
+    const bones = view('bones'), fingers = view('fingers'), face = view('face'), wounds = view('wounds'), guns = view('guns'), haze = view('air'), soft = view('soft');
+    let node = 0;
+    const mien = face.length / this.world.people.length;
     const people = this.world.people.map((_, i): PersonView => {
       const mine: number[] = [];
-      for (let k = 0; k < wounds.length; k += 9) if (wounds[k] === i) mine.push(...wounds.subarray(k + 1, k + 9));
-      return { bones: bones.subarray(i * 154, i * 154 + 154), fingers: fingers.subarray(i * 30, i * 30 + 30), face: face.subarray(i * 6, i * 6 + 6), wounds: new Float32Array(mine) };
+      for (let k = 0; k < wounds.length; k += STRIDE.wounds + 1) if (wounds[k] === i) mine.push(...wounds.subarray(k + 1, k + 1 + STRIDE.wounds));
+      const nodes = soft[node++]!, from = node;
+      node += nodes * 4;
+      return { soft: soft.subarray(from, node), bones: bones.subarray(i * 154, i * 154 + 154), fingers: fingers.subarray(i * 30, i * 30 + 30), face: face.subarray(i * mien, i * mien + mien), wounds: new Float32Array(mine) };
     });
     // A magazine on the floor counts as a gun of which nothing else is there, so the list of guns grows with them.
     const held: Float32Array[] = [];
@@ -103,8 +108,8 @@ export class Game {
     const frame: FrameInput = {
       time: r.tick * this.step, dt: Math.max(0, r.passed) * this.step, paused: r.passed === 0, world: this.world, bodies: view('bodies'), people,
       guns: held,
-      rounds: view('rounds'), bullets: view('bullets'), shards: view('shards'), marks: view('marks'), scars: this.scarList, grains: view('grains'), light: view('light'), events: view('events'),
-      air: haze.length ? { ...AIR, density: Uint8Array.from(haze, (h) => Math.min(255, h * 127.5)) } : null, panes: view('panes'),
+      rounds: view('rounds'), bullets: view('bullets'), shards: view('shards'), marks: view('marks'), scars: this.scarList, grains: view('grains'), light: view('light'), clouds: view('clouds'), glow: view('glow'), events: view('events'),
+      air: haze.length ? { ...AIR, density: haze } : null, panes: view('panes'),
     };
     return { frame, tick: r.tick, head: r.head, oldest: r.oldest, passed: r.passed, ids: view('ids'), overlay: r.overlay, cost: r.cost };
   }

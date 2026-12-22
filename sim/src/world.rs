@@ -9,7 +9,7 @@ use crate::joint::*;
 use crate::math::*;
 use crate::person::Person;
 use crate::specks::Specks;
-use crate::wisps::Wisps;
+use crate::gas::Gas;
 use crate::air::Air;
 use parry3d_f64::bounding_volume::{Aabb, BoundingVolume};
 use parry3d_f64::query::{Ray, ShapeCastOptions};
@@ -64,7 +64,7 @@ pub struct World {
     pub record_events: bool,
     pub rng: Rng,
     pub active: Vec<u32>,
-    awake: Vec<u32>,
+    pub(crate) awake: Vec<u32>,
     awake_joints: Vec<u32>,
     statics: Arc<Grid>,
     sleepers: Arc<Grid>,
@@ -77,7 +77,7 @@ pub struct World {
     pub damage: Damage,
     pub debris: Debris,
     pub specks: Specks,
-    pub wisps: Wisps,
+    pub gas: Gas,
     pub air: Air,
     /// The player's hold on something, an index into `holds`.
     pub hand: Option<u32>,
@@ -108,7 +108,7 @@ impl World {
             bangs: vec![], events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], awake_joints: vec![],
             statics: Arc::new(Grid::default()), sleepers: Arc::new(Grid::default()), movers: Arc::new(Grid::default()), tracking: false,
             grid_dirty: true, sleep_dirty: true, next_group: 1,
-            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), wisps: Wisps::default(), air: Air::default(), knocks: vec![], hand: None,
+            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), gas: Gas::default(), air: Air::default(), knocks: vec![], hand: None,
         };
         w.add_body(0.0, V3::ZERO, M3::ZERO, V3::ZERO, Q::IDENTITY, Tag::Static);
         w
@@ -436,6 +436,7 @@ impl World {
         if self.tick % self.rates.collide == 0 || self.sleep_dirty || self.grid_dirty { self.collide(); }
         self.solve(h);
         self.tick += 1;
+        crate::soft::step(self);
         if self.tick % ((0.02 / h) as u64).max(1) == 0 { self.rest(0.02); }
         if self.record_events && self.tick % ((h.recip() / 240.0) as u64).max(1) == 0 { self.slides(); }
         if !self.tracking && self.busy() { self.collide(); }
@@ -450,7 +451,7 @@ impl World {
         // Anything thrown up while they were being moved joins them now.
         for x in std::mem::take(&mut self.specks).all { s.add(self.tick, x); }
         self.specks = s;
-        crate::wisps::step(self);
+        crate::gas::step(self);
         let mut a = std::mem::take(&mut self.air);
         a.step(self);
         self.air = a;
@@ -736,6 +737,7 @@ impl World {
         for k in &self.kin {
             for x in [k.x.x, k.x.y, k.x.z, k.q.x, k.q.y, k.q.z, k.q.w, k.v.x, k.v.y, k.v.z, k.w.x, k.w.y, k.w.z] { eat(x); }
         }
+        for s in self.people.iter().filter_map(|p| p.soft.as_ref()) { s.eat(&mut eat); }
         h
     }
 }
