@@ -29,6 +29,18 @@ const LAYERS: [(f32, f32); 3] = [(0.5, 0.0), (0.3, 0.45), (0.2, -0.6)];
 const PATCHES: usize = 14;
 /// Times at which scattered sound enters the tail outdoors. Enough that it hisses rather than rattles.
 const ENTRIES: usize = 14;
+/// What the town sends back of a shot: metres there and back, dB re 1 m, and whether it had to climb over the roofs.
+/// First the houses that close the side street and the two ends of the street, turned a little away; then row behind row,
+/// each a ring of fronts that cover 0.3 of the ground they stand on, thinning with the cube of the distance.
+const TOWN: [(f32, f32, bool); 12] = [
+    (131.0, -52.0, false), (138.0, -49.0, true), (171.0, -53.0, false), (196.0, -51.0, true), (223.0, -55.0, false), (268.0, -52.5, true),
+    (322.0, -54.0, true), (391.0, -55.5, true), (468.0, -57.0, true), (575.0, -58.5, true), (704.0, -60.5, true), (866.0, -62.5, true),
+];
+/// Ring that waits for it: 11 s heard.
+const TOWN_RING: usize = 1 << 19;
+/// The loudness law of the engine, which it applies once, where a sound starts. Outdoors the answer runs on far under the
+/// shot and long after it, so the ear hears each moment of it by its own level: this power of how far it has fallen.
+const RECOVERY: f32 = 0.565;
 
 struct Cover {
     at: f32,
@@ -137,8 +149,20 @@ pub struct Outside {
     from_street: Bus,
     bed: Bed,
     through: Bus,
+    town: Town,
+    /// Loudest the tail has been of late, its level now, and the lift that follows from them.
+    ease: [f32; 3],
     /// 1 with the ear in the shop, 0 outside, gliding.
     pub indoors: f32,
+}
+
+/// Keeps what goes up out of the street until the town answers.
+struct Town {
+    ring: Vec<[f32; 4]>,
+    /// For the time scale at hand: delay s and gain a band of each answer.
+    says: Vec<(f64, [f32; 4])>,
+    scale: f32,
+    until: f64,
 }
 
 /// One way through a door: where it crosses, how long it is and what is left of the sound.
@@ -217,7 +241,7 @@ impl Outside {
             *t = 0.016 * 5.2f64.powf(i as f64 / 31.0 + jitter);
         }
         tail.wait = 0.008;
-        Outside { areas: vec![], pockets: vec![], doors: vec![], tail, from_shop: Bus::default(), from_street: Bus::default(), bed: Bed::new(seed), through: Bus::default(), indoors: 1.0 }
+        Outside { areas: vec![], pockets: vec![], doors: vec![], tail, from_shop: Bus::default(), from_street: Bus::default(), bed: Bed::new(seed), through: Bus::default(), town: Town { ring: vec![[0.0; 4]; TOWN_RING], says: vec![], scale: 0.0, until: f64::MIN }, ease: [0.0, 0.0, 1.0], indoors: 1.0 }
     }
 
     /// Reads an area's package. Areas are numbered in the order they are opened, and one given again takes its place.
@@ -428,6 +452,9 @@ impl Outside {
     }
     pub fn mend(&mut self) {
         self.areas.iter_mut().for_each(|a| a.room.broken.fill(false));
+        self.town.ring.fill([0.0; 4]);
+        self.town.until = f64::MIN;
+        self.ease = [0.0, 0.0, 1.0];
     }
 
     fn broken(&self, shop: &Room, pane: i32) -> bool {
@@ -524,6 +551,43 @@ impl Outside {
         let spread = hop * C / 3.0;
         let level = C * 4.0 * std::f32::consts::PI / (2.0 * w * h * (spread * loss).sqrt());
         (turned * level, (loss / spread).sqrt(), 0.85 * 13.8 / loss)
+    }
+
+    /// Passes on to the town what the muzzles send up this block, and adds to `fed` what it answers.
+    fn answer(&mut self, b: &Block, map: &TimeMap, scale: f32, sent: &[[f32; 4]; MAX_BLOCK], fed: &mut [f32; MAX_BLOCK]) {
+        if (self.town.scale / scale - 1.0).abs() > 0.03 && !self.pockets.is_empty() {
+            let level = CENTRES.map(|c| self.canyon(1, c / scale).0);
+            self.town.scale = scale;
+            self.town.says = TOWN.iter().enumerate().map(|(i, &(far, db, over))| {
+                let g = std::array::from_fn(|q| {
+                    let f = CENTRES[q] / scale;
+                    let climb = if over { (12.0 + 3.5 * (f / 170.0).log2()).max(6.0) } else { 0.0 };
+                    10f32.powf((db - climb - air_db_per_m(f) * far) / 20.0) / level[q].sqrt() * if i % 3 == 1 { -1.0 } else { 1.0 }
+                });
+                ((far / C) as f64, g)
+            }).collect();
+        }
+        let t = &mut self.town;
+        let at = map.w as usize;
+        for (j, x) in sent[..b.n].iter().enumerate() {
+            t.ring[(at + j) & (TOWN_RING - 1)] = *x;
+        }
+        if sent[..b.n].iter().flatten().any(|x| x.abs() > 1e-7) {
+            t.until = b.end() + 2.6;
+        }
+        if b.t > t.until {
+            return;
+        }
+        for (late, g) in &t.says {
+            let s = map.span(b, *late);
+            if map.w as f64 - s.i0 > (TOWN_RING - 2 * MAX_BLOCK) as f64 {
+                break;
+            }
+            for (i, o) in fed[..b.n].iter_mut().enumerate() {
+                let v = &t.ring[(s.i0 + s.step * i as f64) as usize & (TOWN_RING - 1)];
+                *o += (0..4).map(|q| v[q] * g[q]).sum::<f32>();
+            }
+        }
     }
 
     /// How a door passes sound in the four bands. Whole shop glass follows its mass up to about 30 dB; above that a front leaks
@@ -957,7 +1021,7 @@ impl Outside {
 
     /// Both tails and the bed, each through whatever lies between it and the ear.
     #[allow(clippy::too_many_arguments)]
-    pub fn render(&mut self, b: &Block, map: &TimeMap, shop: &Room, inside: &mut Tail, me: &Listener, scale: f32, k: &[f32; 3], send: &[f32; MAX_BLOCK], send_out: &[f32; MAX_BLOCK], sr: f32, bed: bool, out: &mut [[f32; MAX_BLOCK]; 2]) {
+    pub fn render(&mut self, b: &Block, map: &TimeMap, shop: &Room, inside: &mut Tail, me: &Listener, scale: f32, k: &[f32; 3], send: &[f32; MAX_BLOCK], send_out: &[f32; MAX_BLOCK], sent: &[[f32; 4]; MAX_BLOCK], sr: f32, raw: bool, tone: bool, out: &mut [[f32; MAX_BLOCK]; 2]) {
         let f = CENTRES.map(|c| c / scale);
         let here = self.space_of(shop, me.pos);
         let glide = 1.0 - (-(b.n as f32) / (0.05 * sr)).exp();
@@ -990,7 +1054,8 @@ impl Outside {
         inside.run(b, map, &|f| shop.rt60(f), scale, k, send, sr, &mut x);
         self.from_shop.add(from_shop, glide, k, &x, b.n, out);
         let mut fed = *send_out;
-        if bed {
+        self.answer(b, map, scale, sent, &mut fed);
+        if tone && !raw {
             let (mut x, mut air) = ([[0.0f32; MAX_BLOCK]; 2], [0.0f32; MAX_BLOCK]);
             self.bed.run(b, me, &mut x, &mut air);
             self.through.add(from_bed, glide, k, &x, b.n, out);
@@ -1001,6 +1066,21 @@ impl Outside {
         let mut x = [[0.0f32; MAX_BLOCK]; 2];
         tail.run(b, map, &|f| self.canyon(1, f).2, scale, k, &fed, sr, &mut x);
         self.tail = tail;
+        if !raw {
+            let now = (x.iter().flat_map(|x| &x[..b.n]).map(|v| v * v).sum::<f32>() / (2 * b.n) as f32).sqrt();
+            let span = b.n as f32 / sr;
+            let [most, level, lift] = &mut self.ease;
+            *level = now.max(*level * (-span / 0.03).exp());
+            *most = level.max(*most * (-span / 3.0).exp());
+            let goal = (*most / level.max(1e-9)).powf(RECOVERY).clamp(1.0, 30.0);
+            // A new sound finds the ear shut at once; it opens again by and by.
+            let from = lift.min(goal);
+            *lift = from + (goal - from) * (1.0 - (-span / 0.05).exp());
+            for i in 0..b.n {
+                let g = from + (*lift - from) * i as f32 / b.n as f32;
+                x.iter_mut().for_each(|x| x[i] *= g);
+            }
+        }
         self.from_street.add(from_street, glide, k, &x, b.n, out);
     }
 }
@@ -1041,8 +1121,15 @@ fn apart_ends(all: &[Pocket], lo: V3, hi: V3, along: usize, side: usize) -> bool
 
 impl Emitter {
     /// Feeds the tail outdoors, once for every way over a house front.
-    pub fn feed_outside(&self, b: &Block, map: &TimeMap, wait: f64, out: &mut [f32; MAX_BLOCK]) {
+    pub fn feed_outside(&self, b: &Block, map: &TimeMap, wait: f64, out: &mut [f32; MAX_BLOCK], sent: &mut [[f32; 4]; MAX_BLOCK]) {
         let first = self.now.first().map_or(0.0, |t| t.delay);
+        if self.size() >= LONG_RING {
+            let s = map.span(b, first + wait);
+            for (i, o) in sent[..b.n].iter_mut().enumerate() {
+                let v = &self.ring[(s.i0 + s.step * i as f64) as usize & (self.size() - 1)];
+                (0..4).for_each(|q| o[q] += v[q] * self.send_out[q]);
+            }
+        }
         for (late, g) in &self.scatter {
             let back = map.w as f64 - map.span(b, first + wait + late).i0;
             if back <= (self.size() - 2 * MAX_BLOCK) as f64 && map.w as f64 - back + 2.0 * MAX_BLOCK as f64 >= self.born as f64 {

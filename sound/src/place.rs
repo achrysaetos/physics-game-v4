@@ -20,7 +20,7 @@ impl Engine {
         read?;
         self.emitters[..MUZZLES].iter_mut().for_each(Outside::stretch);
         self.emitters.iter_mut().for_each(|e| e.placed = false);
-        self.map.keep = 0.7;
+        self.map.keep = 2.8;
         self.vent();
         self.panes_stamp += 1;
         Ok(())

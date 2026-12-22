@@ -445,6 +445,7 @@ impl Engine {
         let mut out = [[0.0f32; MAX_BLOCK]; 2];
         let mut send = [0.0f32; MAX_BLOCK];
         let mut send_out = [0.0f32; MAX_BLOCK];
+        let mut sent = [[0.0f32; 4]; MAX_BLOCK];
         self.stats.taps = 0;
         let mut budget = 2;
         for i in 0..EMITTERS {
@@ -470,12 +471,12 @@ impl Engine {
                 e.feed(b, &self.map, self.tail.wait, &mut send);
             }
             if let Some(o) = &self.outside {
-                e.feed_outside(b, &self.map, o.tail.wait, &mut send_out);
+                e.feed_outside(b, &self.map, o.tail.wait, &mut send_out, &mut sent);
             }
             self.stats.taps += e.tap_count();
         }
         if let Some(o) = &mut self.outside {
-            o.render(b, &self.map, &self.room, &mut self.tail, &self.me, self.scale, &k, &send, &send_out, self.sr, self.tone_on && !self.raw, &mut out);
+            o.render(b, &self.map, &self.room, &mut self.tail, &self.me, self.scale, &k, &send, &send_out, &sent, self.sr, self.raw, self.tone_on, &mut out);
         } else if !self.room.open {
             let room = &self.room;
             self.tail.run(b, &self.map, &|f| room.rt60(f), self.scale, &k, &send, self.sr, &mut out);
@@ -499,7 +500,8 @@ impl Engine {
             t.car = (0.0, t.rng.range(7.0, 19.0), t.rng.range(0.15, 1.0));
         }
         let u = (t.car.0 / t.car.1 - 0.5) * t.car.1 / 1.7;
-        let car = t.car.2 * (-u * u).exp();
+        // Once the street can be seen, what drives by is on the main road behind the houses.
+        let car = t.car.2 * (-u * u).exp() * if self.outside.is_some() { 0.12 } else { 1.0 };
         t.sway += (t.rng.bi() - t.sway) * (0.4 * dt * b.n as f32).min(1.0);
         let street = 0.85e-3 * (1.0 + 0.5 * t.sway) * (1.0 + 2.2 * car);
         let wind = 0.40e-3;

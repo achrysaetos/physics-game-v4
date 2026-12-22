@@ -99,3 +99,22 @@ fn a_place_without_air_only_counts() {
     let x = play(&mut e, &[s], [-1.5, 1.7, 1.6], [1.0, 0.0, 0.0], 0.3);
     assert!(x.iter().all(|v| v.is_finite()) && peak(&x, 0.0, 50.0).1 > 0.05);
 }
+
+#[test]
+fn a_new_shot_does_not_ride_on_the_lift_of_the_old_tail() {
+    let heard = |first: bool| {
+        let mut e = street();
+        (e.raw, e.tone_on) = (false, false);
+        let mut a = pistol(&e, [-8.0, 1.45, -9.0], [-1.0, 0.0, 0.0]);
+        let mut list = vec![];
+        if first {
+            list.push(a);
+        }
+        a[1] = 1.2;
+        list.push(a);
+        let x = play(&mut e, &list, [-7.6, 1.6, -9.1], [-1.0, 0.0, 0.0], 1.6);
+        x[(1.215 * SR) as usize..(1.35 * SR) as usize].iter().map(|v| v * v).sum::<f32>()
+    };
+    let (alone, after) = (heard(false), heard(true));
+    assert!((0.5..1.6).contains(&(after / alone)), "{alone} {after}");
+}
