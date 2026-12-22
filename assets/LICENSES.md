@@ -151,3 +151,15 @@ The covered car is covered_car and the rubbish sacks are trashbag, both listed u
 |---|---|---|---|
 | three 0.188 | https://github.com/mrdoob/three.js | MIT | WebGL2 layer |
 | meshoptimizer 1.1.1 | https://github.com/zeux/meshoptimizer | MIT | simpler shapes for things far away |
+
+## What the bodies learned from
+
+Motion capture that the networks in `web/public/assets/brain.bin` were taught with. No recording ships and none is played: the file holds
+network weights only.
+
+| Name | Source | License | Used for |
+|---|---|---|---|
+| CMU Graphics Lab Motion Capture Database | https://mocap.cs.cmu.edu, as glTF from https://huggingface.co/datasets/codepawl/cmu-mocap-glb | CMU's own terms, https://mocap.cs.cmu.edu/faqs.php (credit below) | teaching: walking, getting up |
+| 100STYLE, Ian Mason | https://www.ianxmason.com/100style, as glTF from https://huggingface.co/datasets/codepawl/100style-glb | CC BY 4.0 | teaching: standing, walking |
+
+The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.

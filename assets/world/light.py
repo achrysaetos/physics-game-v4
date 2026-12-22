@@ -1,6 +1,7 @@
 """Bakes an area's light with Cycles, the shop standing beside it: light.py [street] [grid] [map] [finish] [--fast]. What is stored is what assets/room/bake.py stores.
 
-Needs the area's meshes from <area>_art.py in /tmp/world/<area>.pkl.
+Needs the area's meshes from <area>_art.py in /tmp/world/<area>.pkl. `again=x,y,z,x,y,z` takes only the faces that reach into that box anew and leaves
+the rest of /tmp/world/<area>/map.npz as it is; `map finish` afterwards makes the light map of it.
 """
 import json, os, pickle, subprocess, sys
 import bpy
@@ -14,12 +15,19 @@ B.OUT, B.TMP, B.CELLS, B.ORIGIN, B.STEP, B.REACH = os.path.join(DIR, 'light'), f
 os.makedirs(B.TMP, exist_ok=True); AREA = __import__(id); TEX = os.path.join(SP.SHOP.REPO, 'web', 'areas', 'street', 'tex'); LOOKS = __import__(f'{id}_art').LOOKS
 
 
-def static_scene():
+def split(groups, lo, hi):
+    """The faces that reach into a box, and all others."""
+    def part(g, some): c = g['P'][g['T']]; into = ((c.max(1) > lo) & (c.min(1) < hi)).all(1); return {**g, 'T': g['T'][into == some]}
+    return [{k: q for k, g in groups.items() if len((q := part(g, some))['T'])} for some in (True, False)]
+
+
+def static_scene(box=None):
     import art, lightmap
-    groups, uv1, density = pickle.load(open(f'/tmp/world/{id}.pkl', 'rb')); shop = {k: g for k, g in art.build_room().merged().items() if k not in {('none', 'pavement'), ('none', 'asphalt'), ('none', 'concrete_cast')}}
+    groups, uv1, density = pickle.load(open(f'/tmp/world/{id}.pkl', 'rb')); shop = {k: g for k, g in art.build_room().merged().items() if k[0] != 'street'}
     bpy.ops.wm.read_factory_settings(use_empty=True); img = B.image('lm', lightmap.SIZE, lightmap.SIZE); mats = {}
     for look in {k[1] for k in groups}: B.LOOKS[look] = {**LOOKS[look], 'tex': os.path.join(TEX, LOOKS[look]['tex'])}; mats[look] = B.plain(look, img)
-    ob = B.one_mesh('static', groups, uv1, mats); fixed(); beside(img)
+    some, others = split(groups, *box) if box is not None else (groups, {}); ob = B.one_mesh('static', some, uv1, mats); fixed(); beside(img)
+    if others: B.one_mesh('others', others, uv1, mats)
     import importlib, looks; importlib.reload(looks); B.LOOKS.clear(); B.LOOKS.update(looks.LOOKS); own = {}
     for (cut, look), g in shop.items():
         if look not in own: own[look] = B.plain(look, img)
@@ -52,7 +60,14 @@ def inside(P):
     return hit
 
 
+def again(box):
+    *_, img, ob, _ = static_scene(box); p = f'{B.TMP}/map.npz'; z = dict(np.load(p)); at = B.guide(ob, img, 'NORMAL').sum(-1) > 0
+    for k, direct, n in (('sky', True, 64), ('bounce', False, 224)): z[k][at] = B.bake(ob, img, direct, n)[at]
+    print('texels taken anew', at.mean()); np.savez_compressed(p, **z)
+
+
 if __name__ == '__main__':
+    if box := next((a[6:] for a in sys.argv[1:] if a.startswith('again=')), None): again(np.array([float(x) for x in box.split(',')]).reshape(2, 3)); sys.exit()
     B.inside = inside; todo = [x for x in sys.argv[1:] if x in ('map', 'grid')] or ['map', 'grid']; p = f'{B.OUT}/light.json'; j = json.load(open(p)) if os.path.exists(p) else {}
     j['units'] = {'irradiance': 'kilolux'}; j['sun'] = dict(dir=SP.SHOP.sun_dir().tolist(), kilolux=SP.SHOP.SUN_LUX / 1000, colour=SC.kelvin_rgb(SP.SHOP.SUN_K).tolist()); st = static_scene()
     # A probe gathers over 32 directions, so it needs a fifth of the shop's samples.

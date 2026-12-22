@@ -71,6 +71,17 @@ From `assets/world`, with Blender's Python: `build.py street` writes the layout,
 - People who run now and then trip along the kerb's edge and in the tight way round the skip. A limb can press 35 mm into a bollard for a moment.
 - Broken tempered glass makes a round outdoors about twice as dear to simulate as one in the shop.
 - Only the first area has its own light grid, and `drops` is not read yet; the yard needs both (`areas/light.md`).
+- **The pavement before the shop has no light in its map, so its shade is black.** The shop's own view of a pavement (group `street` in
+  `assets/room/art.py`) lay over it in the last bake. `light.py` leaves that out now. `light.py street map` puts it right in about 26 minutes. Quicker,
+  but not yet run to its end: `light.py street again=-9.3,-0.4,-12.3,-6.25,0.12,12.9`, then `light.py street map finish`; it needs `/tmp/world/street/map.npz`
+  of that bake, so on a new machine take the whole way (`build.py street`, `street_art.py`, `light.py street map`).
+- No film of the street has been made. `web/takes/roadside.mjs` (a round fired, its camera now goes with the man who is hit) and `stroll.mjs` (people
+  walk past) are written for it; the second has never been run, nor has the new camera.
+- With the shop's final build joined in, its simulation and sound are the same bit for bit. Its pictures were last compared two builds earlier (12bb3b5).
+- A ray cast between something breaking and the next search for contacts misses what has just come loose. A cure (`World::ray` asks every solid while the
+  grids are old) and a few smaller corrections from the last review are half done, not tested as a whole and not joined: `ray-fix-untested.patch` in the
+  project's files, folder `world`.
+- At 1/100 speed the slap back from the houses comes at 51 ms instead of 55 to 67.
 - Its speed on a Mac has not been measured.
 
 ## Who does what
