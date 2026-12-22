@@ -39,6 +39,8 @@ pub struct Bands {
     pub thicket: [f32; 4],
     /// Decay rate of the room's energy, 1/s.
     pub decay: [f32; 4],
+    /// What a band needs on its way into the late field to come out as strong as the others.
+    pub lift: [f32; 4],
 }
 
 pub struct Field {
@@ -187,6 +189,9 @@ impl Field {
         self.edge = edges.map(|f| pole(f, 1.0 / s.sr));
         let rate = fit_decay(room, s.scale, s.sr, round as f32, edges);
         let flow = 4.0 * std::f32::consts::PI * round as f32 / self.hop;
+        // It joins ahead of a line's losses, which are meant for the whole length of the line.
+        let ahead = round - self.short * self.join.iter().flatten().sum::<f64>() / (GATES * NODES) as f64;
+        self.bands.lift = self.bands.decay.map(|r| (0.5 * (r - self.bands.decay[1]) * ahead as f32).exp().min(20.0));
         let area = room.surface / NODES as f32;
         for i in 0..NODES {
             let tau = (self.tau[i] * self.short + extra) as f32;

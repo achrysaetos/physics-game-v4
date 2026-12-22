@@ -683,7 +683,7 @@ impl Emitter {
         let mut level = [0.0f32; 4];
         for k in 0..STEPS.len() {
             // Sound takes `reach` from the patches to the ears, so it has to be on its way before.
-            let start = (edge[k] - field.reach).max(first);
+            let start = (edge[k] - 0.4 * field.reach).max(first);
             let mut g = [0.0f32; 4];
             for b in 0..4 {
                 let rate = w.decay[b];
@@ -699,7 +699,7 @@ impl Emitter {
                 let share = if whole > 1e-12 { (lacks / whole).clamp(0.0, 1.0) } else { 0.0 };
                 let more = (share - level[b]).max(0.0);
                 level[b] += more;
-                g[b] = (more * (-rate * start).exp()).sqrt();
+                g[b] = (more * (-rate * start).exp()).sqrt() * w.lift[b];
             }
             for q in 0..self.rings.len() {
                 let to = match self.bore {

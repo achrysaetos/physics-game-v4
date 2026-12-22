@@ -170,12 +170,14 @@ impl Room {
                 panes.push(Slab { c, ax, h, mat: m.id(p.get("mat").str()), pane: Some(panes.len()) });
             }
         }
-        let defaults: Vec<String> = {
-            let w = j.get("walls").arr();
-            let d = ["glass_annealed", "plaster", "concrete", "drywall", "brick", "plaster"];
-            (0..6).map(|i| w.get(i).map(|v| v.str().to_string()).filter(|s| !s.is_empty()).unwrap_or(d[i].into())).collect()
+        // Each side is a material, or the absorption itself from 125 Hz to 8 kHz; all ones is open sky.
+        let bare = |i: usize| {
+            let w = j.get("walls").arr().get(i);
+            let own = w.and_then(|v| <[f32; 7]>::try_from(v.floats()).ok());
+            let name = w.map(|v| v.str()).filter(|s| !s.is_empty());
+            own.unwrap_or(m.list[m.id(name.unwrap_or(["glass_annealed", "plaster", "concrete", "drywall", "brick", "plaster"][i]))].absorb)
         };
-        let faces = [0, 1, 2, 3, 4, 5].map(|i| Face::look(i, lo, hi, &solids, &panes, m, m.id(&defaults[i])));
+        let faces = [0, 1, 2, 3, 4, 5].map(|i| Face::look(i, lo, hi, &solids, &panes, m, bare(i)));
         let inside = |s: &Slab| (0..3).all(|k| s.c[k] > lo[k] + 0.15 && s.c[k] < hi[k] - 0.15);
         let mut loose_area = [0.0; 7];
         let mut clutter = Vec::new();
@@ -444,7 +446,7 @@ pub struct Face {
 const TEXTURE: f32 = 0.0004;
 
 impl Face {
-    fn look(i: usize, lo: V3, hi: V3, solids: &[Slab], panes: &[Slab], m: &Materials, fallback: usize) -> Face {
+    fn look(i: usize, lo: V3, hi: V3, solids: &[Slab], panes: &[Slab], m: &Materials, bare: [f32; 7]) -> Face {
         const N: usize = 20;
         let axis = i / 2;
         let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
@@ -464,9 +466,8 @@ impl Face {
             q[axis] = plane + out * from;
             w[axis] = plane + out * to;
             let first = near.iter().filter_map(|s| s.hit(s.local(q), s.local(w)).map(|t| (from + (to - from) * t.0, *s))).min_by(|x, y| x.0.total_cmp(&y.0));
-            let (deep, mat) = first.map_or((0.0, fallback), |h| (h.0, h.1.mat));
+            let (deep, absorb) = first.map_or((0.0, &bare), |h| (h.0, &m.list[h.1.mat].absorb));
             let glass = first.and_then(|h| h.1.pane);
-            let absorb = &m.list[mat].absorb;
             match glass.map(|k| (k, face.panes.iter_mut().find(|x| x.0 == k))) {
                 Some((_, Some(x))) => x.1 += part,
                 Some((k, None)) => face.panes.push((k, part, *absorb)),
