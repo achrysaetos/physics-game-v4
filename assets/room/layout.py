@@ -624,7 +624,7 @@ def lamp_shapes():
     return s
 
 
-SCREW = dict(r=.0030, len=.050)     # between the 2.4 mm thread and the 4 mm head
+SCREW = dict(tip=.00214, head=.0040, len=.050, drag=.0006)     # a line laid along head and thread is this far from the axis at the two ends; threads drag as they roll
 
 
 def bench_items(R, rng, bxx, T, bzz):
@@ -640,8 +640,8 @@ def bench_items(R, rng, bxx, T, bzz):
         q = quat('x', an); d = qmat(q) @ np.array([0, 1, 0]); sh.append(bx((bw - .004, .050, t), np.array([0, bh, sz * (bd / 2 - t / 2)]) + d * .0255, q))
     bp = np.array([4.76, T + e, 1.215]); bq = Y(7)
     R.prop('screw_box', 'screw_box', 'cardboard', .042, [0, .035, 0], sh, bp, bq)
-    M = qmat(bq); m = .0042; r, ln = SCREW['r'], SCREW['len']
-    scr = lambda p, q: R.prop(f'screw_{len([1 for p_ in R.props if p_["mesh"] == "screw"]):02d}', 'screw', 'steel', m, [0, .004, 0], [{'cyl': [r, ln / 2]}], p, q)
+    M = qmat(bq); m = .0042; r, ln = (SCREW['tip'] + SCREW['head']) / 2, SCREW['len']
+    scr = lambda p, q: R.prop(f'screw_{len([1 for p_ in R.props if p_["mesh"] == "screw"]):02d}', 'screw', 'steel', m, [0, .004, 0], [{'cyl': [r, ln / 2], 'tip': SCREW['tip'], 'drag': SCREW['drag']}], p, q)
     poses = os.path.join(HERE, 'screws.json')
     if os.path.exists(poses):
         for p, q in json.load(open(poses)): scr(np.array(p), np.array(q))

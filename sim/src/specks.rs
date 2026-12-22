@@ -24,10 +24,10 @@ pub struct Speck {
     pub seed: f64,
     /// Tick at which `pos` was true, and the next one at which something happens to it.
     born: u64,
-    next: u64,
+    pub next: u64,
     /// Lying on this body, `pos` then being in its space. 0 is the room, u32::MAX is still flying.
     on: u32,
-    hit: Option<(V3, u32)>,
+    pub hit: Option<(V3, u32)>,
 }
 const FLYING: u32 = u32::MAX;
 
@@ -104,6 +104,7 @@ fn fall(s: &mut Speck, w: &mut World) -> bool {
     let dt = (w.tick - s.born) as f64 * h;
     s.pos += s.vel * dt;
     s.born = w.tick;
+    if s.pos.y < -0.5 { return false; }
     if s.kind == SPARK {
         s.heat *= exp(-dt / 0.16);
         if s.heat < 0.03 { return false; }
@@ -126,7 +127,9 @@ fn fall(s: &mut Speck, w: &mut World) -> bool {
         let kick = tangents(n).0 * (0.25 * vn.abs() * sin(r * 40.0)) + tangents(n).1 * (0.25 * vn.abs() * sin(r * 71.0));
         s.vel = under + t * 0.62 + kick + n * (-vn * lively).max(0.0);
         s.seed = (s.seed * 1.618 + 0.137).fract();
-        if n.y > 0.45 && vn.abs() < 0.45 && (s.vel - under).length() < 0.35 {
+        // On a wall it only stays where another face pens it in, so that it hardly moves any more.
+        let slow = (s.vel - under).length();
+        if (n.y > 0.45 && vn.abs() < 0.45 && slow < 0.35) || (vn.abs() < 0.05 && slow < 0.15) {
             s.on = body;
             if body == 0 && s.pos.y < 0.05 { s.pos.y += w.debris.litter.at(s.pos.x, s.pos.z); }
             if body != 0 { s.pos = w.kin[body as usize].q.inverse() * (s.pos - w.origin(body)); }
