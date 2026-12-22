@@ -1,0 +1,14 @@
+# Hits: what a person does when shot, and what it looks like
+
+Caches: `people room render`. Paths: `sim/src/person/instinct.rs`, `sim/src/person/harm.rs`, the driving of faces in `web/src/render/people.ts`, wounds on cloth. The learned body (`track.rs`, `brain.bin`) belongs to "Teach bodies to keep their balance" and "Teach balance from tracked motion"; people's meshes and face shapes belong to "Finish the people's look".
+
+A fresh reviewer watched someone being shot in the chest through a sheet of plasterboard (`/mnt/project-files/review/r1/wall/`): "Both arms float up like a sleepwalker's and sink back by 0.9 s. A slow squat follows, then the victim stands and turns their back. The face never changes, no hand goes to a wound, no hole or blood is visible."
+
+1. **The first second.** Study real cases (descriptions in trauma and police literature, footage of people hit unexpectedly, startle research) and write down what happens when: startle and blink at 30 to 100 ms, head and shoulders in, flinch away from the hit, breath stops, then guarding. The arms must never float: they have weight, they jerk in, they go to the hurt place within half a second to a second, and stay there with real pressure while the person can.
+2. **Different hits, different people.** Chest, belly, hip, planted thigh, swinging leg, shin, foot, upper arm, hand, shoulder, neck, head, vest; from the front, back and side; standing, walking, crouching, running. Test 2 of the brief: a hand's width of difference gives a visibly different fall. The muscles that fail are the ones the wound took. Collapse takes from under a second to many seconds.
+3. **Afterwards.** Loss of blood over tens of seconds, legs giving, sliding down a wall, sitting, slumping, trying to crawl, going still. A dead or unconscious body never moves by itself again.
+4. **The face and breath.** Brows, eyes, jaw and breath driven by fear, pain, effort and consciousness from the simulation. Eyes that look at something. Small changes, never a mask.
+5. **The wound.** A small hole in the cloth, a dark ring, blood that soaks outwards through the weave and downwards with gravity, wet then darker. Small and believable. Seen from the game's usual distance it must read within a second or two on light cloth and stay subtle on dark cloth.
+6. **Nothing dances.** A wounded or frightened person on the floor in the last film kicked a leg in the air every 0.43 s for three seconds (`shove/WORST_floor_thrash.jpg`). The training threads are teaching lying and getting up. Until their weights arrive, make sure your drives never ask a body on the floor for more than it can do.
+
+Look with `cd sim && cargo build --profile quick --examples && ./target/quick/examples/scene` and `hurt`, then in the real renderer with `web/takes/hit.mjs`, `wall.mjs`, `panic.mjs`. Keep `cargo test --profile quick` green.
