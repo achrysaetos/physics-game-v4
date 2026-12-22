@@ -49,6 +49,8 @@ pub struct Knocks {
 
 /// Peak of the push `(2u - u^2) exp(-u)`.
 const TOP: f32 = 0.4612;
+/// `exp(-u)` at which nothing is left of it.
+const OVER: f32 = 1e-8;
 
 impl Live {
     fn tune(&mut self, dt: f32) {
@@ -66,8 +68,10 @@ impl Live {
         let g = self.k.p * self.k.w / (TOP * dt);
         let [mut a, mut b, mut c] = self.x;
         let (q, d) = (self.q, self.d);
-        if a > 1e-7 || c > 1e-7 {
-            for o in out[self.from..].iter_mut() {
+        if a > OVER {
+            // A push at full speed is over after a few frames.
+            let left = ((a / OVER).ln() / d) as usize + 1;
+            for o in out[self.from..].iter_mut().take(left) {
                 let was = c;
                 c = q * (c + d * (2.0 * b + d * a));
                 b = q * (b + d * a);
@@ -88,7 +92,7 @@ impl Live {
             (self.re, self.im) = if over { (0.0, 0.0) } else { (re, im) };
         }
         self.from = 0;
-        a > 1e-7 || c > 1e-7 || self.re != 0.0 || self.im != 0.0
+        a > OVER || self.re != 0.0 || self.im != 0.0
     }
 }
 
