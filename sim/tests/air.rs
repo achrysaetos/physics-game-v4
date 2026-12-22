@@ -88,3 +88,21 @@ fn nothing_vanishes_at_once() {
     }
     assert!(w.gas.clouds.iter().all(|c| c.at.is_finite() && c.spread.trace().is_finite() && c.area >= 0.0));
 }
+
+#[test]
+fn haze_beside_walls_is_kept_and_stays_a_number() {
+    let mut w = shop();
+    run(&mut w, 0.02);
+    let mut r = failure::Rng::new(3);
+    let mut given = 0.0;
+    for _ in 0..20_000 {
+        let p = V3::new(r.range(-5.9, 5.9), r.range(0.05, 3.1), r.range(-3.9, 3.9));
+        w.air.soak(p, 1e-6, r.range(0.0, 0.3));
+        given += 1e-6;
+    }
+    let mut haze = vec![];
+    w.air.room(&mut haze);
+    assert!(haze.iter().all(|h| h.is_finite()));
+    let kept = haze.iter().map(|&h| h as f64).sum::<f64>() * sim::air::CELL.powi(3);
+    assert!(kept > 0.9 * given && kept < 1.001 * given, "{kept} of {given} m2");
+}
