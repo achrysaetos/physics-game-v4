@@ -1,7 +1,7 @@
 in vec2 vUv;
 layout(location = 0) out vec4 oColor;
 uniform sampler2D gAlbedo, gNormal, gIndirect, gParams, gDepth, gMotion;
-uniform sampler2D uLit, uSsr, uAir;
+uniform sampler2D uLit, uSsr, uAir, uLight, uAround;
 uniform int uDebug;
 vec4 reflection(vec2 uv, float z, float rough) {
   vec2 size = vec2(textureSize(uSsr, 0));
@@ -71,6 +71,8 @@ void main() {
     }
     sum /= w;
     c = c * sum.a + sum.rgb;
+    float own = paper(texelFetch(gAlbedo, px, 0).rgb);
+    c *= held(uAround, vUv, lightThrough(texelFetch(uLight, px, 0).r, sum, own), log2(max(luma(c), 1e-4)), log2(own));
   }
   oColor = vec4(c, 1.0);
 }

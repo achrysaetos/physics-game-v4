@@ -46,5 +46,5 @@ void main() {
   float hide = 1.0 - (1.0 - F) * (1.0 - dirt) * 0.92;
   L = L * (1.0 - dirt) + vec3(0.42, 0.39, 0.34) * light * dirt;
   if (broken) { float c = cracks(vAt); L = mix(L, vec3(0.75, 0.82, 0.8) * light, c); hide = mix(hide, 0.95, c); }
-  o = vec4(L, hide);
+  o = vec4(eased(L, hide, 3.6), hide);
 }

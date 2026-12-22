@@ -26,8 +26,8 @@ void main() {
   // A flat piece of window is as clear as the window was; only its edges gather light.
   if (outdoors(vPos) && abs(dot(n, qrot(vTurn, vec3(0.0, 0.0, 1.0)))) > 0.9) {
     F = 2.0 * F / (1.0 + F);
-    o = vec4(probeRadiance(vPos + n * 0.05, r, 0.03) * F + giIrradiance(uGi, vPos, n) / PI * 0.03 + uSunE * sun * pow(saturate(dot(r, uSunDir)), 400.0) * 40.0 * F, 0.1 + 0.9 * F); return;
+    L = probeRadiance(vPos + n * 0.05, r, 0.03) * F + giIrradiance(uGi, vPos, n) / PI * 0.03 + uSunE * sun * pow(saturate(dot(r, uSunDir)), 400.0) * 40.0 * F; o = vec4(eased(L, 0.1 + 0.9 * F, 3.6), 0.1 + 0.9 * F); return;
   }
 #endif
-  o = vec4(L, 0.55 + 0.4 * F);
+  o = vec4(eased(L, 0.55 + 0.4 * F, 3.6), 0.55 + 0.4 * F);
 }

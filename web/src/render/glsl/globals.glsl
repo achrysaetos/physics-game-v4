@@ -22,8 +22,11 @@ vec3 worldAt(vec2 uv, float d) {
   vec4 p = uInvViewProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
   return p.xyz / p.w;
 }
-/** Stuck to a wall that this picture leaves out. */
+uniform vec4 uGoneLo[6], uGoneHi[6];   // where big loose things are cut down, with all that lies on them
+uniform int uGoneN;
+/** On something that this picture leaves out: stuck to a wall, or part of a big thing or on it. */
 bool unwalled(vec3 p) {
+  for (int i = 0; i < uGoneN; i++) if (all(greaterThan(p, uGoneLo[i].xyz)) && all(lessThan(p, uGoneHi[i].xyz))) return true;
   vec2 h = 0.5 * uRoom.xz - 0.03;
   return (p.x < -h.x && p.y > uStands.x) || (p.x > h.x && p.y > uStands.y) || (p.z < -h.y && p.y > uStands.z) || (p.z > h.y && p.y > uStands.w)
       || (abs(p.x - uStandsIn.x) < uStandsIn.y + 0.01 && p.z > uStandsIn.z - 0.01 && p.y > uStandsIn.w)

@@ -82,8 +82,13 @@ class Dirt:
 
 
 # ------------------------------------------------------------------ which way a picture runs
+# The road's picture runs across it. In the side street its middle comes to the middle of the picture, as in the main road.
+BYWAY = (np.array([OVER[0], 0, OVER[1]]), np.array([AXIS[0], 0, AXIS[1]]), ((KX + FKX) / 2 - SIDE @ OVER, 0))
+
+
 def turned(s, n):
-    """Paving in the side street lies along it; a kerb's own picture follows the kerb."""
+    """Paving in the side street lies along it, and so does its road; a kerb's own picture follows the kerb."""
+    if s['id'] == 'st_side_road' and n[1] > .5: return BYWAY
     if s['id'].startswith(('st_foot_n1', 'st_foot_s1')): t = np.array([AXIS[0], 0, AXIS[1]]); return t, np.array([OVER[0], 0, OVER[1]])
     if s['look'] == 'kerb':
         if s['shape'] == 'box': t = np.array([0, 0, 1.0])
@@ -179,7 +184,7 @@ def beyond(m):
     for z0, z1 in ((-67, -SP.FAREND), (SP.FAREND, 65)):
         lay('flags', KX + KERB, FX, z0, z1, FOOT); lay('flags', FAR, FKX - KERB, z0, z1, FOOT); lay('kerb', KX, KX + KERB, z0, z1, FOOT); lay('kerb', FKX - KERB, FKX, z0, z1, FOOT); lay('asphalt', mid, KX, z0, z1, CROWN, ROAD); lay('asphalt', FKX, mid, z0, z1, ROAD, CROWN)
     T = SP.SIDE_END; k = SHALF + KERB
-    for look, a, b, y in (('asphalt', -SHALF, SHALF, ROAD), ('kerb', SHALF, k, FOOT), ('kerb', -k, -SHALF, FOOT), ('flags', k, SP.HALF, FOOT), ('flags', -SP.HALF, -k, FOOT)): m.flat(None, look, shapely.box(T, a, 78, b), c + [0, y, 0], np.array([0, 1.0, 0]), t, o, (t, o), fine=9)
+    for look, a, b, y in (('asphalt', -SHALF, SHALF, ROAD), ('kerb', SHALF, k, FOOT), ('kerb', -k, -SHALF, FOOT), ('flags', k, SP.HALF, FOOT), ('flags', -SP.HALF, -k, FOOT)): uvt, off = (BYWAY[:2], BYWAY[2]) if look == 'asphalt' else ((t, o), (0, 0)); m.flat(None, look, shapely.box(T, a, 78, b), c + [0, y, 0], np.array([0, 1.0, 0]), t, o, uvt, off=off, fine=9)
 
 
 def soft(s):

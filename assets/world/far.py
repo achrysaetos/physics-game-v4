@@ -75,7 +75,7 @@ def houses(D, at, A):
     """Blocks down the street: front, the ledges that stand out from it, roof and chimney, all out of the one picture."""
     P, N, UV, T = [], [], [], []
     def quad(ps, uv, n): i = sum(map(len, P)); q = np.array(ps, float); f = np.cross(q[1] - q[0], q[2] - q[0]) @ n > 0; P.append(q); N.append(np.tile(np.array(n, float), (4, 1))); UV.append(np.array(uv, float) / ATLAS); T.append(np.array([[0, 1, 2], [0, 2, 3]] if f else [[0, 2, 1], [0, 3, 2]]) + i)
-    dark = [(1, ATLAS - 6)] * 4; slate = [(12, ATLAS - 6)] * 4; brick = [(24, ATLAS - 6)] * 4; top = [(36, ATLAS - 6)] * 4
+    dark = [(6, ATLAS - 6)] * 4; slate = [(18, ATLAS - 6)] * 4; brick = [(30, ATLAS - 6)] * 4; top = [(42, ATLAS - 6)] * 4
     def house(o, out, w, nm, flip=False, h=H, ledges=True):
         n = norm(np.array([out[0], 0, out[1]])); r = np.cross([0, 1, 0], n); o = np.array([o[0], 0, o[1]], float); x, y, W, Hh = at[nm]; V = lambda u, yy, d: o + r * u + n * d + np.array([0, yy, 0]); u0, u1 = (x + W - .5, x + .5) if flip else (x + .5, x + W - .5); v = lambda yy: y + (H - yy) * PX
         def front(y0, y1, d): quad([V(0, y0, d), V(w, y0, d), V(w, y1, d), V(0, y1, d)], [(u0, v(y0)), (u1, v(y0)), (u1, v(y1)), (u0, v(y1))], n)

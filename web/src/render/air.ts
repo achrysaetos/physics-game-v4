@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Pass, glsl, u, type Uniforms } from './gl';
 import { GRAIN, STRIDE, type AirGrid, type FrameInput, type RoomSpec } from './frame';
+import holdChunk from './glsl/hold.glsl?raw';
 import lightChunk from './glsl/light.glsl?raw';
 import mediumChunk from './glsl/airmedium.glsl?raw';
 import airFs from './glsl/air.frag.glsl?raw';
@@ -13,8 +14,9 @@ import chipsVs from './glsl/chips.vert.glsl?raw';
 import chipsFs from './glsl/chips.frag.glsl?raw';
 
 const MOTES = 26000;
-/** Extinction per metre of the dust that never settles: people have been cutting and sanding here. */
-const HAZE = 0.0078;
+/** Extinction per metre of the dust that never settles: people have been cutting and sanding here. Three times as much is a brown veil before
+ * everything in the shade as soon as the camera looks through a sunbeam. */
+const HAZE = 0.0036;
 const quad = (): THREE.InstancedBufferGeometry => {
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
@@ -68,9 +70,9 @@ export class Air {
     this.pass = new Pass('air', glsl(lightChunk, mediumChunk, airFs), all);
     const add = { glslVersion: THREE.GLSL3, uniforms: all, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor } as const;
     const mg = quad(); mg.instanceCount = MOTES;
-    this.motes = new THREE.Mesh(mg, new THREE.RawShaderMaterial({ name: 'motes', ...add, blendDst: THREE.OneFactor, vertexShader: glsl(lightChunk, mediumChunk, motesVs), fragmentShader: glsl(motesFs) }));
+    this.motes = new THREE.Mesh(mg, new THREE.RawShaderMaterial({ name: 'motes', ...add, blendDst: THREE.OneFactor, vertexShader: glsl(lightChunk, mediumChunk, motesVs), fragmentShader: glsl(holdChunk, motesFs) }));
     const over = { ...add, blendDst: THREE.OneMinusSrcAlphaFactor } as const;
-    this.chips = new Sprites(new THREE.RawShaderMaterial({ name: 'chips', ...over, uniforms: { ...all, ...probes }, vertexShader: glsl(lightChunk, chipsVs), fragmentShader: glsl(lightChunk, probesChunk, culletChunk, grainChunk, chipsFs) }));
+    this.chips = new Sprites(new THREE.RawShaderMaterial({ name: 'chips', ...over, uniforms: { ...all, ...probes }, vertexShader: glsl(lightChunk, chipsVs), fragmentShader: glsl(lightChunk, probesChunk, holdChunk, culletChunk, grainChunk, chipsFs) }));
     this.motes.frustumCulled = false;
   }
 

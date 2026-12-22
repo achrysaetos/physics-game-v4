@@ -6,7 +6,7 @@ use crate::math::*;
 use crate::person::SEGS;
 use crate::world::*;
 
-pub const COUNT: usize = 19;
+pub const COUNT: usize = 20;
 /// Index of each array in `Views::of`.
 pub mod id {
     pub const BODIES: usize = 0;
@@ -36,6 +36,8 @@ pub mod id {
     pub const GLOW: usize = 17;
     /// For every person how many nodes follow, then four words each. See `soft::Soft::show`.
     pub const SOFT: usize = 18;
+    /// Cardboard boxes that have given, 8 each: which prop, what is left of width, height and depth, how far each flap is bent.
+    pub const FOLDS: usize = 19;
 }
 
 /// While the crack front runs the pane is drawn as one sheet; after that every shard is drawn on its own.
@@ -103,17 +105,18 @@ impl Views {
             for (r, x, q) in g.mech.cartridges() { round(&mut of[id::ROUNDS], kind, r.spent, at.transform_point(x), at.rotation * q, r.heat); }
         }
         for m in &w.mags {
-            if !w.bodies[m.body as usize].alive { continue; }
             let (o, q) = (w.origin(m.body), w.kin[m.body as usize].q);
             let own = [(Part::Magazine, (V3::ZERO, Q::IDENTITY)), (Part::Follower, m.mag.follower_pose()), (Part::MagSpring, m.mag.spring_pose())];
             let g = &mut of[id::GUNS];
             let (kind, parts) = (m.mag.kind(), AnyGun::parts_of(m.mag.kind()));
             g.extend([kind as f32, 1.0 + parts.len() as f32]);
             g.extend(GONE);
+            // One that went into a gun leaves an empty row, so that the others keep their numbers.
+            let lies = w.bodies[m.body as usize].alive;
             for part in parts {
-                match own.iter().find(|p| p.0 == *part) { Some((_, (x, r))) => pose(g, o + q * *x, q * *r), None => g.extend(GONE) }
+                match own.iter().find(|p| lies && p.0 == *part) { Some((_, (x, r))) => pose(g, o + q * *x, q * *r), None => g.extend(GONE) }
             }
-            for (r, x, a) in m.mag.rounds() { round(&mut of[id::ROUNDS], kind, r.spent, o + q * x, q * a, r.heat); }
+            if lies { for (r, x, a) in m.mag.rounds() { round(&mut of[id::ROUNDS], kind, r.spent, o + q * x, q * a, r.heat); } }
         }
         for f in &w.damage.flying {
             // Inside a wall it is out of sight.
@@ -136,6 +139,11 @@ impl Views {
             let (x, q) = c.pose(w, w.debris.lag(w, i as u32));
             of[id::SHARDS].push(c.def as f32);
             pose(&mut of[id::SHARDS], x, q);
+        }
+        for c in &w.cartons {
+            let (Tag::Prop(d), Some(f)) = (w.bodies[c.body as usize].tag, c.shown()) else { continue };
+            of[id::FOLDS].push(d as f32);
+            put(&mut of[id::FOLDS], &f);
         }
         for m in &w.damage.marks {
             of[id::MARKS].push(m.kind as f32);

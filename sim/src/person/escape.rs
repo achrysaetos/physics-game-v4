@@ -139,7 +139,7 @@ pub fn escape(w: &World, at: V3, threat: V3, floor: f64, nerve: f64, others: &[O
         if !cost[i].is_finite() { continue; }
         let p = plan.centre(i);
         // A place that somebody has, or is making for, is taken.
-        let crowd: f64 = others.iter().map(|o| 2.5 * (1.0 - o.goal.map_or(o.near(p), |g| flat(g - p).length()) / 1.1).max(0.0)).sum();
+        let crowd: f64 = others.iter().map(|o| 3.5 * (1.0 - o.goal.map_or(o.near(p), |g| flat(g - p).length()) / 1.7).max(0.0)).sum();
         let x = [(0.38 + 0.2 * nerve) * flat(p - threat).length().min(far), 0.28 * cost[i], crowd, 0.4 * (ok[i] - 1.0), rng.f() * 0.5];
         spots.push((x[0] - x[1] - x[2] - x[3] + x[4], i, x));
     }

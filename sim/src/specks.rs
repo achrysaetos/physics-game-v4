@@ -11,6 +11,7 @@ pub const SPARK: u32 = 3;
 pub const FIBRE: u32 = 4;
 pub const BLOOD: u32 = 5;
 const MOST: usize = 24_000;
+const LOOKS: usize = 12;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Speck {
@@ -68,11 +69,12 @@ impl Specks {
         let i = match self.free.pop() {
             Some(i) => { self.all[i as usize] = s; i }
             None if self.all.len() < MOST => { self.all.push(s); self.all.len() as u32 - 1 }
-            // With no room left a grain of grit that has long lain still makes way.
+            // With no room left a grain of grit that has long lain still makes way, if one is found at once. A shot throws thousands.
             None => {
                 let from = self.turn;
-                let Some(k) = (0..MOST).map(|k| (from + k) % MOST).find(|&k| { let o = &self.all[k]; o.resting() && o.kind != BLOOD && o.size < 2e-3 }) else { return };
-                self.turn = k + 1;
+                self.turn = (from + LOOKS) % MOST;
+                let Some(k) = (0..LOOKS).map(|k| (from + k) % MOST).find(|&k| { let o = &self.all[k]; o.resting() && o.kind != BLOOD && o.size < 2e-3 }) else { return };
+                self.turn = (k + 1) % MOST;
                 self.all[k] = s;
                 k as u32
             }

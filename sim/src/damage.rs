@@ -102,7 +102,7 @@ impl World {
         for b in load { d.flying.push(Flying { b, wait: m.dt, id: d.shots }); }
         // Muzzle flash differs from shot to shot: how much of the leftover powder gas relights is close to chance.
         let relight = rng.f();
-        let joules = 3200.0 * m.gas_mass * (0.3 + 8.0 * relight.powi(5)) * exp(0.35 * rng.gauss());
+        let joules = 3200.0 * m.gas_mass * (0.25 + 5.0 * relight.powi(5)) * exp(0.35 * rng.gauss());
         let light = crate::gas::Light { joules, kelvin: rng.range(1950.0, 2300.0), relight };
         self.gas.shot(self.tick, d.shots, m, light);
         self.events.push(Event::new(MUZZLE, self.tick, m.gun, 0, 0, 0, m.pos, m.dir, [m.gun as f64, m.gas_pressure, m.gas_mass, m.vel.length()]));

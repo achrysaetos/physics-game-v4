@@ -58,7 +58,7 @@ def parts(g): return [p for p in (shapely.get_parts(g) if g is not None else [])
 
 class Mesh:
     def __init__(self, R, looks, dirt=None, turn=None, fine=1.2, weigh=None, stained=lambda look: (.03, .09), upright=(), fixed=()):
-        """`dirt(P, N, look)` tints every point, `turn(solid, n)` may give another (t, b) for the picture on a face, `weigh(P, N)` its share of the light map."""
+        """`dirt(P, N, look)` tints every point, `turn(solid, n)` may give another (t, b) for the picture on a face and where it starts, `weigh(P, N)` its share of the light map."""
         self.R, self.L, self.dirt, self.turn, self.fine, self.weigh, self.stained = R, looks, dirt or (lambda P, N, l: np.ones((len(P), 3))), turn or (lambda s, n: None), fine, weigh or (lambda P, N: 1.0), stained; self.upright, self.fixed = upright, fixed
         self.bag = Bag(); self.C = [Convex(s) for s in R.solids]; self.by = {c.id: c for c in self.C}; self.claimed = set(); self.lo = np.array([c.lo for c in self.C]); self.hi = np.array([c.hi for c in self.C])
         self.planes = {}; V, T, n = [], [], 0
@@ -155,11 +155,11 @@ class Mesh:
             if not keep(n): continue
             ps, o, t, b = self.bare(c, n, q)
             if not ps or not (sure or self.seen(ps, o, t, b, n)): continue
-            uvt = self.turn(s, n)
+            uvt = self.turn(s, n); off = (0, 0) if whole else np.random.default_rng(len(self.claimed)).uniform(0, 3, 2)
+            if uvt and len(uvt) == 3: *uvt, off = uvt
             if not whole and uvt is None and s['shape'] == 'box': g = SP.qmat(s['quat'])[:, int(np.argmax(s['size']))]; uvt = (g, np.cross(g, n)) if abs(g @ n) < .5 else None
             key = (s['cut'], look, *np.round(n, 3), round(float(q[0] @ n), 3), *(np.round(uvt[0], 3) if uvt else ()), *(() if whole else (c.id,)))
             if look in self.upright and uvt: uvt = (uvt[1], uvt[0])
-            off = (0, 0) if whole else np.random.default_rng(len(self.claimed)).uniform(0, 3, 2)
             for p in ps: self.planes.setdefault(key, []).append((shapely.transform(p, lambda z, d=np.array([o @ t, o @ b]): z + d), n * (q[0] @ n), n, t, b, uvt, tint, off))
 
     def rest(self, tint=lambda s: 1.0, soft=lambda s: 0, plain=lambda s: False):
