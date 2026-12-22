@@ -1,13 +1,15 @@
 //! One simulated adult: 22 rigid segments held together and moved only by joint torques.
+pub mod aim;
 pub mod anatomy;
 pub mod balance;
 pub mod def;
+pub mod handle;
 pub mod hands;
-pub mod limb;
-pub mod shooter;
 pub mod harm;
+pub mod limb;
 pub mod policy;
 pub mod sense;
+pub mod shooter;
 
 use crate::body::*;
 use crate::joint::*;

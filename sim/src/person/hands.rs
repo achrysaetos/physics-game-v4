@@ -53,6 +53,8 @@ impl PersonDef {
     }
 }
 
+thread_local! { pub static NUM: std::cell::RefCell<std::collections::HashMap<String, f64>> = Default::default(); }
+pub fn num(k: &str, d: f64) -> f64 { NUM.with(|n| { let mut n = n.borrow_mut(); if let Some(v) = n.get(k) { return *v; } let v = std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d); n.insert(k.into(), v); v }) }
 /// Bend of a finger's three joints, radians.
 pub type Bend = [f64; 3];
 pub const LAX: [Bend; 5] = [[0.10, 0.15, 0.20], [0.30, 0.35, 0.20], [0.38, 0.42, 0.24], [0.42, 0.45, 0.25], [0.45, 0.45, 0.25]];

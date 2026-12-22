@@ -301,17 +301,51 @@ impl Gun {
     }
 
     /// The well guides a magazine whose top has found the mouth, and takes it in. True once it is in the gun.
+    /// The flare of the mouth turns a magazine that comes in a little off toward the middle.
+    fn funnel(&self, w: &mut World, mag: u32, deep: f64) {
+        let m = &self.mech.spec.magazine;
+        let at = self.pose(w);
+        let rel = at.inv_mul(&Pose::from_parts(w.origin(mag), w.kin[mag as usize].q));
+        let off = rel.translation - m.origin;
+        let side = off - m.axis * off.dot(m.axis);
+        let room = 0.0006 + (m.mouth_tolerance - 0.0006) * ((deep - m.well_length) / MOUTH).clamp(0.0, 1.0);
+        let x = w.origin(mag);
+        let slip = at.rotation.conjugate() * (w.point_vel(mag, x) - w.point_vel(self.body, x));
+        let h = w.rates.h;
+        let d = side.length();
+        if d > room {
+            let n = side / d;
+            let push = (3.0e4 * (d - room) + 25.0 * slip.dot(n)).clamp(0.0, 220.0);
+            // The wall slopes, so part of the push sends it back out, and it rubs.
+            let f = n * -push + m.axis * (push * 0.25 - 0.2 * push * (slip.dot(m.axis) / 0.02).clamp(-1.0, 1.0));
+            let j = at.rotation * f * h;
+            w.impulse_at(mag, x, j);
+            w.impulse_at(self.body, x, -j);
+        }
+        let tilt = qlog(rel.rotation);
+        let a = tilt.length();
+        let slack = m.angle_tolerance * 0.6;
+        if a > slack {
+            let spin = at.rotation.conjugate() * (w.kin[mag as usize].w - w.kin[self.body as usize].w);
+            let n = tilt / a;
+            let j = at.rotation * n * -((40.0 * (a - slack) + 0.05 * spin.dot(n)).clamp(0.0, 4.0) * h);
+            w.twist(mag, j);
+            w.twist(self.body, -j);
+        }
+    }
+
     pub fn guide(&mut self, w: &mut World, i: usize) -> bool {
         let body = w.mags[i].body;
         let m = self.mech.spec.magazine.clone();
         let (deep, aside, tilt) = self.line_up(w, body);
-        let near = deep < m.well_length + MOUTH + 0.004 && deep > 0.0;
-        let fits = near && self.mech.magazine().is_none() && aside < m.mouth_tolerance * 1.3 && tilt < m.angle_tolerance * 1.3;
-        if !fits {
-            if !near { w.let_meet(self.body, body); }
-            return false;
+        if deep > m.well_length + MOUTH + 0.004 || deep < 0.0 { w.let_meet(self.body, body); return false; }
+        if self.mech.magazine().is_some() { return false; }
+        if !w.parted(self.body, body) {
+            // Its lips are inside the flare of the mouth, or it knocks against the grip like any two things.
+            if deep < m.well_length || aside > m.mouth_tolerance * 1.3 || tilt > m.angle_tolerance * 1.3 { return false; }
+            w.keep_apart(self.body, body);
         }
-        w.keep_apart(self.body, body);
+        self.funnel(w, body, deep);
         if deep > m.well_length - 2.0e-4 { return false; }
         let at = self.pose(w);
         let rel = at.inv_mul(&Pose::from_parts(w.origin(body), w.kin[body as usize].q));

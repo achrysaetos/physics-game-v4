@@ -12,9 +12,9 @@ pub struct Chain {
     frames: Vec<Q>,
     /// Joint centre in the frame of the segment before it.
     offs: Vec<V3>,
-    dofs: Vec<(usize, usize)>,
-    lo: Vec<V3>,
-    hi: Vec<V3>,
+    pub dofs: Vec<(usize, usize)>,
+    pub lo: Vec<V3>,
+    pub hi: Vec<V3>,
 }
 
 /// A chain at given coordinates. `q`, `o` are rotation and joint centre of each segment, `ax` how it turns per unit of each coordinate.
@@ -32,6 +32,9 @@ pub struct Goal {
     pub w_q: V3,
     /// Gentle pull on the second joint's far end, what keeps elbows down.
     pub elbow: V3,
+    /// Direction the elbow has to go to clear the ribs, times how much that weighs, and how far.
+    pub clear: V3,
+    pub short: f64,
 }
 
 pub const DOFS: usize = 9;
@@ -40,6 +43,26 @@ pub const DOFS: usize = 9;
 /// it needs besides its weight.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Load { pub m: f64, pub at: V3, pub turn: f64, pub force: V3 }
+
+/// Solve `a x = b` with some of the unknowns given.
+fn solve(a: &[[f64; DOFS]; DOFS], b: &[f64; DOFS], given: &[Option<f64>; DOFS], n: usize) -> [f64; DOFS] {
+    let mut l = [[0.0f64; DOFS]; DOFS];
+    let mut x = [0.0f64; DOFS];
+    for k in 0..n {
+        if let Some(g) = given[k] { l[k][k] = 1.0; x[k] = g; continue; }
+        x[k] = b[k];
+        for m in 0..n { if let Some(g) = given[m] { x[k] -= a[k][m] * g; } }
+        for m in 0..=k {
+            if given[m].is_some() { continue; }
+            let mut s = a[k][m];
+            for t in 0..m { s -= l[k][t] * l[m][t]; }
+            l[k][m] = if k == m { s.max(1e-12).sqrt() } else { s / l[m][m] };
+        }
+    }
+    for k in 0..n { let mut s = x[k]; for t in 0..k { s -= l[k][t] * x[t]; } x[k] = s / l[k][k]; }
+    for k in (0..n).rev() { let mut s = x[k]; for t in k + 1..n { s -= l[t][k] * x[t]; } x[k] = s / l[k][k]; }
+    x
+}
 
 impl Chain {
     pub fn new(p: &Person, w: &World, root: usize, joints: &[usize]) -> Self {
@@ -91,30 +114,33 @@ impl Chain {
             let mut a = [[0.0f64; DOFS]; DOFS];
             let mut b = [0.0f64; DOFS];
             let mut jv = [(V3::ZERO, V3::ZERO); DOFS];
+            let mut je = [0.0f64; DOFS];
             for (k, &(i, d)) in self.dofs.iter().enumerate() {
                 let ax = l.ax[i][d];
                 jv[k] = (ax.cross(p - l.o[i]) * g.w_at, gq.transpose() * ax * g.w_q);
                 b[k] = jv[k].0.dot(ep) + jv[k].1.dot(er);
                 if g.elbow != V3::ZERO && i == 1 { b[k] += ax.cross(l.o[2] - l.o[i]).dot(g.elbow); }
+                if g.short > 0.0 && i <= 1 { je[k] = ax.cross(l.o[2] - l.o[i]).dot(g.clear); b[k] += je[k] * g.clear.length() * g.short; }
             }
             for (k, &(i, d)) in self.dofs.iter().enumerate() {
-                for m in 0..=k { a[k][m] = jv[k].0.dot(jv[m].0) + jv[k].1.dot(jv[m].1); }
-                let (x, lo, hi) = (c[i][d], self.lo[i][d] + 0.06, self.hi[i][d] - 0.06);
+                for m in 0..=k { a[k][m] = jv[k].0.dot(jv[m].0) + jv[k].1.dot(jv[m].1) + je[k] * je[m]; a[m][k] = a[k][m]; }
                 a[k][k] += ease[i] + 0.02;
-                b[k] += ease[i] * (rest[i][d] - x);
-                if x > hi { a[k][k] += 3.0e4; b[k] += 3.0e4 * (hi - x); } else if x < lo { a[k][k] += 3.0e4; b[k] += 3.0e4 * (lo - x); }
+                b[k] += ease[i] * (rest[i][d] - c[i][d]);
             }
-            // Cholesky in place.
-            for k in 0..n {
-                for m in 0..=k {
-                    let mut s = a[k][m];
-                    for t in 0..m { s -= a[k][t] * a[m][t]; }
-                    a[k][m] = if k == m { s.max(1e-12).sqrt() } else { s / a[m][m] };
+            // A joint that the step would take past its stop goes to the stop, and the others make up for it.
+            let mut stop = [None; DOFS];
+            for round in 0..5 {
+                let x = solve(&a, &b, &stop, n);
+                let mut again = false;
+                for (k, &(i, d)) in self.dofs.iter().enumerate() {
+                    let (lo, hi) = (self.lo[i][d] + 0.06 - c[i][d], self.hi[i][d] - 0.06 - c[i][d]);
+                    if stop[k].is_none() && (x[k] > hi || x[k] < lo) { stop[k] = Some(x[k].clamp(lo, hi)); again = true; }
+                }
+                if !again || round == 4 {
+                    for (k, &(i, d)) in self.dofs.iter().enumerate() { c[i][d] = (c[i][d] + x[k].clamp(-0.5, 0.5)).clamp(self.lo[i][d] + 0.06, self.hi[i][d] - 0.06); }
+                    break;
                 }
             }
-            for k in 0..n { let mut s = b[k]; for t in 0..k { s -= a[k][t] * b[t]; } b[k] = s / a[k][k]; }
-            for k in (0..n).rev() { let mut s = b[k]; for t in k + 1..n { s -= a[t][k] * b[t]; } b[k] = s / a[k][k]; }
-            for (k, &(i, d)) in self.dofs.iter().enumerate() { c[i][d] += b[k].clamp(-0.5, 0.5); }
         }
         self.lay(root, c)
     }
