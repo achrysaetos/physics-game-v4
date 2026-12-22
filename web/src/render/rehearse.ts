@@ -43,7 +43,7 @@ export function rehearsal(world: WorldDefs, specs: readonly (PersonSpec | null)[
   const people = specs.map((spec, i) => {
     const bones = new Float32Array(22 * 7), x = -2 + (i % 5), z = -1 + Math.floor(i / 5);
     if (spec) SEGMENTS.forEach((s, k) => { const j = spec.joints[s]; bones.set([j[0] + x, j[1], j[2] + z, ...still], k * 7); });
-    return { bones, fingers: new Float32Array(10).fill(0.4), face: new Float32Array([0.5, 0.2, 0.2, 0, 0, 0]), ...(i ? {} : { wounds: new Float32Array([2, 0, 0.05, 0.1, 0.005, 30, 1, 0.5]) }) };
+    return { bones, fingers: new Float32Array(10).fill(0.4), face: new Float32Array([0.5, 0.2, 0.2, 0, 0, 0]), ...(i ? {} : { wounds: new Float32Array([2, 0, 0.05, 0.1, 0.005, 30, 1, 0.5, 0, 0, 1, 0]) }) };
   });
   const row = (n: number, f: (i: number) => number[]) => new Float32Array(Array.from({ length: n }, (_, i) => f(i)).flat());
   const T = 1e7, dt = 1 / 60, muzzle = [0, 1.4, 0], base: FrameInput = {

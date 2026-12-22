@@ -35,7 +35,7 @@ impl CarbineSpec {
     /// Distance along the tube from one round to the next, which lies on the other side.
     pub(crate) fn pitch(&self) -> f64 {
         let ck = &self.cartridge;
-        let (d, dx) = (ck.body_r + ck.shoulder_r, 2.0 * self.magazine.half_width);
+        let (d, dx) = (2.0 * ck.body_r, 2.0 * self.magazine.half_width);
         (d * d - dx * dx).sqrt()
     }
 }

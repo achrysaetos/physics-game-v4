@@ -19,9 +19,8 @@ mod run {
         ("141_20", 1.0), ("23_14", 0.3), ("82_08", 3.0), ("83_*", 5.0), ("76_*", 2.5), ("69_16", 3.0), ("69_17", 3.0), ("69_18", 3.0), ("69_19", 3.0), ("StartStop_*", 0.6), ("Neutral_*", 0.5), ("Crouched_ID", 2.0), ("Crouched_*", 0.35), ("132_13", 0.4), ("91_24", 0.6), ("91_25", 0.6), ("91_26", 0.6), ("91_59", 3.0), ("22_12", 3.0), ("23_12", 3.0), ("16_*", 2.0), ("133_1*", 2.0), ("131_0*", 2.0),
         ("114_*", -6.0), ("140_*", -6.0), ("111_0*", -6.0), ("111_12", 0.0), ("82_05", 0.0), ("113_08", -6.0), ("77_1*", -6.0), ("90_*", 0.0), ("80_08", 0.0), ("*", 1.0)];
 
-    /// The lesson of lying, getting up and crawling, with some standing for it to end in.
-    const LOW: [(&str, f32); 23] = [("140_*", 4.0), ("77_16", 3.0), ("77_17", 3.0), ("77_18", 3.0), ("114_02", 3.0), ("114_11", 2.0), ("111_06", 3.0), ("111_07", 3.0), ("113_08", 2.0), ("111_12", 1.0), ("111_03", 4.0), ("133_01", 4.0), ("90_12", 2.0), ("90_13", 2.0), ("90_16", 1.0), ("90_17", 2.0), ("90_18", 1.0),
-        ("139_09", 1.0), ("77_09", 1.0), ("22_19", 1.0), ("143_04", 1.0), ("Neutral_ID", 1.0), ("*", 0.0)];
+    /// The lesson of getting up and crawling, from clips cut to where the movement starts; a plus marks one a third faster.
+    const LOW: [(&str, f32); 17] = [("140_*", 4.0), ("77_16*", 3.0), ("77_17*", 2.0), ("77_18*", 2.0), ("114_02*", 2.0), ("114_11*", 1.5), ("111_06*", 1.5), ("111_07*", 3.0), ("113_08*", 3.0), ("111_03*", 2.0), ("111_12", 0.3), ("90_12", 0.3), ("90_13", 0.3), ("90_16", 0.3), ("90_18", 0.3), ("Neutral_ID", 0.5), ("*", 0.0)];
 
     /// Clips of plain standing, walking, turning and stopping, which show the judge what people look like.
     const PLAIN: [(&str, f32); 27] = [("Neutral_ID", 5.0), ("143_04", 4.0), ("104_5*", 3.0), ("104_09", 3.0), ("104_10", 3.0), ("127_04", 2.0), ("16_57", 3.0), ("16_08", 3.0), ("StartStop_ID", 0.0), ("40_1*", 5.0), ("137_28", 4.0), ("113_21", 3.0), ("Neutral_TR1", 1.5), ("Neutral_FW", 1.5), ("Neutral_BW", 0.7), ("Neutral_SW", 0.7), ("StartStop_*", 1.0), ("69_*", 2.5), ("16_1*", 3.0), ("16_2*", 3.0), ("16_3*", 3.0), ("82_08", 2.0), ("83_*", 2.0), ("41_*", 0.7), ("104_13", 1.0), ("09_12", 2.0), ("*", 0.0)];
@@ -87,7 +86,7 @@ mod run {
         let dir = format!("/tmp/train/{run}");
         std::fs::create_dir_all(&dir).unwrap();
         let floor = if mind.kind.obeys() { 0.5 } else { 0.0 };
-        let task = |g: &mut Gym, lvl: f64| { let l = lvl.min(1.0); g.task = Task { push: 100.0 * lvl, vary: 0.3 + 0.7 * l, hurt: 0.15 * l, load: 0.25 * l, effort: 0.3 + 0.7 * l, hop: 0.12, arms: if floor > 0.0 { 0.55 } else { 0.35 * l }, aim: 0.75, jolt: 0.25 * l.max(floor), fell: if floor > 0.0 { 0.3 } else { 0.0 }, fade: 0.6 * floor, wall: 0.6 * floor, fallen: if low { 0.35 } else { 0.0 } } };
+        let task = |g: &mut Gym, lvl: f64| { let l = lvl.min(1.0); g.task = Task { push: 100.0 * lvl, vary: 0.3 + 0.7 * l, hurt: 0.15 * l, load: 0.25 * l, effort: 0.3 + 0.7 * l, hop: 0.12, arms: if floor > 0.0 { 0.55 } else { 0.35 * l }, aim: 0.75, jolt: 0.25 * l.max(floor), fell: if floor > 0.0 { 0.3 } else { 0.0 }, fade: 0.6 * floor, wall: 0.6 * floor, fallen: if low { 0.1 + 0.4 * l } else { 0.0 } } };
         task(&mut g, lvl);
         if low { g.drop(128); }
         let blocks = batch / 16 / threads;

@@ -2,10 +2,11 @@
 //
 // node tools/capture.mjs takes/shove.mjs out/dir [key=value ...]
 //   size=1280x720   fps=60       pictures a second in the film; its speed follows from the take's own steps
-//   only=film|frames|sheet|sound|data    sheet=5x4 makes a contact sheet of evenly spaced pictures
+//   only=film|frames|sheet|sound|data|moment    sheet=5x4 makes a contact sheet of evenly spaced pictures
 //   stills=t,x,y,z,yaw,tilt,tall;...    single pictures from many sides in one go, put together in sheet.jpg, with events.json
 //   from= to= every= samples=    in place of what the take says; other keys go to the take when it is a function
 //
+// `only=moment` keeps what the renderer was given, <ms>.bin, to look at with `node tools/shot.mjs` and `scene=moment&file=<path>`.
 // Writes film.mp4 with sound, sound.wav, score.json (all events, for sound/render_wav), frames/ when asked, notes.json.
 import { createServer } from 'vite';
 import { createRequire } from 'node:module';
@@ -50,7 +51,7 @@ try {
   await Promise.race([broke, page.waitForFunction(() => window.studio, null, { timeout: 120_000 })]);
   const { times } = await ask(([t, a, b]) => window.studio.open(t, a, b), [take, w, h]);
   console.log(`${clock()} s  open, ${times.length} pictures`);
-  const draws = !['sound', 'data'].includes(only), stills = only === 'frames' || only === 'sheet' || sheet;
+  const draws = !['sound', 'data', 'moment'].includes(only), stills = only === 'frames' || only === 'sheet' || sheet;
   const [cols, rows] = (sheet ?? '5x4').split('x').map(Number), wanted = new Set(only === 'frames' ? times.keys() : Array.from({ length: cols * rows }, (_, i) => Math.round((i * (times.length - 1)) / Math.max(1, cols * rows - 1))));
   if (stills) { fs.rmSync(path.join(out, 'frames'), { recursive: true, force: true }); fs.mkdirSync(path.join(out, 'frames'), { recursive: true }); }
   const film = draws && only === 'film' ? spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-c:v', 'mjpeg', '-r', fps, '-i', '-', '-c:v', 'libx264', '-crf', '17', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', path.join(out, 'silent.mp4')], { stdio: ['pipe', 'inherit', 'inherit'] }) : null;
@@ -59,6 +60,7 @@ try {
     const draw = draws && (only !== 'sheet' || wanted.has(i)) ? 'jpeg' : null;
     const r = await ask((x) => window.studio.next(x), draw);
     notes.push({ t, ...r.notes });
+    if (only === 'moment') fs.writeFileSync(path.join(out, `${(t * 1000).toFixed(0)}.bin`), Buffer.from(await ask(keep), 'base64'));
     if (draw) {
       const jpg = Buffer.from(r.picture.slice(r.picture.indexOf(',') + 1), 'base64');
       if (film && !film.stdin.write(jpg)) await new Promise((go) => film.stdin.once('drain', go));
@@ -68,7 +70,7 @@ try {
   }
   if (film) { film.stdin.end(); await new Promise((go) => film.on('close', go)); }
   fs.writeFileSync(path.join(out, 'notes.json'), JSON.stringify(notes));
-  if (poses) montage(Math.min(2, take.stills.length)); else if (stills && only !== 'frames') montage(cols);
+  if (poses && draws) montage(Math.min(2, take.stills.length)); else if (stills && only !== 'frames') montage(cols);
   const score = await ask(() => window.studio.score());
   if (poses) fs.writeFileSync(path.join(out, 'events.json'), JSON.stringify(score.events)); else sound(score, times);
   if (film) {
@@ -83,6 +85,14 @@ await browser.close();
 await server.close();
 fs.rmSync(cacheDir, { recursive: true, force: true });
 process.exit(code);
+
+/** Runs in the page: the frame as JSON with its arrays behind it, each `{$: type, at, n}`. */
+function keep() {
+  const parts = [], seen = new Map(); let at = 0;
+  const put = (a) => { if (!seen.has(a)) { seen.set(a, { $: a.constructor.name, at, n: a.length }); const size = Math.ceil(a.byteLength / 8) * 8, b = new Uint8Array(size); b.set(new Uint8Array(a.buffer, a.byteOffset, a.byteLength)); parts.push(b); at += size; } return seen.get(a); };
+  const head = new TextEncoder().encode(JSON.stringify(window.studio.moment(), (_, v) => (ArrayBuffer.isView(v) ? put(v) : v)));
+  return new Promise((go) => { const f = new FileReader(); f.onload = () => go(f.result.slice(f.result.indexOf(',') + 1)); f.readAsDataURL(new Blob([new Uint32Array([head.length, 0]), ...parts, head])); });
+}
 
 /** Sound runs at the film's speed, so a slowed picture has slowed sound. */
 function sound(score, times) {

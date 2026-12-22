@@ -6,14 +6,14 @@ use crate::math::*;
 use crate::person::SEGS;
 use crate::world::*;
 
-pub const COUNT: usize = 18;
+pub const COUNT: usize = 19;
 /// Index of each array in `Views::of`.
 pub mod id {
     pub const BODIES: usize = 0;
     pub const BONES: usize = 1;
     pub const FINGERS: usize = 2;
     pub const FACE: usize = 3;
-    /// 9 each: person, then the 8 of `PersonView.wounds`.
+    /// 13 each: person, then the 12 of `PersonView.wounds`.
     pub const WOUNDS: usize = 4;
     /// For every gun, then every magazine outside one: which gun it is, how many poses follow, then 7 for the frame and
     /// each part. Zeros for what is not there.
@@ -34,6 +34,8 @@ pub mod id {
     pub const CLOUDS: usize = 16;
     /// Hot gas and sparks seen since the last frame, 11 each: middle, covariance, joules of light, kelvin.
     pub const GLOW: usize = 17;
+    /// For every person how many nodes follow, then four words each. See `soft::Soft::show`.
+    pub const SOFT: usize = 18;
 }
 
 /// While the crack front runs the pane is drawn as one sheet; after that every shard is drawn on its own.
@@ -79,11 +81,14 @@ impl Views {
             for s in 0..SEGS { pose(&mut of[id::BONES], w.origin(p.seg[s]), w.kin[p.seg[s] as usize].q); }
             for finger in p.fingers().iter().flatten() { put(&mut of[id::FINGERS], finger); }
             put(&mut of[id::FACE], &p.face(w.tick, h));
+            match &p.soft { Some(s) => s.show(p, w, &mut of[id::SOFT]), None => of[id::SOFT].push(0.0) }
             for o in &p.harm.openings {
                 of[id::WOUNDS].push(p.id as f32);
                 of[id::WOUNDS].push(o.seg as f32);
                 vec(&mut of[id::WOUNDS], o.at);
                 put(&mut of[id::WOUNDS], &[o.radius, o.lost, (w.tick - o.born) as f64 * h, o.seed]);
+                vec(&mut of[id::WOUNDS], o.n);
+                of[id::WOUNDS].push(o.kind as usize as f32);
             }
         }
         for g in &w.guns {

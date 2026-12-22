@@ -12,7 +12,7 @@ import parts
 from PIL import Image
 from mathutils import Matrix, Vector
 
-QUALITY = {"base": 90, "orm": 90, "normal": 95}
+QUALITY = {"base": 88, "orm": 82, "normal": 92}
 
 
 def material(name, work):
