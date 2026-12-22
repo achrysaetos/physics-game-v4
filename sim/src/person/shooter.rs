@@ -75,6 +75,8 @@ pub struct Shooter {
     pub since_shot: f64,
     /// Impulse of a shot, N·s, as learned from the ones before.
     kick: f64,
+    /// Way the chest faces, averaged over half a second.
+    pub(super) square: f64,
     /// Heading of the hips, as slowly felt.
     hips: f64,
     pub reach: f64,
@@ -111,7 +113,7 @@ impl Shooter {
             jobs: VecDeque::new(), job_t: 0.0, deep: 0.0, pouch: vec![], thumb: [0.0; 2], pressed: [0.0; 2], gaze: None,
             grasps: Grasps::new(&shape, &gun), shape, chain, neck: Chain::new(p, w, CHEST, &[3, 4]),
             arm: [Plan::still(ARM_REST); 2], head: Plan::still([V3::ZERO; MAX]), taken: [0.0; 2], miss: [0.0; 2],
-            felt: vec![], eyes: (0.0, 0.0), since_shot: 9.0, kick: 4.0, hips: p.cmd.heading,
+            felt: vec![], eyes: (0.0, 0.0), since_shot: 9.0, kick: 4.0, square: p.cmd.heading, hips: p.cmd.heading,
             reach: long(12) + long(11), rng: Rng::new(p.id as u64 * 104_729 + 5), goal: Pose::IDENTITY, gap: Pose::IDENTITY,
         }
     }
@@ -145,7 +147,7 @@ impl Shooter {
             for _ in 0..25 {
                 let mut g = hand_goal(i, &at, &gun, if on { 30.0 } else { 14.0 }, 1.0);
                 (g.clear, g.short) = trunk.clear(ch.lay(&chest, &c).o[2], i, 1.0);
-                l = ch.reach(&chest, &mut c, &ARM_REST, &ARM_EASE, &g, 2);
+                l = ch.reach(&chest, &mut c, &ARM_REST, &[ARM_EASE[0] + num("CE", 10.0), ARM_EASE[1], ARM_EASE[2], ARM_EASE[3]], &g, 2);
             }
             let miss = (l.o[3] - at.translation).length();
             let ang = qlog(l.q[3] * at.rotation.conjugate()).length();
@@ -249,6 +251,7 @@ impl Shooter {
         let ahead = FEEL as f64 * dt;
         let chest = Pose::from_parts(f.o + f.v * ahead, (qexp(f.w * ahead) * f.q).normalize());
         self.since_shot += dt;
+        self.square += turn(yaw_of(chest.rotation) - self.square) * dt / num("ST", 1.5);
         if let Some(gun) = self.gun.map(|g| &w.guns[g]) {
             if gun.fired != self.finger.fired {
                 self.finger.fired = gun.fired;
@@ -295,12 +298,19 @@ impl Shooter {
             let mut to = hand_goal(i, &sent, goal, if h.on == On::Gun { 30.0 } else { 14.0 }, self.aim.work.x);
             // An elbow that would sink into the ribs is brought out beside them.
             (to.clear, to.short) = trunk.clear(self.chain[i].lay(chest, &arm.c).o[2], i, self.aim.work.x);
-            let l = self.chain[i].reach(chest, &mut arm.c, &ARM_REST, &ARM_EASE, &to, 2);
+            let ease = [ARM_EASE[0] + num("CE", 10.0) * self.aim.work.x, ARM_EASE[1], ARM_EASE[2], ARM_EASE[3]];
+            let l = self.chain[i].reach(chest, &mut arm.c, &ARM_REST, &ease, &to, 2);
             drive(p, w, &self.chain[i], &mut arm, &self.arm[i], &l, &share, eager, self.taken[i], dt);
             self.arm[i] = arm;
             self.miss[i] = (l.o[3] - sent.translation).length();
             let firm = h.squeeze.max(if busy { 0.6 } else { 0.0 });
-            for (n, k) in BRACED.iter().enumerate() { p.muscles[self.chain[i].joints[n]].stiff = V3::splat(1.0 + (k - 1.0) * firm); }
+            for (n, k) in BRACED.iter().enumerate() {
+                let m = &mut p.muscles[self.chain[i].joints[n]];
+                let hard = 1.0 + (k - 1.0) * firm * (1.0 + (num("BR", 2.0) - 1.0) * self.aim.work.x);
+                m.stiff = V3::splat(hard);
+                // The stretch reflex adds its own share, however hard the muscles are set against each other.
+                m.quick = hard.powf(-num("QK", 1.0));
+            }
             // Physiological tremor, strongest where the levers are small.
             p.muscles[self.chain[i].joints[3]].push.y += 0.10 * self.aim.drift[2 + i][1];
         }
@@ -385,8 +395,11 @@ impl Trunk {
     fn clear(&self, x: V3, i: usize, work: f64) -> (V3, f64) {
         let side = if i == 0 { 1.0 } else { -1.0 };
         let d = self.face.conjugate() * (x - self.low);
-        let near = ((num("EZ", 0.45) - d.z) / 0.10).clamp(0.0, 1.0);
-        (self.face * V3::X * (side * near * work * num("EK", 33.157)), (num("ER", 0.246) - d.x * side).clamp(0.0, 0.10))
+        let near = ((num("EZ", 0.55) - d.z) / 0.15).clamp(0.0, 1.0);
+        let short = num("ER", 0.246) * (work * num("EL", 4.0)).min(1.0) - d.x * side;
+        // The rule fades out over a few centimetres past the ribs, so the elbow comes to rest and does not hop.
+        let hold = (1.0 + short / 0.06).clamp(0.0, 1.0);
+        (self.face * V3::X * (side * near * hold * num("EK", 40.0) * work.sqrt()), short.min(0.20))
     }
 }
 

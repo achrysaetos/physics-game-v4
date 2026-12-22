@@ -1,6 +1,7 @@
 //! Chains of joints: where they put a hand or a head, which coordinates reach a goal, and the torque that
 //! carries a planned movement.
 use super::*;
+use super::hands::num;
 
 pub const MAX: usize = 4;
 
@@ -120,11 +121,11 @@ impl Chain {
                 jv[k] = (ax.cross(p - l.o[i]) * g.w_at, gq.transpose() * ax * g.w_q);
                 b[k] = jv[k].0.dot(ep) + jv[k].1.dot(er);
                 if g.elbow != V3::ZERO && i == 1 { b[k] += ax.cross(l.o[2] - l.o[i]).dot(g.elbow); }
-                if g.short > 0.0 && i <= 1 { je[k] = ax.cross(l.o[2] - l.o[i]).dot(g.clear); b[k] += je[k] * g.clear.length() * g.short; }
+                if i == 1 && g.clear != V3::ZERO { je[k] = ax.cross(l.o[2] - l.o[i]).dot(g.clear); b[k] += je[k] * g.clear.length() * g.short; }
             }
             for (k, &(i, d)) in self.dofs.iter().enumerate() {
                 for m in 0..=k { a[k][m] = jv[k].0.dot(jv[m].0) + jv[k].1.dot(jv[m].1) + je[k] * je[m]; a[m][k] = a[k][m]; }
-                a[k][k] += ease[i] + 0.02;
+                a[k][k] += ease[i] + num("LD", 1.5);
                 b[k] += ease[i] * (rest[i][d] - c[i][d]);
             }
             // A joint that the step would take past its stop goes to the stop, and the others make up for it.

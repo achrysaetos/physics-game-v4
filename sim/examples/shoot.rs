@@ -41,6 +41,8 @@ fn main() {
     let g = sim::gun::add(&mut w, mech, v3(0.0, 1.5, 0.5), Q::IDENTITY);
     let mut d = drill(&a[1]);
     d.end = env("END", d.end);
+    if let Some(a) = d.act.as_mut() { a.0 = env("AT", a.0); }
+    let aside = v3(env("TX", 0.0), env("TY", 0.0), env("TZ", 0.0));
     let mags: Vec<usize> = (0..2).map(|n| { sim::gun::add_magazine(&mut w, s.clone(), gunmech::Magazine::loaded(&s, 16, 5 + n), v3(1.0 + n as f64, 0.5, 0.0), Q::IDENTITY); n as usize }).collect();
     shooter::arm(&mut w, id, g, &mags, Order::at((d.target)(0.0), (d.raise)(0.0)));
     let hz = 1.0 / w.rates.h;
@@ -64,7 +66,7 @@ fn main() {
     let mut step = None;
     for i in 0..(d.end * hz) as u64 {
         let t = i as f64 / hz;
-        if let Some(sh) = w.people[id].shooter.as_mut() { sh.order = Order { target: (d.target)(t), raise: (d.raise)(t), trigger: (d.trigger)(t), firm: env("FIRM", 1.0) }; if let Some((at, what)) = d.act { if (t - at).abs() < 0.5 / hz { sh.ask(what); } } }
+        if let Some(sh) = w.people[id].shooter.as_mut() { sh.order = Order { target: (d.target)(t) + aside, raise: (d.raise)(t), trigger: (d.trigger)(t), firm: env("FIRM", 1.0) }; if let Some((at, what)) = d.act { if (t - at).abs() < 0.5 / hz { sh.ask(what); } } }
         if film && t >= from && t < to && i % every == 0 {
             let p = w.people[id].clone();
             let ch_ = w.origin(p.seg[CHEST]);
@@ -89,11 +91,11 @@ fn main() {
         if let Some(sh) = w.people[id].shooter.as_ref() { let now = sh.jobs.front().copied(); if now != step { println!("{t:.3} {now:?}, left hand {:?}, slide {:.1} mm, magazine {:?}", sh.hands[0].on, w.guns[g].mech.slide().0 * 1e3, w.guns[g].mech.magazine_travel().map(|m| (m.0 * 1e3, m.2))); step = now; } }
         if w.guns[g].fired > shots { shots = w.guns[g].fired; println!("shot {shots} at {t:.4}, {:.4} after the last; muzzle {:.2} deg up before it, {:5.2} up {:5.2} left at the shot", t - last_shot, peak, aim[0], aim[1]); last_shot = t; peak = 0.0; }
         // TOUCH=1 lists what the left arm and what it carries are pressed against.
-        if touch && i % 600 == 0 {
+        if touch && i % 120 == 0 {
             let p = &w.people[id];
             let ours: Vec<u32> = [7, 8, 9, 11, 12, 13].iter().map(|&s| p.seg[s]).chain(w.mags.iter().map(|m| m.body)).collect();
             let what = |b: u32| match w.bodies[b as usize].tag { sim::body::Tag::Segment { seg, .. } => NAMES[seg as usize].to_string(), ref o => format!("{o:?}") };
-            for q in w.pairs.iter().filter(|q| q.touching && (ours.contains(&q.a) || ours.contains(&q.b))) { println!("      {t:.2} {} against {} n {:.2?} touching {} pts {} give {} keep {:?}", what(q.a), what(q.b), q.n, q.touching, q.pts.len(), q.give, q.pts.iter().map(|p| (p.ln, p.sep)).collect::<Vec<_>>()); }
+            for q in w.pairs.iter().filter(|q| q.touching && (ours.contains(&q.a) || ours.contains(&q.b))) { println!("      {t:.2} {} against {} n {:.2?} push {:.0} N", what(q.a), what(q.b), q.n, q.pts.iter().map(|p| p.ln).sum::<f64>() * hz); }
             for &b in &ours[..3] { let k = &w.kin[b as usize]; println!("      {} f {:.1?} t {:.1?} v {:.2?}", what(b), k.f, k.t, k.v); }
             for (n, h) in w.holds.iter().enumerate().filter(|h| h.1.alive) { println!("      {t:.2} hold {n}: {} to {} f_max {:.0}", what(h.a), what(h.b), h.f_max); }
         }
@@ -106,7 +108,7 @@ fn main() {
             let p = &w.people[id];
             let sh = p.shooter.as_ref().unwrap();
             let (at, dir) = w.guns[g].bore(&w);
-            let to = (d.target)(t) - at;
+            let to = (d.target)(t) + aside - at;
             let yp = |d: V3| (atan2(d.x, d.z) * deg, atan2(d.y, (d.x * d.x + d.z * d.z).sqrt()) * deg);
             let ((y, q), (ty, tq), (gy, gq)) = (yp(dir), yp(to), yp(sh.goal.rotation * V3::Z));
             aim = [q - tq, y - ty];
