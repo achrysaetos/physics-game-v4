@@ -7,6 +7,7 @@ pub mod ffi;
 pub mod json;
 pub mod materials;
 pub mod objects;
+pub mod plates;
 pub mod room;
 pub mod score;
 pub mod space;
