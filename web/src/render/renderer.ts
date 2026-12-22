@@ -25,11 +25,12 @@ import tileFs from './glsl/tilemax.frag.glsl?raw';
 import pickFs from './glsl/pick.frag.glsl?raw';
 import skyChunk from './glsl/sky.glsl?raw';
 import motionFs from './glsl/motionblur.frag.glsl?raw';
-import type { CameraState, CutGroup, DebugView, FrameInput, PickResult, RenderOptions, RoomSpec, Vec3, WorldDefs } from './frame';
+import type { CameraState, CutGroup, DebugView, FrameInput, PickResult, RenderOptions, RoomSpec, WorldDefs } from './frame';
 import { STRIDE } from './frame';
 
 import { Air } from './air';
 import { Aside, limbs } from './aside';
+import { between, wallsGone } from './cutaway';
 import { Blood } from './blood';
 import { GpuClock, Pace } from './clock';
 import { Flash } from './flash';
@@ -97,6 +98,8 @@ const PULLS = [0, 1, 2, 6, 7, 8, 9, 10] as const;
 const BROAD = 2.2;
 /** The camera is set for midday daylight, so the low sun stays warm and the sky a little blue. */
 const WHITE = 5400;
+/** A lens this near to what it is turned to, m, looks at that and not at the room. */
+const NEAR_BY = 18;
 const SPHERE = new THREE.Sphere();
 const DEBUG: Record<Exclude<DebugView, 'linear'>, number> = { albedo: 1, normal: 2, rough: 3, irradiance: 4, ao: 5, sun: 6, ssr: 7, velocity: 9, air: 10, flash: 11 };
 
@@ -488,40 +491,16 @@ class ShopRenderer implements Renderer {
     return box;
   }
 
-  /** How far a thing that stands in the room is between the lens and any of these points, 0 to 1. */
-  private between(points: Vec3[], box: THREE.Box3): number {
-    if (box.isEmpty()) return 0;
-    const cam = this.view.camera.position, x = (box.min.x + box.max.x) / 2, half = (box.max.x - box.min.x) / 2, near = THREE.MathUtils.smoothstep;
-    let most = 0;
-    for (const p of points) {
-      // The place on the line of sight that comes closest to its middle.
-      const [dx, dz] = [p[0] - cam.x, p[2] - cam.z], wide = box.max.z - box.min.z > 4 * half;
-      const s = wide ? (x - cam.x) / dx : ((x - cam.x) * dx + ((box.min.z + box.max.z) / 2 - cam.z) * dz) / (dx * dx + dz * dz);
-      if (!(s > 0 && s < 1)) continue;
-      const at = [cam.x + dx * s, cam.y + (p[1] - cam.y) * s, cam.z + dz * s] as const;
-      const inside = Math.min(half - Math.abs(at[0] - x), at[2] - box.min.z, box.max.z - at[2], box.max.y - at[1]);
-      most = Math.max(most, near(inside, -0.45, -0.1) * near(wide ? Math.abs(dx) * (1 - s) : Math.hypot(dx, dz) * (1 - s) - half, 0.05, 0.25));
-    }
-    return most;
-  }
-
   /** Opens the walls in the way. True while one of them is still on its way. */
   private cuts(options: RenderOptions, frame: FrameInput, camera: CameraState): boolean {
-    const room = this.world!.room, cam = this.view.camera.position, H = room.size[1], inner = this.inner ??= this.stand('partition'), pillar = this.pillar ??= this.stand('column'), keep = [...options.keep ?? [], ...limbs(options.watch ?? [], frame)];
-    const auto = (nx: number, nz: number, d: number) => {
-      const v = new THREE.Vector2(cam.x - nx * d, cam.z - nz * d);
-      return THREE.MathUtils.smoothstep((v.x * nx + v.y * nz) / Math.max(v.length(), 0.01), -0.05, 0.12);
-    };
+    const room = this.world!.room, cam = this.view.camera.position, H = room.size[1], inner = this.inner ??= this.stand('partition'), pillar = this.pillar ??= this.stand('column'), keep = [...options.keep ?? (cam.distanceTo(new THREE.Vector3(...camera.target)) < NEAR_BY ? [camera.target] : []), ...limbs(options.watch ?? [], frame)];
     const soon = options.dt === undefined ? 1 : 1 - Math.exp(-9 * options.dt);
     let moving = this.aside.update(cam, options.watch ?? [], frame, options.hold, options.dt);
     for (const [g, box] of [['partition', inner], ['column', pillar]] as const) {
-      const d = this.between(keep, box) - this.away[g];
+      const d = between(cam.toArray(), keep, box) - this.away[g];
       if (Math.abs(d) < 1e-3) this.away[g] += d; else { this.away[g] += d * soon; moving = true; }
     }
-    const amount: Record<CutGroup, number> = {
-      west: auto(-1, 0, room.size[0] / 2), east: auto(1, 0, room.size[0] / 2), north: auto(0, -1, room.size[2] / 2), south: auto(0, 1, room.size[2] / 2),
-      ceiling: THREE.MathUtils.smoothstep(cam.y, H - 0.5, H + 0.1), ...this.away,
-    };
+    const amount: Record<CutGroup, number> = { ...wallsGone(cam.toArray(), room.size), ...this.away };
     // With the ceiling off, the walls end where it hung.
     const top = THREE.MathUtils.lerp(H + 1, H - 0.001, options.cut?.ceiling ?? amount.ceiling);
     const at = new THREE.Vector3();
