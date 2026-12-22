@@ -39,11 +39,31 @@ pub struct PaneSpec {
     pub temper: f64,
     /// Width of the rigid clumps a tempered pane falls apart into. 0.085 gives about 150 per m^2.
     pub clump: f64,
+    /// Corners of a pane that is not a rectangle, convex: (-u, -v), (+u, -v), (+u, +v), (-u, +v). They lie inside `size`.
+    pub corners: Option<[DVec2; 4]>,
+    /// Two sheets with a film between them, like a windscreen: what cracks stays in the frame.
+    pub film: bool,
 }
 
 impl PaneSpec {
     pub fn new(frame: Frame, size: DVec2, thick: f64, material: Material) -> PaneSpec {
-        PaneSpec { frame, size, thick, material, held: [true; 4], temper: 100e6, clump: 0.085 }
+        PaneSpec { frame, size, thick, material, held: [true; 4], temper: 100e6, clump: 0.085, corners: None, film: false }
+    }
+    /// Counter-clockwise, seen from the side `n` points to.
+    pub fn outline(&self) -> Vec<DVec2> {
+        let h = self.size * 0.5;
+        self.corners.unwrap_or([DVec2::new(-h.x, -h.y), DVec2::new(h.x, -h.y), DVec2::new(h.x, h.y), DVec2::new(-h.x, h.y)]).to_vec()
+    }
+    /// The edges in the order of `held`: which way each faces, and how far it is from the middle.
+    fn edges(&self) -> [(DVec2, f64); 4] {
+        let h = self.size * 0.5;
+        match self.corners {
+            None => [(DVec2::NEG_X, h.x), (DVec2::X, h.x), (DVec2::NEG_Y, h.y), (DVec2::Y, h.y)],
+            Some(c) => [(3, 0), (1, 2), (0, 1), (2, 3)].map(|(a, b)| {
+                let n = -(c[b] - c[a]).perp().normalize();
+                (n, n.dot(c[a]))
+            }),
+        }
     }
     fn tempered(&self) -> bool {
         self.material == Material::GlassTempered
@@ -451,7 +471,7 @@ impl Pane {
     /// Is there glass here to hit?
     pub fn solid_at(&self, p: DVec2) -> bool {
         let h = self.spec.size * 0.5;
-        if p.x.abs() > h.x || p.y.abs() > h.y {
+        if p.x.abs() > h.x || p.y.abs() > h.y || self.spec.corners.is_some_and(|c| !within(&c, p)) {
             return false;
         }
         self.strikes.iter().all(|s| (p - s.at).length() > s.hole) && (self.whole() || self.standing_at(p).is_some())
@@ -480,9 +500,8 @@ impl Pane {
         let mut out = Shed::default();
         let tempered = self.spec.tempered();
         if first {
-            let h = self.spec.size * 0.5;
-            let whole = vec![DVec2::new(-h.x, -h.y), DVec2::new(h.x, -h.y), DVec2::new(h.x, h.y), DVec2::new(-h.x, h.y)];
-            let polys = if tempered { self.clumps(p, rng) } else { self.radials(p, &whole, energy, rng) };
+            let whole = self.spec.outline();
+            let polys = if tempered { self.clumps(p, &whole, rng) } else { self.radials(p, &whole, energy, rng) };
             self.adopt(polys, p, rng);
         } else if !tempered {
             if let Some(i) = self.standing_at(p) {
@@ -551,7 +570,10 @@ impl Pane {
         for i in 0..RAYS {
             let t = m::TAU * (i as f64 + 0.5) / RAYS as f64;
             let d = DVec2::new(m::cos(t), m::sin(t));
-            let edge = ((h.x * d.x.signum() - s.at.x) / d.x).min((h.y * d.y.signum() - s.at.y) / d.y);
+            let edge = match &self.spec.corners {
+                Some(c) => reach_to(c, s.at, d),
+                None => ((h.x * d.x.signum() - s.at.x) / d.x).min((h.y * d.y.signum() - s.at.y) / d.y),
+            };
             let q = r.min(edge);
             a += 0.5 * q * q * m::TAU / RAYS as f64;
         }
@@ -559,7 +581,7 @@ impl Pane {
     }
 
     /// Convex Voronoi clumps on a jittered lattice, finer round the strike.
-    fn clumps(&self, at: DVec2, rng: &mut Rng) -> Vec<Vec<DVec2>> {
+    fn clumps(&self, at: DVec2, whole: &[DVec2], rng: &mut Rng) -> Vec<Vec<DVec2>> {
         let pitch = self.spec.clump;
         let flat = Dice { seed: rng.u64() as u32, pitch, origin: at, squeeze: 0.0, reach: 1.0 };
         let fine = Dice { squeeze: 0.5, reach: 2.6 * pitch, ..flat };
@@ -567,10 +589,10 @@ impl Pane {
         let (nx, ny) = ((h.x / pitch) as i32 + 4, (h.y / pitch / 0.92) as i32 + 4);
         let across = (2 * nx + 1) as usize;
         let sites: Vec<DVec2> = (-ny..=ny).flat_map(|j| (-nx..=nx).map(move |i| (i, j))).map(|(i, j)| fine.warp(flat.site(i, j))).collect();
-        let inside = |s: DVec2| s.x.abs() < h.x && s.y.abs() < h.y;
+        let inside = |s: DVec2| s.x.abs() < h.x && s.y.abs() < h.y && self.spec.corners.is_none_or(|c| within(&c, s));
         let mut out = Vec::new();
         for (k, s) in sites.iter().enumerate().filter(|x| inside(*x.1)) {
-            let mut p = vec![DVec2::new(-h.x, -h.y), DVec2::new(h.x, -h.y), DVec2::new(h.x, h.y), DVec2::new(-h.x, h.y)];
+            let mut p = whole.to_vec();
             let (row, col) = ((k / across) as i32, (k % across) as i32);
             for r in 1..=3i32 {
                 for (dj, di) in (-r..=r).flat_map(|dj| (-r..=r).map(move |di| (dj, di))).filter(|(a, b)| a.abs().max(b.abs()) == r) {
@@ -753,12 +775,10 @@ impl Pane {
     }
 
     fn seat(&mut self, i: usize, rng: &mut Rng) {
-        let h = self.spec.size * 0.5;
-        for (e, n) in [DVec2::NEG_X, DVec2::X, DVec2::NEG_Y, DVec2::Y].into_iter().enumerate() {
+        for (e, (n, d)) in self.spec.edges().into_iter().enumerate() {
             if !self.spec.held[e] {
                 continue;
             }
-            let d = if n.x != 0.0 { h.x } else { h.y };
             let s = &self.shards[i];
             let touch: Vec<f64> = s.poly.iter().filter(|p| (n.dot(**p) - d).abs() < 1e-6).map(|p| n.perp().dot(*p)).collect();
             if touch.len() >= 2 {
@@ -833,6 +853,10 @@ impl Pane {
     /// One inner step of the hanging pane. Broken glass carries push between shards, and pull and
     /// slip only as far as the pieces interlock.
     fn relax(&mut self, out: &mut Shed, rng: &mut Rng) {
+        if self.spec.film {
+            self.quiet += 1;
+            return;
+        }
         let tempered = self.spec.tempered();
         let (t, thick) = (self.time, self.spec.thick);
         let fade = m::exp(-H / 0.26);

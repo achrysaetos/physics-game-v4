@@ -25,13 +25,13 @@ class Thing:
 
     def __init__(self, name, px=1024): self.name, self.px, self.parts, self.n = name, px // QUICK, [], 0
 
-    def add(self, look, P, N, T, UV=None, chart=None, part='', same=None, weight=1.0, where='both', tint=1.0, q=None, at=(0, 0, 0), flip=False):
-        """`UV` is flat, in metres, `chart` numbers its pieces. Chunks with the same `same` share one place in the picture, painted for the first; `flip` marks a mirrored one."""
+    def add(self, look, P, N, T, UV=None, chart=None, part='', same=None, weight=1.0, where='both', tint=1.0, q=None, at=(0, 0, 0), flip=False, src=None):
+        """`UV` is flat, in metres, `chart` numbers its pieces. Chunks with the same `same` share one place in the picture, painted for the first; `flip` marks a mirrored one. `src` are the coordinates a found model came with, for Look.found()."""
         P, N = turn(A(P, float), A(N, float), q, at); T = A(T, int)
         if where != 'high' and UV is None: UV, chart = flat(P, N), np.zeros(len(P), int)
         if flip: UV = UV * [-1, 1]
         chart = np.zeros(len(P), int) if chart is None else A(chart, int); weight = np.broadcast_to(weight, (chart.max() + 1,)) if np.ndim(weight) == 0 else A(weight)
-        self.parts.append(dict(look=look, P=P, N=N, T=T, UV=UV, chart=chart, part=part, same=same, weight=weight, where=where, tint=np.broadcast_to(A(tint, float), (3,)))); return self
+        self.parts.append(dict(look=look, P=P, N=N, T=T, UV=UV, chart=chart, part=part, same=same, weight=weight, where=where, tint=np.broadcast_to(A(tint, float), (3,)), src=src)); return self
 
     def box(self, look, size, at=(0, 0, 0), q=None, bevel=0, skip=(), weight=1.0, fw=None, **kw):
         """A box; `skip` leaves out faces nobody sees, `fw` gives a face its own share of the picture."""
@@ -130,6 +130,7 @@ def mesh(name, parts, mats, uv=None):
     o = np.cumsum([0] + [len(p['P']) for p in parts]); P = np.concatenate([p['P'] for p in parts]); N = np.concatenate([p['N'] for p in parts]); T = np.concatenate([p['T'] + k for p, k in zip(parts, o)]); looks = sorted({p['look'] for p in parts}); mi = np.concatenate([np.full(len(p['T']), looks.index(p['look'])) for p in parts])
     me = bpy.data.meshes.new(name); z = lambda V: np.stack([V[:, 0], -V[:, 2], V[:, 1]], 1).astype(np.float32); me.vertices.add(len(P)); me.vertices.foreach_set('co', z(P).ravel()); me.loops.add(T.size); me.loops.foreach_set('vertex_index', T.ravel().astype(np.int32)); me.polygons.add(len(T)); me.polygons.foreach_set('loop_start', np.arange(0, T.size, 3, dtype=np.int32))
     if uv is not None: l = me.uv_layers.new(name='UV0'); w = np.concatenate(uv)[T.ravel()].astype(np.float32); w[:, 1] = 1 - w[:, 1]; l.data.foreach_set('uv', w.ravel())
+    if any(p.get('src') is not None for p in parts): l = me.uv_layers.new(name='SRC'); l.data.foreach_set('uv', np.concatenate([p['src'] if p.get('src') is not None else np.zeros((len(p['P']), 2)) for p in parts])[T.ravel()].astype(np.float32).ravel())
     t = me.color_attributes.new('Tint', 'FLOAT_COLOR', 'POINT'); t.data.foreach_set('color', np.concatenate([np.hstack([np.broadcast_to(p['tint'], (len(p['P']), 3)), np.ones((len(p['P']), 1))]) for p in parts]).astype(np.float32).ravel()); me.polygons.foreach_set('use_smooth', np.ones(len(T), bool)); me.polygons.foreach_set('material_index', mi.astype(np.int32)); me.update()
     for k in looks: me.materials.append(mats[k] if isinstance(mats, dict) else mats)
     me.normals_split_custom_set_from_vertices(z(norm(N))); ob = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(ob); return ob
@@ -141,7 +142,7 @@ class Look:
     def __init__(self, name):
         import bpy
         from scene import Nodes
-        self.m = bpy.data.materials.new(name); self.N = N = Nodes(self.m); self.co = N('ShaderNodeTexCoord', out=None).outputs['Object']; self.g = N('ShaderNodeNewGeometry', out=None); self.tint = N('ShaderNodeVertexColor', layer_name='Tint'); self.col, self.rough, self.metal, self.high = (.5, .5, .5, 1), .5, 0.0, 0.0; self.round = .004
+        self.m = bpy.data.materials.new(name); self.N = N = Nodes(self.m); self.co = N('ShaderNodeTexCoord', out=None).outputs['Object']; self.g = N('ShaderNodeNewGeometry', out=None); self.tint = N('ShaderNodeVertexColor', layer_name='Tint'); self.col, self.rough, self.metal, self.high = (.5, .5, .5, 1), .5, 0.0, 0.0; self.round = .004; self.base = None
 
     # numbers
     def m2(self, op, a, b=None): return self.N.math(op, a, b)
@@ -166,6 +167,10 @@ class Look:
     def ac(self, id, metres, kind='Color', **kw):
         import glob
         p = next(q for r in (ST, RM) for q in sorted(glob.glob(f'{r}/ac/{id}/{id}*_{kind}.*'))); return self.scan(p, metres, data=kind != 'Color', **kw)
+    def found(self, path, data=False):
+        """A picture that came with a found model, on its own coordinates."""
+        import bpy
+        im = bpy.data.images.load(path, check_existing=True); im.colorspace_settings.name = 'Non-Color' if data else 'sRGB'; return self.N('ShaderNodeTexImage', self.N('ShaderNodeUVMap', uv_map='SRC'), image=im, interpolation='Cubic', out=0)
     def grey(self, c): return self.N('ShaderNodeRGBToBW', c)
     def up(self, a=.2, b=.9):
         """How far a face looks up."""
@@ -224,29 +229,35 @@ class Look:
         N = self.N; self.colour = self.mix(self.col, self.tint, 1.0, 'MULTIPLY'); ao = N('ShaderNodeAmbientOcclusion', (1, 1, 1, 1), .35, out=None, samples=8); self.orm = N('ShaderNodeCombineColor', ao.outputs['AO'], self.rough, self.metal)
         bump = N('ShaderNodeBump', out=None); bump.inputs['Strength'].default_value = 1; bump.inputs['Distance'].default_value = 1
         if hasattr(self.high, 'is_output'): N.t.links.new(self.high, bump.inputs['Height'])
-        N.t.links.new(N('ShaderNodeBevel', self.round, samples=6), bump.inputs['Normal']); b = N('ShaderNodeBsdfPrincipled', out=None); L = N.t.links.new; L(bump.outputs[0], b.inputs['Normal']); L(self.colour, b.inputs['Base Color'])
+        N.t.links.new(self.base or N('ShaderNodeBevel', self.round, samples=6), bump.inputs['Normal']); b = N('ShaderNodeBsdfPrincipled', out=None); L = N.t.links.new; L(bump.outputs[0], b.inputs['Normal']); L(self.colour, b.inputs['Base Color'])
         for v, k in ((self.rough, 'Roughness'), (self.metal, 'Metallic')): L(v, b.inputs[k]) if hasattr(v, 'is_output') else setattr(b.inputs[k], 'default_value', v)
         e = N('ShaderNodeEmission', self.colour, 1.0, out=None); f = N('ShaderNodeEmission', self.orm, 1.0, out=None); self.o = N('ShaderNodeOutputMaterial', b.outputs[0], out=None); self.ways = dict(n=b.outputs[0], d=e.outputs[0], o=f.outputs[0]); return self
 
 
-def bake(th, looks, samples=6, near=.02, ground=None, others=(), pose=None):
+def bake(th, looks, samples=6, near=.02, ground=None, others=(), pose=None, own=False):
     """Bakes a thing and stores its game mesh and three pictures in TMP. `looks` gives a painter for every look; `ground` is the height it stands on.
-    `pose` may turn the baked parts into others that share their pictures, such as a heap from a few bricks."""
+    `pose` may turn the baked parts into others that share their pictures, such as a heap from a few bricks.
+    With `own` the game mesh is painted as it is, not from a finer one: for found models whose detail is in the pictures they came with."""
     import bpy
     s = bpy.context.scene; os.makedirs(TMP, exist_ok=True); L = {}
     for k in {p['look'] for p in th.parts}: l = Look(k); looks[k](l); L[k] = l.finish()
-    mats = {k: l.m for k, l in L.items()}; low = [p for p in th.parts if p['where'] != 'high']; uv, dens = atlas(low, th.px); first, seen = [], set()
+    mats = {k: l.m for k, l in L.items()}; th.parts = [p for p in th.parts if not own or p['where'] != 'high']; low = [p for p in th.parts if p['where'] != 'high']; uv, dens = atlas(low, th.px); first, seen = [], set()
     for i, p in enumerate(low):
         if p['same'] is None or p['same'] not in seen: first.append(i); seen.add(p['same'])
-    tgt = bpy.data.materials.new('target'); tgt.use_nodes = True; node = tgt.node_tree.nodes.new('ShaderNodeTexImage'); tgt.node_tree.nodes.active = node; lo = mesh('low', [low[i] for i in first], tgt, [uv[i] for i in first])
-    if len(lo.data.materials) > 1:
+    many = [bpy.data.materials.new('target')] if not own else list(mats.values()); nodes = []
+    for m in many: m.use_nodes = True; nodes.append(m.node_tree.nodes.new('ShaderNodeTexImage')); m.node_tree.nodes.active = nodes[-1]
+    tgt = many[0]; lo = mesh('low', [low[i] for i in first], mats if own else tgt, [uv[i] for i in first])
+    if not own and len(lo.data.materials) > 1:
         lo.data.materials.clear(); lo.data.materials.append(tgt)
-    hi = mesh('high', [p for p in th.parts if p['where'] != 'low'], mats)
+    rest = [p for i, p in enumerate(low) if i not in first] if own else []
+    if rest: mesh('rest', rest, mats)
+    hi = None if own else mesh('high', [p for p in th.parts if p['where'] != 'low'], mats)
     for i, p in enumerate(others): mesh(f'near{i}', [p], mats)
     if ground is not None: g = bpy.data.meshes.new('g'); g.from_pydata([(-9, -9, ground), (9, -9, ground), (9, 9, ground), (-9, 9, ground)], [], [(0, 1, 2, 3)]); bpy.context.scene.collection.objects.link(bpy.data.objects.new('g', g))
-    s.render.bake.use_selected_to_active = True; s.render.bake.cage_extrusion = near; s.render.bake.max_ray_distance = near * 2.5; s.render.bake.margin = 8; s.render.bake.margin_type = 'EXTEND'; s.render.bake.normal_g = 'POS_Y'; bpy.ops.object.select_all(action='DESELECT'); hi.select_set(True); lo.select_set(True); bpy.context.view_layer.objects.active = lo; out = {}
+    s.render.bake.use_selected_to_active = not own; s.render.bake.cage_extrusion = near; s.render.bake.max_ray_distance = near * 2.5; s.render.bake.margin = 8; s.render.bake.margin_type = 'EXTEND'; s.render.bake.normal_g = 'POS_Y'; bpy.ops.object.select_all(action='DESELECT'); hi and hi.select_set(True); lo.select_set(True); bpy.context.view_layer.objects.active = lo; out = {}
     for k, kind, n in (('d', 'EMIT', samples), ('o', 'EMIT', samples * 2), ('n', 'NORMAL', samples)):
-        im = bpy.data.images.new('t_' + k, th.px, th.px, float_buffer=True, alpha=True); im.colorspace_settings.name = 'Non-Color'; node.image = im; s.cycles.samples = n
+        im = bpy.data.images.new('t_' + k, th.px, th.px, float_buffer=True, alpha=True); im.colorspace_settings.name = 'Non-Color'; s.cycles.samples = n
+        for t in nodes: t.image = im
         for l in L.values(): l.N.t.links.new(l.ways[k], l.o.inputs[0])
         bpy.ops.object.bake(type=kind, use_clear=True); a = np.empty(th.px * th.px * 4, np.float32); im.pixels.foreach_get(a); out[k] = a.reshape(th.px, th.px, 4)[::-1, :, :3].copy()
     save(th.name, low, uv, out, dens, pose); return dens
