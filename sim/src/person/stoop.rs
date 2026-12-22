@@ -50,14 +50,14 @@ impl Stoop {
 
     /// One control step toward depth `to`. False when the feet no longer hold it, and then it has let go.
     pub fn update(&mut self, p: &mut Person, w: &World, to: f64, dt: f64) -> bool {
-        self.deep.to(to, 0.0, 5.0, 1.0, 5.0, dt);
+        self.deep.to(to, 0.0, 5.0, 1.0, 4.6, dt);
         let u = self.deep.x.clamp(0.0, 1.0);
         self.share += (1.0 - self.share) * (dt / 0.08);
 
         // Where the weight will be when the muscles answer, and where the feet can bear it.
         let (com, vel) = p.com(w);
         let sole = [0, 1].map(|i| flat(self.ankle[i]) + rot_y(self.yaw[i]) * p.sole[i]);
-        let mid = (sole[0] + sole[1]) * 0.5 + rot_y(self.face) * v3(0.0, 0.0, 0.03);
+        let mid = (sole[0] + sole[1]) * 0.5 + rot_y(self.face) * v3(0.0, 0.0, 0.032);
         let h = (com.y - self.floor).max(0.3);
         let om = (G / h).sqrt();
         let xi = flat(com) + flat(vel) * (1.0 / om + 0.04);
@@ -83,17 +83,17 @@ impl Stoop {
         let shoulder = w.origin(p.seg[if self.side > 0.0 { HAND_R } else { HAND_L } - 2]);
         let far = self.over.map_or(0.0, |o| (q.conjugate() * (o - shoulder)).x);
         let turn_to = if self.over.is_some() { (self.swing + 1.6 * far).clamp(-0.5, 0.5) } else { 0.0 };
-        self.swing += (turn_to - self.swing) * (dt / 0.25);
-        let mid = mid + q * V3::X * (0.1 * self.swing);
+        self.swing += (turn_to - self.swing) * (dt / 0.24);
+        let mid = mid + q * V3::X * (0.045 * self.swing);
 
         // Seat back and down, trunk forward over the feet.
         let pel = w.origin(p.seg[0]);
         let tall = p.def.joint(0).y;
         let high = self.floor + tall * (0.985 - 0.4 * u);
-        let q_pel = q * rot_y(self.swing * u) * rot_x(0.8 * u);
-        let at = v3(pel.x, high, pel.z) + (mid - xi) * 1.4;
+        let q_pel = q * rot_y(self.swing * u) * rot_x(0.80 * u);
+        let at = v3(pel.x, high, pel.z) + (mid - xi) * 1.8;
         let bend = [0.36, 0.30, 0.24].map(|b| b * u);
-        let roll = [0.4, 0.8, 1.0].map(|b| b * u * u * self.side * 0.25);
+        let roll = [0.4, 0.8, 1.0].map(|b| b * u * u * self.side * 0.32);
 
         // One push of the ground carries the weight, brings it back over the feet and turns the trunk. Its place under the
         // soles settles all three, so the trunk gets what turning the feet have left.
@@ -102,7 +102,7 @@ impl Stoop {
         let tilted = qlog(q_pel * k.q.conjugate());
         let twist = (tilted * 380.0 + (want_w - k.w) * 80.0).clamp_length_max(120.0);
         let lead = flat(com) - xi - (xi - mid) * 0.8;
-        let up = p.weight * (1.0 + (14.0 * (high - pel.y).clamp(-0.1, 0.1) * 2.0 + 5.0 * (-tall * 0.40 * self.deep.v - vel.y)) / G).clamp(0.5, 1.6);
+        let up = p.weight * (1.0 + (43.0 * (high - pel.y).clamp(-0.1, 0.1) + 5.0 * (-tall * 0.40 * self.deep.v - vel.y)) / G).clamp(0.5, 1.6);
         let bears = |at: V3| { let (cop, right) = bear(at); (cop, right, cop[0] * (1.0 - right) + cop[1] * right) };
         let weight = bears(flat(com) - lead);
         let (mut cop, mut right, _) = weight;
@@ -142,7 +142,7 @@ impl Stoop {
                 m.over = plan.c[n] + plan.v[n] * 0.040;
                 m.over_w = V3::splat(self.share);
                 m.push = (push[j] + (jt.kd + jt.damp) * plan.v[n]) * self.share;
-                m.stiff = V3::splat(if j < 3 { 1.0 + 0.5 * self.share } else { 1.0 + (0.4 - 1.0) * self.share });
+                m.stiff = V3::splat(if j < 3 { 1.0 + 0.5 * self.share } else { 1.0 - 0.5 * self.share });
                 m.bias = V3::ZERO;
             }
         };

@@ -61,6 +61,7 @@ const TABLE: &[(&str, Family, f32, f32, f32, f32, [f32; 7])] = {
         ("leather", Soft, 0.1e9, 0.2, 0.4, 0.4e-3, [0.10, 0.10, 0.12, 0.15, 0.20, 0.25, 0.25]),
         ("mineral_wool", Soft, 0.0002e9, 0.5, 0.1, 0.3e-3, [0.30, 0.75, 0.95, 0.95, 0.95, 0.95, 0.95]),
         ("kevlar", Soft, 0.5e9, 0.2, 0.3, 0.4e-3, [0.07, 0.25, 0.45, 0.65, 0.70, 0.65, 0.65]),
+        ("shell", Plastic, 0.9e9, 0.05, 0.42, 0.2e-3, [0.05; 7]),
     ]
 };
 
@@ -98,7 +99,8 @@ impl Materials {
 pub fn absorb_at(a: &[f32; 7], f: f32) -> f32 {
     let x = (f / 125.0).max(1e-3).log2();
     if x <= 0.0 {
-        return a[0];
+        // Boards and panes no longer follow, and nothing else takes much this low.
+        return a[0] * (1.0 + 0.4 * x).max(0.4);
     }
     if x >= 6.0 {
         return (a[6] * (1.0 + 0.25 * (x - 6.0))).min(0.97);

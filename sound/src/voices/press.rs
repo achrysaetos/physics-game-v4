@@ -42,8 +42,9 @@ impl Work {
     }
 }
 
+/// One patch of the contact landing on its own.
 #[derive(Clone, Copy)]
-pub struct Knock {
+pub struct Bump {
     pub t: f64,
     pub f: f32,
     pub pa: f32,
@@ -66,7 +67,7 @@ pub struct Press {
     from: [f32; WIDTHS],
     work: Work,
     t0: f64,
-    knocks: Vec<Knock>,
+    bumps: Vec<Bump>,
     squeak: Option<Squeak>,
     /// Phase of the squeak, and its unsteady strength.
     turn: (f32, f32),
@@ -97,7 +98,7 @@ impl Press {
             from: [0.0; WIDTHS],
             work: Work::none(),
             t0: 0.0,
-            knocks: Vec::with_capacity(16),
+            bumps: Vec::with_capacity(16),
             squeak: None,
             turn: (0.0, 1.0),
             first: 0,
@@ -154,9 +155,9 @@ impl Press {
         self.t0 = t;
         self.rng = rng;
     }
-    pub fn knock(&mut self, k: Knock) {
-        if self.knocks.len() < 32 {
-            self.knocks.push(k);
+    pub fn land(&mut self, k: Bump) {
+        if self.bumps.len() < 32 {
+            self.bumps.push(k);
         }
     }
     pub fn squeak(&mut self, s: Squeak) {
@@ -219,7 +220,7 @@ impl Press {
         let dt = b.dt as f32;
         let mut x = [[0.0f32; LANES]; MAX_BLOCK];
         let (u0, u1) = (self.along(b.t), self.along(b.end()));
-        let mut busy = !self.knocks.is_empty();
+        let mut busy = !self.bumps.is_empty();
         let mut hiss = [(0.0f32, 0.0f32); LANES];
         if (u0 as f64) * WINDOW < 5.0 * self.work.creep.1 as f64 + 2.0 * WINDOW {
             busy = true;
@@ -263,9 +264,9 @@ impl Press {
                 }
             }
         }
-        if !self.knocks.is_empty() {
+        if !self.bumps.is_empty() {
             let end = b.end();
-            for k in self.knocks.iter().filter(|k| k.t < end) {
+            for k in self.bumps.iter().filter(|k| k.t < end) {
                 let n = (((k.t - b.t) / b.dt).max(0.0) as usize).min(b.n - 1);
                 let place = (k.f / 64.0).max(1e-3).ln() / 2.2f32.ln() - self.first as f32;
                 let i = place.floor();
@@ -277,7 +278,7 @@ impl Press {
                     }
                 }
             }
-            self.knocks.retain(|k| k.t >= end);
+            self.bumps.retain(|k| k.t >= end);
         }
         if !busy && self.peak < 1e-7 {
             return b.t < self.t0 + 0.5;

@@ -303,16 +303,16 @@ def shop_door(R):
     R.box('west_door_transom', 'pine', (x0, 2.07, z0 + f), (x1, 2.13, z1 - f), **P)
     R.box('west_door_head', 'pine', (x0, 2.888, z0 + f), (x1, 2.95, z1 - f), **P)
     R.pane('pane_door_t', 'glass_annealed', (-6.1225, 2.509, (z0 + z1) / 2), z1 - z0 - 2 * f, .758, .006, cut='west', look='shop_glass')
-    a, b, c, d = z0 + f + .003, z1 - f - .003, .028, 2.066; s = .095; dx0, dx1 = -6.125, -6.081
+    a, b, c, d = z0 + f + .003, z1 - f - .003, .028, 2.066; s = .125; dx0, dx1 = -6.125, -6.081
     P = dict(cut='west', look='door_painted')
     R.box('west_leaf_stile0', 'pine', (dx0, c, a), (dx1, d, a + s), **P)
     R.box('west_leaf_stile1', 'pine', (dx0, c, b - s), (dx1, d, b), **P)
     R.box('west_leaf_top', 'pine', (dx0, d - s, a + s), (dx1, d, b - s), **P)
-    R.box('west_leaf_mid', 'pine', (dx0, .78, a + s), (dx1, .90, b - s), **P)
+    R.box('west_leaf_mid', 'pine', (dx0, .74, a + s), (dx1, .86, b - s), **P)
     R.box('west_leaf_bottom', 'pine', (dx0, c, a + s), (dx1, .25, b - s), **P)
-    R.box('west_leaf_panel', 'pine', (-6.112, .25, a + s), (-6.094, .78, b - s), grain='y', **P)
+    R.box('west_leaf_panel', 'pine', (-6.112, .25, a + s), (-6.094, .74, b - s), grain='y', **P)
     R.box('west_leaf_handle', 'brass', (-6.081, .99, b - .070), (-6.030, 1.21, b - .030), cut='west', look='brass_worn')
-    R.pane('pane_door', 'glass_tempered', (-6.103, (.90 + d - s) / 2, (a + b) / 2), b - a - 2 * s, d - s - .90, .006, cut='west', look='shop_glass')
+    R.pane('pane_door', 'glass_tempered', (-6.103, (.86 + d - s) / 2, (a + b) / 2), b - a - 2 * s, d - s - .86, .006, cut='west', look='shop_glass')
 
 
 # ---------------------------------------------------------------- structure
@@ -566,27 +566,28 @@ def props(R):
         R.prop(m, m, 'tile', round(sz[0] * sz[1] * sz[2] * 2300, 4), [0, .004, 0], [bx(sz, (0, .004, 0))], (x, .0002, z), Y(yaw))
     R.prop('notched_trowel', 'notched_trowel', 'steel', .42, [0, .02, 0], [bx((.28, .0012, .13), (0, .0006, 0)), bx((.13, .032, .032), (0, .055, 0))], (2.05, .0002, -2.72), Y(-28))
 
-    # rubble from the hacked-off wall
+    # rubble from the hacked-off wall: mostly plaster, lying as it fell and kicked towards the wall since
     made = 0
     while made < 34:
-        i = made
-        s = float(np.clip(rng.lognormal(math.log(.045), .55), .018, .15)); t = min(PL, s * .6)
-        x = rng.uniform(-4.3, .25); z = -3.72 + s * .8 + abs(rng.normal(0, .23)); a0 = rng.uniform(0, 6.28); n = rng.integers(5, 8)
+        i = made; brick = i % 7 == 3
+        s = float(np.clip(rng.lognormal(math.log(.040), .60), .018, .15)); s = float(np.clip(s, .030, .055)) if brick else s; t = s * .75 if brick else min(PL, s * .6)
+        x = rng.uniform(-4.3, .25); z = -3.72 + s * .8 + abs(rng.normal(0, .23)); a0 = rng.uniform(0, 6.28); n = rng.integers(6, 9); wide = rng.uniform(.5, .95); yaw = rng.uniform(0, 6.28)
         pts = []
         for k in range(n):
-            an = a0 + 6.283 * (k + rng.uniform(-.25, .25)) / n; r_ = s * rng.uniform(.65, 1.0) / 1.2
-            for yy in (0, t): pts.append([r_ * math.cos(an) * (1 - .12 * (yy > 0)), yy, r_ * .8 * math.sin(an) * (1 - .12 * (yy > 0))])
-        if min(math.hypot(x + 4.05, z + 3.28), math.hypot(x + 3.45, z + 3.36), math.hypot(x + 2.62, z + 3.42)) < .36: continue
+            an = a0 + 6.283 * (k + rng.uniform(-.3, .3)) / n; r_ = s * rng.uniform(.62, 1.0) / 1.2; u, v = r_ * math.cos(an), r_ * wide * math.sin(an); u, v = u * math.cos(yaw) - v * math.sin(yaw), u * math.sin(yaw) + v * math.cos(yaw)
+            for yy in (0, t): pts.append([u * (1 - .12 * (yy > 0)), yy, v * (1 - .12 * (yy > 0))])
+        if min(math.hypot(x + 4.05, z + 3.28), math.hypot(x + 3.45, z + 3.36), math.hypot(x + 2.62, z + 3.45)) < .36: continue
         if any(math.hypot(x - c['pos'][0], z - c['pos'][2]) < (s + c['dims'][0]) * .85 for c in R.props if c['id'].startswith('chunk')): continue
         if -.95 < x < .2: continue
         made += 1
-        R.prop(f'chunk_{i:02d}', f'chunk_{i:02d}', 'plaster', round(1300 * 1.9 * (s / 1.2 * .82) ** 2 * t, 5), [0, t / 2, 0], [{'hull': pts}],
+        R.prop(f'chunk_{i:02d}', f'chunk_{i:02d}', 'brick' if brick else 'plaster', round((1900 if brick else 1300) * 2.4 * wide * (s / 1.2 * .82) ** 2 * t, 5), [0, t / 2, 0], [{'hull': pts}],
                (x, .0002, min(z, -2.45)), Q0, look='chunk', dims=[s, t])
     for i, (x, z, yaw) in enumerate(((-4.05, -3.28, 25), (-3.45, -3.36, 190))):
         R.prop(f'rubble_bag_{i}', 'rubble_bag', 'plaster', 24.0, [0, .20, 0], SCANNED['rubble_bag'], (x, .0003, z), Y(yaw))
     for i, (x, z, y_, yaw) in enumerate(((5.15, -2.95, 0, 4), (5.18, -2.93, .1672, -7), (4.55, -3.05, 0, 96))):
         R.prop(f'cement_bag_{i}', 'cement_bag', 'plaster', 25.0, [0, .078, 0], SCANNED['cement_bag'], (x, y_ + .0006, z), Y(yaw))
-    R.prop('sledgehammer', 'sledgehammer', 'steel', 5.4, [0, .85, 0], SCANNED['sledgehammer'], (-2.62, .0085, -3.3715), quat('x', -20.5))
+    h = math.radians(19)      # stood on its head, the end of the handle against the bricks
+    R.prop('sledgehammer', 'sledgehammer', 'steel', 5.4, [0, .85, 0], SCANNED['sledgehammer'], (-2.62, 1.0056 * math.cos(h) + .0452 * math.sin(h) + .0003, -3.765 + .0211 * math.cos(h)), quat('x', 180 - 19))
     R.prop('broom', 'broom', 'pine', 1.1, [0, .32, 0], SCANNED['broom'], (.62, .0120, 3.4325), quat('x', 12))
 
     # draped shop counter in the front corner
@@ -624,7 +625,7 @@ def lamp_shapes():
     return s
 
 
-SCREW = dict(r=.0030, len=.050)     # between the 2.4 mm thread and the 4 mm head
+SCREW = dict(tip=.00214, head=.0040, len=.050, drag=.0006)     # a line laid along head and thread is this far from the axis at the two ends; threads drag as they roll
 
 
 def bench_items(R, rng, bxx, T, bzz):
@@ -640,8 +641,8 @@ def bench_items(R, rng, bxx, T, bzz):
         q = quat('x', an); d = qmat(q) @ np.array([0, 1, 0]); sh.append(bx((bw - .004, .050, t), np.array([0, bh, sz * (bd / 2 - t / 2)]) + d * .0255, q))
     bp = np.array([4.76, T + e, 1.215]); bq = Y(7)
     R.prop('screw_box', 'screw_box', 'cardboard', .042, [0, .035, 0], sh, bp, bq)
-    M = qmat(bq); m = .0042; r, ln = SCREW['r'], SCREW['len']
-    scr = lambda p, q: R.prop(f'screw_{len([1 for p_ in R.props if p_["mesh"] == "screw"]):02d}', 'screw', 'steel', m, [0, .004, 0], [{'cyl': [r, ln / 2]}], p, q)
+    M = qmat(bq); m = .0042; r, ln = (SCREW['tip'] + SCREW['head']) / 2, SCREW['len']
+    scr = lambda p, q: R.prop(f'screw_{len([1 for p_ in R.props if p_["mesh"] == "screw"]):02d}', 'screw', 'steel', m, [0, .004, 0], [{'cyl': [r, ln / 2], 'tip': SCREW['tip'], 'drag': SCREW['drag']}], p, q)
     poses = os.path.join(HERE, 'screws.json')
     if os.path.exists(poses):
         for p, q in json.load(open(poses)): scr(np.array(p), np.array(q))

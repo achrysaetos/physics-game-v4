@@ -15,25 +15,30 @@ const HELPERS: [(usize, usize, Option<usize>); 8] = [
 pub struct Skeleton { pub frames: Vec<Frame>, pub turns: [Q; SEGS] }
 
 impl Skeleton {
-    pub fn of(p: &Person, w: &World) -> Skeleton {
+    /// Without `fingers` those stay where the hand would take them.
+    pub fn of(p: &Person, w: &World, fingers: bool) -> Skeleton {
         let d = &*p.def;
         let mut frames = Vec::with_capacity(BONES);
-        let turns: [Q; SEGS] = std::array::from_fn(|s| w.kin[p.seg[s] as usize].q);
-        let at: [V3; SEGS] = std::array::from_fn(|s| w.origin(p.seg[s]));
+        let now = p.seg.map(|b| w.shown(b));
+        let (at, turns) = (now.map(|x| x.0), now.map(|x| x.1));
         let put = |q: Q, at: V3, rest: V3| Frame::new(q, at - q * rest);
         for s in 0..SEGS { frames.push(put(turns[s], at[s], d.joint(s))); }
-        let bends = p.fingers();
-        for (side, hand) in [("l", HAND_L), ("r", HAND_R)] {
+        if !fingers { for hand in [HAND_L, HAND_R] { for _ in 0..15 { frames.push(frames[hand]); } } }
+        let bends = if fingers { p.fingers() } else { Default::default() };
+        for (side, hand) in [("l", HAND_L), ("r", HAND_R)].into_iter().filter(|_| fingers) {
             for (f, name) in FINGERS.iter().enumerate() {
                 let (Some(j), axis) = (d.fingers.get(side).and_then(|h| h.get(*name)), d.finger_axes.get(side).and_then(|h| h.get(*name)).map_or(V3::Z, |a| arr(*a))) else {
                     for _ in 0..3 { frames.push(frames[hand]); }
                     continue;
                 };
+                let bend = &bends[(hand == HAND_R) as usize][f];
+                let aside = qexp((arr(j[1]) - arr(j[0])).cross(axis).normalize() * bend[3]);
                 let (mut q, mut o, mut from) = (turns[hand], at[hand], d.joint(hand));
                 for k in 0..3 {
                     let joint = arr(j[k]);
                     o += q * (joint - from);
-                    q *= Q::from_axis_angle(axis, bends[(hand == HAND_R) as usize][f][k]);
+                    if k == 0 { q *= aside; }
+                    q *= Q::from_axis_angle(axis, bend[k]);
                     frames.push(put(q, o, joint));
                     from = joint;
                 }

@@ -9,6 +9,7 @@ use crate::engine::Engine;
 use crate::materials::{Family, Mat};
 use crate::room::*;
 use crate::voices::*;
+use super::rubble::Spill;
 use super::{hash_place, key, soft, PAIR, PERSON};
 use std::collections::BTreeMap;
 
@@ -63,6 +64,8 @@ struct Touch {
     /// Lowest and highest load of late, and when it was last pressed.
     span: (f32, f32),
     seen: f64,
+    /// Crumbs rubbed off and not yet fallen, kg.
+    loose: f32,
 }
 
 impl Touch {
@@ -168,7 +171,8 @@ impl Engine {
     }
 
     /// One report of a soft contact: `p` is load N, slip m/s, change of load N, duration s.
-    pub(super) fn press(&mut self, t: f64, ids: (i32, i32), mats: (usize, usize), at: V3, p: [f32; 4], rng: &mut Rng) {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn press(&mut self, t: f64, ids: (i32, i32), mats: (usize, usize), at: V3, n: V3, p: [f32; 4], rng: &mut Rng) {
         let Contact { mine, foot, bare, body, other, other_mat, other_id } = self.contact(ids, mats);
         let load = p[0].abs().min(12_000.0);
         let more = p[2].clamp(-12_000.0, load);
@@ -274,16 +278,19 @@ impl Engine {
             v.squeak(Squeak { pa: q.pa * g, ..q });
         }
         for (f, pa) in &knocks {
-            v.knock(Knock { t: t + rng.uni() as f64 * WINDOW, f: *f, pa: pa * g });
+            v.land(Bump { t: t + rng.uni() as f64 * WINDOW, f: *f, pa: pa * g });
         }
         if bare && other.family != Family::Stone && more > 0.0 && other_id <= 0 {
             self.lean(t, other_mat, more, &knocks, g, at, rng);
         }
-        // Plaster gives up crumbs to whatever slides down it.
+        // Plaster and brick give up crumbs to whatever slides down them.
         if !foot && at[1] > 0.15 && matches!(self.mats.name(other_mat), "plaster" | "brick") {
-            let n = poisson(load * slip * WINDOW as f32 / 12.0, rng);
-            if n > 0 {
-                self.rain(t, e, at, at[1], 2.5 * n as f32, (2500.0, 11_000.0), 0.06, 0.02, *rng);
+            let touch = self.people.touches.entry(k).or_default();
+            touch.loose += 2e-6 * load * slip * WINDOW as f32;
+            if touch.loose > 6e-5 * (0.4 + rng.expo()) {
+                let crumbs = Spill { rho: other.rho, mass: touch.loose, most: 2.8e-3, speed: 0.4, open: (0.3, 1.4), touch: 160e-6, ring: (0.0, 0.0), clings: 0.6 };
+                touch.loose = 0.0;
+                self.shed(t, at, n, &crumbs, 1.0, rng);
             }
         }
     }
@@ -352,7 +359,7 @@ impl Engine {
         let mut when = t;
         for i2 in 0..n {
             let f = f * rng.spread(0.45);
-            self.people.presses[i].knock(Knock { t: when, f, pa: pa * g * rng.spread(0.6) / (1.0 + 0.5 * i2 as f32) });
+            self.people.presses[i].land(Bump { t: when, f, pa: pa * g * rng.spread(0.6) / (1.0 + 0.5 * i2 as f32) });
             when += rng.expo() as f64 * 0.004;
         }
     }

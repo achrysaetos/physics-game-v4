@@ -14,7 +14,7 @@ mod run {
     use sim::person::track::{Skills, ASK, OUT, SELF};
     use std::time::Instant;
 
-    const CLIPS: [(&str, f32); 11] = [("140_*", 4.0), ("77_16*", 3.0), ("77_17*", 1.0), ("77_18*", 1.0), ("114_02*", 1.0), ("114_11*", 0.5), ("111_06*", 0.5), ("111_07*", 3.0), ("113_08*", 3.0), ("111_03*", 5.0), ("*", 0.0)];
+    const CLIPS: [(&str, f32); 7] = [("140_01+", 1.0), ("140_03+", 1.0), ("140_04+", 1.0), ("140_08+", 1.0), ("140_09+", 1.0), ("77_16+", 1.0), ("*", 0.0)];
     fn share(n: &str) -> f32 { CLIPS.iter().find(|(p, _)| p.strip_suffix('*').map_or(*p == n, |q| n.starts_with(q))).unwrap().1 }
 
     fn each<R: Send>(w: &mut [Worker], f: impl Fn(usize, &mut Worker) -> R + Sync) -> Vec<R> {
@@ -38,7 +38,8 @@ mod run {
         let mut rng = Rng::new(7);
         let mut g = Gym::new(envs, threads, 1000.0, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(), &clip, &w, &mats);
         g.lesson = Lesson::Rise;
-        g.task = Task { push: 25.0, vary: 0.8, hurt: 0.15, load: 0.2, effort: 1.0, hop: 0.0, arms: 0.0, aim: 0.0, jolt: 0.1, fell: 0.0, fade: 0.0, wall: 0.0, fallen: 0.6 };
+        g.task = Task { push: 25.0, vary: 0.8, hurt: 0.15, load: 0.2, effort: 1.0, hop: 0.0, arms: 0.0, aim: 0.0, jolt: 0.1, fell: 0.0, fade: 0.0, wall: 0.0, fallen: 0.6, crawl: 0.0, zeal: sim::person::track::ZEAL };
+        if let Ok(x) = std::env::var("FALLEN") { g.task.fallen = x.parse().unwrap(); g.task.push = 0.0; g.task.hurt = 0.0; g.task.load = 0.0; g.task.vary = 0.3; g.task.jolt = 0.0; }
         g.drop(128);
         std::fs::create_dir_all(&dir).unwrap();
         let mut pupil = match std::fs::read(&last) { Ok(b) => Mind { kind: Kind::One, nets: vec![Net::import(&b, 3e7)] }, _ => Mind::one(&elder, &[512, 384, 256], &mut rng) };
@@ -54,6 +55,7 @@ mod run {
         let (t0, mut it, mut far, mut ends, mut up, mut lost, mut score) = (Instant::now(), 0usize, 0.0, 0, 0, 0, 0.0f64);
         let first: usize = get("--shown", "600").parse().unwrap();
         let mut size = 0.0;
+        let (mut lead, mut alone) = (vec![0f32; envs], vec![true; envs]);
         let lr: f32 = get("--lr", "5e-4").parse().unwrap();
         while t0.elapsed().as_secs_f64() < minutes * 60.0 {
             let speak = |team: &mut [Worker], m: &Mind, x: &[f32], o: &mut [f32], n: &[f32]| {
@@ -72,11 +74,16 @@ mod run {
             pupil.learn(&gr, [lr * slow, 0.0]);
             for (w, g) in desks.iter_mut().zip(gr) { w.gm = g; }
             speak(&mut desks, &pupil, &sees, &mut act, &noise);
-            // The elder drives one body in eight, and more at first, so the pupil also hears about places it cannot reach.
-            let led = if it < first { 8 } else { 1 };
-            for e in 0..envs { if e % 8 < led { for j in 0..OUT { act[e * OUT + j] = said[e * OUT + j] + if e % 16 < 8 { 0.0 } else { 0.1 * rng.normal() as f32 }; } } }
+            // The elder starts half of the lives and hands over somewhere on the way, so the pupil practises the end of it too.
+            for e in 0..envs { if it < first || lead[e] > 0.0 { lead[e] -= 0.02; for j in 0..OUT { act[e * OUT + j] = said[e * OUT + j] + if e % 16 < 8 { 0.0 } else { 0.1 * rng.normal() as f32 }; } } }
             g.step(&act, &mut obs, &mut pri, &mut rew, &mut done, &mut lst, &mut info, &mut state);
-            for e in 0..envs { score += rew[e] as f64; if e % 8 >= led || led == 8 { if done[e] > 0 { ends += 1; if done[e] == 1 { lost += 1; } else if done[e] == 5 { up += 1; } } } }
+            for e in 0..envs {
+                score += rew[e] as f64;
+                if done[e] == 0 { continue; }
+                if alone[e] || it < first { ends += 1; if done[e] == 1 { lost += 1; } else if done[e] == 5 { up += 1; } }
+                alone[e] = rng.f() < 0.5;
+                lead[e] = if alone[e] { 0.0 } else { rng.f() as f32 * 3.0 };
+            }
             it += 1;
             if it % 100 == 0 {
                 let n = ends.max(1) as f64;
