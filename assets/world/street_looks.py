@@ -14,7 +14,7 @@ def pale(*want, rough=1.0, mat='pine', core='core_endgrain'): return L('s_gloss'
 def iron(*want, rough=1.0, mat='steel'): return L('s_iron', mat, 'core_' + mat, rep=(1.2, 1.2), color=on(IRON, want), rough=rough)
 def steel(*want, rough=1.0, mat='steel'): return L('s_steel', mat, 'core_' + mat, rep=(1.2, 1.2), color=on(STEEL, want), rough=rough)
 def tiles(*want): return L('s_tiles', 'tile', 'core_tile', rep=(1.2, 1.2), color=on(TILE, want))
-def plain(mat, core, *want, rough=1.0): return L('s_plain', mat, core, rep=(1.2, 1.2), color=on(PLAIN, want), rough=rough)
+def plain(mat, core, *want, rough=1.0): return L('s_soft', mat, core, rep=(1.2, 1.2), color=on(PLAIN, want), rough=rough)
 
 
 LOOKS = {
