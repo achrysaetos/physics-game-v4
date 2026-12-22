@@ -85,6 +85,9 @@ pub struct Gun {
     /// Shots so far and the last of them.
     pub fired: u32,
     pub last: Option<Shot>,
+    /// Muzzle in gun axes when the last bullet left it, and how many recent shots' heat the barrel still holds.
+    pub nose: V3,
+    pub warm: f64,
 }
 
 /// A cartridge or case out in the world.
@@ -125,7 +128,7 @@ pub fn add(w: &mut World, mech: Pistol, pos: V3, q: Q) -> usize {
     let base = put(&shape.magazine, polymer, 0.0);
     w.colliders[frame[1] as usize].mat = polymer;
     if mech.magazine().is_none() { for &c in &base { w.colliders[c as usize].alive = false; } }
-    w.guns.push(Gun { body, mech, touch: Touch::default(), shape, slide, base, slide_at, fired: 0, last: None });
+    w.guns.push(Gun { body, mech, touch: Touch::default(), shape, slide, base, slide_at, fired: 0, last: None, nose: V3::ZERO, warm: 0.0 });
     w.guns.len() - 1
 }
 
@@ -272,6 +275,8 @@ impl Gun {
         let at = self.pose(w);
         let q = at.rotation;
         if let Some(m) = out.muzzle {
+            self.nose = m.pos;
+            self.warm += 1.0;
             let m = Muzzle { pos: at.transform_point(m.pos), dir: q * m.dir, vel: q * m.vel, ..m };
             self.fired += 1;
             self.last = Some(Shot { tick: w.tick, at: m });
