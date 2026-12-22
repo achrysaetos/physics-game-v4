@@ -1,0 +1,191 @@
+//! What the outside sees of a world, as flat arrays. Layouts are in docs/CONTRACTS.md and web/src/render/frame.ts.
+use crate::body::Tag;
+use crate::damage::{Look, Mark3};
+use crate::math::*;
+use crate::person::SEGS;
+use crate::world::*;
+
+pub const COUNT: usize = 16;
+/// Index of each array in `Views::of`.
+pub mod id {
+    pub const BODIES: usize = 0;
+    pub const BONES: usize = 1;
+    pub const FINGERS: usize = 2;
+    pub const FACE: usize = 3;
+    /// 9 each: person, then the 8 of `PersonView.wounds`.
+    pub const WOUNDS: usize = 4;
+    pub const GUNS: usize = 5;
+    pub const ROUNDS: usize = 6;
+    pub const BULLETS: usize = 7;
+    pub const SHARDS: usize = 8;
+    pub const MARKS: usize = 9;
+    pub const GRAINS: usize = 10;
+    pub const LIGHT: usize = 11;
+    pub const EVENTS: usize = 12;
+    pub const PANES: usize = 13;
+    /// Extinction per metre in every cell of the room, 48 x 13 x 30, or nothing in clear air.
+    pub const AIR: usize = 14;
+    /// Who lies where for picking: one body id for each row of BODIES.
+    pub const IDS: usize = 15;
+}
+
+/// While the crack front runs the pane is drawn as one sheet; after that every shard is drawn on its own.
+const CRACKING: f64 = 0.0018;
+
+#[derive(Default)]
+pub struct Views { pub of: [Vec<f32>; COUNT] }
+
+fn pose(o: &mut Vec<f32>, x: V3, q: Q) { for v in [x.x, x.y, x.z, q.x, q.y, q.z, q.w] { o.push(v as f32); } }
+fn put(o: &mut Vec<f32>, v: &[f64]) { for x in v { o.push(*x as f32); } }
+fn vec(o: &mut Vec<f32>, v: V3) { put(o, &[v.x, v.y, v.z]); }
+
+impl Views {
+    /// `since` is the tick of the last frame shown. Flash light and events are moved out of the world.
+    pub fn fill(&mut self, w: &mut World, since: u64) {
+        for v in &mut self.of { v.clear(); }
+        let h = w.rates.h;
+        let of = &mut self.of;
+        for i in 1..w.bodies.len() {
+            let b = &w.bodies[i];
+            if !b.alive { continue; }
+            match b.tag {
+                Tag::Prop(d) => { of[id::BODIES].push(d as f32); pose(&mut of[id::BODIES], w.origin(i as u32), w.kin[i].q); of[id::IDS].push(i as f32); }
+                Tag::Round(k) => { of[id::ROUNDS].push((k % 6) as f32); pose(&mut of[id::ROUNDS], w.origin(i as u32), w.kin[i].q); of[id::ROUNDS].push(0.0); }
+                _ => {}
+            }
+        }
+        for p in &w.people {
+            for s in 0..SEGS { pose(&mut of[id::BONES], w.origin(p.seg[s]), w.kin[p.seg[s] as usize].q); }
+            let grip = p.harm.grip(w.tick, h);
+            for hand in 0..2 { for f in 0..5 {
+                let rest = [0.18, 0.24, 0.30, 0.34, 0.38][f];
+                of[id::FINGERS].push((rest + 0.10 * (1.0 - p.tone * grip[hand])) as f32);
+            } }
+            put(&mut of[id::FACE], &p.harm.face());
+            for o in &p.harm.openings {
+                of[id::WOUNDS].push(p.id as f32);
+                of[id::WOUNDS].push(o.seg as f32);
+                vec(&mut of[id::WOUNDS], o.at);
+                put(&mut of[id::WOUNDS], &[o.radius, o.lost, (w.tick - o.born) as f64 * h, o.seed]);
+            }
+        }
+        for f in &w.damage.flying {
+            // Inside a wall it is out of sight.
+            if f.wait > 0.0 { continue; }
+            vec(&mut of[id::BULLETS], f.b.pos);
+            vec(&mut of[id::BULLETS], f.b.vel);
+            put(&mut of[id::BULLETS], &[f.b.kind.load().calibre, f.b.deform]);
+        }
+        for s in &w.damage.panes {
+            if s.pane.whole() || w.time() - s.crazed_at < CRACKING { continue; }
+            for k in 0..s.pane.shards.len() {
+                if !s.pane.is_standing(k) { continue; }
+                let (x, q) = s.pane.pose(k);
+                of[id::SHARDS].push(s.defs[k] as f32);
+                pose(&mut of[id::SHARDS], x, q);
+            }
+        }
+        for (i, c) in w.debris.chips.iter().enumerate() {
+            if !c.alive { continue; }
+            let (x, q) = c.pose(w, w.debris.lag(w, i as u32));
+            of[id::SHARDS].push(c.def as f32);
+            pose(&mut of[id::SHARDS], x, q);
+        }
+        for m in &w.damage.marks {
+            of[id::MARKS].push(m.kind as f32);
+            of[id::MARKS].push(m.body as f32);
+            for v in [m.pos, m.n, m.t] { vec(&mut of[id::MARKS], v); }
+            put(&mut of[id::MARKS], &[m.size, m.depth, m.seed]);
+        }
+        for s in w.specks.live() {
+            vec(&mut of[id::GRAINS], s.now(w));
+            put(&mut of[id::GRAINS], &[s.size, s.opacity, (s.kind + 16 * s.mat as u32) as f64, s.heat, s.seed]);
+        }
+        // Light of one flash within one frame is one entry.
+        let mut last = u32::MAX;
+        for g in w.damage.glow.drain(..) {
+            let l = &mut of[id::LIGHT];
+            if g.id == last { let n = l.len(); l[n - 2] += g.joules as f32; continue; }
+            last = g.id;
+            vec(l, g.pos);
+            vec(l, g.dir);
+            put(l, &[g.joules, g.kelvin]);
+        }
+        for e in w.events.drain(..) { of[id::EVENTS].extend(e.pack(since, h)); }
+        let now = w.time();
+        for s in &w.damage.panes {
+            let p = &s.pane;
+            let at = p.strikes.first().map_or([0.0, 0.0], |k| [k.at.x, k.at.y]);
+            let state = if p.whole() { 0.0 } else if now - s.crazed_at < CRACKING { 1.0 } else { 2.0 };
+            put(&mut of[id::PANES], &[state, at[0], at[1], p.shards.first().map_or(0.0, |s| (s.dice.seed & 0xffff) as f64), now - s.crazed_at, p.spec.dice_size().min(0.05), 0.0, 0.0]);
+        }
+        w.air.room(&mut of[id::AIR]);
+    }
+}
+
+fn mesh(o: &mut Vec<f32>, m: &failure::Mesh) {
+    o.push(m.pos.len() as f32);
+    for p in &m.pos { o.extend(p); }
+    for n in &m.nrm { o.extend(n); }
+    for l in &m.layer { o.push(*l as f32); }
+    o.extend(&m.amount);
+    o.push(m.tri.len() as f32);
+    for t in &m.tri { o.extend(t.map(|i| i as f32)); }
+}
+
+fn frame(o: &mut Vec<f32>, f: &failure::Frame) { for v in [f.o, f.u, f.v, f.n] { vec(o, v); } }
+fn outline(o: &mut Vec<f32>, p: &[parry3d_f64::glamx::DVec2]) { o.push(p.len() as f32); for q in p { put(o, &[q.x, q.y]); } }
+
+/// material, prop or -1, front frame, front cut, 0 or 1 and the back frame and cut, mesh.
+pub fn scar(o: &mut Vec<f32>, s: &Mark3) {
+    o.clear();
+    put(o, &[s.mat as f64, s.prop as f64]);
+    frame(o, &s.scar.frame);
+    outline(o, &s.geometry.cut_front);
+    match &s.scar.back {
+        Some((f, _)) => { o.push(1.0); frame(o, f); outline(o, &s.geometry.cut_back); }
+        None => o.push(0.0),
+    }
+    mesh(o, &s.geometry.mesh);
+}
+
+/// material, then 0 and a mesh, or 1 and a raft: centre, thickness, die pitch, strike, seed, outline.
+pub fn def(o: &mut Vec<f32>, d: &crate::damage::Def) {
+    o.clear();
+    o.push(d.mat as f32);
+    match &d.look {
+        Look::Mesh(m) => { o.push(0.0); mesh(o, m); }
+        Look::Raft(s) => {
+            o.push(1.0);
+            put(o, &[s.centre.x, s.centre.y, s.thick, s.dice.pitch, s.dice.origin.x, s.dice.origin.y, (s.dice.seed & 0xffff) as f64]);
+            outline(o, &s.poly);
+        }
+    }
+}
+
+/// Lines for the physics overlay, 7 each: from, to, colour index. See `OVERLAY_COLORS`.
+pub fn overlay(o: &mut Vec<f32>, w: &World) {
+    o.clear();
+    let mut line = |a: V3, b: V3, c: f32| { vec(o, a); vec(o, b); o.push(c); };
+    for (_, a, b) in &w.damage.paths { line(*a, *b, 1.0); }
+    for p in &w.people {
+        for s in 1..SEGS { line(w.origin(p.seg[crate::person::PARENT[s]]), w.origin(p.seg[s]), 6.0); }
+        for &j in &p.joint {
+            let j = &w.joints[j as usize];
+            let k = &w.kin[j.b as usize];
+            let at = k.x + k.rot * j.lb;
+            let t = w.kin[j.a as usize].rot * (M3::from_quat(j.fa) * j.tau);
+            line(at, at + t / 400.0, 5.0);
+        }
+        let (c, v) = p.com(w);
+        line(c, v3(c.x, p.balance.floor, c.z), 4.0);
+        line(c, c + v * 0.25, 4.0);
+    }
+    for &i in &w.active {
+        let p = &w.pairs[i as usize];
+        if !p.touching { continue; }
+        let at = w.kin[p.a as usize].x + p.ca_r;
+        line(at, at + (p.n * p.load() + p.lt) / w.rates.h / 1500.0, 3.0);
+    }
+}
+

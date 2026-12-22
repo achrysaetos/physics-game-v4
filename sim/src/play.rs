@@ -1,0 +1,219 @@
+//! A running game: the world, everything that was put into it, and the last ten seconds to go back to.
+//! Rewinding restores a saved world and plays the same input again, so what comes back is what happened.
+use crate::joint::Hold;
+use crate::math::*;
+use crate::person;
+use crate::view::{self, Views};
+use crate::world::*;
+use std::collections::VecDeque;
+
+/// Seconds between saved worlds, and how many are kept.
+const KEY: f64 = 0.1;
+const KEYS: usize = 103;
+
+/// One thing the player, or a script in the player's place, does at one tick.
+#[derive(Clone, Copy, Debug)]
+pub struct Input { pub kind: u32, pub a: [f64; 8] }
+
+pub mod input {
+    /// person, ground velocity x and z, heading, crouch.
+    pub const WALK: u32 = 1;
+    /// person, point.
+    pub const AIM: u32 = 2;
+    /// person, 0 to 1.
+    pub const TRIGGER: u32 = 3;
+    pub const RELOAD: u32 = 4;
+    pub const DROP: u32 = 5;
+    /// body, point, strength in newtons.
+    pub const GRAB: u32 = 6;
+    /// point.
+    pub const HAUL: u32 = 7;
+    pub const RELEASE: u32 = 8;
+    /// body, point, impulse.
+    pub const SHOVE: u32 = 9;
+}
+
+pub struct Play {
+    pub world: World,
+    log: Vec<(u64, Input)>,
+    keys: VecDeque<World>,
+    /// Newest tick reached. The world is behind it while looking back.
+    head: u64,
+    next: usize,
+    views: Views,
+    seen: u64,
+    blob: Vec<f32>,
+}
+
+impl Play {
+    pub fn new(world: World) -> Self {
+        let head = world.tick;
+        let mut p = Play { world, log: vec![], keys: VecDeque::new(), head, next: 0, views: Views::default(), seen: head, blob: vec![] };
+        p.keys.push_back(p.world.clone());
+        p
+    }
+
+    fn every(&self) -> u64 { (KEY / self.world.rates.h).round() as u64 }
+
+    /// New input while looking back starts a new future from there.
+    pub fn input(&mut self, i: Input) {
+        let t = self.world.tick;
+        if t < self.head {
+            self.log.truncate(self.next);
+            self.keys.retain(|k| k.tick <= t);
+            self.head = t;
+        }
+        self.log.push((t, i));
+    }
+
+    pub fn run(&mut self, ticks: u64) {
+        let every = self.every();
+        for _ in 0..ticks {
+            while self.next < self.log.len() && self.log[self.next].0 <= self.world.tick {
+                let i = self.log[self.next].1;
+                self.next += 1;
+                apply(&mut self.world, i);
+            }
+            self.world.step();
+            if self.world.tick > self.head {
+                self.head = self.world.tick;
+                if self.world.tick % every == 0 {
+                    let mut k = self.world.clone();
+                    k.events.clear();
+                    k.damage.glow.clear();
+                    self.keys.push_back(k);
+                    if self.keys.len() > KEYS { self.keys.pop_front(); }
+                }
+            }
+        }
+    }
+
+    pub fn oldest(&self) -> u64 { self.keys.front().map_or(self.head, |k| k.tick) }
+
+    /// Go to any tick between the oldest saved world and the newest one reached.
+    pub fn seek(&mut self, tick: u64) {
+        let tick = tick.clamp(self.oldest(), self.head);
+        let k = self.keys.iter().rposition(|k| k.tick <= tick).unwrap_or(0);
+        if tick < self.world.tick || self.keys[k].tick > self.world.tick {
+            self.world = self.keys[k].clone();
+            let t = self.world.tick;
+            self.next = self.log.partition_point(|l| l.0 < t);
+        }
+        while self.world.tick < tick { self.run(1); }
+        self.world.events.clear();
+        self.world.damage.glow.clear();
+        self.seen = self.world.tick;
+    }
+}
+
+fn apply(w: &mut World, i: Input) {
+    let a = i.a;
+    let p = v3(a[1], a[2], a[3]);
+    match i.kind {
+        input::WALK => {
+            let n = a[0] as usize;
+            if n >= w.people.len() { return; }
+            let c = w.people[n].com(w).0;
+            let q = &mut w.people[n];
+            let moving = |v: [f64; 2]| v[0].abs() + v[1].abs() > 0.05;
+            let v = [a[1], a[2]];
+            if moving(q.cmd.vel) && !moving(v) { q.cmd.anchor = [c.x, c.z]; }
+            q.cmd = person::Command { vel: v, heading: a[3], crouch: a[4], anchor: q.cmd.anchor };
+        }
+        input::GRAB => {
+            let b = a[0] as u32;
+            if b == 0 || b as usize >= w.bodies.len() { return; }
+            w.wake(b);
+            let k = &w.kin[b as usize];
+            let mut t = Hold::new(0, b, p, k.rot.transpose() * (p - k.x), Q::IDENTITY);
+            t.k = 4000.0;
+            t.c = 250.0;
+            t.f_max = a[4];
+            t.t_max = 0.0;
+            w.holds.push(t);
+            w.hand = Some(w.holds.len() as u32 - 1);
+        }
+        input::HAUL => if let Some(h) = w.hand {
+            let b = w.holds[h as usize].b;
+            w.wake(b);
+            w.holds[h as usize].la = v3(a[0], a[1], a[2]);
+        },
+        input::RELEASE => if let Some(h) = w.hand.take() { w.holds[h as usize].alive = false; },
+        100..=102 => {
+            let (kind, speed, gas) = [(failure::Kind::Nine, 360.0, 0.35e-3), (failure::Kind::FiveFiveSix, 900.0, 1.65e-3), (failure::Kind::Buck, 400.0, 1.9e-3)][i.kind as usize - 100];
+            let dir = v3(a[4], a[5], a[6]).normalize();
+            w.fire(&crate::damage::Muzzle { kind, gun: i.kind - 100, dt: 0.0, pos: p, dir, vel: dir * speed, gas_mass: gas, gas_pressure: 35e6, gas_temperature: 1400.0 });
+        }
+        input::SHOVE => w.impulse_at(a[0] as u32, p, v3(a[4], a[5], a[6])),
+        _ => {}
+    }
+}
+
+/// `host` comes from `sim_new` and is used up: spawn people and set brains first.
+#[no_mangle]
+pub unsafe extern "C" fn play_new(host: *mut crate::ffi::Host, settle: f64) -> *mut Play {
+    let mut w = Box::from_raw(host).world;
+    // Things find their rest before anyone looks.
+    w.record_events = false;
+    for _ in 0..(settle / w.rates.h) as u64 { w.step(); }
+    w.record_events = true;
+    w.events.clear();
+    Box::into_raw(Box::new(Play::new(w)))
+}
+#[no_mangle]
+pub unsafe extern "C" fn play_free(p: *mut Play) { drop(Box::from_raw(p)); }
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn play_input(p: *mut Play, kind: u32, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64) { (*p).input(Input { kind, a: [a, b, c, d, e, f, g, 0.0] }); }
+#[no_mangle]
+pub unsafe extern "C" fn play_run(p: *mut Play, ticks: u32) { (*p).run(ticks as u64); }
+#[no_mangle]
+pub unsafe extern "C" fn play_seek(p: *mut Play, tick: f64) { (*p).seek(tick.max(0.0) as u64); }
+/// 0 now, 1 newest tick, 2 oldest tick that can be gone back to.
+#[no_mangle]
+pub unsafe extern "C" fn play_tick(p: *mut Play, which: u32) -> f64 { let p = &*p; (match which { 0 => p.world.tick, 1 => p.head, _ => p.oldest() }) as f64 }
+#[no_mangle]
+pub unsafe extern "C" fn play_view(p: *mut Play) { let p = &mut *p; p.views.fill(&mut p.world, p.seen); p.seen = p.world.tick; }
+#[no_mangle]
+pub unsafe extern "C" fn play_ptr(p: *mut Play, which: u32) -> *const f32 { (&(*p).views.of)[which as usize].as_ptr() }
+#[no_mangle]
+pub unsafe extern "C" fn play_len(p: *mut Play, which: u32) -> usize { (&(*p).views.of)[which as usize].len() }
+/// How many scars (0) and loose-piece shapes (1) there are.
+#[no_mangle]
+pub unsafe extern "C" fn play_count(p: *mut Play, which: u32) -> usize { let d = &(*p).world.damage; if which == 0 { d.scars.len() } else { d.defs.len() } }
+/// A number that names one scar or shape whatever was undone and done again since.
+#[no_mangle]
+pub unsafe extern "C" fn play_name(p: *mut Play, which: u32, i: u32) -> f64 {
+    let d = &(*p).world.damage;
+    (if which == 0 { d.scars[i as usize].name } else { d.defs[i as usize].name } & ((1 << 52) - 1)) as f64
+}
+/// Fills the blob with one scar (0), shape (1) or the overlay (2) and returns its length; read it at `play_blob`.
+#[no_mangle]
+pub unsafe extern "C" fn play_describe(p: *mut Play, which: u32, i: u32) -> usize {
+    let p = &mut *p;
+    match which {
+        0 => view::scar(&mut p.blob, &p.world.damage.scars[i as usize]),
+        1 => view::def(&mut p.blob, &p.world.damage.defs[i as usize]),
+        _ => view::overlay(&mut p.blob, &p.world),
+    }
+    p.blob.len()
+}
+#[no_mangle]
+pub unsafe extern "C" fn play_blob(p: *mut Play) -> *const f32 { (*p).blob.as_ptr() }
+#[no_mangle]
+pub unsafe extern "C" fn play_body(p: *mut Play, person: u32, seg: u32) -> u32 { (&(*p).world.people)[person as usize].seg[seg as usize] }
+/// Where the middle of a person's segment is.
+#[no_mangle]
+pub unsafe extern "C" fn play_where(p: *mut Play, person: u32, seg: u32, axis: u32) -> f64 {
+    let w = &(*p).world;
+    let x = w.kin[w.people[person as usize].seg[seg as usize] as usize].x;
+    [x.x, x.y, x.z][axis as usize]
+}
+/// Fingerprint of the motion state, split in two halves that fit a double.
+#[no_mangle]
+pub unsafe extern "C" fn play_hash(p: *mut Play, high: u32) -> f64 { let x = (*p).world.hash(); (if high != 0 { x >> 32 } else { x & 0xffff_ffff }) as f64 }
+
+/// Fire a shot without a gun, for scripts that test bullets alone.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn play_shot(p: *mut Play, kind: u32, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64) { (*p).input(Input { kind: 100 + kind, a: [0.0, x, y, z, dx, dy, dz, 0.0] }); }

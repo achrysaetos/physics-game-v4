@@ -69,6 +69,8 @@ pub struct World {
     pub debris: Debris,
     pub specks: Specks,
     pub air: Air,
+    /// The player's hold on something, an index into `holds`.
+    pub hand: Option<u32>,
     /// Contacts that ended their first few milliseconds during this step.
     pub knocks: Vec<Knock>,
 }
@@ -92,7 +94,7 @@ impl World {
             events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], awake_joints: vec![],
             statics: Arc::new(Grid::default()), sleepers: Arc::new(Grid::default()), movers: Arc::new(Grid::default()), tracking: false,
             grid_dirty: true, sleep_dirty: true, next_group: 1,
-            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), air: Air::default(), knocks: vec![],
+            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), air: Air::default(), knocks: vec![], hand: None,
         };
         w.add_body(0.0, V3::ZERO, M3::ZERO, V3::ZERO, Q::IDENTITY, Tag::Static);
         w

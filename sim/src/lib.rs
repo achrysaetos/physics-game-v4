@@ -12,7 +12,9 @@ pub mod person;
 pub mod train;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod film;
+pub mod play;
 pub mod scene;
 pub mod specks;
 pub mod ffi;
+pub mod view;
 pub mod world;
