@@ -16,7 +16,7 @@ import grainsFs from './glsl/grains.frag.glsl?raw';
 
 const MOTES = 26000;
 /** Extinction per metre of the dust that never settles: people have been cutting and sanding here. */
-const HAZE = 0.0105;
+const HAZE = 0.0078;
 const quad = (): THREE.InstancedBufferGeometry => {
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));

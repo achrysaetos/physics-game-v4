@@ -17,6 +17,7 @@ import aroundFs from './glsl/around.frag.glsl?raw';
 import bloomUpFs from './glsl/bloomup.frag.glsl?raw';
 import toneFs from './glsl/tone.frag.glsl?raw';
 import resolveFs from './glsl/resolve.frag.glsl?raw';
+import nearTilesFs from './glsl/neartiles.frag.glsl?raw';
 import dofFs from './glsl/dof.frag.glsl?raw';
 import tileFs from './glsl/tilemax.frag.glsl?raw';
 import pickFs from './glsl/pick.frag.glsl?raw';
@@ -119,12 +120,12 @@ class ShopRenderer implements Renderer {
   private history!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private bloom: THREE.WebGLRenderTarget[] = [];
   private leaning: Leaning[] = [];
-  private around!: THREE.WebGLRenderTarget;
+  private around!: THREE.WebGLRenderTarget; private near!: THREE.WebGLRenderTarget;
   private picture!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private tiles!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private occlusion!: THREE.WebGLRenderTarget; private air!: THREE.WebGLRenderTarget;
 
-  private readonly pass: Record<'ao' | 'aoFilter' | 'sunMask' | 'sunFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'resolve' | 'dof' | 'tiles' | 'motion' | 'down' | 'up' | 'around' | 'tone', Pass>;
+  private readonly pass: Record<'ao' | 'aoFilter' | 'sunMask' | 'sunFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'resolve' | 'dof' | 'near' | 'tiles' | 'motion' | 'down' | 'up' | 'around' | 'tone', Pass>;
   private readonly tex: Record<'gAlbedo' | 'gNormal' | 'gMotion' | 'gIndirect' | 'gParams' | 'gDepth' | 'uAo' | 'uSun' | 'uRaw' | 'uLit' | 'uSsr' | 'uOcclusion' | 'uAir', THREE.IUniform<THREE.Texture | null>>;
   private readonly flash: Flash;
   private readonly haze: Air;
@@ -203,7 +204,8 @@ class ShopRenderer implements Renderer {
       composite: new Pass('composite', glsl(lightChunk, probesChunk, compositeFs), all),
       taa: new Pass('taa', glsl(postChunk, taaFs), { ...all, uColor: t(), uHistory: t(), uStill: u(0), uReset: u(1), uHistoryScale: u(1) }),
       resolve: new Pass('resolve', glsl(postChunk, resolveFs), { ...all, ...this.haze.lens, uHistory: t() }),
-      dof: new Pass('dof', glsl(dofFs), { ...all, uSource: t(), uMaxCoc: u(0) }),
+      dof: new Pass('dof', glsl(dofFs), { ...all, uSource: t(), uNear: t() }),
+      near: new Pass('near-blur', glsl(nearTilesFs), { ...all, uSource: t(), uTile: u(16) }),
       tiles: new Pass('tile-max', glsl(tileFs), { ...all, uSource: t(), uStage: u(0), uShutter: u(0.5), uTile: u(TILE) }),
       motion: new Pass('motion-blur', glsl(motionFs), { ...all, uSource: t(), uTiles: t(), uShutter: u(0.5) }),
       down: new Pass('bloom-down', glsl(bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
@@ -231,6 +233,7 @@ class ShopRenderer implements Renderer {
       this.picture = [target(width, height, [{}]), target(width, height, [{}])];
       this.bloom = []; this.around?.dispose();
       for (let i = 0, bw = width, bh = height; i < 6; i++) { bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); this.bloom.push(target(bw, bh, [{}])); }
+      this.near?.dispose(); this.near = target(Math.ceil(width / 16), Math.ceil(height / 16), [{ format: THREE.RedFormat }]);
       this.around = target(this.bloom[3]!.width, this.bloom[3]!.height, [{ format: THREE.RGFormat, filter: THREE.NearestFilter }]);
       this.out.value.set(width, height);
       this.reset = true;
@@ -549,7 +552,9 @@ class ShopRenderer implements Renderer {
       const lens = this.haze.lens.uLens!.value as number, focus = this.view.focus;
       const most = Math.min(40, lens * Math.max(Math.abs(1 - focus / this.view.near), Math.abs(1 - focus / this.view.far)));
       if (most > 0.8) {
-        const q = this.pass.dof.material.uniforms; q.uSource!.value = now.texture; q.uMaxCoc!.value = most;
+        const q = this.pass.dof.material.uniforms, n = this.pass.near.material.uniforms;
+        n.uSource!.value = now.texture; this.pass.near.run(r, this.near);
+        q.uSource!.value = now.texture; q.uNear!.value = this.near.texture;
         this.pass.dof.run(r, spare); swap();
       }
       if (shutter > 0) {
