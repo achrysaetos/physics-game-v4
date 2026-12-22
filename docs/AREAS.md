@@ -4,7 +4,7 @@ The shop is one place. Others load beside it, each as its own package, and never
 
 | Id | Place | State |
 |---|---|---|
-| `street` | both footways, the road, the side street that runs at the sun, the shop's upper floors, its neighbours, two corner buildings, the passage beside the shop | being built |
+| `street` | both footways, the road, the side street that runs at the sun, the shop's upper floors, its neighbours, two corner buildings, the passage beside the shop | works; what falls short is [below](#what-is-left-in-the-street) |
 | `yard` | the walled yard behind the fire door, at the head of the passage; needs `street` | laid out |
 
 ## Opening one
@@ -56,6 +56,22 @@ On an M1 MacBook Air the shop alone just reaches 60 pictures a second at the low
 ## Building it
 
 From `assets/world`, with Blender's Python: `build.py street` writes the layout, `street_art.py` the shapes and `static.glb`, `sky.py` the sky, `far.py 24` the far houses, `light.py street` the baked light (all of these need the mesh of `street_art.py`, and `far.py` and `light.py` the sky). `view.py 24 960 front down north` renders it with the shop behind its windows; look at those before looking at the game. The yard has `build.py yard`, `yard_art.py`, `light.py yard`.
+
+## Looking at it and testing it
+
+- Films: `node tools/capture.mjs takes/stroll.mjs OUT` (an ordinary minute), `takes/roadside.mjs` (a gunfight; its arguments say who is hit and which pane), `takes/street.mjs` with `at=marks` (bullets into brick, tile, glass, road and a man). Stills: `tools/shot.mjs` with `page=world=street`.
+- People, falls, litter: `cargo test --test outdoors --test street` in `sim`; `examples/street.rs walk` measures every course.
+- Sound: `cargo test --test street` and `street.py` in `sound`.
+- The shop unchanged: `examples/same.rs` for the simulation, `web/tools/same.mjs note` before and `check` after for the pictures, `sound/same.mjs` for the sound.
+
+## What is left in the street
+
+- The shop's front door and fire door do not open, so nobody goes in or out.
+- Past the built street the ground is one plain colour, and the brickwork's paint repeats where a long wall is seen at once.
+- People who run now and then trip along the kerb's edge and in the tight way round the skip. A limb can press 35 mm into a bollard for a moment.
+- Broken tempered glass makes a round outdoors about twice as dear to simulate as one in the shop.
+- Only the first area has its own light grid, and `drops` is not read yet; the yard needs both (`areas/light.md`).
+- Its speed on a Mac has not been measured.
 
 ## Who does what
 

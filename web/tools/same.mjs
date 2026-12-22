@@ -57,7 +57,7 @@ for (const name of only) {
   console.error(`${name} ${((Date.now() - from) / 1000).toFixed(1)} s`);
 }
 await gather();
-if (only.length === Object.keys(STILLS).length) { now.shaders = md5([...shaders].map(md5).sort().join()); fs.writeFileSync(path.join(dir, `shaders${mode === 'note' ? '' : '-now'}.txt`), [...shaders].sort().join('\n=====\n')); }
+{ now.shaders = md5([...shaders].map(md5).sort().join()); fs.writeFileSync(path.join(dir, `shaders${mode === 'note' ? '' : '-now'}.txt`), [...shaders].sort().join('\n=====\n')); }
 await browser.close(); await server.close(); fs.rmSync(cacheDir, { recursive: true, force: true });
 if (mode === 'note') { fs.writeFileSync(file, JSON.stringify(now, null, 1)); console.log(`${Object.keys(now).length} noted in ${file}, ${shaders.size} shaders`); }
 else {
