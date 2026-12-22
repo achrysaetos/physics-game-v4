@@ -171,7 +171,7 @@ def shirt(form, d, button=(.42, .38, .32), pockets=("l",), placket=True, cuff_li
         base[f"front_{s}"].covered.append(S.ring_of(xy))
         groups.append([S.patch(f"pocket_{s}", "pocket", fr, xy, .0011 + .0020 * (1 - u**2) * smooth(v, 0, .3) * (1 - .6 * v), f"front_{s}", (5, 5))])
         p, n = fr(np.array([[sg * .098 * k, -.186 * k], [sg * .098 * k, -.17 * k]]))
-        groups.append([disc(f"button_p{s}", "button", p[0] + n[0] * .0022, n[0], unit(p[1] - p[0]), .0055, .0022, f"front_{s}")])
+        groups.append([disc(f"button_p{s}", "button", p[0] + n[0] * .0042, n[0], unit(p[1] - p[0]), .0055, .0022, f"front_{s}")])
     if "collar" in d:
         cg = d["collar"]
         info["fold"] = cg.pieces[0].flat[0, 0, 1] - cg.pieces[0].flat[cg.pieces[0].info["fold"], 0, 1]

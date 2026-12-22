@@ -175,10 +175,10 @@ def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=
         lean = np.clip(1 - c[..., 0] / r, 0, 1) ** .7
         return lean * (c[..., 2] < field)
     b = G["beard"] * beard * (1 - ll) * (1 - mouth)
-    dots = follicles(1 / .00125, .27, seed + 60, np.clip(b * 1.7, 0, 1)) + follicles(1 / .0017, .20, seed + 61, np.clip(b * 1.7, 0, 1))
+    dots = follicles(1 / .00095, .23, seed + 60, np.clip(b * 1.3, 0, .9)) + follicles(1 / .0013, .18, seed + 61, np.clip(b * 1.3, 0, .9))
     dots = np.clip(dots, 0, 1)
     col = col * np.exp(-b[..., None] * np.array([.34, .27, .19]) * 1.25)
-    col = col * (1 - .92 * dots[..., None]) + hr * .92 * dots[..., None] * .80
+    col = col * (1 - .72 * dots[..., None]) + hr * .72 * dots[..., None]
     height += 6e-5 * dots
     sc = G["scalp"] * scalp_dark
     roots = follicles(1 / .0011, .40, seed + 70, sc) * sc
@@ -192,7 +192,8 @@ def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=
         mid = np.interp(x_, np.array([-.0165, -.003, .0135, .0255]) * k_, np.array([.0165, .0200, .0215, .0150]) * k_) + e[1]
         half = np.interp(x_, np.array([-.019, -.0165, -.010, .006, .0255, .029]) * k_, [0, .0036, .0044, .0032, .0010, 0])
         w_ = np.exp(-((p[..., 1] - mid) / np.maximum(half, 1e-5)) ** 2 * 1.2) * (half > 2e-5) * smooth(half, 0, .0012) * (n[..., 2] > 0) * head * brow
-        col = col * (1 - .78 * w_[..., None]) + hr * 1.2 * .78 * w_[..., None]
+        w_ = .68 * w_ * np.clip(.75 + .5 * A.noise(p * [1, .6, 1], 700, 61, 2), 0, 1.2)
+        col = col * (1 - w_[..., None]) + hr * 1.2 * w_[..., None]
     # nails: smooth, pinker, pale free edge, dirt under it
     nl = np.clip(nails * 1.2, 0, 1)
     col = col * (1 - .55 * nl[..., None]) + np.array([.60, .36, .29]) * (np.median(col[hand & mask].mean(-1)) / .30) * nl[..., None] * .55
