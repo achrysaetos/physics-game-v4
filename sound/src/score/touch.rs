@@ -105,11 +105,22 @@ impl Engine {
         End { body: Some(i), what, along, face, direct: 0.0, gun }
     }
 
-    fn solid(&self, at: V3, mat: usize) -> (i32, V3) {
-        match self.room.solid_at(at, mat) {
+    fn solid(&mut self, at: V3, mat: usize) -> (i32, V3) {
+        const CELL: f32 = 0.03;
+        let cell = at.map(|x| (x / CELL).round() as i32);
+        let key = (self.panes_now(), mat, cell);
+        if let Some(x) = self.found.get(&key) {
+            return *x;
+        }
+        let x = match self.room.solid_at(cell.map(|c| c as f32 * CELL), mat) {
             Some((i, s)) => (i as i32, s.dims()),
             None => (1000 + mat as i32, default_dims(&self.mats.list[mat])),
+        };
+        if self.found.len() > 4096 {
+            self.found.clear();
         }
+        self.found.insert(key, x);
+        x
     }
 
     pub(super) fn loose_body(&mut self, id: i32, mat: usize, mass: Option<f32>, at: V3) -> usize {
@@ -298,7 +309,8 @@ impl Engine {
         for e in &ends {
             let (Some(i), Some(w)) = (e.body, &e.what) else { continue };
             // A thing rolls and slides on its ends: a case on its rim and lip, a plank or a leg on its foot.
-            let weight = w.weights(w.point(if rng.uni() < 0.5 { 1.0 } else { -1.0 }, rng), 1.0, 0.0);
+            let side = if rng.uni() < 0.5 { 1.0 } else { -1.0 };
+            let weight = if self.bodies[i].stays(up, s.j) { Vec::new() } else { w.weights(w.point(side, rng), 1.0, 0.0) };
             let spin = if radius > 0.0 { speed / radius / (2.0 * PI) } else { 0.0 };
             // A heavy thing on legs also sticks and slips, at the pace at which the leg swings.
             let swing = w.ring.modes.iter().map(|m| m.hz).find(|f| *f > 60.0).unwrap_or(0.0);

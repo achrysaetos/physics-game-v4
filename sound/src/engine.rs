@@ -88,6 +88,8 @@ pub struct Engine {
     /// False leaves the overloaded ear out, so that peaks go past full scale.
     pub ear_on: bool,
     panes_stamp: u32,
+    /// What lies where, once asked: the solid and its size by material and place, for contacts that go on and on.
+    pub(crate) found: std::collections::HashMap<(u32, usize, [i32; 3]), (i32, V3)>,
     turn: usize,
     offset: f64,
     synced: bool,
@@ -170,6 +172,7 @@ impl Engine {
             tone_on: true,
             ear_on: true,
             panes_stamp: 0,
+            found: Default::default(),
             turn: 0,
             offset: 0.0,
             synced: false,
@@ -198,6 +201,9 @@ impl Engine {
         let built = |t: f32, v: f32| 312.0 * t / v + 0.11;
         let over = if self.room.open { 1.0 } else { built(self.room.rt60(700.0), self.room.volume) / built(1.05, 288.0) };
         self.exposure = over.max(1.0).powf(0.5 * (GAMMA - 1.0));
+    }
+    pub(crate) fn panes_now(&self) -> u32 {
+        self.panes_stamp
     }
     pub fn set_people(&mut self, n: f32) {
         self.room.people = n;

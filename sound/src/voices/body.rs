@@ -65,6 +65,7 @@ struct Lane {
     pr: [f32; 8],
     pi: [f32; 8],
     out: [f32; 8],
+    gain: [f32; 8],
 }
 
 impl Lane {
@@ -92,12 +93,27 @@ struct Band {
     over: f32,
 }
 
+type Lanes = [f32; 8];
+
+#[derive(Clone, Copy)]
+struct Kick {
+    lanes: [Lanes; LANES],
+    /// Share of the rub's power that each lane gives.
+    loud: [f32; LANES],
+    still: f32,
+}
+
 /// Knocks of a rub within one block, and what each lane takes of them.
 struct Drive {
     hits: [f32; MAX_BLOCK],
     kick: [Lanes; LANES],
 }
-type Lanes = [f32; 8];
+
+/// Level at which a body has rung out: 100 dB under the loudest the output can carry.
+const QUIET: f32 = 1e-5;
+
+/// Share of the loudness of a body below which a lane need not be turned: 60 dB down.
+const LEAST: f32 = 1e-3;
 
 /// Rubbing or rolling: many small knocks. Everything here is as strong as it is; the body finds one gain for all of it.
 #[derive(Clone, Default)]
@@ -182,9 +198,15 @@ pub struct Body {
     rub_goal: f32,
     rng: Rng,
     dt: f64,
-    /// Lanes that can be heard at this speed, and how long the others have not been turned, s.
+    /// Lanes low enough to be heard at this speed. Of those only the first `live` are turned; the rest are too quiet.
+    top: usize,
     live: usize,
-    behind: f64,
+    /// How long each lane has not been turned, s, and for how loud it was then and how fast its slowest mode dies, 1/s.
+    behind: [f64; LANES],
+    loud: [f32; LANES],
+    slowest: [f32; LANES],
+    /// What each mode takes of a knock of the rub going on, how loud that makes each lane, and what of it is no sound.
+    kick: Option<Kick>,
     pub level: f32,
 }
 
@@ -237,8 +259,12 @@ impl Body {
             rub_goal: 0.0,
             rng: Rng::new(seed),
             dt,
+            top: 0,
             live: 0,
-            behind: 0.0,
+            behind: [0.0; LANES],
+            loud: [0.0; LANES],
+            slowest: [0.0; LANES],
+            kick: None,
             level: 0.0,
         };
         b.tune();
@@ -270,21 +296,42 @@ impl Body {
 
     /// Turns the lanes nobody hears to where they would be by now.
     fn catch_up(&mut self) {
-        if self.behind > 0.0 {
-            for i in self.live * 8..self.modes.len() {
-                let l = &self.lanes[i / 8];
+        for n in 0..self.modes.len().div_ceil(8) {
+            let behind = std::mem::take(&mut self.behind[n]);
+            if behind == 0.0 || self.loud[n] == 0.0 {
+                continue;
+            }
+            for i in 8 * n..self.modes.len().min(8 * n + 8) {
+                let r = (-self.sigma(i) as f64 * behind).exp() as f32;
+                let turns = self.heard(i) as f64 * behind;
+                let (s, c) = (2.0 * PI * (turns - turns.floor()) as f32).sin_cos();
+                let l = &mut self.lanes[n];
                 let (re, im) = (l.re[i % 8], l.im[i % 8]);
-                if re != 0.0 || im != 0.0 {
-                    let r = (-self.sigma(i) as f64 * self.behind).exp() as f32;
-                    let turns = self.heard(i) as f64 * self.behind;
-                    let (s, c) = (2.0 * PI * (turns - turns.floor()) as f32).sin_cos();
-                    let l = &mut self.lanes[i / 8];
-                    l.re[i % 8] = r * (re * c - im * s);
-                    l.im[i % 8] = r * (re * s + im * c);
-                }
+                l.re[i % 8] = r * (re * c - im * s);
+                l.im[i % 8] = r * (re * s + im * c);
             }
         }
-        self.behind = 0.0;
+    }
+    /// Loudness of a lane as it stands.
+    fn weigh(&mut self, n: usize) {
+        let l = &mut self.lanes[n];
+        let mut size = [0.0f32; 8];
+        for k in 0..8 {
+            size[k] = l.re[k] * l.re[k] + l.im[k] * l.im[k];
+            // Numbers so small that they slow the processor down.
+            let keep = if size[k] < 1e-28 { 0.0 } else { 1.0 };
+            l.re[k] *= keep;
+            l.im[k] *= keep;
+            size[k] = size[k].sqrt() * l.gain[k];
+        }
+        self.loud[n] = size.iter().sum();
+    }
+    /// All lanes stand where they are now and are worth turning again.
+    fn awake(&mut self) {
+        for n in self.live..self.modes.len().div_ceil(8) {
+            self.weigh(n);
+        }
+        self.live = self.top;
     }
     fn poles(&self, dt: f64, more: f32, lanes: &mut [Lane; LANES]) {
         for i in 0..self.modes.len() {
@@ -296,14 +343,19 @@ impl Body {
         }
     }
     fn tune(&mut self) {
-        self.live = 0;
+        self.top = 0;
+        self.kick = None;
+        self.slowest = [f32::MAX; LANES];
         for i in 0..self.modes.len() {
+            self.slowest[i / 8] = self.slowest[i / 8].min(self.sigma(i));
             let w = carried(self.modes[i].f * self.dt as f32);
             self.lanes[i / 8].out[i % 8] = w * self.modes[i].gain;
+            self.lanes[i / 8].gain[i % 8] = self.modes[i].gain;
             if w > 0.0 {
-                self.live = i / 8 + 1;
+                self.top = i / 8 + 1;
             }
         }
+        self.live = self.top;
         let mut lanes = self.lanes;
         self.poles(self.dt, 0.0, &mut lanes);
         self.lanes = lanes;
@@ -352,11 +404,18 @@ impl Body {
         self.settles = self.settles.max(p.thrown.tau);
         self.pushes.push(p);
     }
-    /// Goes on rubbing as told, with the load on this spot changed by so many newtons. The spot that touches changes only
-    /// while nothing presses on it, for a load that jumps from one spot to another would be a blow. Other spots that
+    /// True while something presses on the spot that rubs, so that no other can take its place, and most of the time for
+    /// what hops: it lands on the same edge a few times.
+    pub fn stays(&mut self, up: f32, j: f32) -> bool {
+        let pressed = up == 0.0 || self.rub_lp[1] > 0.002 * j || self.rng.uni() < 0.75;
+        self.rub_env > 1e-3 && !self.rub.weight.is_empty() && pressed
+    }
+    /// Goes on rubbing as told, with the load on this spot changed by so many newtons. Without weights the spot
+    /// stays the one it was: it changes only while nothing presses on it, for a load that jumps would be a blow. Other spots that
     /// rub at the same moment add their knocks.
     pub fn rub(&mut self, mut r: Rubbing, change: f32) {
         let given = std::mem::take(&mut r.weight);
+        let stays = given.is_empty();
         let old = &mut self.rub;
         if r.joint > 0.0 {
             self.strain = (self.strain + change).min(20.0 * GIVES);
@@ -373,13 +432,12 @@ impl Body {
             r.press += old.press;
             r.direct = r.direct.max(old.direct);
         }
-        let pressed = r.up == 0.0 || self.rub_lp[1] > 0.002 * r.j;
-        r.weight = if self.rub_env > 1e-3 && pressed && !old.weight.is_empty() {
-            std::mem::take(&mut old.weight)
-        } else {
-            self.order.iter().map(|i| given[*i as usize]).collect()
-        };
+        let same = stays && r.contact == old.contact;
+        r.weight = if stays { std::mem::take(&mut old.weight) } else { self.order.iter().map(|i| given[*i as usize]).collect() };
         self.rub = r;
+        if !same {
+            self.kick = None;
+        }
         self.rub_goal = 0.0;
     }
 
@@ -450,6 +508,7 @@ impl Body {
                 l.im[k] = p.spares * l.im[k] + im[k] * w * q.step;
             }
         }
+        self.awake();
         if p.direct == 0.0 && p.thrown.gain == 0.0 {
             return;
         }
@@ -472,24 +531,28 @@ impl Body {
     }
 
     fn free(&mut self, out: &mut [f32], drive: Option<(&Drive, usize)>) {
-        let live = &mut self.lanes[..self.live];
-        if let Some((d, from)) = drive {
-            for (o, x) in out.iter_mut().zip(&d.hits[from..]) {
-                for (l, k) in live.iter_mut().zip(&d.kick) {
-                    *o += l.turn();
-                    for (re, w) in l.re.iter_mut().zip(k) {
-                        *re += x * w;
-                    }
+        let mut sum = [[0.0f32; 8]; MAX_BLOCK];
+        let sum = &mut sum[..out.len()];
+        for (n, l) in self.lanes[..self.live].iter_mut().enumerate() {
+            let (mut re, mut im) = (l.re, l.im);
+            let kick = drive.map_or([0.0; 8], |d| d.0.kick[n]);
+            for (i, o) in sum.iter_mut().enumerate() {
+                let x = drive.map_or(0.0, |d| d.0.hits[d.1 + i]);
+                for k in 0..8 {
+                    let a = re[k] * l.pr[k] - im[k] * l.pi[k];
+                    im[k] = re[k] * l.pi[k] + im[k] * l.pr[k];
+                    re[k] = a + x * kick[k];
+                    o[k] += im[k] * l.out[k];
                 }
             }
-        } else {
-            for o in out.iter_mut() {
-                for l in live.iter_mut() {
-                    *o += l.turn();
-                }
-            }
+            (l.re, l.im) = (re, im);
         }
-        self.behind += self.dt * out.len() as f64;
+        for (o, s) in out.iter_mut().zip(sum.iter()) {
+            *o += s.iter().sum::<f32>();
+        }
+        for x in &mut self.behind[self.live..] {
+            *x += self.dt * out.len() as f64;
+        }
     }
 
     /// The stretch of a block in which something presses on the thing. Every mode moves, heard or
@@ -554,6 +617,7 @@ impl Body {
             l.re = m.re;
             l.im = m.im;
         }
+        self.awake();
     }
 
     pub fn render(&mut self, b: &Block, out: &mut [f32]) -> bool {
@@ -566,7 +630,7 @@ impl Body {
         } else {
             0.0
         };
-        if (hold - self.held).abs() > 0.2 * self.held.min(hold) || (b.dt - self.dt).abs() > b.dt * 1e-6 {
+        if (hold - self.held).abs() > 0.3 * self.held.min(hold) || (b.dt - self.dt).abs() > b.dt * 1e-6 {
             self.catch_up();
             self.held = hold;
             self.dt = b.dt;
@@ -579,6 +643,7 @@ impl Body {
         } else {
             self.foot = [0.0; 2];
             self.rub_gain = 0.0;
+            self.kick = None;
             None
         };
         let drive = |from: usize| drive.as_ref().map(|d| (d, from));
@@ -612,19 +677,22 @@ impl Body {
         if self.pushes.is_empty() {
             self.slip = [0.0; 2];
         }
-        let haze = self.haze(b, out);
-
-        self.level = haze;
-        for (i, m) in self.modes.iter().enumerate() {
-            let l = &mut self.lanes[i / 8];
-            let size = (l.re[i % 8] * l.re[i % 8] + l.im[i % 8] * l.im[i % 8]).sqrt();
-            if size < 1e-14 {
-                l.re[i % 8] = 0.0;
-                l.im[i % 8] = 0.0;
-            }
-            self.level += size * m.gain * if i / 8 < self.live { 1.0 } else { (-m.sigma * self.behind as f32).exp() };
+        self.level = self.haze(b, out);
+        for n in 0..self.modes.len().div_ceil(8) {
+            self.level += if n < self.live {
+                self.weigh(n);
+                self.loud[n]
+            } else if self.loud[n] > 0.0 {
+                self.loud[n] * (-self.slowest[n] * self.behind[n] as f32).exp()
+            } else {
+                0.0
+            };
         }
-        self.level > 1e-6 || !self.pushes.is_empty() || on || self.rub_env > 1e-3
+        let rubbed = |n: usize| self.kick.as_ref().is_some_and(|k| k.loud[n] > LEAST * LEAST);
+        while self.live > 0 && self.loud[self.live - 1] <= LEAST * self.level && !rubbed(self.live - 1) {
+            self.live -= 1;
+        }
+        self.level > QUIET || !self.pushes.is_empty() || on || self.rub_env > 1e-3
     }
 
     fn haze(&mut self, b: &Block, out: &mut [f32]) -> f32 {
@@ -743,22 +811,35 @@ impl Body {
                 *x += self.jerk;
             }
         }
-        let mut kick = [[0.0f32; 8]; LANES];
-        for (i, w) in r.weight.iter().enumerate() {
-            let f = self.modes[i].f;
-            let analog = r.shows(f);
-            let digital: f32 = kl.iter().map(|k| 1.0 / (1.0 + ((1.0 - k) / k * 2.0 * (PI * f * dt).sin().abs()).powi(2)).sqrt()).product();
-            kick[i / 8][i % 8] = w * (analog / digital).min(1.0);
-        }
-        // Where a steady push would hold the modes, which is not a sound.
-        let still: f32 = kick
-            .iter()
-            .zip(&self.lanes)
-            .flat_map(|(k, l)| (0..8).map(|i| k[i] * l.out[i] * l.pi[i] / ((1.0 - l.pr[i]).powi(2) + l.pi[i] * l.pi[i]).max(1e-12)))
-            .sum();
+        let kick = self.kick.unwrap_or_else(|| self.takes(&kl));
+        self.kick = Some(kick);
+        let still = kick.still;
         for (o, x) in out.iter_mut().zip(&hits[..b.n]) {
             *o += x * (r.direct / dt - still);
         }
-        Drive { hits, kick }
+        // Lanes that slept until now and hear this rub.
+        if (self.live..self.top).any(|n| kick.loud[n] > LEAST * LEAST) {
+            self.catch_up();
+            self.awake();
+        }
+        Drive { hits, kick: kick.lanes }
+    }
+
+    /// What each mode takes of a knock that went through poles `kl`.
+    fn takes(&self, kl: &[f32; 2]) -> Kick {
+        let (r, dt) = (&self.rub, self.dt as f32);
+        let mut kick = Kick { lanes: [[0.0; 8]; LANES], loud: [0.0; LANES], still: 0.0 };
+        for (i, w) in r.weight.iter().enumerate().take(8 * self.top) {
+            let f = self.modes[i].f;
+            let digital: f32 = kl.iter().map(|k| 1.0 / (1.0 + ((1.0 - k) / k * 2.0 * (PI * f * dt).sin().abs()).powi(2)).sqrt()).product();
+            let (l, k, w) = (&self.lanes[i / 8], i % 8, w * (r.shows(f) / digital).min(1.0));
+            kick.lanes[i / 8][k] = w;
+            kick.loud[i / 8] += (w * l.out[k]).powi(2) / self.sigma(i);
+            // Where a steady push would hold the mode, which is not a sound.
+            kick.still += w * l.out[k] * l.pi[k] / ((1.0 - l.pr[k]).powi(2) + l.pi[k] * l.pi[k]).max(1e-12);
+        }
+        let all: f32 = kick.loud.iter().sum::<f32>().max(1e-30);
+        kick.loud.iter_mut().for_each(|x| *x /= all);
+        kick
     }
 }
