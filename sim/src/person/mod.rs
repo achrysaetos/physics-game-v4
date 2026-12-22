@@ -2,6 +2,7 @@
 pub mod anatomy;
 pub mod balance;
 pub mod def;
+pub mod escape;
 pub mod instinct;
 pub mod mind;
 pub mod hands;
