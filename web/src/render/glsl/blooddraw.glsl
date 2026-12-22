@@ -44,7 +44,7 @@ void bleed(inout Surf s, int seg, bool skin) {
     // Thin blood is a red glass over the skin, thick blood nearly black.
     vec3 through = exp(-film * vec3(9.0, 44.0, 46.0));
     float cover = smoothstep(0.004, 0.03, film);
-    s.albedo = s.albedo * through + (1.0 - through) * mix(vec3(0.052, 0.0022, 0.0018), vec3(0.032, 0.005, 0.0035), dry);
+    s.albedo = s.albedo * through + (1.0 - through) * mix(vec3(0.090, 0.0034, 0.0028), vec3(0.040, 0.006, 0.004), dry);
     s.rough = mix(s.rough, mix(0.13, 0.5, dry), cover);
     h += 1e-3 * film * (1.0 - 0.6 * dry);
   } else {
@@ -54,12 +54,12 @@ void bleed(inout Surf s, int seg, bool skin) {
     // Soaked cloth lets light in and little of it out again. Drying it turns lighter and browner, darkest at the rim.
     float rim = k * (1.0 - smoothstep(0.30, 0.42, soak)) * dry;
     vec3 dye = mix(vec3(0.105, 0.008, 0.008), vec3(0.17, 0.026, 0.018), dry) * (1.0 - 0.35 * rim);
-    // Blood is a pigment too: on black wool the blot is a dull red, on red wool it is only darker.
+    // Blood is a pigment too, a tenth of the red light comes back out of it: on black wool the blot is red, on red wool only darker.
     float dark = 1.0 - smoothstep(0.015, 0.09, s.albedo.r);
-    s.albedo = s.albedo * mix(vec3(1.0), dye, deep) + deep * dark * mix(vec3(0.062, 0.0030, 0.0024), vec3(0.032, 0.0058, 0.0038), dry);
+    s.albedo = s.albedo * mix(vec3(1.0), dye, deep) + deep * dark * mix(vec3(0.105, 0.0042, 0.0034), vec3(0.042, 0.0066, 0.0044), dry);
     s.rough = mix(s.rough, 0.55, deep * soak * (1.0 - dry) * 0.75);
     float cover = smoothstep(0.20, 0.60, film);
-    s.albedo = mix(s.albedo, mix(vec3(0.040, 0.0016, 0.0014), vec3(0.03, 0.004, 0.003), dry), cover);
+    s.albedo = mix(s.albedo, mix(vec3(0.085, 0.0030, 0.0025), vec3(0.036, 0.005, 0.0035), dry), cover);
     s.rough = mix(s.rough, mix(0.40, 0.5, dry), cover);
     h += 1e-3 * film * (1.0 - 0.5 * dry);
   }
