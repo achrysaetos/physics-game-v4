@@ -1,3 +1,4 @@
+import { memory } from './memory';
 import * as THREE from 'three';
 import type { Batch } from '../surfaces';
 import { levelsOf, pickLevel } from '../lod';
@@ -68,6 +69,7 @@ window.shoot = async (query) => {
     shots.push({ name: cams.length ? String(k) : name.replaceAll('/', '~'), png: canvas.toDataURL('image/png') });
     console.log(`tier ${TIERS.indexOf((renderer as unknown as { governor: { tier: (typeof TIERS)[number] } | null }).governor?.tier ?? TIERS[0]!)}, ${renderer.three.domElement.width}x${renderer.three.domElement.height}`);
     console.log(`${name}: ${((performance.now() - t0) / Math.max(samples, 1)).toFixed(0)} ms a sample, ${renderer.three.info.render.calls} calls, ${renderer.three.info.render.triangles} triangles`);
+    if (q.has('memory')) console.log(memory());
     if (q.has('tally')) {
       // Where the triangles are.
       const sums = new Map<string, number>();

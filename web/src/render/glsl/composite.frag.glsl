@@ -1,6 +1,6 @@
 in vec2 vUv;
 layout(location = 0) out vec4 oColor;
-uniform sampler2D gAlbedo, gNormal, gIndirect, gParams, gDepth;
+uniform sampler2D gAlbedo, gNormal, gIndirect, gParams, gDepth, gMotion;
 uniform sampler2D uLit, uSsr, uAo, uOcclusion, uAir;
 uniform int uDebug;
 vec4 reflection(vec2 uv, float z, float rough) {
@@ -47,6 +47,7 @@ void main() {
     }
     if (uDebug == 0 && cls != CLASS_CUT) c += spec;
     if (uDebug == 8) c = seen * 0.3;
+    if (uDebug == 9) { vec2 m = texelFetch(gMotion, px, 0).xy * uRes.xy; c = vec3(max(m, vec2(0.0)), max(-m.x, -m.y)) * 0.1; }
     if (uDebug == 7) c = vec3(abs(textureLod(uSsr, vUv, 0.0).a));
   }
   if (uDebug == 0) {

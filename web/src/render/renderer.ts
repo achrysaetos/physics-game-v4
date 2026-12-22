@@ -213,7 +213,7 @@ class ShopRenderer implements Renderer {
       light: new Pass('lighting', glsl(lightChunk, faceChunk, lightingFs), { ...all, uBackdrop: u(new THREE.Color(0.010, 0.0086, 0.0074)) }),
       ssr: new Pass('ssr', glsl(ssrFs), all),
       composite: new Pass('composite', glsl(lightChunk, probesChunk, compositeFs), all),
-      taa: new Pass('taa', glsl(postChunk, taaFs), { ...all, ...this.haze.lens, uColor: t(), uHistory: t(), uStill: u(0), uReset: u(1), uHistoryScale: u(1) }),
+      taa: new Pass('taa', glsl(postChunk, taaFs), { ...all, ...this.haze.lens, uColor: t(), uHistory: t(), uWho: t(), uStill: u(0), uReset: u(1), uHistoryScale: u(1) }),
       copy: new Pass('copy', glsl(copyFs), { uSource: t() }),
       dof: new Pass('dof', glsl(dofFs), { ...all, uSource: t(), uNear: t() }),
       near: new Pass('near-blur', glsl(nearTilesFs), { ...all, uSource: t(), uTile: u(16) }),
@@ -241,7 +241,7 @@ class ShopRenderer implements Renderer {
       this.outW = width; this.outH = height;
       this.three.setSize(width, height, false);
       for (const rt of [...(this.history ?? []), ...(this.picture ?? []), ...this.bloom]) rt.dispose();
-      this.history = [target(width, height, [{}, {}]), target(width, height, [{}, {}])];
+      this.history = [0, 1].map(() => target(width, height, [{}, {}, { type: THREE.UnsignedByteType, filter: THREE.NearestFilter }])) as [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
       this.picture = [target(width, height, [{}]), target(width, height, [{}])];
       this.bloom = []; this.around?.dispose();
       for (let i = 0, bw = width, bh = height; i < 6; i++) { bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); this.bloom.push(target(bw, bh, [{}])); }
@@ -473,7 +473,7 @@ class ShopRenderer implements Renderer {
     clock.mark('anti-aliasing');
     const [now, last] = this.history;
     const tu = this.pass.taa.material.uniforms;
-    tu.uColor!.value = this.hdr.texture; tu.uHistory!.value = last.texture;
+    tu.uColor!.value = this.hdr.texture; tu.uHistory!.value = last.texture; tu.uWho!.value = last.textures[2]!;
     tu.uStill!.value = still ? 1 : 0; tu.uReset!.value = this.reset ? 1 : 0;
     this.pass.taa.run(r, now);
     this.history = [last, now];

@@ -64,7 +64,9 @@ export class SunShadow {
 
   private restore(r: THREE.WebGLRenderer): void {
     const gl = r.getContext() as WebGL2RenderingContext;
-    r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer(r, this.stillRt)); r.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, framebuffer(r, this.rt));
+    // Asking for a framebuffer may build it, which binds it: both first, then the bindings.
+    const from = framebuffer(r, this.stillRt), to = framebuffer(r, this.rt);
+    r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, from); r.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to);
     gl.blitFramebuffer(0, 0, WIDE, HIGH, 0, 0, WIDE, HIGH, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
     r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
   }
