@@ -89,7 +89,10 @@ void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   float depth = texelFetch(gDepth, px, 0).r;
 #ifdef OUTSIDE
-  if (depth >= 1.0 && uOut > 0.5) { vec3 v = normalize(worldAt(vUv, 0.5) - uCam); oColor = vec4(openSky(v) + sunDisc(v), 1.0); return; }
+  if (depth >= 1.0 && uOut > 0.5) { vec3 v = normalize(worldAt(vUv, 0.5) - uCam), q = uCam - v * uCam.y / min(v.y, -1e-3);
+    // Roads go on past the built street. The one that runs along the sun's own heading lies in its light, the others in the shade.
+    oColor = vec4(distance(q, uCam) < 200.0 ? 0.08 / PI * (giIrradiance(uGi, q, vec3(0.0, 1.0, 0.0)) + uSunE * uSunDir.y * smoothstep(-32.0, -34.0, q.x) * (1.0 + 6.0 * exp(-4.0 * acos(clamp(dot(vec3(v.x, -v.y, v.z), uSunDir), -1.0, 1.0))))) : openSky(v) + sunDisc(v), 1.0); return;
+  }
 #endif
   if (depth >= 1.0) { oColor = vec4(uBackdrop * (0.55 + 0.9 * vUv.y), 1.0); return; }
   vec4 g0 = texelFetch(gAlbedo, px, 0), g1 = texelFetch(gNormal, px, 0), g3 = texelFetch(gIndirect, px, 0), g4 = texelFetch(gParams, px, 0);

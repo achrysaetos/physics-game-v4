@@ -81,7 +81,7 @@ export async function loadArea(area: Area, world: WorldDefs, factory: SurfaceFac
   }
   for (const h of houses) { const p = feet.get(h); if (p && !h.with) { h.ring = outline(p); h.plan = planOf(h, factory, mat); 
     const roof = roofs.get(h) ?? 0, seen = coreOf(h, roof, () => DEEP), sun = coreOf(h, roof, (x, z) => (x * travel[0] + z * travel[2] > 0.3 ? DEEP : SHALLOW));
-    if (seen) h.batches.push(factory.batch(seen, { mat, color: [0.02, 0.018, 0.016], rough: 0.95, cutPlane: h.plane }, { kind: 'static' }, { sun: false }));
+    if (seen) h.batches.push(factory.batch(mergeGeometries([roofed(seen), ...shared(h, roof, houses)])!, { mat, rough: 0.95, cutPlane: h.plane }, { kind: 'static' }, { sun: false }));
     if (sun) h.batches.push(factory.batch(sun, { mat }, { kind: 'static' }, { seen: false, cube: false }));
   } }
   return { houses, open, box };
@@ -98,6 +98,26 @@ function coreOf(h: House, roof: number, deep: (x: number, z: number) => number):
   });
   if (n < 3 || roof < 1 || ring.length < 3) return null;
   return propGeometry([{ hull: ring.flatMap((v) => [[v.x, 0, v.y], [v.x, roof - 0.05, v.y]] as [number, number, number][]) }]);
+}
+
+/** Plain brick along the sides that a house shares with the next one, which only show when that one is lowered. */
+function shared(h: House, roof: number, all: readonly House[]): THREE.BufferGeometry[] {
+  return h.ring.flatMap((a, i) => {
+    const b = h.ring[(i + 1) % h.ring.length]!, l = a.distanceTo(b), x = (b.y - a.y) / l, z = (a.x - b.x) / l, out = new THREE.Vector3((a.x + b.x) / 2 - x * 0.2, 2, (a.y + b.y) / 2 - z * 0.2);
+    if (l < 2 || !all.some((o) => o !== h && o.box.containsPoint(out))) return [];
+    const at = (p: THREE.Vector2, k: number) => [0, roof].map((y) => [p.x + x * k, y, p.y + z * k] as [number, number, number]);
+    const g = propGeometry([{ hull: [0.03, 0.06].flatMap((k) => [...at(a, k), ...at(b, k)]) }]), n = g.getAttribute('position').count;
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 4).map((_, k) => [0.3, 0.215, 0.15, 1][k & 3]!), 4));
+    return [g];
+  });
+}
+
+/** Dark walls and a lead roof for what fills a house. */
+function roofed(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const n = g.getAttribute('normal'), color = new Float32Array(n.count * 4);
+  for (let i = 0; i < n.count; i++) color.set(n.getY(i) > 0.7 ? [0.2, 0.205, 0.215, 1] : [0.02, 0.018, 0.016, 1], i * 4);
+  g.setAttribute('color', new THREE.BufferAttribute(color, 4));
+  return g;
 }
 
 /** A mesh that says in the last channel of its colour which look it wears. */
