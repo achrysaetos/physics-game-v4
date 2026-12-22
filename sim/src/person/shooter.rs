@@ -412,7 +412,7 @@ impl Trunk {
         let short = num("ER", 0.246) * (work * num("EL", 4.0)).min(1.0) - d.x * side;
         // The rule fades out over a few centimetres past the ribs, so the elbow comes to rest and does not hop.
         let hold = (1.0 + short / 0.06).clamp(0.0, 1.0);
-        (self.face * V3::X * (side * near * hold * num("EK", 40.0) * work.sqrt()), short.min(0.20))
+        (self.face * V3::X * (side * near * hold * num("EK", 40.0) * work.sqrt()), short.min(num("ES", 0.012)))
     }
 }
 

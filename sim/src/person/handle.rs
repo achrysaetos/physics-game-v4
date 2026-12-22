@@ -387,7 +387,10 @@ impl Shooter {
             Some(Step::Latch) => {
                 self.hands[0].goal = calm * in_well(-0.012) * self.grasps.mag.0;
                 let home = w.guns[g].mech.magazine_travel().is_some_and(|m| m.2);
-                if home || t > 0.7 {
+                let mech = &w.guns[g].mech;
+                // A knock can let the slide go by itself. See where it ends up first.
+                let still = mech.slide_locked() || mech.in_battery() || t > 0.25;
+                if home && still || t > 0.7 {
                     self.hands[0].on = On::Nothing;
                     self.hands[0].grip = 0.0;
                     let gun = &w.guns[g];
@@ -419,7 +422,9 @@ impl Shooter {
                 if self.hands[0].on == On::Nothing {
                     // Come down on it from above and behind.
                     let far = off(&at, &hand).0;
-                    self.hands[0].goal = Pose::from_parts(at.translation + gun.rotation * v3(0.02, 1.0, 0.0) * (0.8 * (far - 0.03)).clamp(0.0, 0.05), at.rotation);
+                    // From below it goes round the outside, not through the other hand.
+                    let low = ((at.translation - hand.translation).dot(gun.rotation * V3::Y) / 0.08).clamp(0.0, 1.0);
+                    self.hands[0].goal = Pose::from_parts(at.translation + gun.rotation * (v3(0.02, 1.0, 0.0) * (0.8 * (far - 0.03)).clamp(0.0, 0.05) + V3::X * (num("RX", 0.12) * low)), at.rotation);
                     self.hands[0].to = OPEN;
                     if far < 0.05 { self.hands[0].steer(&at, &hand, 7.0, dt); }
                     if far < 0.014 && off(&at, &hand).1 < 0.4 {
