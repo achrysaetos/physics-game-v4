@@ -1,5 +1,6 @@
 //! Someone badly hurt with a body that will not carry them any longer: the legs give, they go down, close round the
 //! wound, shift about, and tire. All of it is targets for slow, weak muscles; how the body lands is up to its weight.
+use super::balance::flat;
 use super::reflex::*;
 use super::*;
 
@@ -17,7 +18,7 @@ impl Giving {
             Part::Chest => (0.92, 3.6),
             Part::Belly => (0.96, 2.2),
             Part::Hip => (0.96, if at.deep { 0.5 } else { 2.4 }),
-            Part::Shoulder => (0.30, 5.0),
+            Part::Shoulder => (0.80, 2.6),
             Part::Arm | Part::Hand => (0.12, 6.0),
             Part::Thigh => if at.deep { (0.98, 0.35) } else { (0.75, 4.0) },
             Part::Shin => if at.deep { (0.92, 0.5) } else { (0.5, 4.0) },
@@ -44,6 +45,9 @@ impl Giving {
     }
 }
 
+/// How long a slipping arm is still in the way of the fall, s.
+const SLIPS: f64 = 0.4;
+
 const TRUNK: [usize; 3] = [0, 1, 2];
 const LEGS: [usize; 6] = [13, 14, 15, 17, 18, 19];
 
@@ -60,6 +64,9 @@ pub struct Posture {
     effort: Option<Effort>,
     last: Stir,
     rest: f64,
+    sit: Option<Sit>,
+    /// For how long legs that gave have left them hanging on to something, s.
+    hung: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -122,11 +129,32 @@ fn lies(p: &Person, w: &World) -> (f64, f64) { let up = w.kin[p.seg[PELVIS] as u
 /// Whether someone who is down sits rather than lies.
 fn sits(p: &Person, w: &World) -> bool { (w.kin[p.seg[1] as usize].q * V3::Y).y > 0.72 && (w.kin[p.seg[CHEST] as usize].q * V3::Y).y > 0.6 }
 
-/// Slumped on the floor, one knee up, chin sinking.
-fn seated(at: &Place, knee: usize) -> [V3; JOINTS] {
-    let mut b = Bow([V3::ZERO; JOINTS]);
-    b.trunk([8.0, 10.0, 9.0], 7.0 * at.side, 0.0).leg(knee, 92.0, 78.0, -5.0).leg(1 - knee, 66.0, 22.0, -12.0);
-    b.0
+/// Someone who has come to sit on the floor.
+#[derive(Clone, Copy, Debug)]
+struct Sit {
+    /// The side they sink to, 1 for the left.
+    side: f64,
+    /// For how long already, and for how long something still holds them up, s.
+    since: f64,
+    lasts: f64,
+    /// Whether the back has a wall to rest on.
+    rests: bool,
+}
+
+impl Sit {
+    fn gone(&self) -> bool { self.since > self.lasts }
+
+    /// Slumped, one knee up, sinking to one side. `ache` 0 to 1 draws them together for a moment.
+    fn pose(&self, knee: usize, ache: f64) -> [V3; JOINTS] {
+        let mut b = Bow([V3::ZERO; JOINTS]);
+        let sinks = self.side * if self.gone() { 75.0 } else { 4.0 + 16.0 * (self.since / self.lasts).powi(2) };
+        let k = 13.0 * ache;
+        b.trunk(if self.rests { [-3.0 + k, 1.0 + k, 4.0 + k] } else { [10.0 + k, 11.0 + k, 9.0 + k] }, sinks, 0.0);
+        // Against a wall the hips open until the back lies on it.
+        let open = if self.rests { 24.0 } else { 0.0 };
+        b.leg(knee, 78.0 - open + 12.0 * ache, 84.0 - 0.6 * open + 14.0 * ache, -5.0).leg(1 - knee, 62.0 - open, 18.0 + 10.0 * ache, -12.0);
+        b.0
+    }
 }
 
 /// The pose an effort goes for. `heel` is a leg and how far it is drawn up.
@@ -160,7 +188,21 @@ fn curled_up(at: &Place, back: f64, left: f64, tight: f64, heel: (usize, f64)) -
 }
 
 impl Posture {
-    pub fn new(rng: &mut Rng) -> Self { Posture { c: [V3::ZERO; JOINTS], share: [0.0; JOINTS], firm: 1.0, lain: 0.0, turn: [rng.f() * 6.0, rng.f() * 6.0, rng.f() * 6.0], effort: None, last: Stir::Curl, rest: 0.0 } }
+    pub fn new(rng: &mut Rng) -> Self { Posture { c: [V3::ZERO; JOINTS], share: [0.0; JOINTS], firm: 1.0, lain: 0.0, turn: [rng.f() * 6.0, rng.f() * 6.0, rng.f() * 6.0], effort: None, last: Stir::Curl, rest: 0.0, sit: None, hung: 0.0 } }
+
+    pub fn tell(&self) -> String { self.sit.map_or(String::new(), |s| format!(" sits {:.1} of {:.1} to {}{}", s.since, s.lasts, if s.side > 0.0 { "left" } else { "right" }, if s.rests { ", back rests" } else { "" })) }
+
+    /// The trunk outlasts the legs by a second or two: how far it has gone as well, 0 to 1, in someone still caught on something.
+    pub fn limp(&self) -> f64 { ((self.hung - 1.2) / 1.6).clamp(0.0, 1.0) }
+
+    /// The arm that keeps someone sitting upright, as long as it does.
+    pub fn prop(&self) -> Option<usize> { self.sit.filter(|s| s.since > 0.4 * s.lasts && s.since < s.lasts + SLIPS).map(|s| (s.side < 0.0) as usize) }
+
+    /// How far that arm has slipped away along the floor, m.
+    pub fn slipped(&self) -> f64 { self.sit.map_or(0.0, |s| (1.6 * (s.since - s.lasts)).max(0.0)) }
+
+    /// For someone who sits with the back against something, how far their strength to do so has run out, 0 to 1.
+    pub fn rests(&self) -> Option<f64> { self.sit.filter(|s| s.rests && !s.gone()).map(|s| s.since / s.lasts) }
 
     /// Legs that no longer hold the body up can still push and pull along the floor. `stand` is what they give on the feet.
     pub fn legs(&self, stand: [f64; 2]) -> [f64; 2] {
@@ -172,8 +214,12 @@ impl Posture {
     #[allow(clippy::too_many_arguments)]
     pub fn hold(&mut self, p: &mut Person, w: &World, at: Option<&Place>, fold: Option<[V3; JOINTS]>, down: bool, slides: bool, pain: f64, breath: f64, dt: f64, rng: &mut Rng) {
         self.lain = if down { self.lain + dt } else { 0.0 };
+        if !down { self.sit = None; }
+        self.hung = if !down && at.is_some() && p.stand[0].max(p.stand[1]) < 0.4 { self.hung + dt } else { 0.0 };
+        let limp = self.limp();
         // There is less and less strength to answer the pain with.
-        let life = pain * p.harm.awake * p.vigor.min(1.0) * exp(-self.lain / 28.0);
+        // What sitting up took is gone when it ends.
+        let life = pain * p.harm.awake * p.vigor.min(1.0) * exp(-self.lain / 28.0) * if self.sit.map_or(false, |s| s.gone()) { 0.5 } else { 1.0 };
         for (t, r) in self.turn.iter_mut().zip([1.0, 0.63, 1.7]) { *t += dt * r * (0.9 + 0.9 * pain); }
         let wave = |k: usize, a: f64| a * sin(self.turn[k % 3] * (1.0 + 0.13 * k as f64) + 2.1 * k as f64);
         let (goal, on, firm, pace) = match at {
@@ -186,29 +232,50 @@ impl Posture {
                 }
                 let e = self.effort;
                 let hard = e.map_or(0.0, |e| sin(PI * e.at.powf(0.7)).max(0.0));
-                let up = sits(p, w);
+                // Once nothing holds them up any more they move like anyone who lies there.
+                let up = sits(p, w) && self.sit.map_or(true, |s| s.since < s.lasts + 1.3);
+                match &mut self.sit {
+                    Some(s) => { s.since += dt; s.rests = p.drives.wall[2] < 0.45; }
+                    None if up && self.lain > 0.25 => {
+                        let left = w.kin[p.seg[PELVIS] as usize].q * V3::X;
+                        let tilt = (w.kin[p.seg[CHEST] as usize].q * V3::Y).dot(left);
+                        // Nobody topples to where something stands beside them.
+                        let solid = |c: u32| { let b = w.colliders[c as usize].body; b == 0 || !matches!(w.bodies[b as usize].tag, Tag::Segment { person, .. } if person == p.id) && w.bodies[b as usize].m > 1.0 };
+                        let room = |s: f64| [PELVIS, CHEST, HEAD].iter().map(|&b| w.cast(w.origin(p.seg[b]), left * s, 0.8, |c, _| solid(c)).map_or(0.8, |h| h.t)).fold(0.8, f64::min);
+                        let more = room(1.0) - room(-1.0);
+                        // Whoever sits on one hip goes over that way whatever is there.
+                        let roll = (w.kin[p.seg[PELVIS] as usize].q * V3::Y).dot(flat(left).normalize_or_zero());
+                        let side = if roll.abs() > 0.3 { roll } else if more.abs() > 0.15 { more } else if tilt.abs() > 0.06 { tilt } else if at.side.abs() > 0.2 { at.side } else { rng.f() - 0.5 };
+                        self.sit = Some(Sit { side: side.signum(), since: 0.0, lasts: rng.range(3.0, 7.5) * (0.45 + 0.65 * p.vigor.min(1.0)), rests: false });
+                    }
+                    None => {}
+                }
+                let gone = self.sit.map_or(false, |s| s.gone());
                 let (back, left) = lies(p, w);
-                let mut g = if up { seated(at, 1 - at.limb()) } else { e.map_or_else(|| curled_up(at, back, left, 0.0, (0, 0.0)), |e| e.pose(at, back, left)) };
+                let mut g = if let Some(s) = self.sit.filter(|_| up) { s.pose(1 - at.limb(), hard) } else { e.map_or_else(|| curled_up(at, back, left, 0.0, (0, 0.0)), |e| e.pose(at, back, left)) };
                 for j in TRUNK { g[j] += v3(wave(j, 0.06), wave(j + 1, 0.07), wave(j + 2, 0.06)) * hard; }
+                for j in [1, 2] { g[j].x -= 0.07 * (breath - 0.5); }
                 // Sitting up takes work all the time, lying only in the efforts.
-                let hard = if up { hard.max(0.5) } else { hard };
-                (g, hard.sqrt() * (life * 4.0).min(1.0), 0.16 + 2.4 * hard * life, 2.2)
+                let hard = if up { hard.max(0.6) } else { hard };
+                if gone && up { (g, 1.0, if self.sit.map_or(false, |s| s.since < s.lasts + 0.7) { 0.7 } else { 0.10 }, 2.6) } else { (g, hard.sqrt() * (life * 4.0).min(1.0), 0.16 + 2.4 * hard * life, 2.2) }
             }
             _ => {
                 let mut g = fold.unwrap_or([V3::ZERO; JOINTS]);
                 for j in TRUNK { g[j] *= 1.0 + wave(j, 0.16); g[j].x += 0.03 * breath; }
-                (g, if fold.is_some() && !down { 0.62 } else { 0.0 }, 1.0, 3.0)
+                for j in TRUNK { let c = w.joints[p.joint[j] as usize].c; g[j] += (c - g[j]) * limp; }
+                if limp > 0.0 { for j in LEGS { g[j] = w.joints[p.joint[j] as usize].c; } }
+                (g, if fold.is_some() && !down { 0.62 + 0.38 * limp } else { 0.0 }, 1.0 - 0.92 * limp, 3.0)
             }
         };
         self.firm += (firm - self.firm) * (dt / 0.12).min(1.0);
         for j in TRUNK.into_iter().chain(LEGS) {
-            let to = if j >= 13 && !down { if slides { 0.85 } else { 0.0 } } else { on };
+            let to = if j >= 13 && !down { if limp > 0.0 { limp } else if slides { 0.85 } else { 0.0 } } else { on };
             if self.share[j] < 0.01 && to > 0.0 { self.c[j] = w.joints[p.joint[j] as usize].c; }
             self.share[j] += (to - self.share[j]) * (dt / if down { 0.25 } else { 0.18 }).min(1.0);
             let m = &mut p.muscles[j];
             m.stiff = V3::splat(1.0 + (self.firm - 1.0) * self.share[j]);
             if self.share[j] < 0.01 { m.over_w = V3::ZERO; self.share[j] = 0.0; continue; }
-            if slides && !down && j >= 13 {
+            if slides && !down && limp == 0.0 && j >= 13 {
                 let c = w.joints[p.joint[j] as usize].c;
                 self.c[j] = c + v3(match j { 13 | 17 => -0.30, 14 | 18 => 0.0, _ => -0.18 }, 0.0, 0.0);
                 m.over = self.c[j];

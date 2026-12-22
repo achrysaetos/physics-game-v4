@@ -6,6 +6,7 @@ pub mod def;
 pub mod handle;
 pub mod escape;
 pub mod instinct;
+pub mod stagger;
 pub mod mind;
 pub mod hands;
 pub mod harm;
@@ -81,6 +82,8 @@ pub struct Command {
     pub crouch: f64,
     /// Ground point to stay over when `vel` is zero.
     pub anchor: [f64; 2],
+    /// Thrown rather than walking: the feet go where the weight has gone, however badly.
+    pub thrown: bool,
 }
 
 impl Muscle {
@@ -212,7 +215,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
     let palms = [0, 1].map(|i| { let s = def.hand(i); (s.fingers[2][0] * 0.65 + s.palm * 0.012, s.palm) });
     let mut p = Person {
         harm: harm::Harm::new(&def, id), sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
-        cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
+        cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z], thrown: false },
         tone: 1.0, stand: [1.0; 2], mien: mien::Mien::new(id), palms, push: 0.0, vigor: 1.0, brace: [1.0; 4], brace_lag: [1.0; 4], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
         action: vec![], policy: None, life: None, walls: vec![], wall_turn: 0, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None, instinct: None,
     };

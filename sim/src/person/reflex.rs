@@ -78,6 +78,11 @@ impl Bow {
         self.0[j + 2].x += ankle * RAD;
         self
     }
+    /// Hips and ankles that push the weight off the feet, `left` and `back` in degrees.
+    fn topple(&mut self, left: f64, back: f64) -> &mut Self {
+        for (j, s) in [(13, -1.0), (17, 1.0)] { self.0[j].y += s * left * RAD; self.0[j + 2].x -= back * RAD; }
+        self
+    }
     /// No two arms are caught in the same place by a fright: one flies up, the other hardly stirs or goes out for balance.
     fn uneven(&mut self, rng: &mut Rng) -> &mut Self {
         for i in 0..2 {
@@ -143,7 +148,8 @@ pub fn burst(at: &Place, rng: &mut Rng) -> [V3; JOINTS] {
             let hand = if at.part == Part::Hand { 1.0 } else { 0.0 };
             b.trunk([4.0, 5.0, 5.0], 12.0 * s, 16.0 * s * if back { -1.0 } else { 1.0 }).neck(10.0, 9.0 * s, 0.0)
                 .arm(i, [18.0, -12.0 * f], [-22.0 - 10.0 * hand, -10.0], 62.0 + 25.0 * hand).arm(1 - i, [10.0, 6.0], [4.0, -4.0], 52.0);
-            for i in 0..2 { b.leg(i, 6.0, 12.0, 5.0); }
+            for i in 0..2 { b.leg(i, 6.0, 12.0, 0.0); }
+            if at.part == Part::Shoulder { b.topple(14.0 * s, 9.0 * f); }
         }
         Part::Thigh | Part::Shin | Part::Foot => {
             let low = if at.part == Part::Thigh { 0.0 } else { 1.0 };

@@ -122,7 +122,7 @@ fn apply(w: &mut World, i: Input) {
             let moving = |v: [f64; 2]| v[0].abs() + v[1].abs() > 0.05;
             let v = [a[1], a[2]];
             if moving(q.cmd.vel) && !moving(v) { q.cmd.anchor = [c.x, c.z]; }
-            q.cmd = person::Command { vel: v, heading: a[3], crouch: a[4], anchor: q.cmd.anchor };
+            q.cmd = person::Command { vel: v, heading: a[3], crouch: a[4], anchor: q.cmd.anchor, thrown: false };
         }
         input::AIM | input::TRIGGER => {
             let Some(s) = w.people.get_mut(a[0] as usize).and_then(|p| p.shooter.as_mut()) else { return };
