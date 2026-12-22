@@ -9,7 +9,7 @@ import numpy as np
 import contacts
 import shapes
 from build import box, hull2, lid, loft, patches, plate, rect, sheet, skin, slab, solid, tin, turned
-from model import MATERIALS, plywood, timber
+from model import MATERIALS, Model, plywood, timber
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")
 spec = lambda n: json.load(open(f"{ROOT}/spec/{n}.json"))
@@ -89,6 +89,20 @@ part("carbine", "cover", "steel", 2.5, 0.10, 0.020)
 part("carbine", "follower", "nylon", 5, 0.15, 0.060, count=24)
 
 
+@thing("carbine.frame")
+def carbine_frame():
+    """Receivers, handguard and buffer tube of aluminium, nylon grip and stock. The barrel, the sights and all small fittings are weight."""
+    m = shapes.load("carbine.frame")
+    x, t = shapes.wild(*shapes.coarser(m.v, m.f, 1.0e-3, 40e-4), 20e-3, 0.7e-3)
+    p = x[t].mean(1) * 1e3
+    grip = (p[:, 1] < -44) & (p[:, 2] < -128)
+    stock = (p[:, 2] < -290) & (np.hypot(p[:, 0], p[:, 1]) > 14.8) | (p[:, 2] < -424)
+    out = Model("carbine.frame", x, t, (grip | stock).astype(int), ["aluminium", "nylon"], gap=0.010, joint=0.035, guess=150.0, points=16,
+                contacts=ids("carbine", contacts.of_part("carbine", "frame")))
+    out.dead = mass_of("carbine", "frame") - out.mass
+    return out
+
+
 @thing("pistol.magazine")
 def pistol_magazine():
     """Pressed steel tube, 0.9 mm by the spec, open between its lips, on a moulded floor plate; spring and follower inside."""
@@ -115,6 +129,7 @@ def carbine_magazine():
 # ---- cartridges ----
 
 # Head and wall of a 9 x 19 case as they are cut open and measured: 0.28 mm at the mouth, 0.7 mm above the web.
+# The rifle case's wall is set so that its lines fall on recorded 5.56 brass (12.6, 15.7, 18.9 kHz).
 # Outside (height, radius) from the rim to the mouth, inside from the web to the mouth.
 CASE9 = dict(
     outer=[(0, 4.6), (0.35, 4.98), (1.27, 4.98), (1.5, 4.40), (2.9, 4.40), (3.6, 4.96), (9.0, 4.92), (14.0, 4.87), (19.15, 4.83)],
@@ -122,7 +137,7 @@ CASE9 = dict(
     floor=3.8)
 CASE556 = dict(
     outer=[(0, 4.4), (0.3, 4.80), (1.14, 4.80), (1.4, 4.22), (2.9, 4.22), (3.4, 4.77), (12, 4.71), (24, 4.61), (36.0, 4.50), (39.3, 3.24), (44.7, 3.20)],
-    inner=[(4.7, 1.4), (5.2, 2.9), (6.2, 3.72), (8.0, 4.00), (11, 4.16), (16, 4.26), (24, 4.27), (31, 4.23), (35.9, 4.17), (39.2, 2.93), (44.7, 2.90)],
+    inner=[(4.7, 1.4), (5.2, 2.9), (6.2, 3.72), (8.0, 3.96), (11, 4.13), (16, 4.235), (24, 4.253), (31, 4.21), (35.9, 4.153), (39.2, 2.90), (44.7, 2.87)],
     floor=4.6)
 
 
@@ -230,7 +245,8 @@ def rusty_can():
 def paint_tin():
     wall = [(0, 5), (28, 5), (30, 6.6), (55, 6.6), (57, 5), (75, 5), (77, 0), (82, 0), (82, 3.6), (80, 4.4), (80, 166), (82, 167), (82, 171.5), (79, 171.5), (78, 167),
             (69, 167), (68, 160)]
-    return tin("paint_tin", wall, 0.30, size=7.0, sides=44, liquid=(155, 1.25, 0.05, MASS["paint_tin"] - 0.33), guess=100.0)
+    return tin("paint_tin", wall, 0.30, size=7.0, sides=44, liquid=(155, 1.25, 0.05, MASS["paint_tin"] - 0.33), guess=100.0,
+               air=[(0.155, 0.080), (0.160, 0.080), (0.162, 0.068), (0.167, 0.068)])
 
 
 @thing("spray_can")
@@ -264,8 +280,8 @@ def bucket(name, wall, level, rho, eta, kg, dead=0.0, air=None):
 
 THINGS["bucket_mix"] = lambda: bucket("bucket_mix", [(0, 6), (112, 6), (120, 0), (124, 3), (147, 285)], None, 0, 0, 0, dead=1.75,
                                       air=[(0.006, 0.123), (0.285, 0.147)])
-THINGS["bucket_adhesive"] = lambda: bucket("bucket_adhesive", [(0, 6), (106, 6), (113, 0), (117, 3), (135, 300)], 205, 1.35, 0.6, 10.6)
-THINGS["bucket_compound"] = lambda: bucket("bucket_compound", [(0, 6), (108, 6), (115, 0), (119, 3), (135, 250)], 188, 1.65, 0.6, 13.2)
+THINGS["bucket_adhesive"] = lambda: bucket("bucket_adhesive", [(0, 6), (106, 6), (113, 0), (117, 3), (135, 300)], 205, 1.35, 0.6, 10.6, air=[(0.205, 0.129), (0.3, 0.135)])
+THINGS["bucket_compound"] = lambda: bucket("bucket_compound", [(0, 6), (108, 6), (115, 0), (119, 3), (135, 250)], 188, 1.65, 0.6, 13.2, air=[(0.188, 0.131), (0.25, 0.135)])
 
 
 @thing("toolbox")
@@ -279,7 +295,8 @@ def toolbox():
 @thing("screw_box")
 def screw_box():
     v, f = patches(box((-75, 0, -52.5), (75, 75, 52.5), True), 8)
-    return sheet("screw_box", v, f, 1.1, ["cardboard"], mass=MASS["screw_box"], joint=0.030, guess=60.0, count=32)
+    return sheet("screw_box", v, f, 1.1, ["cardboard"], mass=MASS["screw_box"], joint=0.030, guess=60.0, count=32,
+                 air=[(0.001, 0.0708), (0.075, 0.0708)])
 
 
 @thing("spirit_level")

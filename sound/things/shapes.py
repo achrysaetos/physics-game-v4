@@ -51,6 +51,27 @@ def wild(v, f, edge, tight, stop=20.0):
     return d["x"], d["t"].astype(np.int64)
 
 
+def coarser(v, f, cell, least):
+    """The faces of connected shells of more than `least` area, their corners pulled together within cells of the given size."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    spot = np.unique(np.round(v / 5e-5).astype(np.int64), axis=0, return_inverse=True)[1].ravel()[f]
+    n = spot.max() + 1
+    ends = np.concatenate([spot[:, [0, 1]], spot[:, [1, 2]]])
+    shell = connected_components(coo_matrix((np.ones(len(ends)), ends.T), shape=(n, n)), directed=False)[1][spot[:, 0]]
+    p = v[f]
+    area = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1) / 2
+    f = f[np.bincount(shell, area)[shell] > least]
+    _, k = np.unique(np.round(v / cell).astype(np.int64), axis=0, return_inverse=True)
+    k = k.ravel()
+    size = np.maximum(np.bincount(k), 1)
+    x = np.stack([np.bincount(k, v[:, i]) / size for i in range(3)], 1)
+    f = k[f]
+    f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]
+    used, f = np.unique(f, return_inverse=True)
+    return x[used], f.reshape(-1, 3)
+
+
 def volumes(x, t):
     a, b, c, d = (x[t[:, i]] for i in range(4))
     return np.abs(np.einsum("ij,ij->i", np.cross(b - a, c - a), d - a)) / 6

@@ -1,4 +1,5 @@
-"""listen.py [out folder] names…: drops each thing a few times on concrete, writes a WAV and a spectrogram, and lists its partials.
+"""listen.py [out folder] names…: drops each thing a few times on concrete, writes a WAV and lists its partials.
+Compare them with a recording through ring.py.
 
 The blow is computed, not assumed: a Hertz contact between the point that lands and the floor, with the body's own modes giving way."""
 import os
@@ -12,6 +13,8 @@ import shapes
 SR = 48000
 # What lands: radius of the edge that touches, mm. Most things have one near a millimetre.
 EDGE = {"case9": 0.25, "case556": 0.25, "screw": 0.4, "claw_hammer": 2.0, "sledgehammer": 3.0, "crowbar": 2.0, "tile_loose": 0.5}
+# What gives: Young's modulus of the thing's own skin where it is not steel, GPa.
+SKIN = {"case9": 110, "case556": 110, "round9": 110, "round556": 110, "pistol.magazine": 3, "carbine.magazine": 6, "tile_loose": 50, "coffee_cup": 60}
 
 
 def load(name):
@@ -46,6 +49,11 @@ def blow(d, k, speed, radius, e_floor=30e9, e_thing=200e9):
     return force.sum() * dt, ts[-1] if len(ts) else 0, push, -u / speed
 
 
+def skin(name):
+    soft = name.startswith(("ply", "board", "batten", "stud", "offcut")) and 1.0 or name.startswith("chunk") and 6.0 or name.startswith("bucket") and 1.3
+    return SKIN.get(name, soft or 200.0) * 1e9
+
+
 def ring(d, k, push, seconds):
     t = np.arange(int(seconds * SR)) / SR
     y = np.zeros(len(t))
@@ -65,7 +73,7 @@ def drops(name, height=0.9, seconds=1.6, seed=1, count=5):
     said = []
     for _ in range(count):
         k = int(rng.choice(free))
-        j, tc, push, back = blow(d, k, v, EDGE.get(name, 1.0) * 1e-3)
+        j, tc, push, back = blow(d, k, v, EDGE.get(name, 1.0) * 1e-3, e_thing=skin(name))
         s = ring(d, k, push, min(seconds - at, 1.2))
         i = int(at * SR)
         y[i:i + len(s)] += s[:len(y) - i]

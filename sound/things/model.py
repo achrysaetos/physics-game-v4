@@ -13,7 +13,7 @@ def _iso(rho, e, nu, eta):
 
 
 MATERIALS = {
-    "steel": _iso(7850, 205e9, 0.29, 4e-4),
+    "steel": _iso(7850, 205e9, 0.29, 2.5e-4),
     "brass": _iso(8530, 110e9, 0.345, 3.8e-4),
     "aluminium": _iso(2700, 70e9, 0.33, 4e-4),
     "lead": _iso(11300, 16e9, 0.44, 0.03),
@@ -66,6 +66,8 @@ class Model:
         dead: mass that hangs loosely inside and takes no part. air: outline (height, radius) in metres of an open hollow, from its closed end.
         guess: a frequency near or below the first mode."""
         self.name, self.mat, self.dead, self.air, self.guess = name, np.asarray(mat), dead, air, guess
+        used, t = np.unique(t, return_inverse=True)
+        x, t = x[used], t.reshape(-1, 4)
         self.x, self.t = fem.quadratic(x, t)
         self.materials = [MATERIALS[m] if isinstance(m, str) else m for m in materials]
         self.rho = np.array([m[0] for m in self.materials], float)[self.mat]
