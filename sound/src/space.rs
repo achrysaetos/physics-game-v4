@@ -146,6 +146,8 @@ pub struct Path {
     dlag: [f32; 2],
     g: [[f32; 4]; 2],
     dg: [[f32; 4]; 2],
+    /// Frames by which each ear hears a wide thing later than a point in its middle.
+    pub wide: [f32; 2],
 }
 
 impl Path {
@@ -156,9 +158,9 @@ impl Path {
         let to = if snap { d } else { self.d + (d - self.d).clamp(-most, most) };
         let per = 1.0 / RAMP as f32;
         let goal = [0, 1].map(|e| [0, 1, 2, 3].map(|b| g[e][b] * shade[e][b]));
-        let lag = lag.map(|x| x * s.sr);
+        let lag = [0, 1].map(|e| lag[e] * s.sr + self.wide[e]);
         if snap {
-            *self = Path { d: to, dd: 0.0, lag, dlag: [0.0; 2], g: goal, dg: [[0.0; 4]; 2] };
+            *self = Path { d: to, dd: 0.0, lag, dlag: [0.0; 2], g: goal, dg: [[0.0; 4]; 2], wide: self.wide };
             return;
         }
         self.dd = (to - self.d) / RAMP as f64;
@@ -168,6 +170,18 @@ impl Path {
                 self.dg[e][b] = (goal[e][b] - self.g[e][b]) * per;
             }
         }
+    }
+    /// Reads the middle of a wide thing, before `hear` moves on.
+    pub fn centre(&self, ring: &Ring, b: &Block, map: &TimeMap, out: &mut [f32]) {
+        let (n, size) = (b.n as f64, ring.size());
+        let (p, q) = (map.index(b.t - self.d), map.index(b.end() - self.d - self.dd * n));
+        if map.w as f64 - p > (size - 4 * MAX_BLOCK) as f64 {
+            return;
+        }
+        let mut x = [0.0; MAX_BLOCK];
+        glide(&ring.x, size, p.min(map.w as f64 - 3.0), (q - p) / n, &mut x[..b.n]);
+        let (g, dg) = (0.5 * (self.g[0][0] + self.g[1][0]), 0.5 * (self.dg[0][0] + self.dg[1][0]));
+        out.iter_mut().zip(&x).zip(&COUNT).for_each(|((o, x), t)| *o += x * (g + dg * t));
     }
     fn silent(&self) -> bool {
         self.g.iter().flatten().all(|g| g.abs() < 1e-7)

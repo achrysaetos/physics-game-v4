@@ -21,6 +21,10 @@ const SMEAR: usize = 1 << 13;
 const GROUPS: usize = NODES / 4;
 /// How far apart in path the parts of one patch lie, against its side.
 const SPREAD: f32 = 1.3;
+/// Share of the lowest band that both ears hear alike.
+const ALIKE: f32 = 0.8;
+/// How much later one ear may hear a patch than the other, s of what is heard.
+const WIDE: f32 = 0.004;
 type Row = [f32; NODES];
 type Strip = [f32; MAX_BLOCK];
 
@@ -232,6 +236,10 @@ impl Field {
     fn steer(&mut self, s: &Now) {
         let area = s.room.surface / NODES as f32;
         let cap = (LINE - 8 * MAX_BLOCK) as f64 * (s.scale / s.sr) as f64;
+        for (i, ear) in self.ears.iter_mut().enumerate() {
+            let late = WIDE * s.sr * ((i as u32).reverse_bits() >> 28) as f32 / 15.0;
+            ear.wide = if i < 16 { [late, 0.0] } else { [0.0, late] };
+        }
         let far = self.patches.iter().map(|p| len(sub(p.c, s.me.pos))).fold(0.0, f32::max) as f64 / C as f64;
         let fold = (cap / far).min(1.0);
         let (mut sum, mut whole) = (0.0, 0.0);
@@ -244,7 +252,8 @@ impl Field {
             whole += self.seen[i];
             let open = s.room.obstruct(s.me.pos, add(p.c, mul(p.n, 0.05)), &self.bands.f, s.mats, None);
             let g = (self.seen[i] / (std::f32::consts::PI * area)).sqrt();
-            let g = [0, 1, 2, 3].map(|k| g * open[k] * (-self.bands.air[k] * r).exp());
+            let mut g = [0, 1, 2, 3].map(|k| g * open[k] * (-self.bands.air[k] * r).exp());
+            g[0] *= (1.0 - ALIKE).sqrt();
             self.ears[i].aim(s, (r / C) as f64 * fold, unit(to, s.me.fwd), [g; 2], s.snap);
         }
         self.reach = sum / whole.max(1e-3);
@@ -344,8 +353,14 @@ impl Field {
             self.lines[i].write(at, &x[i][..n]);
         }
         self.quiet = if top.max(peak) > 1e-8 { 0 } else { self.quiet + n as u64 };
+        // Deep tones reach both ears alike from all of a patch, the rest from other parts of it to each.
+        let mut deep = [0.0; MAX_BLOCK];
         for i in 0..NODES {
+            self.ears[i].centre(&self.lines[i], b, map, &mut deep[..n]);
             self.ears[i].hear(&self.lines[i], b, map, mix, ears);
+        }
+        for ear in ears.iter_mut() {
+            ear[0].iter_mut().zip(&deep).for_each(|(o, x)| *o += x * (ALIKE / (1.0 - ALIKE)).sqrt());
         }
         self.inbox.iter_mut().for_each(|x| x[..n].fill(0.0));
         self.late.iter_mut().flatten().for_each(|x| x[..n].fill(0.0));
