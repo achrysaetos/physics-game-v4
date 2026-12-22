@@ -349,10 +349,12 @@ impl Shooter {
     /// Grip strength follows the order within a twentieth of a second, and sets how firmly each hand has what it holds.
     pub(super) fn hold_on(&mut self, p: &mut Person, w: &mut World, dt: f64) {
         let left = p.harm.grip(w.tick, w.rates.h);
+        // The jolt makes both hands clench a moment later.
+        let clench = 0.10 * sin(PI * ((self.since_shot - 0.05) / 0.25).clamp(0.0, 1.0));
         for i in 0..2 {
             let j = [8, 12][i];
             let whole = |m: &Muscle| (m.cap_neg.x + m.cap_pos.x) * 0.5;
-            let can = p.tone * p.vigor * left[i] * whole(&p.muscles[j]).min(whole(&p.muscles[j - 1]).max(0.2)) * if self.hands[i].on == On::Gun { self.order.firm } else { 1.0 };
+            let can = p.tone * p.vigor * left[i] * whole(&p.muscles[j]).min(whole(&p.muscles[j - 1]).max(0.2)) * (1.0 + 0.06 * self.chance[2 + i] + clench) * if self.hands[i].on == On::Gun { self.order.firm } else { 1.0 };
             let h = &mut self.hands[i];
             h.squeeze += (h.grip * can - h.squeeze) * (dt / 0.045).min(1.0);
             for f in 0..5 { for k in 0..4 { let e = h.to[f][k] - h.bend[f][k]; h.bend[f][k] += e.clamp(-14.0 * dt, 14.0 * dt); } }

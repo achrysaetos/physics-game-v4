@@ -87,6 +87,8 @@ pub struct Shooter {
     felt: Vec<Felt>,
     eyes: (f64, f64),
     pub since_shot: f64,
+    /// What differs from one shot to the next: strength and length of the push against it, and the grip of each hand.
+    pub(super) chance: [f64; 4],
     /// Impulse of a shot, N·s, as learned from the ones before.
     kick: f64,
     /// Way the chest faces, averaged over half a second.
@@ -131,7 +133,7 @@ impl Shooter {
             jobs: VecDeque::new(), job_t: 0.0, seek: None, low: 0.0, stoop: None, gather: None, stumbles: false, sprawls: false, lift: None, deep: 0.0, pouch: vec![], loops: vec![], thumb: [0.0; 2], pressed: [0.0; 2], gaze: None,
             grasps: Grasps::new(&shape, &gun), shape, girth: Trunk::girth(p), chain, neck: Chain::new(p, w, CHEST, &[3, 4]),
             arm: [Plan::still(ARM_REST); 2], ends: (ARM_REST, Pose::IDENTITY), head: Plan::still([V3::ZERO; MAX]), taken: [0.0; 2], nods: 1.0, miss: [0.0; 2],
-            felt: vec![], eyes: (0.0, 0.0), since_shot: 9.0, kick: 4.0, square: p.cmd.heading, hips: p.cmd.heading,
+            felt: vec![], eyes: (0.0, 0.0), since_shot: 9.0, chance: [0.0; 4], kick: 4.0, square: p.cmd.heading, hips: p.cmd.heading,
             reach: long(12) + long(11), rng: Rng::new(p.id as u64 * 104_729 + 5), goal: Pose::IDENTITY, gap: Pose::IDENTITY,
         }
     }
@@ -221,6 +223,7 @@ impl Shooter {
             if gun.fired != self.finger.fired {
                 self.finger.fired = gun.fired;
                 self.since_shot = 0.0;
+                self.chance = std::array::from_fn(|_| self.rng.normal().clamp(-2.0, 2.0));
                 if let Some(s) = gun.last { self.kick += 0.3 * (s.at.vel.length() * s.at.bullet_mass + s.at.gas_momentum - self.kick); }
             }
         }
@@ -255,8 +258,10 @@ impl Shooter {
     fn arms(&mut self, p: &mut Person, w: &World, chest: &Pose, goal: &Pose, load: Option<(f64, V3)>, dt: f64) {
         let both = self.hands.iter().filter(|h| h.on == On::Gun).count().max(1) as f64;
         // A practised hand meets the recoil it knows is coming: a push forward just after each shot.
-        let t = self.since_shot / 0.10;
-        let brace = if t < 1.0 { goal.rotation * V3::Z * (self.kick * (1.0 - cos(2.0 * PI * t)) / 0.10) } else { V3::ZERO };
+        // No two pushes are quite as hard or as well timed.
+        let long = 0.10 * (1.0 + 0.12 * self.chance[1]);
+        let t = self.since_shot / long;
+        let brace = if t < 1.0 { goal.rotation * V3::Z * (self.kick * (1.0 + 0.22 * self.chance[0]) * (1.0 - cos(2.0 * PI * t)) / long) } else { V3::ZERO };
         let other = self.hands[0].felt;
         let trunk = Trunk::of(p, w, self.girth);
         for i in 0..2 {

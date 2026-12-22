@@ -64,6 +64,7 @@ fn main() {
     let id = person::spawn(&mut w, Arc::new(def), V3::ZERO, 0.0);
     // The learned body, or the stepping controller with BRAIN=0.
     if env("BRAIN", 1.0) > 0.0 { w.people[id].set_brain(Brain::read(&std::fs::read(format!("{root}/../web/public/assets/brain.bin")).unwrap())); }
+    if env("STEADY", 0.0) > 0.0 { w.people[id].steady = Some(Default::default()); }
     let s = Arc::new(gunmech::Spec::pistol());
     let mech = gunmech::Pistol::new(s.clone(), 1).with_magazine(gunmech::Magazine::loaded(&s, drill(&a[1]).rounds, 1)).with_chambered(gunmech::Round::live(0.3)).with_hammer_cocked();
     let g = sim::gun::add(&mut w, mech, v3(0.0, 1.5, 0.5), Q::IDENTITY);
