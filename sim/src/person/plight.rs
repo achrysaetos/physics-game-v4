@@ -19,7 +19,7 @@ impl Giving {
             Part::Chest => (0.92, 3.6),
             Part::Belly => (0.96, 2.2),
             Part::Hip => (0.96, if at.deep { 0.5 } else { 2.4 }),
-            Part::Shoulder => (0.80, 2.4),
+            Part::Shoulder => (0.85, 1.9),
             Part::Arm | Part::Hand => (0.12, 6.0),
             Part::Thigh => if at.deep { (0.98, 0.35) } else { (0.75, 4.0) },
             Part::Shin => if at.deep { (0.92, 0.5) } else { (0.5, 4.0) },

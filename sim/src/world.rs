@@ -183,16 +183,21 @@ impl World {
     /// `local` is in the body's authoring frame.
     pub fn add_collider(&mut self, body: u32, shape: SharedShape, local: Pose, mat: u16, layer: u32, mask: u32) -> u32 {
         let com = self.bodies[body as usize].com;
-        let half = shape.as_cuboid().map(|c| c.half_extents);
         let local = Pose::from_parts(local.translation - com, local.rotation);
-        let verts = shape.as_convex_polyhedron().map(|c| Arc::new(c.points().to_vec()));
-        let planes = shape.as_convex_polyhedron().map(|c| Arc::new(c.faces().iter().map(|f| (f.normal, f.normal.dot(c.points()[c.vertices_adj_to_face()[f.first_vertex_or_edge as usize] as usize]))).collect::<Vec<_>>()));
-        let bb = shape.compute_local_aabb();
-        self.colliders.push(Collider { body, shape, local, mat, layer, mask, round: None, half, verts, bc: bb.center(), bh: bb.half_extents(), fibre: V3::ZERO, planes, firm: 1.0, rod: false, drag: 0.0, ghost: false, alive: true });
+        self.colliders.push(Collider { body, shape: shape.clone(), local, mat, layer, mask, round: None, half: None, verts: None, bc: V3::ZERO, bh: V3::ZERO, fibre: V3::ZERO, planes: None, firm: 1.0, rod: false, drag: 0.0, ghost: false, alive: true });
         let id = (self.colliders.len() - 1) as u32;
+        self.colliders[id as usize].form(shape);
         self.bodies[body as usize].colliders.push(id);
         if body == 0 { self.grid_dirty = true } else { self.sleep_dirty = true }
         id
+    }
+
+    /// Give a collider another form where it is, a hand that opens.
+    pub fn reform(&mut self, c: u32, shape: SharedShape) {
+        self.colliders[c as usize].form(shape);
+        self.pairs.retain(|p| p.ca != c && p.cb != c);
+        self.active.clear();
+        self.sleep_dirty = true;
     }
 
     pub fn add_static_box(&mut self, half: V3, pos: V3, q: Q, mat: u16) -> u32 {
