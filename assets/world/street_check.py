@@ -22,7 +22,7 @@ def seam(a, ax):
 
 
 rep = {m['tex']: m['rep'] for m in LOOKS.values()}; total = 0; print(f'{"set":10} {"size":>10} {"px/m":>5} {"KB":>5}  seam d u/v    n u/v        o u/v        mean colour          darkest lightest blot   mark')
-for p in sorted(glob.glob(f'{TEX}/*_d.webp')):
+for p in sorted(glob.glob(f'{TEX}/s_*_d.webp')):
     n = os.path.basename(p)[:-7]; ims = {k: np.asarray(Image.open(f'{TEX}/{n}_{k}.webp').convert('RGB')) for k in 'dno'}; kb = sum(os.path.getsize(f'{TEX}/{n}_{k}.webp') for k in 'dno'); total += kb; h, w = ims['d'].shape[:2]
     if n not in rep: bad.append(f'{n}: no look uses it'); continue
     W, H = rep[n]; lin = lambda a: np.where(a <= .04045, a / 12.92, ((a + .055) / 1.055) ** 2.4); c = lin(ims['d'] / 255.); L = c @ [.2126, .7152, .0722]; k = max(1, round(w / W * .25)); q = L[:h // k * k, :w // k * k].reshape(h // k, k, w // k, k).mean((1, 3)); blot = 100 * q.std() / q.mean(); b = 100 * (gaussian_filter(L, .16 * w / W, mode='wrap') / L.mean() - 1); lo, hi = b.min(), b.max()
@@ -33,7 +33,7 @@ for p in sorted(glob.glob(f'{TEX}/*_d.webp')):
     if ims['n'][..., :2].std() < .8: bad.append(f'{n}: no relief')
     if n != 's_signs' and abs(w / W / (h / H) - 1) > .01: bad.append(f'{n}: pixels are not square')
     if np.percentile(L, 99) > .85: bad.append(f'{n}: whiter than plaster')
-used = {s['look'] for m in (street, yard) for s in m.build().solids} | {p['mesh'] for m in (street, yard) for p in m.build().props}
+used = {s['look'] for m in (street, yard) for s in m.build().solids if not s['look'].startswith('t_')}  # the t_ ones and the loose things bring pictures of their own
 if used - set(LOOKS): bad.append(f'no look for {sorted(used - set(LOOKS))}')
 for n in {m['tex'] for m in LOOKS.values()}:
     if not all(os.path.exists(f'{TEX}/{n}_{k}.webp') for k in 'dno'): bad.append(f'{n}: not painted')
