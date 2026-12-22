@@ -111,6 +111,19 @@ HIGH = [(3.45, 6.55, 0, 0, .70, 1.85), (6.55, 9.15, 0, 0, .62, 1.45)]
 def floors(n, w=(1.05, 1.0)): return [(y0, y1, n, w[k], s, h) for k, (y0, y1, _, _, s, h) in enumerate(HIGH)]
 
 
+def chimney(R, id, x, z, y, cut, pots=4):
+    """A stack on a party wall, near enough to the front to be seen over the parapet from the road."""
+    R.box(f'{id}_stack', 'brick', (x - .55, y, z - .3), (x + .55, 12.75, z + .3), cut=cut, look='stock_brick'); R.box(f'{id}_stack_cap', 'brick', (x - .60, 12.75, z - .35), (x + .60, 12.97, z + .35), cut=cut, look='stock_brick')
+    for k in range(pots): R.tube(f'{id}_pot{k}', 'tile', (x - .4 + k * .8 / (pots - 1), 12.97, z), (x - .4 + k * .8 / (pots - 1), 13.36 + .07 * (k % 2), z), .10, .02, cut=cut, look='terracotta')
+
+
+def aerial(R, id, x, z, y, cut):
+    """For the television: a mast strapped to the stack, a boom that points over the roofs, and its rods."""
+    P = dict(cut=cut, look='aluminium'); t = y + 1.55; n = lambda k: R.tube(f'{id}_rod{k}', 'aluminium', (x - .55 + k * .15, t, z + .02 - (.17 - .008 * k)), (x - .55 + k * .15, t, z + .02 + (.17 - .008 * k)), .005, .001, **P)
+    R.tube(f'{id}_mast', 'steel', (x, y - .9, z + .33), (x, t + .05, z + .33), .016, .002, cut=cut, look='galvanised'); R.tube(f'{id}_arm', 'steel', (x, t - .03, z + .33), (x, t - .03, z), .012, .002, cut=cut, look='galvanised'); R.tube(f'{id}_boom', 'aluminium', (x - .65, t, z + .02), (x + .75, t, z + .02), .008, .001, **P)
+    for k in range(9): n(k)
+
+
 def terrace(R):
     """Our side. The shop keeps its own ground floor; this adds what stands over it, and its neighbours."""
     F = Face(R, 'own', (FX, SN), (-1, 0), 'own_front'); w = SS - SN
@@ -133,9 +146,8 @@ def terrace(R):
         for i, (a, b) in enumerate(((z0, z0 + .22), (z1 - .22, z1))): R.box(f'{nm}_flank{i}', 'brick', (FX + .33, yb, a), (back, 10.0, b), cut=cut, look='stock_brick')
         R.box(f'{nm}_rear', 'brick', (back - .22, yb, z0 + .22), (back, 9.2, z1 - .22), cut=cut, look='stock_brick'); mid = (FX + back) / 2
         for i, (x0, x1) in enumerate(((FX + .33, mid), (back, mid))): R.prism(f'{nm}_roof{i}', 'tile', [(x0, 9.12), (x0, 9.20), (mid, 11.1), (mid, 11.02)], 'z', z0 + .1, z1 - .1, cut=cut, look='slates', thick=.06)
-        for i, c in enumerate((z0 + .5, )):
-            R.box(f'{nm}_stack', 'brick', (mid - .55, 10.2, c - .3), (mid + .55, 12.3, c + .3), cut=cut, look='red_brick')
-            for k in range(4): R.tube(f'{nm}_pot{k}', 'tile', (mid - .4 + k * .27, 12.3, c), (mid - .4 + k * .27, 12.75, c), .10, .02, cut=cut, look='terracotta')
+        chimney(R, nm, FX + 1.7, z0 + .5, 9.5, cut); chimney(R, nm + '_rearstack', FX + 6.2, z0 + .5, 9.5, cut)
+        if nm != 'north2': aerial(R, nm + '_aerial', FX + 1.3, z0 + .5, 13.1, cut)
 
 
 def opposite(R):
@@ -151,6 +163,8 @@ def opposite(R):
         for i, f in enumerate((.2, .42, .64, .86)): sash(G, f'gw{i}', (m * f - .55, m * f + .55), (.95, 2.55), sill=trim, blind=.4)
         upper(G, m, 0, [(y0, y1, 5, 1.05, .75, 1.8 - .3 * k) for k, (y0, y1) in enumerate(hs)], wall, trim=trim, head='hood' if sgn < 0 else 'flat', seed=30 + w)
         downpipe(F, L - .115 if sgn > 0 else .115, (.05, 9.0))
+        for k, z in enumerate((sgn * (END + 2.6), sgn * (abs(b[1]) + L * .42))): chimney(R, f'{nm}{k}', FAR - 1.7, z, 9.6, cut, 5)
+        aerial(R, f'{nm}_aerial', FAR - 1.3, sgn * (END + 2.6), 13.1, cut)
         # closed at the back and on top, or the low sun shines right through the house
         P = [b + (0, sgn * .33) - AXIS * -.33, np.array([FAR - .33, sgn * (END + 3)]), np.array([along(T, 0)[0], sgn * (END + 3)]), along(T, w * (HALF + .33))]
         R.prism(f'{nm}_roof', 'concrete', [tuple(p) for p in P], 'y', 9.5, 9.66, cut=cut, look='felt')
