@@ -68,7 +68,7 @@ A `Response` holds everything the caller applies.
 
 ## Draw a scar
 
-A `Scar` is small and clones with the world. `Scar::geometry()` rebuilds its triangles from the seed. Call it once per scar and cache the result, because it costs up to 0.8 ms.
+A `Scar` is small and clones with the world. `Scar::geometry()` rebuilds its triangles from the seed. Call it once per scar and cache the result, because it costs up to 1.1 ms.
 
 - Take every outline in `cuts` out of the face it lies on, then draw `mesh` in the gap. Its rim meets the outlines. The entry face comes first, and the far face last when `scar.back` is there. The others are faces round a corner.
 - `open` is the clear hole that light passes through. It is empty when nothing passes.
@@ -164,29 +164,29 @@ These values have no published figure behind them: the energy to break each bone
 
 ## Cost
 
-`cargo run --release --example cost` prints these figures. The table gives medians in microseconds, measured natively on one core of a shared machine at load 8, so read them as upper bounds.
+`cargo run --release --example cost` prints these figures. The table gives medians in microseconds, measured natively on one core of a shared machine at load 2.
 
 | Call | µs |
 | --- | --- |
 | `Bullet::advance`, one step | 0.07 |
-| `hit` on steel, aluminium, cardboard, cloth, Kevlar | 2 to 6 |
-| `hit` on mineral wool | 9 |
+| `hit` on steel, aluminium, cardboard, cloth, Kevlar | 2 to 5 |
+| `hit` on mineral wool | 11 |
 | `hit` on polymer | 26 |
-| `hit` on pine and plywood | 57 to 59 |
-| `hit` on drywall and window glass | 74 to 86 |
-| `hit` on tile, brick and concrete | 117 to 123 |
-| `hit` on plaster | 219 |
-| `Scar::geometry` | 63 to 817 |
-| `wound`, chest | 9 |
-| Tempered pane 2.0 × 2.4 m, `strike` | 3100 |
-| Tempered pane, `step` while it breaks and falls | 42 |
-| Tempered pane, clone | 42 |
-| `Shard::mesh`, one tempered clump | 346 |
-| `Shard::shatter`, one tempered clump | 1.8 |
-| Annealed pane, `strike` | 153 |
-| Annealed pane, `step` | 2.7 |
+| `hit` on pine and plywood | 33 to 34 |
+| `hit` on drywall and window glass | 65 to 76 |
+| `hit` on tile, brick and concrete | 109 to 134 |
+| `hit` on plaster | 196 |
+| `Scar::geometry` | 70 to 1121, up to half of it `Mesh::open_sky` |
+| `wound`, chest | 7 |
+| Tempered pane 2.0 × 2.4 m, `strike` | 1870 |
+| Tempered pane, `step` while it breaks and falls | 21 |
+| Tempered pane, clone | 28 |
+| `Shard::mesh`, one tempered clump | 247 |
+| `Shard::shatter`, one tempered clump | 1.4 |
+| Annealed pane, `strike` | 132 |
+| Annealed pane, `step` | 1.6 |
 
-A whole or settled pane costs nothing to step. Meshing all 730 clumps at once would take 250 ms, so spread it over the hang time or draw standing clumps with a shader from `Dice`.
+A whole or settled pane costs nothing to step. Meshing all 730 clumps at once would take 180 ms, so spread it over the hang time or draw standing clumps with a shader from `Dice`.
 
 ## Check it
 
