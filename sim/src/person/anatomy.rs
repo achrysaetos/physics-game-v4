@@ -156,3 +156,9 @@ pub fn self_collides(a: u8, b: u8) -> bool {
         _ => true,
     }
 }
+
+/// How far two parts of one body sink into each other before they push back: hulls bridge the hollows real flesh has.
+pub fn flesh_give(a: u8, b: u8) -> f64 {
+    let (a, b) = (a.min(b), a.max(b));
+    if a <= 3 && matches!(b, 7 | 8 | 11 | 12) { 0.035 } else { 0.012 }
+}

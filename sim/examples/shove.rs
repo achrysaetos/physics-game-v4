@@ -9,14 +9,13 @@ use std::sync::Arc;
 
 struct Out { sway: f64, hip: f64, steps: u32, fell: f64, react: f64, slip: f64, moved: f64 }
 
-fn run(pol: &Option<Arc<Policy>>, j: f64, dir: f64, hz: f64, male: bool, film: Option<&mut dyn FnMut(&World, f64)>) -> Out {
+fn run(pol: &Option<Arc<Policy>>, j: f64, dir: f64, hz: f64, d: &PersonDef, film: Option<&mut dyn FnMut(&World, f64)>) -> Out {
     let mut w = World::new(serde_json::from_str(include_str!("../../spec/materials.json")).unwrap());
     w.rates = Rates::at(hz);
     w.record_events = false;
     let c = w.mat("concrete");
     w.add_static_box(v3(6.0, 0.1, 3.75), v3(0.0, -0.1, 0.0), Q::IDENTITY, c);
-    let d = if male { PersonDef::standard("m", true, 1.80, 82.0) } else { PersonDef::standard("f", false, 1.65, 62.0) };
-    let id = person::spawn(&mut w, Arc::new(d), V3::ZERO, 0.0);
+    let id = person::spawn(&mut w, Arc::new(d.clone()), V3::ZERO, 0.0);
     w.people[id].policy = pol.clone();
     if let Ok(f) = std::env::var("KF") { let v: Vec<f64> = serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap(); w.people[0].balance.k[..v.len()].copy_from_slice(&v); }
     let (t_push, dur) = (3.0, 0.15);
@@ -77,7 +76,8 @@ fn main() {
     let shoves = [20.0, 40.0, 60.0, 90.0, 130.0, 180.0];
     let dirs = [("front", PI), ("back", 0.0), ("left", -PI / 2.0)];
     println!("{:>6} {:>5} | sway cm | hip deg | steps | fell s | first torque ms | slip cm | moved m", "from", "N.s");
-    let def = PersonDef::standard("m", true, 1.80, 82.0);
+    let who = std::env::var("WHO").unwrap_or("p01".into());
+    let def: PersonDef = serde_json::from_slice(&std::fs::read(format!("{}/../spec/people/{who}.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
     let tris: Vec<Vec<[usize; 3]>> = (0..SEGS).map(|s| faces(&def.hulls[NAMES[s]].iter().map(|p| arr(*p)).collect::<Vec<_>>())).collect();
     let (cw, ch) = (320usize, 300usize);
     for (name, dir) in dirs {
@@ -97,7 +97,7 @@ fn main() {
                 f.bar(6, 6, (j * 1.2) as usize, 7, [200, 40, 30]);
                 frames.push(f.frame().to_vec());
             };
-            let o = run(&pol, j, dir, hz, true, Some(&mut shot));
+            let o = run(&pol, j, dir, hz, &def, Some(&mut shot));
             println!("{name:>6} {j:>5} | {:>7.1} | {:>7.0} | {:>5} | {:>6.2} | {:>8.0} | {:>7.1} | {:.2}", o.sway * 100.0, o.hip * 180.0 / PI, o.steps, o.fell, o.react * 1000.0, o.slip * 100.0, o.moved);
             reel.push(frames);
         }

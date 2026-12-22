@@ -9,41 +9,48 @@ pub enum Mode { Stand, Shift(usize), Swing(usize) }
 #[derive(Clone)]
 pub struct Snap { com: V3, vel: V3, x: [V3; SEGS], o: [V3; SEGS], q: [Q; SEGS], w0: V3, load: [f64; 2] }
 
-pub const TUNE: usize = 32;
+pub const TUNE: usize = 39;
 /// Hand-set starting values; `tune` in the training code searches around them.
 pub const DEFAULT: [f64; TUNE] = [
-    0.9537,   // 0 centre-of-pressure gain while standing
-    1.584,   // 1 the same on one leg
-    0.0228, // 2 extra look-ahead beyond the sensing delay, s
-    0.2991,  // 3 swing time walking, s
-    0.3052,  // 4 swing time catching a fall, s
-    0.05842,  // 5 double support, s
-    0.2652,  // 6 foot clearance, m
-    0.07531,  // 7 swing tracking lead, s
-    0.9518,   // 8 share of gravity carried feed-forward
-    0.157,  // 9 stance width, share of leg length
-    0.02002, // 10 how far past the edge before a step
-    -0.01193,   // 11 step placement margin beyond the capture point, m
-    0.05084,  // 12 trunk lean per m/s
-    0.3734,  // 13 arm swing gain
-    1.201,   // 14 upright gain at the hips
-    0.1425,  // 15 trunk rate damping, s
-    17.67,   // 16 height stiffness 1/s²
-    0.4306,  // 17 foot yaw per step, rad
-    1.034,   // 18 lateral foot placement gain
-    0.9466,   // 19 forward foot placement gain
-    0.9306,   // 20 emergency speed-up of swing with urgency
-    0.2124,   // 21 toe-off pitch, rad
-    0.1971,   // 22 toe-up at landing, rad
-    0.4802,   // 23 spine shares the lean
-    0.4033,   // 24 share of the swing after which contact counts as landing
-    0.1147,  // 25 foot turns flat this fast, share of swing
-    0.9627,   // 26 leg stiffness while stepping
-    0.95, // 27 standing height
-    2.442,   // 28 swing damping made up for
-    0.4228,   // 29 swing inertia made up for
-    0.08206,  // 30 height kept per metre still to go
-    0.7417,  // 31 share of the swing in which the landing spot may still change
+    1.517,   // 0 centre-of-pressure gain while standing
+    1.783,   // 1 the same on one leg
+    0.01839, // 2 extra look-ahead beyond the sensing delay, s
+    0.3599,  // 3 swing time walking, s
+    0.3226,  // 4 swing time catching a fall, s
+    0.03898,  // 5 double support, s
+    0.1624,  // 6 foot clearance, m
+    0.08981,  // 7 swing tracking lead, s
+    0.8891,   // 8 share of gravity carried feed-forward
+    0.1971,  // 9 stance width, share of leg length
+    0.01781, // 10 how far past the edge before a step
+    -0.01068,   // 11 step placement margin beyond the capture point, m
+    0.0133,  // 12 trunk lean per m/s
+    0.3474,  // 13 arm swing gain
+    1.104,   // 14 upright gain at the hips
+    0.1004,  // 15 trunk rate damping, s
+    17.42,   // 16 height stiffness 1/s²
+    0.3784,  // 17 foot yaw per step, rad
+    0.9906,   // 18 lateral foot placement gain
+    0.9468,   // 19 forward foot placement gain
+    0.9424,   // 20 emergency speed-up of swing with urgency
+    0.2853,   // 21 toe-off pitch, rad
+    0.1383,   // 22 toe-up at landing, rad
+    0.1633,   // 23 spine shares the lean
+    0.4044,   // 24 share of the swing after which contact counts as landing
+    0.0978,  // 25 foot turns flat this fast, share of swing
+    1.196,   // 26 leg stiffness while stepping
+    1.35, // 27 standing height
+    1.243,   // 28 swing damping made up for
+    0.4137,   // 29 swing inertia made up for
+    0.08649,  // 30 height kept per metre still to go
+    1.428,  // 31 share of the swing in which the landing spot may still change
+    0.4834, // 32 share of a swing after which the pelvis may drop to let the foot reach
+    0.9884, // 33 how much quicker the pelvis drops than it rises
+    0.6652, // 34 how far outside the fall line a catching step lands, share of stance width
+    0.4948, // 35 trunk bends towards the fall, rad per leg length out of reach
+    1.341, // 36 arms swing up in front with the same
+    2.362, // 37 arms spread with the same
+    1.055, // 38 standing height at ease, 27 is for stepping
 ];
 
 #[derive(Clone)]
@@ -70,6 +77,10 @@ pub struct Balance {
     /// Leg stiffness asked for on top of the policy's.
     pub firm: f64,
     fall: V3,
+    /// Height the pelvis is carried at, 1 with the legs straight.
+    tall: f64,
+    /// Fall line out of reach of the feet, share of leg length, quick to rise and slow to fade.
+    alarm: V3,
     /// Slow error of the balance sense, what makes a standing person sway.
     drift: V3,
     /// Height of what the feet stand on.
@@ -80,18 +91,14 @@ pub struct Balance {
 impl Default for Balance {
     fn default() -> Self {
         let z = V3::ZERO;
-        Balance { on: true, k: DEFAULT, mode: Mode::Stand, t: 1.0, swing_t: 0.4, from: z, from_yaw: 0.0, from_q: Q::IDENTITY, to: z, to_yaw: 0.0, start_xi: z, hurry: false, last: 2, vel: z, past: vec![], hope: 1.0, xi: z, want: vec![], firm: 1.0, fall: z, drift: z, floor: 0.0, rng: Rng::new(1) }
+        Balance { on: true, k: DEFAULT, mode: Mode::Stand, t: 1.0, swing_t: 0.4, from: z, from_yaw: 0.0, from_q: Q::IDENTITY, to: z, to_yaw: 0.0, start_xi: z, hurry: false, last: 2, vel: z, past: vec![], hope: 1.0, xi: z, want: vec![], firm: 1.0, fall: z, tall: 0.985, alarm: z, drift: z, floor: 0.0, rng: Rng::new(1) }
     }
 }
 
 const SWAY: f64 = 0.006;
 const LEG: [usize; 2] = [14, 18];
-/// Centre of the sole ahead of the ankle, and how far pressure may move from there, as shares of leg length.
-const SOLE: f64 = 0.055;
-const SOLE_Z: f64 = 0.088;
-const SOLE_X: f64 = 0.030;
 
-fn flat(v: V3) -> V3 { v3(v.x, 0.0, v.z) }
+pub fn flat(v: V3) -> V3 { v3(v.x, 0.0, v.z) }
 fn turn(a: f64) -> f64 { let mut a = a % (2.0 * PI); if a > PI { a -= 2.0 * PI } if a < -PI { a += 2.0 * PI } a }
 fn smooth(x: f64) -> f64 { let x = x.clamp(0.0, 1.0); x * x * x * (10.0 - 15.0 * x + 6.0 * x * x) }
 
@@ -147,7 +154,7 @@ impl Balance {
         let sum = s.load[0] + s.load[1];
         let yaw_f = [s.q[16], s.q[20]].map(yaw_of);
         let ankle = [s.o[16], s.o[20]];
-        let sole = [0, 1].map(|i| flat(ankle[i]) + rot_y(yaw_f[i]) * v3(0.0, 0.0, SOLE * leg));
+        let sole = [0, 1].map(|i| flat(ankle[i]) + rot_y(yaw_f[i]) * p.sole[i]);
         let cop0 = if sum > 0.1 { (sole[0] * s.load[0] + sole[1] * s.load[1]) / sum } else { flat(s.com) };
         let v = flat(s.vel) + (flat(s.com) - cop0) * (om * om * ahead * if sum > 0.1 { 1.0 } else { 0.0 });
         let c = flat(s.com) + (flat(s.vel) + v) * (0.5 * ahead);
@@ -169,7 +176,7 @@ impl Balance {
         let clip = |i: usize, at: V3| {
             let q = rot_y(yaw_f[i]);
             let l = q.conjugate() * (at - sole[i]);
-            sole[i] + q * v3(l.x.clamp(-SOLE_X * leg, SOLE_X * leg), 0.0, l.z.clamp(-SOLE_Z * leg, SOLE_Z * leg))
+            sole[i] + q * v3(l.x.clamp(-p.tread.x, p.tread.x), 0.0, l.z.clamp(-p.tread.z, p.tread.z))
         };
         // Pressure the two feet can make together, closest to what is asked.
         let both = |at: V3| {
@@ -183,7 +190,10 @@ impl Balance {
         self.t += dt;
         let upright = (s.q[0] * V3::Y).y.min((s.q[3] * V3::Y).y);
         let tall = (s.o[0].y - floor) / p.def.joint(0).y;
-        let want_tall = k[27] - 0.36 * p.cmd.crouch;
+        let ease = self.mode == Mode::Stand && !moving && self.alarm.length() < 0.01;
+        let aim = if ease { k[38] } else { k[27].min(k[38]) };
+        self.tall += (aim - self.tall) * (dt / if aim < self.tall { 0.08 } else { 0.35 });
+        let want_tall = self.tall - 0.36 * p.cmd.crouch;
         let near = (xi - sole[0]).length().min((xi - sole[1]).length()) / leg;
         let lost = upright < 0.62 || tall < want_tall - 0.3 || near > 0.95;
         let safe = upright > 0.8 && tall > want_tall - 0.22 && near < 0.6;
@@ -202,6 +212,9 @@ impl Balance {
         let mid = (sole[0] + sole[1]) * 0.5;
         let (_, _, _, reach) = both(xi);
         let out = (xi - reach).length();
+        let far = (xi - reach) / leg;
+        self.alarm = if far.length() > self.alarm.length() { self.alarm + (far - self.alarm) * 0.5 } else { self.alarm + (far - self.alarm) * (dt / 0.35) };
+        let alarm = self.alarm * (0.45 / self.alarm.length().max(0.45));
         let mut begin = None;
         match self.mode {
             Mode::Stand => {
@@ -285,12 +298,12 @@ impl Balance {
                 let e = q_face.conjugate() * (end - sole[st]);
                 let bf = q_face.conjugate() * b_fwd;
                 let quiet = !moving;
-                let lat = (e.x * side(i) * k[18] + if quiet { 0.5 * width } else { b_lat }).clamp(0.85 * width, 0.62 * leg);
+                let lat = (e.x * side(i) * k[18] + if self.hurry { k[34] * width } else if quiet { 0.5 * width } else { b_lat }).clamp(0.85 * width, 0.62 * leg);
                 let fwd = (e.z * k[19] - bf.z + k[11] * e.z.signum() * if self.hurry { 1.0 } else { 0.0 }).clamp(-0.62 * leg, 0.8 * leg);
                 let d_yaw = turn(face - yaw_f[st]).clamp(-k[17], k[17]);
                 self.to_yaw = yaw_f[st] + d_yaw;
                 let spot = sole[st] + q_face * v3(lat * side(i), 0.0, fwd) + flat(q_face * v3(bf.x * -1.0 + if moving { (q_face.conjugate() * stride).x * 0.5 } else { 0.0 }, 0.0, 0.0));
-                let spot = spot - rot_y(self.to_yaw) * v3(0.0, 0.0, SOLE * leg);
+                let spot = spot - rot_y(self.to_yaw) * p.sole[i];
                 // The last part of a step is committed.
                 if self.t < k[31] * self.swing_t { self.to = v3(spot.x, floor + p.def.joint(16).y, spot.z); }
             }
@@ -298,7 +311,8 @@ impl Balance {
 
         // Joint targets that put the feet there with the trunk upright.
         let lean = (k[12] * (q_face.conjugate() * self.vel).z + 0.55 * p.cmd.crouch).clamp(-0.1, 0.7);
-        let q_up = q_face * rot_x(lean * (1.0 - k[23]));
+        let bend = v3(alarm.z, 0.0, -alarm.x) * k[35];
+        let q_up = qexp(bend) * q_face * rot_x(lean * (1.0 - k[23]));
         let spin = s.w0;
         let q_now = (qexp(spin * ahead) * s.q[0]).normalize();
         let damp = qexp(-v3(spin.x, 0.0, spin.z) * k[15]);
@@ -306,13 +320,14 @@ impl Balance {
         // Never ask for more height than the planted legs can reach.
         let mut high = p.def.joint(0).y * want_tall;
         for i in 0..2 {
-            if self.mode == Mode::Swing(i) { continue; }
+            let u = self.t / self.swing_t;
+            if self.mode == Mode::Swing(i) && u < k[32] { continue; }
             let d = &p.def;
             let long = (d.joint(LEG[i] + 1) - d.joint(LEG[i])).length() + (d.joint(LEG[i] + 2) - d.joint(LEG[i] + 1)).length();
             let hip = pel + q_up * (d.joint(LEG[i]) - d.joint(0));
-            let away = flat(hip - ankle[i]).length();
+            let away = if self.mode == Mode::Swing(i) { flat(hip + flat(v) * ((1.0 - u) * self.swing_t).max(0.0) - self.to).length() } else { flat(hip - ankle[i]).length() };
             let up = ((0.992 * long).powi(2) - away * away).max(0.25 * long * long).sqrt();
-            high = high.min(up + d.joint(16).y + d.joint(0).y - d.joint(LEG[i]).y);
+            high = high.min(up + d.joint(16).y + d.joint(0).y - d.joint(LEG[i]).y).max(p.def.joint(0).y * (want_tall - 0.16));
         }
         let mut want = vec![V3::ZERO; JOINTS];
         for (i, &(j, a)) in p.act.iter().enumerate() { want[j][a] = p.rest_c[i]; }
@@ -335,7 +350,9 @@ impl Balance {
                     let yaw = self.from_yaw + turn(self.to_yaw - self.from_yaw) * m;
                     let air = rot_y(yaw) * rot_x(walk * (k[21] * (1.0 - u * 2.2).max(0.0) - k[22] * smooth(u)));
                     let q_foot = mix(self.from_q, air, smooth((self.t + later) / (self.swing_t * k[25].max(0.02))));
-                    reach_leg(p, w, LEG[i], q_now, hip_of(q_now, pel + flat(v) * later), v3(g.x, g.y + lift, g.z), q_foot)
+                    // Late to land: feel for the floor.
+                    let probe = (self.t + k[7] + later - self.swing_t).clamp(0.0, 0.15) * 0.8;
+                    reach_leg(p, w, LEG[i], q_now, hip_of(q_now, pel + flat(v) * later), v3(g.x, g.y + lift - probe, g.z), q_foot)
                 };
                 let e = 0.02;
                 let (a, b, c) = (plan(-e), plan(0.0), plan(e));
@@ -363,11 +380,15 @@ impl Balance {
             let a = (thigh_x[1 - i] - 0.1) * k[13] * walk;
             want[[6, 10][i]].x += a.clamp(-0.45, 0.6);
             want[[7, 11][i]].x += 0.25 * walk + 0.4 * a.max(0.0);
+            let d = q_face.conjugate() * alarm;
+            want[[6, 10][i]].x += k[36] * d.z.abs();
+            want[[6, 10][i]].y += k[37] * (d.x.abs() + 0.4 * d.z.abs());
+            want[[7, 11][i]].x += 0.8 * k[36] * d.length();
         }
 
         // Torque that holds the limbs up and passes the ground force through the body.
         let (c0, over) = (s.com, (floor + high - s.o[0].y).clamp(-0.1, 0.1));
-        let up_force = p.weight * (1.0 + (k[16] * over - 0.35 * s.vel.y * k[16].sqrt()) / G).clamp(0.5, 1.6);
+        let up_force = p.weight * (1.0 + (k[16] * over * if over < 0.0 { k[33] } else { 1.0 } - 0.35 * s.vel.y * k[16].sqrt()) / G).clamp(0.5, 1.6);
         for j in 0..JOINTS {
             let sg = j + 1;
             let at = s.o[sg];
@@ -400,7 +421,7 @@ impl Balance {
             for i in 0..2 {
                 let near = (d.x * side(i)).max(0.0);
                 g[[6, 10][i]] = v3(1.25 * f - 0.75 * b + 0.3 * near, -0.35 - 0.5 * near, 0.0);
-                if let Some(n) = p.act.iter().position(|&a| a == ([6, 10][i], 1)) { g[[6, 10][i]].y = p.rest_c[n] * (1.0 + near); }
+                if let Some(n) = p.act.iter().position(|&a| a == ([6, 10][i], 1)) { g[[6, 10][i]].y = p.rest_c[n] * (1.0 - 1.4 * near); }
                 g[[7, 11][i]].x = 0.45;
                 g[[8, 12][i]].x = -0.6;
                 g[LEG[i] - 1].x = 0.55 + 0.4 * b;

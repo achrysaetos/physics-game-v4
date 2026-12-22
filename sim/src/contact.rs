@@ -62,6 +62,8 @@ pub struct Pair {
     pub fresh: bool,
     pub touching: bool,
     pub since: f64,
+    /// How far soft flesh is pressed in before the shapes push back.
+    pub give: f64,
     pub hit_t: f64,
     pub hit_j: f64,
     pub hit_v: f64,
@@ -96,7 +98,7 @@ impl Pair {
             hz: ma.hz.min(mb.hz),
             crr: match (round, ma.hz.min(mb.hz) < 60.0) { (true, true) => 0.002, (true, false) => 0.00011 + 0.8 / ma.hz.min(mb.hz).powi(2), (false, true) => 0.004, _ => 0.0 },
             round, n: V3::Y, t1: V3::X, t2: V3::Z, pts: ArrayVec::new(), flat: None, lt: V3::ZERO, d: V3::ZERO, ls: 0.0, da: 0.0, ca_r: V3::ZERO, cb_r: V3::ZERO, kt: 1.0, ks: 1.0, patch: 0.0, lr: V3::ZERO, kr: 0.0,
-            fresh: true, touching: false, since: 1.0, hit_t: -1.0, hit_j: 0.0, hit_v: 0.0, slide_n: 0.0, slide_v: 0.0, man: vec![],
+            fresh: true, touching: false, since: 1.0, give: 0.0, hit_t: -1.0, hit_j: 0.0, hit_v: 0.0, slide_n: 0.0, slide_v: 0.0, man: vec![],
         }
     }
 
@@ -183,7 +185,7 @@ impl Pair {
             let (ln, touching) = prev.map_or((0.0, false), |q| (q.ln, q.touching));
             let ra = ka.rot * ra_l;
             let rb = kb.rot * rb_l;
-            self.pts.push(Point { fid, ra_l, rb_l, ra, rb, sep: p.dist, ln, kn: 1.0, touching });
+            self.pts.push(Point { fid, ra_l, rb_l, ra, rb, sep: p.dist + self.give, ln, kn: 1.0, touching });
         }
         self.masses(ka, kb);
     }
@@ -276,7 +278,7 @@ impl Pair {
             for p in self.pts.iter_mut() {
                 p.ra = a.rot * p.ra_l;
                 p.rb = b.rot * p.rb_l;
-                p.sep = (b.x + p.rb - a.x - p.ra).dot(self.n);
+                p.sep = (b.x + p.rb - a.x - p.ra).dot(self.n) + self.give;
             }
         }
         // A small spinning part turns enough between collision passes to change how heavy each point feels.

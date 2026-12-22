@@ -11,8 +11,9 @@ fn floor() -> World {
     w
 }
 
-fn man() -> Arc<PersonDef> { Arc::new(PersonDef::standard("m", true, 1.80, 82.0)) }
-fn woman() -> Arc<PersonDef> { Arc::new(PersonDef::standard("f", false, 1.65, 62.0)) }
+fn person_from(json: &str) -> Arc<PersonDef> { Arc::new(serde_json::from_str(json).unwrap()) }
+fn man() -> Arc<PersonDef> { person_from(include_str!("../../spec/people/p01.json")) }
+fn woman() -> Arc<PersonDef> { person_from(include_str!("../../spec/people/p02.json")) }
 fn run(w: &mut World, t: f64) { for _ in 0..(t / w.rates.h).round() as u64 { w.step(); } }
 
 fn worst_gap(w: &World, p: usize) -> f64 {

@@ -8,10 +8,11 @@ use std::sync::Arc;
 #[derive(Clone, Copy)]
 struct Case { push: f64, dir: f64, seg: usize, vel: [f64; 2], turn: f64, kind: usize, dur: f64 }
 
-fn cost(k: &[f64; TUNE], c: &Case, mats: &Vec<sim::body::Material>, hz: f64, defs: &[Arc<PersonDef>; 4], say: bool) -> f64 {
+fn cost(k: &[f64; TUNE], c: &Case, mats: &Vec<sim::body::Material>, hz: f64, defs: &[Arc<PersonDef>; 5], say: bool) -> f64 {
     let mut w = World::new(mats.clone());
     w.rates = Rates::at(hz);
     w.rates.collide = (hz / 250.0).round().max(1.0) as u64;
+    if let Ok(s) = std::env::var("PASS") { w.rates.passes = s.parse().unwrap(); }
     w.record_events = false;
     let m = w.mat("concrete");
     w.add_static_box(v3(30.0, 0.1, 30.0), v3(0.0, -0.1, 0.0), Q::IDENTITY, m);
@@ -21,6 +22,7 @@ fn cost(k: &[f64; TUNE], c: &Case, mats: &Vec<sim::body::Material>, hz: f64, def
     let walk = c.vel[0].abs() + c.vel[1].abs() + c.turn.abs() > 0.0;
     let end = if walk { 6.0 } else { 4.5 };
     let (mut effort, mut track, mut slip, mut n) = (0.0, 0.0, 0.0, 0.0);
+    let mut look = 0.0;
     let mut fell = end;
     let mut steps = 0;
     let mut mode = person::balance::Mode::Stand;
@@ -50,14 +52,18 @@ fn cost(k: &[f64; TUNE], c: &Case, mats: &Vec<sim::body::Material>, hz: f64, def
                     slip += v3(v.x, 0.0, v.z).length().min(1.0) * (q.load() * hz / p.weight).min(1.0);
                 }
             }
+            // Straight legs and feet that skim the floor.
+            let low = (0.97 - w.origin(p.seg[0]).y / p.leg).max(0.0) * if walk { 1.5 } else if t < 0.8 || t > 3.0 { 8.0 } else { 0.5 };
+            let high = [16, 20].iter().map(|&s| (w.origin(p.seg[s]).y - p.def.joint(s).y - 0.10).max(0.0)).sum::<f64>();
+            look += low + 6.0 * high;
             n += 1.0;
             if p.balance.mode != mode { mode = p.balance.mode; if let person::balance::Mode::Swing(_) = mode { steps += 1; } }
         }
     }
     let n = f64::max(n, 1.0);
     let extra = if walk { 0.0 } else { 0.03 * steps as f64 };
-    let r = 6.0 * (1.0 - fell / end) + if fell < end { 1.0 } else { 0.0 } + 0.8 * track / n + 0.05 * effort / n + 1.0 * slip / n + extra;
-    if say { println!("push {:>4} dir {:+.1} vel {:+.1} {:+.1} turn {:+.1} who {} | fell {} steps {steps} track {:.2} effort {:.2} slip {:.3} cost {r:.2}", c.push, c.dir, c.vel[0], c.vel[1], c.turn, c.kind, if fell < end { format!("{fell:.1}") } else { "-".into() }, track / n, effort / n, slip / n); }
+    let r = 6.0 * (1.0 - fell / end) + if fell < end { 1.0 } else { 0.0 } + 0.8 * track / n + 0.05 * effort / n + 1.0 * slip / n + 1.0 * look / n + extra;
+    if say { println!("push {:>4} dir {:+.1} vel {:+.1} {:+.1} turn {:+.1} who {} | fell {} steps {steps} track {:.2} effort {:.2} slip {:.3} look {:.2} cost {r:.2}", c.push, c.dir, c.vel[0], c.vel[1], c.turn, c.kind, if fell < end { format!("{fell:.1}") } else { "-".into() }, track / n, effort / n, slip / n, look / n); }
     r
 }
 
@@ -67,14 +73,14 @@ fn main() {
     let threads: usize = a[3].parse().unwrap();
     let mats: Vec<sim::body::Material> = serde_json::from_str(include_str!("../../spec/materials.json")).unwrap();
     let real = |f: &str| -> Arc<PersonDef> { Arc::new(serde_json::from_slice(&std::fs::read(format!("{}/../spec/people/{f}.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap()) };
-    let defs = [Arc::new(PersonDef::standard("m", true, 1.80, 82.0)), Arc::new(PersonDef::standard("f", false, 1.65, 62.0)), real("p01"), real("p03")];
+    let defs = [real("p01"), real("p02"), real("p03"), real("p04"), real("p05")];
     let mut cases = vec![];
     let z = Case { push: 0.0, dir: 0.0, seg: 3, vel: [0.0; 2], turn: 0.0, kind: 0, dur: 0.15 };
-    for i in 0..8 { for (n, j) in [25.0, 50.0, 80.0].into_iter().enumerate() { cases.push(Case { push: j, dir: i as f64 * PI / 4.0 + 0.1, kind: (i + n) % 4, seg: if (i + n) % 5 == 4 { 0 } else { 3 }, dur: if (i + n) % 3 == 0 { 0.35 } else { 0.12 }, ..z }); } }
+    for i in 0..8 { for (n, j) in [25.0, 50.0, 80.0].into_iter().enumerate() { cases.push(Case { push: j, dir: i as f64 * PI / 4.0 + 0.1, kind: (i + n) % 5, seg: if (i + n) % 5 == 4 { 0 } else { 3 }, dur: if (i + n) % 3 == 0 { 0.35 } else { 0.12 }, ..z }); } }
     for (n, (v, t)) in [([1.2, 0.0], 0.0), ([0.6, 0.0], 0.0), ([1.0, 0.0], 0.6), ([0.9, 0.0], -0.5), ([-0.5, 0.0], 0.0), ([0.0, 0.4], 0.0), ([0.0, -0.4], 0.0), ([0.0, 0.0], 0.8), ([0.5, 0.3], 0.0), ([1.3, 0.0], 0.0), ([0.8, 0.0], 0.0), ([0.3, 0.0], -0.8)].into_iter().enumerate() {
-        cases.push(Case { vel: v, turn: t, kind: n % 4, ..z });
+        cases.push(Case { vel: v, turn: t, kind: n % 5, ..z });
     }
-    let hz = 1000.0;
+    let hz = std::env::var("HZ").map_or(1000.0, |s| s.parse().unwrap());
     let mut mean = [0.0f64; TUNE];
     let base: [f64; TUNE] = match a.get(4) { Some(f) => { let v: Vec<f64> = serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap(); let mut b = DEFAULT; b[..v.len()].copy_from_slice(&v); b } None => DEFAULT };
     let decode = |x: &[f64; TUNE]| { let mut k = base; for i in 0..TUNE { let s = if base[i].abs() < 1e-9 { 0.03 } else { base[i].abs() * 0.3 }; k[i] = base[i] + s * x[i]; if base[i] > 0.0 { k[i] = k[i].max(0.15 * base[i]); } } k };

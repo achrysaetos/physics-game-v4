@@ -94,6 +94,16 @@ pub fn amp_frame(q: &[V3; AMP_POINTS], prev: &[V3; AMP_POINTS], leg: f64, dt: f6
     o
 }
 
+/// The people of the game, plus two plain ones, which training then varies in length, girth and mass.
+fn cast() -> &'static Vec<PersonDef> {
+    static CAST: std::sync::OnceLock<Vec<PersonDef>> = std::sync::OnceLock::new();
+    CAST.get_or_init(|| {
+        let mut v = vec![PersonDef::standard("m", true, 1.80, 82.0), PersonDef::standard("f", false, 1.65, 62.0)];
+        for i in 1..=5 { if let Ok(b) = std::fs::read(format!("{}/../spec/people/p0{i}.json", env!("CARGO_MANIFEST_DIR"))) { v.extend(serde_json::from_slice::<PersonDef>(&b).ok()); } }
+        v
+    })
+}
+
 impl Env {
     fn new(seed: u64) -> Self {
         Env {
@@ -115,8 +125,8 @@ impl Env {
         self.mu = 0.72 * r.range(1.0 - 0.45 * k.vary, 1.0 + 0.2 * k.vary);
         Arc::make_mut(&mut w.mats)[c as usize].mu = self.mu;
         w.add_static_box(v3(30.0, 0.1, 30.0), v3(0.0, -0.1, 0.0), Q::IDENTITY, c);
-        let male = r.f() < 0.6;
-        let base = PersonDef::standard("t", male, if male { 1.80 } else { 1.65 }, if male { 82.0 } else { 62.0 });
+        let cast = cast();
+        let base = &cast[(r.f() * cast.len() as f64) as usize % cast.len()];
         let len = 1.0 + k.vary * r.range(-0.09, 0.07);
         let bmi = r.range(1.0 - 0.18 * k.vary, 1.0 + 0.28 * k.vary);
         let mass = base.mass * len * len * bmi;

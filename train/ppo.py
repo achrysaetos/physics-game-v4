@@ -68,16 +68,16 @@ class Norm(nn.Module):
         self.mean = self.mean + d * n / t
         self.count = torch.clamp(t, max=2e7)
 
-    def forward(self, x): return ((x - self.mean) / torch.sqrt(self.var + 1e-4)).clamp(-8, 8)
+    def forward(self, x): return ((x - self.mean) / torch.sqrt(self.var + 1e-4)).clamp(-5, 5)
 
 
 class Agent(nn.Module):
-    def __init__(self, g, hid=(256, 192)):
+    def __init__(self, g, hid=(192, 128)):
         super().__init__()
         self.no, self.npv = Norm(g.no), Norm(g.np)
         self.pi = mlp([g.no, *hid, g.na], 0.01)
-        self.v = mlp([g.np, 320, 192, 1], 1.0)
-        self.log_std = nn.Parameter(torch.full((g.na,), -2.3))
+        self.v = mlp([g.np, 256, 128, 1], 1.0)
+        self.log_std = nn.Parameter(torch.full((g.na,), -1.8))
 
 
 def export(agent, path):
@@ -96,7 +96,7 @@ def main():
     ap.add_argument('--run', default='a')
     ap.add_argument('--from', dest='src', default='')
     ap.add_argument('--envs', type=int, default=512)
-    ap.add_argument('--hz', type=float, default=1000)
+    ap.add_argument('--hz', type=float, default=650)
     ap.add_argument('--threads', type=int, default=3)
     ap.add_argument('--steps', type=int, default=24)
     ap.add_argument('--minutes', type=float, default=60)
@@ -109,6 +109,9 @@ def main():
     ap.add_argument('--std', type=float, default=0, help='reset exploration')
     ap.add_argument('--lib', default=ROOT + '/sim/target/release/libsim.so')
     ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--warm', type=int, default=15, help='iterations that only teach the critic, for a fresh start')
+    ap.add_argument('--gamma', type=float, default=0.99)
+    ap.add_argument('--kl', type=float, default=0.02)
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     torch.manual_seed(a.seed)
@@ -128,20 +131,23 @@ def main():
     dn = Norm(g.nm)
     dn.update(ref)
     lvl, it0, total = 0.0, 0, 0
-    opt = torch.optim.Adam(ag.parameters(), 3e-4)
+    actor = [*ag.pi.parameters(), ag.log_std]
+    opt = torch.optim.Adam(actor, 1e-4)
+    vopt = torch.optim.Adam(ag.v.parameters(), 1e-3)
     dopt = torch.optim.Adam(disc.parameters(), 1e-4, weight_decay=1e-3)
-    lr = 3e-4
+    lr = 1e-4
     if a.src:
         c = torch.load(a.src, weights_only=False)
         ag.load_state_dict(c['ag'])
         if 'disc' in c: disc.load_state_dict(c['disc'])
         lvl, it0, total = c['lvl'], c['it'], c['total']
     if a.level >= 0: lvl = a.level
+    if a.src: a.warm = 0
     if a.std: ag.log_std.data.clamp_(min=a.std)
 
     def task():
         l = lvl
-        g.task(push=20 + 200 * l, speed=0.3 + 1.1 * l, turn=0.3 + 0.7 * l, crouch=min(1, 1.3 * l), hurt=a.hurt * l, vary=0.3 + 0.7 * l,
+        g.task(push=20 + 130 * l, speed=0.3 + 1.1 * l, turn=0.3 + 0.7 * l, crouch=min(1, 1.3 * l), hurt=a.hurt * l, vary=0.3 + 0.7 * l,
                end_on_fall=0 if a.falls else 1, load=0.35 * l, still=0.5 - 0.1 * l, effort=a.effort * (0.4 + 0.6 * l), fall_care=1.0)
     task()
     T, N = a.steps, a.envs
@@ -151,6 +157,7 @@ def main():
     (oi, os_), (ai, as_), (mi, ms) = g.mo, g.ma, g.mm
     replay = []
     ends = []
+    drops = seen = 0
     t0 = time.time()
     it = it0
     ag.no.update(g.obs); ag.npv.update(g.pri)
@@ -170,6 +177,7 @@ def main():
                 bm[t], br[t], bd[t] = g.amp, g.rew, (g.done > 0).float()
                 nv = ag.v(ag.npv(g.pri)).squeeze(-1)
                 cut = g.done == 2
+                drops += (g.done == 1).sum().item() if not a.falls else 0; seen += N
                 if cut.any(): nv = torch.where(cut, ag.v(ag.npv(g.last)).squeeze(-1), nv)
                 bnv[t] = torch.where(g.done == 1, torch.zeros_like(nv), nv)
                 for i in torch.nonzero(g.done).flatten().tolist():
@@ -182,22 +190,27 @@ def main():
             adv = torch.zeros(T, N)
             last = torch.zeros(N)
             for t in reversed(range(T)):
-                delta = rew[t] + 0.985 * bnv[t] - bv[t]
-                last = delta + 0.985 * 0.95 * (1 - bd[t]) * last
+                delta = rew[t] + a.gamma * bnv[t] - bv[t]
+                last = delta + a.gamma * 0.95 * (1 - bd[t]) * last
                 adv[t] = last
             ret = adv + bv
-            ag.no.update(bo.view(-1, g.no)); ag.npv.update(bp.view(-1, g.np))
         f = lambda x: x.reshape(T * N, *x.shape[2:])
         O, P, A, LP, ADV, RET, M = map(f, (bo, bp, ba, blp, adv, ret, bm))
         ADV = (ADV - ADV.mean()) / (ADV.std() + 1e-6)
         with torch.no_grad():
             LP_now_mu = ag.pi(ag.no(O))
-        kls, vls = [], []
+        kls, vls, stop = [], [], it - it0 < a.warm
         mb = T * N // 4
-        for ep in range(4):
+        for ep in range(3):
             perm = torch.randperm(T * N)
             for i in range(0, T * N, mb):
                 k = perm[i:i + mb]
+                v = ag.v(ag.npv(P[k])).squeeze(-1)
+                lv = ((v - RET[k]) ** 2).mean()
+                vopt.zero_grad(); lv.backward()
+                nn.utils.clip_grad_norm_(ag.v.parameters(), 1.0)
+                vopt.step(); vls.append(lv.item())
+                if stop: continue
                 o = O[k]
                 half = len(k) // 2
                 om = o[:half][:, oi] * os_
@@ -207,19 +220,18 @@ def main():
                 lp = (-0.5 * ((A[k] - mu) / std) ** 2 - ag.log_std).sum(-1)
                 r = (lp - LP[k]).exp()
                 lpi = -torch.min(r * ADV[k], r.clamp(0.8, 1.2) * ADV[k]).mean()
-                v = ag.v(ag.npv(P[k])).squeeze(-1)
-                lv = ((v - RET[k]) ** 2).mean()
                 sym = ((mum - (mu[:half][:, ai] * as_).detach()) ** 2).mean()
-                loss = lpi + 0.5 * lv + 0.4 * sym - 0.0008 * ag.log_std.sum() + 0.0005 * (mu ** 2).sum(-1).mean()
+                loss = lpi + 0.4 * sym - 0.0008 * ag.log_std.sum() + 0.0005 * (mu ** 2).sum(-1).mean()
                 opt.zero_grad(); loss.backward()
-                nn.utils.clip_grad_norm_(ag.parameters(), 1.0)
+                nn.utils.clip_grad_norm_(actor, 1.0)
                 opt.step()
                 ag.log_std.data.clamp_(-3.0, -0.7)
-                with torch.no_grad():
-                    kls.append((((mu - LP_now_mu[k]) / std) ** 2 * 0.5).sum(-1).mean().item()); vls.append(lv.item())
-            if kls[-1] > 0.09: break
-        kl = np.mean(kls[-4:])
-        lr = max(1e-4, lr / 1.3) if kl > 0.05 else min(1.2e-3, lr * 1.2) if kl < 0.025 else lr
+                with torch.no_grad(): kls.append((((mu - LP_now_mu[k]) / std) ** 2 * 0.5).sum(-1).mean().item())
+                stop = kls[-1] > 2 * a.kl
+        kl = np.mean(kls[-3:]) if kls else 0
+        if kls: lr = max(5e-6, lr / 1.25) if kl > 1.5 * a.kl or len(kls) < 8 else min(1.2e-3, lr * 1.15) if kl < a.kl else lr
+        # After the policy has mostly settled into the scale of its inputs, hold that scale nearly still.
+        with torch.no_grad(): ag.no.update(O); ag.npv.update(P)
         for q in opt.param_groups: q['lr'] = lr
         # Motion prior.
         ok = M[M[:, 42 + 47] > -2.2]
@@ -243,13 +255,14 @@ def main():
             n = np.maximum(e[:, 13], 1)
             m = (e[:, :13] / n[:, None]).mean(0)
             fall = e[:, 14].mean() if not a.falls else (e[:, 12] > 0).mean()
-            s = (f'{it} {total/1e6:.2f}M {(time.time()-t0)/60:.1f}min fps {T*N/(time.time()-tick):.0f} sim {T*N/sim_t:.0f} lvl {lvl:.2f} fall {fall:.2f} len {e[:,13].mean()*0.02:.1f}s '
+            pm = drops / max(1, seen * 0.02 / 60); drops = seen = 0
+            s = (f'{it} {total/1e6:.2f}M {(time.time()-t0)/60:.1f}min fps {T*N/(time.time()-tick):.0f} sim {T*N/sim_t:.0f} lvl {lvl:.2f} fall {fall:.2f} /min {pm:.2f} len {e[:,13].mean()*0.02:.1f}s '
                  f'rew {m[0]:.2f} vel {m[1]:.2f} head {m[2]:.2f} h {m[3]:.2f} up {m[4]:.2f} pos {m[5]:.2f} slip {m[6]:.3f} eff {m[7]:.2f} pow {m[8]:.2f} rate {m[9]:.1f} hit {m[10]:.2f} feet {m[11]:.3f} '
-                 f'style {style.mean():.2f} D {dr.mean().item():.2f}/{df.mean().item():.2f} kl {kl:.3f} lr {lr:.1e} std {ag.log_std.exp().mean():.2f} vl {np.mean(vls):.2f}')
+                 f'style {style.mean():.2f} D {dr.mean().item():.2f}/{df.mean().item():.2f} kl {kl:.3f}/{len(kls)} lr {lr:.1e} std {ag.log_std.exp().mean():.2f} vl {np.mean(vls):.3f}')
             print(s, flush=True); log.write(s + '\n'); log.flush()
             if len(ends) > 400:
-                if fall < 0.25 and m[1] > 0.5 and lvl < a.top: lvl = min(a.top, lvl + 0.03)
-                if fall > 0.45 and lvl > 0: lvl = max(0.0, lvl - 0.01)
+                if pm < 1.2 and lvl < a.top: lvl = min(a.top, lvl + 0.03)
+                if pm > 3.0 and lvl > 0: lvl = max(0.0, lvl - 0.01)
                 task()
                 ends = ends[-400:]
         if it % 50 == 0:

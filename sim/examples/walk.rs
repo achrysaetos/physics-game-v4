@@ -11,7 +11,8 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let pol = if a[1] == "-" { None } else { Some(Arc::new(Policy::read(&std::fs::read(&a[1]).unwrap()).unwrap())) };
     let hz: f64 = a[3].parse().unwrap();
-    let def = PersonDef::standard("m", true, 1.80, 82.0);
+    let who = std::env::var("WHO").unwrap_or("p01".into());
+    let def: PersonDef = serde_json::from_slice(&std::fs::read(format!("{}/../spec/people/{who}.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
     let tris: Vec<Vec<[usize; 3]>> = (0..SEGS).map(|s| faces(&def.hulls[NAMES[s]].iter().map(|p| arr(*p)).collect::<Vec<_>>())).collect();
     // seconds, speed ahead, speed left, turn rate
     let runs: [(&str, Vec<[f64; 4]>); 6] = [

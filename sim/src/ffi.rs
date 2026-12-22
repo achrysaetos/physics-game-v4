@@ -6,6 +6,7 @@ use crate::person::{self, policy::Policy, PersonDef, SEGS};
 use crate::scene;
 use crate::world::*;
 use crate::body::Tag;
+use parry3d_f64::shape::SharedShape;
 use std::sync::Arc;
 
 pub struct Host {
@@ -19,6 +20,19 @@ pub struct Host {
     events: Vec<f32>,
     polled: u64,
     out: [f64; 16],
+}
+
+impl Host {
+    /// t, body, collider, material, point, normal, person, segment; t < 0 for a miss.
+    fn report(&mut self, r: Option<RayHit>, at: impl Fn(&RayHit) -> V3) -> *const f64 {
+        self.out = [-1.0; 16];
+        if let Some(r) = r {
+            let p = at(&r);
+            let (a, s) = match self.world.bodies[r.body as usize].tag { Tag::Segment { person, seg } => (person as f64, seg as f64), _ => (-1.0, -1.0) };
+            self.out[..12].copy_from_slice(&[r.t, r.body as f64, r.collider as f64, self.world.colliders[r.collider as usize].mat as f64, p.x, p.y, p.z, r.normal.x, r.normal.y, r.normal.z, a, s]);
+        }
+        self.out.as_ptr()
+    }
 }
 
 unsafe fn bytes<'a>(p: *const u8, n: usize) -> &'a [u8] { if n == 0 { &[] } else { std::slice::from_raw_parts(p, n) } }
@@ -144,15 +158,19 @@ pub unsafe extern "C" fn sim_grab_end(h: *mut Host, id: u32) { let h = &mut *h; 
 /// What is under a ray: `[distance or -1, body, collider, material, px,py,pz, nx,ny,nz, person or -1, segment]`.
 #[no_mangle]
 pub unsafe extern "C" fn sim_ray(h: *mut Host, ox: f64, oy: f64, oz: f64, dx: f64, dy: f64, dz: f64, max: f64) -> *const f64 {
-    let h = &mut *h;
     let (o, d) = (v3(ox, oy, oz), v3(dx, dy, dz).normalize());
-    h.out = [-1.0; 16];
-    if let Some(r) = h.world.ray(o, d, max, |_, _| false) {
-        let p = o + d * r.t;
-        let (a, s) = match h.world.bodies[r.body as usize].tag { Tag::Segment { person, seg } => (person as f64, seg as f64), _ => (-1.0, -1.0) };
-        h.out[..12].copy_from_slice(&[r.t, r.body as f64, r.collider as f64, h.world.colliders[r.collider as usize].mat as f64, p.x, p.y, p.z, r.normal.x, r.normal.y, r.normal.z, a, s]);
-    }
-    h.out.as_ptr()
+    let r = (*h).world.ray(o, d, max, |_, _| false);
+    (*h).report(r, |r| o + d * r.t)
+}
+
+/// Slide a round-ended bar (radius, half length along its own Y) from a pose along a direction. Same answer layout as `sim_ray`;
+/// the point is where the bar's centre stops.
+#[no_mangle]
+pub unsafe extern "C" fn sim_sweep(h: *mut Host, radius: f64, half: f64, ox: f64, oy: f64, oz: f64, qx: f64, qy: f64, qz: f64, qw: f64, dx: f64, dy: f64, dz: f64, max: f64) -> *const f64 {
+    let (o, d) = (v3(ox, oy, oz), v3(dx, dy, dz).normalize());
+    let shape = SharedShape::capsule_y(half, radius);
+    let r = (*h).world.sweep(&shape, Pose::from_parts(o, Q::from_xyzw(qx, qy, qz, qw).normalize()), d, max, |_, _| false);
+    (*h).report(r, |r| o + d * r.t)
 }
 
 fn pose(o: &mut Vec<f32>, x: V3, q: Q) { for v in [x.x, x.y, x.z, q.x, q.y, q.z, q.w] { o.push(v as f32); } }

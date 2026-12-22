@@ -318,7 +318,11 @@ impl World {
                 if resting(self, &p) { out.push(p); }
             }
             let (ca, cb) = (&self.colliders[lo as usize], &self.colliders[hi as usize]);
-            let mut p = if oi.peek().map_or(false, |p| p.key == key) { oi.next().unwrap() } else { Pair::new(key, lo, hi, ca, cb, &self.mats) };
+            let mut p = if oi.peek().map_or(false, |p| p.key == key) { oi.next().unwrap() } else { {
+                let mut p = Pair::new(key, lo, hi, ca, cb, &self.mats);
+                if let (Tag::Segment { person: x, seg: s }, Tag::Segment { person: y, seg: t }) = (self.bodies[ca.body as usize].tag, self.bodies[cb.body as usize].tag) { if x == y { p.give = crate::person::flesh_give(s, t); } }
+                p
+            } };
             let (ka, kb) = (&self.kin[p.a as usize], &self.kin[p.b as usize]);
             let m = MARGIN + (kb.v - ka.v).length() * span * 1.5;
             p.collide(ca, cb, ka, kb, m);
@@ -496,7 +500,9 @@ impl World {
             let k = &self.kin[b as usize];
             let bd = &mut self.bodies[b as usize];
             let turned = 1.0 - k.q.dot(bd.was.1).abs();
-            let quiet = bd.can_sleep && (k.x - bd.was.0).length_squared() < 0.0012f64.powi(2) && turned < 3.0e-5;
+            // Flesh creeps and small limbs tremble a little on their joint limits; metal must be stiller.
+            let (far, twist) = if let Tag::Segment { .. } = bd.tag { (0.002f64, 2.0e-4) } else { (0.0012, 3.0e-5) };
+            let quiet = bd.can_sleep && (k.x - bd.was.0).length_squared() < far * far && turned < twist;
             if quiet { bd.still += dt } else { bd.still = 0.0; bd.was = (k.x, k.q); }
             let r = find(&mut root, b) as usize;
             if !heavy[r] || bd.m > 0.05 { least[r] = least[r].min(bd.still); }

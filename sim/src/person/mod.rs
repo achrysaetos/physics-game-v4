@@ -9,9 +9,10 @@ use crate::body::*;
 use crate::joint::*;
 use crate::math::*;
 use crate::world::*;
-pub use anatomy::self_collides;
+pub use anatomy::{flesh_give, self_collides};
 pub use def::*;
 use parry3d_f64::shape::SharedShape;
+use balance::flat;
 use policy::Policy;
 use sense::*;
 use std::sync::Arc;
@@ -73,6 +74,9 @@ pub struct Person {
     brace_lag: [f64; 3],
     pub weight: f64,
     pub leg: f64,
+    /// Centre of each sole from its ankle, and half its usable breadth and length, measured on the hulls.
+    pub sole: [V3; 2],
+    pub tread: V3,
     /// Control delay in 50 Hz steps before activation lag.
     pub delay: usize,
     pub history: Vec<Vec<f32>>,
@@ -134,8 +138,16 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
     }
     let (rest_c, scale) = nominal(&act);
     let leg = def.joint(14).y;
+    let sole_of = |f: usize| {
+        let (mut lo, mut hi) = (V3::splat(1e9), V3::splat(-1e9));
+        for s in [f, f + 1] { for p in &def.hulls[NAMES[s]] { let p = arr(*p); lo = lo.min(p); hi = hi.max(p); } }
+        ((lo + hi) * 0.5 - def.joint(f), (hi - lo) * 0.5)
+    };
+    let (l, r) = (sole_of(FOOT_L), sole_of(FOOT_R));
+    let sole = [flat(l.0), flat(r.0)];
+    let tread = v3(l.1.x * 0.62, 0.0, l.1.z * 0.66);
     let mut p = Person {
-        id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
+        sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
         cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
         tone: 1.0, vigor: 1.0, brace: [1.0; 3], brace_lag: [1.0; 3], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
         action: vec![], policy: None, balance: Default::default(), reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false,
@@ -159,7 +171,7 @@ pub fn nominal(act: &[(usize, usize)]) -> (Vec<f64>, Vec<f64>) {
             ("neck", _) | ("head", _) => (0.0, 0.3),
             ("clav", _) => (0.0, 0.2),
             ("uarm", 0) => (4.0 * d, 0.9),
-            ("uarm", 1) => (-38.0 * d, 0.7),
+            ("uarm", 1) => (-34.0 * d, 0.7),
             ("uarm", _) => (-8.0 * d, 0.5),
             ("farm", 0) => (16.0 * d, 0.8),
             ("farm", _) => (0.0, 0.5),
