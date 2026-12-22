@@ -266,36 +266,40 @@ pub struct Life {
     idle: f64,
     slack: f64,
     /// What the body has made of the wishes so far: velocity, facing, crouch.
-    eased: Option<([f64; 2], f64, f64)>,
+    eased: Option<Way>,
     /// How far the skills of the floor have taken over.
     low: f64,
 }
 
-/// What the present weights can follow without falling (`examples/player.rs`): m/s², rad/s, how far ahead of the hips a
-/// new facing may run, speed ahead, speed sideways or backwards, crouch and how fast it comes. Widen them as training does.
-const GAIN: f64 = 3.0;
-const TURN: f64 = 3.0;
-const LEAD: f64 = 0.6;
-const AHEAD: f64 = 1.3;
-const ASIDE: f64 = 0.7;
-const LOW: f64 = 0.5;
-const SINK: f64 = 1.5;
+/// How fast wishes may change and how far they may go: m/s², rad/s, how far ahead of the hips a new facing may run,
+/// speed ahead, speed sideways or backwards, crouch and how fast it comes.
+pub struct Reach { pub gain: f64, pub turn: f64, pub lead: f64, pub ahead: f64, pub aside: f64, pub low: f64, pub sink: f64 }
+
+/// What the present weights can follow without falling (`examples/player.rs`). Widen it as training does.
+pub const GAME: Reach = Reach { gain: 3.0, turn: 3.0, lead: 0.6, ahead: 1.3, aside: 0.7, low: 0.5, sink: 1.5 };
+
+/// Velocity, facing and crouch.
+pub type Way = ([f64; 2], f64, f64);
 
 /// Nobody can be asked for a step change: speed builds and fades, the hips turn at a rate, and going sideways or
 /// backwards is slower than going ahead. Everything starts on the very next beat.
-fn ease(was: ([f64; 2], f64, f64), vel: [f64; 2], heading: f64, crouch: f64, yaw: f64) -> ([f64; 2], f64, f64) {
+pub fn ease(k: &Reach, was: Way, to: Way, yaw: f64) -> Way {
     let near = |a: f64| sin(a).atan2(cos(a));
-    let turn = near(heading - was.1).clamp(-TURN * BEAT, TURN * BEAT);
-    let face = yaw + near(was.1 + turn - yaw).clamp(-LEAD, LEAD);
+    let (vel, heading, crouch) = to;
+    let turn = near(heading - was.1).clamp(-k.turn * BEAT, k.turn * BEAT);
+    let face = yaw + near(was.1 + turn - yaw).clamp(-k.lead, k.lead);
     let v = vel[0].hypot(vel[1]);
     let off = if v > 0.0 { near(vel[0].atan2(vel[1]) - face).abs() } else { 0.0 };
-    let most = (AHEAD + (ASIDE - AHEAD) * ((off - 0.5) / 0.6).clamp(0.0, 1.0)) * (1.0 - 0.4 * was.2);
+    let most = (k.ahead + (k.aside - k.ahead) * ((off - 0.5) / 0.6).clamp(0.0, 1.0)) * (1.0 - 0.4 * was.2);
     let to = vel.map(|x| if v > most { x * most / v } else { x });
     let d = [to[0] - was.0[0], to[1] - was.0[1]];
-    let k = (GAIN * BEAT / d[0].hypot(d[1]).max(1e-9)).min(1.0);
-    let low = crouch.min(LOW);
-    ([was.0[0] + d[0] * k, was.0[1] + d[1] * k], face, was.2 + (low - was.2).clamp(-SINK * BEAT, SINK * BEAT))
+    let part = (k.gain * BEAT / d[0].hypot(d[1]).max(1e-9)).min(1.0);
+    let low = crouch.min(k.low);
+    ([was.0[0] + d[0] * part, was.0[1] + d[1] * part], face, was.2 + (low - was.2).clamp(-k.sink * BEAT, k.sink * BEAT))
 }
+
+/// Where a stop from here will end.
+pub fn halt(root: V3, vel: [f64; 2]) -> [f64; 2] { [root.x + vel[0] * 0.2, root.z + vel[1] * 0.2] }
 
 impl Life {
     pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, unarmed: false, asleep: false, lain: 0.0, idle: 0.0, slack: 0.0, eased: None, low: 0.0 } }
@@ -338,10 +342,10 @@ impl Life {
         let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { p.cmd.vel } else { [0.0; 2] };
         let high = (s.o[0].y - s.floor) / p.leg;
         self.down = floored(self.down, high);
-        let (vel, heading, crouch) = ease(self.eased.unwrap_or(([0.0; 2], *yaw, 0.0)), vel, p.cmd.heading, p.cmd.crouch, *yaw);
+        let (vel, heading, crouch) = ease(&GAME, self.eased.unwrap_or(([0.0; 2], *yaw, 0.0)), (vel, p.cmd.heading, p.cmd.crouch), *yaw);
         self.eased = Some((vel, heading, crouch));
         // Coming to a stop, the place to stand is wherever that ends.
-        if vel != [0.0; 2] { p.cmd.anchor = [root.x + vel[0] * 0.2, root.z + vel[1] * 0.2]; }
+        if vel != [0.0; 2] { p.cmd.anchor = halt(*root, vel); }
         let mut wish = Wish { vel, heading, crouch, anchor: p.cmd.anchor, busy, wall: p.drives.wall, down: self.down, held };
         wish.crouch = wish.crouch.max(sink(p.tone));
         self.lain = if self.down { self.lain + BEAT } else { 0.0 };
