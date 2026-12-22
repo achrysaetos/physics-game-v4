@@ -226,7 +226,9 @@ export interface RenderOptions {
   debug?: DebugView;
 }
 export type DebugView =
-  | 'albedo' | 'normal' | 'rough' | 'irradiance' | 'ao' | 'sun' | 'velocity' | 'ssr' | 'air' | 'flash';
+  | 'albedo' | 'normal' | 'rough' | 'irradiance' | 'ao' | 'sun' | 'velocity' | 'ssr' | 'air' | 'flash'
+  /** The finished picture before the film: (log2(exposed light) + 10) / 16 in each channel. */
+  | 'linear';
 
 /** What lies under a pixel. Glass panes are looked through, as an eye would. */
 export interface PickResult {

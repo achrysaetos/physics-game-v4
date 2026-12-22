@@ -89,7 +89,7 @@ export function mockFrame(time: number, dt: number): FrameInput {
   if (model.pose) people.forEach((_, i) => { people[i] = i === 1 ? posed(CAST[1]!) : { ...people[i]!, bones: pose([0, -40, 0], 0, {}, rest(CAST[i]!)) }; });
 
   const rounds: number[] = [];
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < (scene.has('empty') ? 0 : 40); i++) {
     const a = hash(i) * 6.283;
     rounds.push(1, -4.3 + hash(i + 50) * 1.6, 0.005, 0.5 + hash(i + 90) * 1.8, 0, Math.sin(a / 2), 0, Math.cos(a / 2), i > 37 ? 0.8 : 0);
   }
@@ -130,11 +130,14 @@ export function mockFrame(time: number, dt: number): FrameInput {
   if (scene.has('ruin')) panes.set([2], (room.panes.length - 1) * 8);
   if (scene.has('craze')) { panes.set([1, 0.23, 0.285, 9, 0.01], (room.panes.length - 1) * 8); panes.set([1, 0.1, 0.2, 0.61, 0.01], 0); }
   return {
-    time, dt, world, bodies, people: held ? [] : people, guns: held ? gunDefs.map((_, i) => (i === held.index ? held.view : away(i))) : [], rounds: new Float32Array(rounds), bullets: new Float32Array(bullets), shards: scene.has('ruin') ? fixture.glass : new Float32Array(shards),
+    time, dt, world, bodies, people: held ? [] : scene.has('empty') ? people.map(gone) : people, guns: held ? gunDefs.map((_, i) => (i === held.index ? held.view : away(i))) : [], rounds: new Float32Array(rounds), bullets: new Float32Array(bullets), shards: scene.has('ruin') ? fixture.glass : new Float32Array(shards),
     marks: new Float32Array(marks), grains: new Float32Array(grains), light: new Float32Array(light), events: new Float32Array(events), air: null,
     panes, scars: fixture.scars,
   };
 }
+
+/** A person out of sight, for pictures of the bare room. */
+const gone = (p: PersonView): PersonView => ({ ...p, bones: p.bones.map((v, i) => (i % 7 === 1 ? v - 50 : v)) });
 
 const orbit = (target: [number, number, number], az: number, el: number, dist: number, fovDeg: number, fStop = 0): CameraState => {
   const a = (az * Math.PI) / 180, e = (el * Math.PI) / 180;
