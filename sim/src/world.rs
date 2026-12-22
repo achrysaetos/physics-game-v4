@@ -191,7 +191,8 @@ impl World {
         let verts = shape.as_convex_polyhedron().map(|c| Arc::new(c.points().to_vec()));
         let planes = shape.as_convex_polyhedron().map(|c| Arc::new(c.faces().iter().map(|f| (f.normal, f.normal.dot(c.points()[c.vertices_adj_to_face()[f.first_vertex_or_edge as usize] as usize]))).collect::<Vec<_>>()));
         let bb = shape.compute_local_aabb();
-        let slab = body == 0 && planes.is_some() && !Out::inside(local * bb.center());
+        let thick = |v: &[V3], p: &[(V3, f64)]| p.iter().all(|(n, o)| v.iter().any(|v| n.dot(*v) < o - 0.1));
+        let slab = body == 0 && planes.as_ref().is_some_and(|p| thick(verts.as_ref().unwrap(), p)) && !Out::inside(local * bb.center());
         self.colliders.push(Collider { body, shape, local, mat, layer, mask, round: None, half, verts, bc: bb.center(), bh: bb.half_extents(), fibre: V3::ZERO, planes, slab, firm: 1.0, rod: false, drag: 0.0, ghost: false, alive: true });
         let id = (self.colliders.len() - 1) as u32;
         self.bodies[body as usize].colliders.push(id);
