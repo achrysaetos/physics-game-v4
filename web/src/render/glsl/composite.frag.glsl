@@ -34,6 +34,9 @@ void main() {
     vec3 env = probeRadiance(p, r, rough);
     if (uFlashOn > 0.0) env += giRadiance(uFlashGi, p, r);
     vec2 ab = envBrdf(rough, nv);
+#ifdef OUTSIDE
+    ab.y *= grazed(p, rough);
+#endif
     vec3 F = f0 * ab.x + saturate(50.0 * f0.g) * ab.y;
     vec3 ms = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.05) - 1.0);
     bool coated = (cls == CLASS_STD || cls == CLASS_COAT || cls == CLASS_ANISO || cls == CLASS_EYE) && g4.x > 0.0;

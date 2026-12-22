@@ -61,10 +61,10 @@ export function streetProbes(houses: readonly Pick<House, 'box' | 'ring'>[], all
   return at.map((p) => { const [e, s, w, n] = ways.map((way) => middling(p, way)) as [number, number, number, number]; return { at: p, clear: new THREE.Vector4(p.x - w, p.z - n, p.x + e, p.z + s) }; });
 }
 
-/** Mean light of the sky is 1. The same as `openSky` in sky.glsl. */
+/** In units of the light that `uSkyE` stands for. The same as `clearSky` in sky.glsl. */
 function skyAt(d: THREE.Vector3, sun: THREE.Vector3): RGB {
-  const off = Math.acos(THREE.MathUtils.clamp(d.dot(sun), -1, 1)), low = Math.exp(-5 * Math.max(d.y, 0)), near = Math.exp(-4.8 * off), wide = Math.exp(-1.6 * off);
-  return [0.21 + 0.5 * low + 7.3 * near + 0.7 * wide, 0.3 + 0.52 * low + 6.4 * near + 0.63 * wide, 0.53 + 0.56 * low + 5.5 * near + 0.56 * wide];
+  const off = Math.acos(THREE.MathUtils.clamp(d.dot(sun), -1, 1)), low = Math.exp(-3 * Math.max(d.y, 0)), near = Math.exp(-6 * off), wide = Math.exp(-3 * off);
+  return [0.05 + 1.01 * low + 7.45 * near + 0.65 * wide, 0.16 + 1.3 * low + 7.14 * near + 0.99 * wide, 0.43 + 1.15 * low + 4.64 * near + 1.74 * wide];
 }
 
 /** Moves a point that lies just inside a house out before its wall, so that nothing near the wall reads the dark in it. False further in. */

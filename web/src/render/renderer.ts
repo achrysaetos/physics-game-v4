@@ -247,7 +247,7 @@ class ShopRenderer implements Renderer {
       aoFilter: new Pass('ao-filter', glsl(aoFilterFs), all),
       sunMask: new Pass('sun-mask', glsl(lightChunk, faceChunk, sunMaskFs), all),
       sunFilter: new Pass('sun-filter', glsl(sunFilterFs), { ...all, uRaw2: t(), uStride: u(new THREE.Vector2()) }),
-      light: new Pass('lighting', glsl(lightChunk, faceChunk, ...(this.outside ? ['#define SKYLINE', skyChunk] : []), lightingFs), { ...all, ...this.outside?.skyline, uBackdrop: u(new THREE.Color(0.010, 0.0086, 0.0074)) }),
+      light: new Pass('lighting', glsl(lightChunk, faceChunk, ...(this.outside ? [skyChunk] : []), lightingFs), { ...all, uBackdrop: u(new THREE.Color(0.010, 0.0086, 0.0074)) }),
       ssr: new Pass('ssr', glsl(ssrFs), all),
       composite: new Pass('composite', glsl(lightChunk, probesChunk, compositeFs), all),
       taa: new Pass('taa', glsl(postChunk, taaFs), { ...all, ...this.haze.lens, uColor: t(), uHistory: t(), uWho: t(), uStill: u(0), uReset: u(1), uHistoryScale: u(1) }),

@@ -41,8 +41,8 @@ const PLAIN: Record<string, readonly [number, number, number]> = {
 };
 const plain = (look: string, mat: string) => PLAIN[look] ?? PLAIN[look.replace(/_sign$/, '')] ?? blockoutLook(mat).color!;
 
-/** What an area's package holds, as draws: one a house and square, whatever it is made of. */
-export async function loadArea(area: Area, world: WorldDefs, factory: SurfaceFactory, r: THREE.WebGLRenderer): Promise<LoadedArea> {
+/** What an area's package holds, as draws: one a house and square, whatever it is made of. `lightMap` is its baked light, on `uv1`. */
+export async function loadArea(area: Area, world: WorldDefs, factory: SurfaceFactory, r: THREE.WebGLRenderer, lightMap: THREE.Texture | null): Promise<LoadedArea> {
   const mat = world.materials.findIndex((m) => m.id === 'concrete'), box = new THREE.Box3();
   const houses = area.cuts.map((c): House => ({
     id: c.id, box: new THREE.Box3(new THREE.Vector3(...c.lo), new THREE.Vector3(...c.hi)), down: c.down, with: c.with ?? null, plane: u(new THREE.Vector4(0, 1, 0, 1e3)), batches: [], plan: null, ring: [],
@@ -76,7 +76,7 @@ export async function loadArea(area: Area, world: WorldDefs, factory: SurfaceFac
   }
   await book.upload(r);
   for (const { house, art, parts } of squares.values()) {
-    const batch = factory.batch(mergeGeometries(parts)!, { mat, rough: 0.85, ...(art ? { looks: { uniforms: book.uniforms, defines: LookBook.defines } } : {}), ...(house ? { cutPlane: house.plane } : {}) }, { kind: 'static' });
+    const batch = factory.batch(mergeGeometries(parts)!, { mat, rough: 0.85, ...(lightMap && parts[0]!.hasAttribute('uv1') ? { lightMap, lightMapScale: 1000 } : {}), ...(art ? { looks: { uniforms: book.uniforms, defines: LookBook.defines } } : {}), ...(house ? { cutPlane: house.plane } : {}) }, { kind: 'static' });
     (house?.batches ?? open).push(batch);
   }
   for (const h of houses) { const p = feet.get(h); if (p && !h.with) { h.ring = outline(p); h.plan = planOf(h, factory, mat); 

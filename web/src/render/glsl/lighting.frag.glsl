@@ -54,6 +54,9 @@ vec3 evalLight(Pixel s, vec3 l, vec3 e, float shadow, float edge) {
     d = D_Aniso(max(a / k, 0.002), max(a * k, 0.002), dot(t, h), dot(bt, h), nh);
   } else d = D_GGX(a2, nh);
   vec3 F = F_Schlick(s.f0, vh);
+#ifdef OUTSIDE
+  F = mix(s.f0, F, grazed(s.p, s.rough));
+#endif
   vec2 ab = envBrdf(s.rough, s.nv);
   vec3 ms = 1.0 + s.f0 * (1.0 / max(ab.x + ab.y, 0.05) - 1.0);
   c += d * V_Smith(a2, s.nv, nls) * F * ms;
@@ -86,7 +89,7 @@ void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   float depth = texelFetch(gDepth, px, 0).r;
 #ifdef OUTSIDE
-  if (depth >= 1.0 && uOut > 0.5) { oColor = vec4(skyline(normalize(worldAt(vUv, 0.5) - uCam)), 1.0); return; }
+  if (depth >= 1.0 && uOut > 0.5) { vec3 v = normalize(worldAt(vUv, 0.5) - uCam); oColor = vec4(openSky(v) + sunDisc(v), 1.0); return; }
 #endif
   if (depth >= 1.0) { oColor = vec4(uBackdrop * (0.55 + 0.9 * vUv.y), 1.0); return; }
   vec4 g0 = texelFetch(gAlbedo, px, 0), g1 = texelFetch(gNormal, px, 0), g3 = texelFetch(gIndirect, px, 0), g4 = texelFetch(gParams, px, 0);

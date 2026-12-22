@@ -3,10 +3,17 @@ uniform float uOut;             // 1 while the picture is about something outdoo
 uniform vec4 uHouseLo[10];      // box of each house, the shop with what stands on it first
 uniform vec4 uHouseHi[10];      // w: up to what height it stands in this picture
 uniform int uHouses;
+uniform sampler2D uSkyline;     // the sky all round, the sun's azimuth in the middle: what is above SKY_SPLIT covers the most part of it, coarsely
+uniform vec2 uSkylineBand;      // degrees of elevation of the finer part, the same twice where there is no picture
+#define SKY_SPLIT 0.2
 #define CLASS_FAR 8     // a picture of a house, with its light in it
 
 /** Out of the shop's box, walls and glass left to whichever side is nearer. */
 bool outdoors(vec3 p) { vec2 h = 0.5 * uRoom.xz + 0.12; return p.x < -h.x || p.x > h.x || abs(p.z) > h.y || p.y > uRoom.y + 0.1; }
+
+/** What a rough surface throws back when light grazes it, against the smooth one that the formula has in mind: its bumps shade one another. After the
+ * tables for dry roads, where a lamp as low as this sun looks some seven times as bright ahead as from above, not twenty. */
+float grazed(vec3 p, float rough) { return outdoors(p) ? mix(1.0, 0.3, smoothstep(0.45, 0.85, rough)) : 1.0; }
 
 /** While the picture is about the shop, the street is only there to be seen through its windows. */
 bool behindWalls(vec3 p) {
