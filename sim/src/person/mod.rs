@@ -2,6 +2,7 @@
 pub mod aim;
 pub mod anatomy;
 pub mod balance;
+pub mod catch;
 pub mod def;
 pub mod handle;
 pub mod escape;
