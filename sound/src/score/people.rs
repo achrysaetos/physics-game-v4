@@ -326,7 +326,7 @@ impl Engine {
             let touch = self.people.touches.entry(k).or_default();
             touch.loose += 2e-6 * load * slip * WINDOW as f32;
             if touch.loose > 6e-5 * (0.4 + rng.expo()) {
-                let crumbs = Spill { rho: other.rho, mass: touch.loose, most: 2.8e-3, speed: 0.4, open: (0.3, 1.4), touch: 160e-6, ring: (0.0, 0.0), clings: 0.6 };
+                let crumbs = Spill { rho: other.rho, mass: touch.loose, most: 2.8e-3, speed: 0.4, open: (0.3, 1.4), touch: 160e-6, stuff: super::rubble::PLASTER, fine: 0.4, clings: 0.6 };
                 touch.loose = 0.0;
                 self.shed(t, at, n, &crumbs, 1.0, rng);
             }

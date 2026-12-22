@@ -24,7 +24,10 @@ const MAX_BODIES: usize = 192;
 const MAX_SHOCKS: usize = 96;
 const MAX_BURSTS: usize = 64;
 const MAX_SHOWERS: usize = 14;
-const MAX_KNOCKS: usize = 40;
+const MAX_KNOCKS: usize = 96;
+/// Pieces still falling, and pieces ringing at once.
+const MAX_CLINKS: usize = 320;
+const MAX_RINGING: usize = 28;
 const MAX_PANELS: usize = 12;
 const MAX_QUEUE: usize = 6000;
 
@@ -68,6 +71,9 @@ pub struct Engine {
     pub bodies: Vec<Body>,
     pub showers: Vec<Shower>,
     pub knocks: Vec<Knocks>,
+    pub clinks: Vec<Clink>,
+    /// Pieces that came down just now: when the last did, and their pressures at one metre squared and added up.
+    pub(crate) hail: (f64, f32),
     pub panels: Vec<Panel>,
     pub whines: Vec<Whine>,
     pub people: People,
@@ -157,6 +163,8 @@ impl Engine {
             bodies: Vec::with_capacity(2 * MAX_BODIES),
             showers: Vec::with_capacity(MAX_SHOWERS),
             knocks: Vec::with_capacity(MAX_KNOCKS),
+            clinks: Vec::with_capacity(MAX_CLINKS),
+            hail: (0.0, 0.0),
             panels: Vec::with_capacity(MAX_PANELS),
             whines: Vec::with_capacity(6),
             people: People::default(),
@@ -275,6 +283,8 @@ impl Engine {
         self.bodies.clear();
         self.showers.clear();
         self.knocks.clear();
+        self.clinks.clear();
+        self.hail = (0.0, 0.0);
         self.panels.clear();
         self.whines.clear();
         self.people.clear();
@@ -396,6 +406,13 @@ impl Engine {
             self.stats.dropped += 1;
         }
     }
+    pub fn add_clink(&mut self, c: Clink) {
+        if self.clinks.len() < MAX_CLINKS {
+            self.clinks.push(c);
+        } else {
+            self.stats.dropped += 1;
+        }
+    }
     /// Finds the built-in part for `key` or makes it from its modes, dropping the oldest when full.
     pub fn panel(&mut self, key: u64, pos: V3, make: impl FnOnce(&mut Rng) -> Vec<Leaf>) -> usize {
         let e = self.emitter(pos, None);
@@ -511,7 +528,7 @@ impl Engine {
 
     fn voices(&mut self, b: &Block) {
         let n = b.n;
-        self.stats.voices = self.shocks.len() + self.bursts.len() + self.crackles.len() + self.bodies.len() + self.showers.len() + self.knocks.len() + self.panels.len() + self.people.presses.len() + self.people.breaths.len();
+        self.stats.voices = self.shocks.len() + self.bursts.len() + self.crackles.len() + self.bodies.len() + self.showers.len() + self.knocks.len() + self.clinks.len() + self.panels.len() + self.people.presses.len() + self.people.breaths.len();
         let em = &mut self.emitters;
         let one = |e: usize| [split(e).0; 3];
         let held = (self.shocks.iter().map(|v| one(v.e)))
@@ -524,6 +541,7 @@ impl Engine {
             .chain(self.people.breaths.iter().map(|v| one(v.e)))
             .chain(self.panels.iter().map(|v| one(v.e)))
             .chain(self.knocks.iter().map(|v| v.e))
+            .chain(self.clinks.iter().map(|v| one(v.e)))
             .chain(self.showers.iter().map(|v| v.e));
         held.flatten().for_each(|e| em[e].held = true);
         self.shocks.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
@@ -541,6 +559,12 @@ impl Engine {
         self.showers.retain_mut(|v| v.render(b, pools, em));
         self.panels.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
         self.knocks.retain_mut(|v| b.end() < v.t0 || v.render(b, em));
+        self.clinks.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
+        while self.clinks.iter().filter(|v| v.t0 < b.t).count() > MAX_RINGING {
+            let ringing = self.clinks.iter().enumerate().filter(|v| v.1.t0 < b.t);
+            let i = ringing.min_by(|a, b| a.1.level.total_cmp(&b.1.level)).unwrap().0;
+            self.clinks.swap_remove(i);
+        }
     }
 
     fn hear(&mut self, b: &Block, l: &mut [f32], r: &mut [f32]) {

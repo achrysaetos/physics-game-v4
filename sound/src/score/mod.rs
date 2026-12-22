@@ -51,6 +51,7 @@ impl Engine {
         let mats = (self.mats.at(ev[4]), self.mats.at(ev[5]));
         let p = [ev[12], ev[13], ev[14], ev[15]];
         match ev[0] as i32 {
+            1 if self.piece(t, ids, mats, at, p, &mut rng) => {}
             1 => self.impact(t, ids, mats, at, p, &mut rng, b),
             2 if soft(&self.mats.list[mats.0]) || soft(&self.mats.list[mats.1]) => self.press(t, ids, mats, at, dir, p, &mut rng),
             2 => self.rub(t, ids, mats, at, p, 0.0, &mut rng),
