@@ -27,7 +27,7 @@ const MAX_SHOWERS: usize = 14;
 const MAX_KNOCKS: usize = 96;
 /// Pieces still falling, and pieces ringing at once.
 const MAX_CLINKS: usize = 320;
-const MAX_RINGING: usize = 28;
+const MAX_RINGING: usize = 14;
 const MAX_PANELS: usize = 12;
 const MAX_QUEUE: usize = 6000;
 

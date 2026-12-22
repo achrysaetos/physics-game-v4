@@ -31,7 +31,7 @@ impl Clink {
             bank.set_mode(i, *f, *sigma);
         }
         let most = corners.iter().map(|c| c.give.iter().map(|g| g * g).sum::<f32>().sqrt()).fold(0.0, f32::max);
-        Clink { e, t0, bank, corners, next: 0, floor: 5e-3 * most, level: most }
+        Clink { e, t0, bank, corners, next: 0, floor: 1e-2 * most, level: most }
     }
     pub fn render(&mut self, b: &Block, out: &mut [f32]) -> bool {
         self.bank.tune(b.dt, false);
