@@ -1,6 +1,7 @@
 in vec2 vUv;
 layout(location = 0) out vec4 o;
 uniform sampler2D uVeil, gDepth;
+uniform vec2 uOutSize;
 float depth(vec2 uv) { return linearDepth(textureLod(gDepth, uv, 0.0).r); }
 /** Drawn at half size, so this takes those of the four neighbours that lie at this depth. */
 vec4 laid(vec2 uv, float z) {

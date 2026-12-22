@@ -1,3 +1,5 @@
 uniform sampler2D uVeil; uniform float uVeiled;
-/** Share of the light seen here that comes from smoke, dust or flame and not from the room behind. */
-float airborne(vec2 uv, float light) { return uVeiled > 0.5 ? saturate(luma(textureLod(uVeil, uv, 0.0).rgb) / max(light, 1e-4)) : 0.0; }
+/** Smoke, dust and flame that lie over the picture here: their light, and how much of the room they hide. */
+vec4 airborne(vec2 uv) { return uVeiled > 0.5 ? textureLod(uVeil, uv, 0.0) : vec4(0.0); }
+/** Brightness of what lies behind them. */
+float behind(float y, vec4 air) { return max(y - luma(air.rgb), 0.02 * y) / max(1.0 - air.a, 0.02); }
