@@ -312,17 +312,17 @@ impl Shooter {
             }
             let l = self.chain[i].reach(chest, &mut c, &rest, &ease, &to, 2);
             self.arm[i] = self.arm[i].next(&c, ends, dt);
-            drive(p, w, &self.chain[i], &self.arm[i], &l, &share, Drive { eager: if h.on == On::Gun { 0.25 } else { 0.65 } * eager, lead: 0.5 + 0.5 * eager, taken: self.taken[i] });
+            drive(p, w, &self.chain[i], &self.arm[i], &l, &share, Drive { eager: if h.on == On::Gun { 0.25 } else { 0.8 } * eager, lead: 0.5 + 0.5 * eager, taken: self.taken[i] });
             self.miss[i] = (l.o[3] - sent.translation).length();
             let firm = h.squeeze.max(if busy { 1.2 } else { 0.0 });
             for (n, k) in BRACED.iter().enumerate() {
                 let m = &mut p.muscles[self.chain[i].joints[n]];
-                let hard = 1.0 + (k - 1.0) * firm * (1.0 + 1.5 * self.aim.work.x);
+                let hard = 1.0 + (k - 1.0) * firm * (1.0 + 3.0 * self.aim.work.x);
                 // A slack hand goes with a slack wrist and elbow.
                 let hard = if h.on == On::Gun && n > 1 { hard * (h.squeeze / 0.4).clamp(0.12, 1.0) } else { hard };
                 m.stiff = V3::splat(hard);
                 // The stretch reflex adds its own share, however hard the muscles are set against each other.
-                m.quick = 3.0 / hard.max(1.0);
+                m.quick = if self.jobs.is_empty() { 3.0 } else { 6.0 } / hard.max(1.0);
             }
             // Physiological tremor, strongest where the levers are small.
             p.muscles[self.chain[i].joints[3]].push.y += 0.10 * self.aim.drift[2 + i][1];

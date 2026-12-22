@@ -549,16 +549,17 @@ impl Shooter {
                 match self.hands[0].on {
                     On::Gun => if self.hands[0].squeeze > 0.6 || t > 1.0 { self.next(); },
                     On::Nothing => {
-                        // The hand meets the gun on its way out, where it is upright again, and does not climb over it.
-                        let out = self.aim.work.x;
-                        let at = if out > 0.02 {
-                            self.stance(p, chest, self.aim.yaw.x, self.aim.pitch.x, self.aim.up.x, out * ((0.6 - out) / 0.4).clamp(0.0, 1.0))
-                        } else { calm } * self.grasps.gun[0].0;
-                        self.hands[0].goal = at;
+                        // The hand goes along beside the gun on its way out, a little ahead of it, and closes in as the
+                        // gun comes upright. It never gets before the muzzle.
+                        let soon = (self.aim.work.x + self.aim.work.v * 0.12).clamp(0.0, 1.0);
+                        let (there, roll) = (self.stance(p, chest, self.aim.yaw.x, self.aim.pitch.x, self.aim.up.x, soon), cant(soon));
+                        let aside = v3(0.06, -0.04, 0.0) * (roll / cant(1.0));
+                        self.hands[0].goal = there * Pose::from_parts(V3::ZERO, qexp(V3::Z * -roll)) * Pose::from_parts(aside, Q::IDENTITY) * self.grasps.gun[0].0;
                         self.hands[0].to = OPEN;
+                        let at = gun.pose(w) * self.grasps.gun[0].0;
                         let (d, a) = off(&at, &hand);
-                        if d < 0.05 { self.hands[0].steer(&at, &hand, 0.09, 5.0, dt); }
-                        if d < 0.018 && a < 0.35 { self.grasp(p, w, 0, On::Gun); self.hands[0].settle(); }
+                        if d < 0.05 { let h = self.hands[0].goal; self.hands[0].steer(&h, &hand, 0.09, 5.0, dt); }
+                        if d < 0.03 && a < 0.35 { self.grasp(p, w, 0, On::Gun); self.hands[0].settle(); }
                     }
                     _ => self.let_go(w, 0),
                 }
@@ -621,6 +622,11 @@ impl Shooter {
         let k = &mut w.kin[p.seg[HAND_R] as usize];
         (k.f, k.t) = (V3::ZERO, V3::ZERO);
         let Some(g) = self.gun else { return };
+        if let (Some(Step::Bring | Step::Seat), On::Mag(i)) = (self.jobs.front(), self.hands[0].on) {
+            let guns = std::mem::take(&mut w.guns);
+            guns[g].feel(w, i);
+            w.guns = guns;
+        }
         if self.jobs.front() == Some(&Step::Seat) {
             if let On::Mag(i) = self.hands[0].on {
                 let mut guns = std::mem::take(&mut w.guns);
