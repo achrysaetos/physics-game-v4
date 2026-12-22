@@ -238,25 +238,30 @@ pub struct Life {
     eased: Option<([f64; 2], f64, f64)>,
 }
 
-fn knob(k: usize) -> f64 {
-    static K: std::sync::OnceLock<Vec<f64>> = std::sync::OnceLock::new();
-    K.get_or_init(|| std::env::var("KNOBS").unwrap_or("4,4,1.6,0.8,1.5,0.9,0.9".into()).split(',').map(|x| x.parse().unwrap()).collect())[k]
-}
+/// What the present weights can follow without falling (`examples/player.rs`): m/s², rad/s, how far ahead of the hips a
+/// new facing may run, speed ahead, speed sideways or backwards, crouch and how fast it comes. Widen them as training does.
+const GAIN: f64 = 3.0;
+const TURN: f64 = 3.0;
+const LEAD: f64 = 0.6;
+const AHEAD: f64 = 1.3;
+const ASIDE: f64 = 0.7;
+const LOW: f64 = 0.5;
+const SINK: f64 = 1.5;
 
 /// Nobody can be asked for a step change: speed builds and fades, the hips turn at a rate, and going sideways or
 /// backwards is slower than going ahead. Everything starts on the very next beat.
 fn ease(was: ([f64; 2], f64, f64), vel: [f64; 2], heading: f64, crouch: f64, yaw: f64) -> ([f64; 2], f64, f64) {
     let near = |a: f64| sin(a).atan2(cos(a));
-    let turn = near(heading - was.1).clamp(-knob(1) * BEAT, knob(1) * BEAT);
-    let face = yaw + near(was.1 + turn - yaw).clamp(-knob(6), knob(6));
+    let turn = near(heading - was.1).clamp(-TURN * BEAT, TURN * BEAT);
+    let face = yaw + near(was.1 + turn - yaw).clamp(-LEAD, LEAD);
     let v = vel[0].hypot(vel[1]);
     let off = if v > 0.0 { near(vel[0].atan2(vel[1]) - face).abs() } else { 0.0 };
-    let most = (knob(2) + (knob(5) - knob(2)) * ((off - 0.5) / 0.6).clamp(0.0, 1.0)) * (1.0 - 0.4 * was.2);
+    let most = (AHEAD + (ASIDE - AHEAD) * ((off - 0.5) / 0.6).clamp(0.0, 1.0)) * (1.0 - 0.4 * was.2);
     let to = vel.map(|x| if v > most { x * most / v } else { x });
     let d = [to[0] - was.0[0], to[1] - was.0[1]];
-    let k = (knob(0) * BEAT / d[0].hypot(d[1]).max(1e-9)).min(1.0);
-    let low = crouch.min(knob(3));
-    ([was.0[0] + d[0] * k, was.0[1] + d[1] * k], face, was.2 + (low - was.2).clamp(-knob(4) * BEAT, knob(4) * BEAT))
+    let k = (GAIN * BEAT / d[0].hypot(d[1]).max(1e-9)).min(1.0);
+    let low = crouch.min(LOW);
+    ([was.0[0] + d[0] * k, was.0[1] + d[1] * k], face, was.2 + (low - was.2).clamp(-SINK * BEAT, SINK * BEAT))
 }
 
 impl Life {

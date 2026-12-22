@@ -1,4 +1,5 @@
-//! player BRAIN [SECONDS] [SEEDS] [PERSON]: a restless player at the keys in the real room. Every second or so another act: walk, turn back, stop, crouch, aim somewhere else, shoot, hurry, reload. Counts falls and says what was asked just before each.
+//! player BRAIN [SECONDS] [SEEDS] [PERSON] [OUT.jpg]: a restless player at the keys in the real room. Every second or so another act: walk, turn back, stop, crouch, aim somewhere else, shoot, hurry, reload. Counts falls and says what was asked just before each. With OUT, films the end of the one run SEEDS. OPEN=1 leaves out the room, BARE=1 the gun, SKIP=7,10 those acts.
+use sim::film::{faces, Film};
 use sim::math::*;
 use sim::person::{self, *};
 use sim::play::{Input, Play};
@@ -13,17 +14,17 @@ impl Dice {
     fn pick(&mut self, n: usize) -> usize { (self.roll() * n as f64) as usize }
 }
 
-fn play(brain: &Brain, secs: f64, seed: u64, who: &str) -> (f64, Vec<String>) {
+fn play(brain: &Option<Brain>, secs: f64, seed: u64, who: &str, mut look: impl FnMut(&World, f64)) -> (f64, Vec<String>) {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../");
     let read = |p: &str| std::fs::read(format!("{root}spec/{p}")).unwrap();
     let mut w = World::new(serde_json::from_slice(&read("materials.json")).unwrap());
     let room: scene::Room = serde_json::from_slice(&read("room.json")).unwrap();
-    scene::load(&mut w, &room);
+    if std::env::var("OPEN").is_ok() { let c = w.mat("concrete"); w.add_static_box(v3(60.0, 0.1, 60.0), v3(0.0, -0.1, 0.0), Q::IDENTITY, c); } else { scene::load(&mut w, &room); }
     w.record_events = false;
     let d: PersonDef = serde_json::from_slice(&read(&format!("people/{who}.json"))).unwrap();
     let me = person::spawn(&mut w, Arc::new(d), v3(-4.6, 0.0, 0.1), std::f64::consts::FRAC_PI_2);
-    w.people[me].set_brain(Some(brain.clone()));
-    sim::play::arm(&mut w, me, 15, 0);
+    w.people[me].set_brain(brain.clone());
+    if std::env::var("BARE").is_err() { sim::play::arm(&mut w, me, 15, 0); }
     let mut g = Play::new(w);
     let dt = 1.0 / 60.0;
     let n = (dt / g.world.rates.h).round() as u64;
@@ -56,6 +57,7 @@ fn play(brain: &Brain, secs: f64, seed: u64, who: &str) -> (f64, Vec<String>) {
         g.input(Input { kind: 3, a: [me as f64, (t < fire && (t * 5.0).fract() < 0.5) as u8 as f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] });
         g.run(n);
         t += dt;
+        look(&g.world, t);
         let p = &g.world.people[me];
         let c = p.com(&g.world).0;
         if g.world.origin(p.seg[0]).y - ((c.y > 1.9) as u8 as f64) < 0.32 * p.leg {
@@ -66,17 +68,44 @@ fn play(brain: &Brain, secs: f64, seed: u64, who: &str) -> (f64, Vec<String>) {
     (t, falls)
 }
 
+/// The last second and a half before a fall, 24 pictures.
+fn show(brain: &Option<Brain>, secs: f64, seed: u64, who: &str, out: &str) {
+    let end = play(brain, secs, seed, who, |_, _| {}).0;
+    let (cw, ch, cols, rows) = (400usize, 480usize, 8usize, 3usize);
+    let mut sheet = vec![0u8; cw * cols * ch * rows * 3];
+    let mut k = 0;
+    play(brain, end - 0.001, seed, who, |w, t| {
+        if k >= cols * rows || t < end - 1.75 + 1.75 * k as f64 / (cols * rows - 1) as f64 { return; }
+        let q = &w.people[0];
+        let skin: Vec<_> = (0..SEGS).map(|i| faces(&q.def.hulls[NAMES[i]].iter().map(|p| v3(p[0] as f64, p[1] as f64, p[2] as f64)).collect::<Vec<_>>())).collect();
+        let c = q.com(w).0;
+        let c = v3(c.x, 0.85, c.z);
+        let yaw = yaw_of(w.kin[q.seg[0] as usize].q) + 0.9;
+        let mut film = Film::new(cw, ch, c + v3(sin(yaw) * 0.96, 0.28, cos(yaw) * 0.96) * 9.0, c, 0.24);
+        film.begin();
+        film.person(w, q, &skin);
+        let px = film.frame();
+        for y in 0..ch { let d = ((k / cols * ch + y) * cw * cols + k % cols * cw) * 3; sheet[d..d + cw * 3].copy_from_slice(&px[y * cw * 3..(y + 1) * cw * 3]); }
+        println!("{k:2} {t:.2} wants {:.2} {:.2} facing {:.2} low {:.1}; hips face {:.2}, feet {:.2} {:.2}", q.cmd.vel[0], q.cmd.vel[1], q.cmd.heading, q.cmd.crouch, yaw - 0.9, q.load[FOOT_L] + q.load[FOOT_L + 1], q.load[FOOT_R] + q.load[FOOT_R + 1]);
+        k += 1;
+    });
+    let mut o = std::process::Command::new("ffmpeg").args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{}x{}", cw * cols, ch * rows), "-i", "-", "-q:v", "3", out]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    std::io::Write::write_all(&mut o.stdin.take().unwrap(), &sheet).unwrap();
+    o.wait().unwrap();
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let brain = Brain::read(&std::fs::read(&a[1]).unwrap()).unwrap();
+    let brain = (a[1] != "-").then(|| Brain::read(&std::fs::read(&a[1]).unwrap()).unwrap());
     let secs: f64 = a.get(2).map_or(60.0, |x| x.parse().unwrap());
     let seeds: usize = a.get(3).map_or(16, |x| x.parse().unwrap());
     let who = a.get(4).map_or("shooter", |x| x.as_str());
+    if let Some(out) = a.get(5) { return show(&brain, secs, seeds as u64, who, out); }
     let (next, out) = (AtomicUsize::new(0), Mutex::new(vec![]));
     std::thread::scope(|s| for _ in 0..std::thread::available_parallelism().unwrap().get() { s.spawn(|| loop {
         let k = next.fetch_add(1, Ordering::Relaxed);
         if k >= seeds { break; }
-        let r = play(&brain, secs, k as u64, who);
+        let r = play(&brain, secs, k as u64, who, |_, _| {});
         out.lock().unwrap().push((k, r));
     }); });
     let mut out = out.into_inner().unwrap();
