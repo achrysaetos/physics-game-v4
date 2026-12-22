@@ -568,7 +568,7 @@ impl Shooter {
 
     /// Planned wrist poses for this tick.
     pub(super) fn send_hands(&mut self, p: &Person, w: &World, goal: &Pose, dt: f64) {
-        let trunk = Trunk::of(p, w);
+        let trunk = Trunk::of(p, w, self.girth);
         for i in 0..2 {
             let on_gun = self.hands[i].on == On::Gun;
             let seat = *goal * self.hands[i].seat;

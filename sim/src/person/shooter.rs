@@ -66,6 +66,7 @@ pub struct Shooter {
     /// What the eyes are on when it is not the target.
     pub gaze: Option<V3>,
     pub shape: [HandShape; 2],
+    pub(super) girth: [f64; 3],
     pub grasps: Grasps,
     pub(super) chain: [Chain; 2],
     neck: Chain,
@@ -118,7 +119,7 @@ impl Shooter {
         Shooter {
             order, gun: None, lost: vec![], known: w.mags.len(), hands: [Hand::new(), Hand::new()], finger: Finger::default(), aim: Aim::new(p.cmd.heading, order.raise),
             jobs: VecDeque::new(), job_t: 0.0, seek: None, low: 0.0, stoop: None, gather: None, stumbles: false, lift: None, deep: 0.0, pouch: vec![], thumb: [0.0; 2], pressed: [0.0; 2], gaze: None,
-            grasps: Grasps::new(&shape, &gun), shape, chain, neck: Chain::new(p, w, CHEST, &[3, 4]),
+            grasps: Grasps::new(&shape, &gun), shape, girth: Trunk::girth(p), chain, neck: Chain::new(p, w, CHEST, &[3, 4]),
             arm: [Plan::still(ARM_REST); 2], ends: (ARM_REST, Pose::IDENTITY), head: Plan::still([V3::ZERO; MAX]), taken: [0.0; 2], miss: [0.0; 2],
             felt: vec![], eyes: (0.0, 0.0), since_shot: 9.0, kick: 4.0, square: p.cmd.heading, hips: p.cmd.heading,
             reach: long(12) + long(11), rng: Rng::new(p.id as u64 * 104_729 + 5), goal: Pose::IDENTITY, gap: Pose::IDENTITY,
@@ -239,7 +240,7 @@ impl Shooter {
         let t = self.since_shot / 0.10;
         let brace = if t < 1.0 { goal.rotation * V3::Z * (self.kick * (1.0 - cos(2.0 * PI * t)) / 0.10) } else { V3::ZERO };
         let other = self.hands[0].felt;
-        let trunk = Trunk::of(p, w);
+        let trunk = Trunk::of(p, w, self.girth);
         for i in 0..2 {
             let h = &self.hands[i];
             let busy = h.on != On::Nothing || self.sent(i);
@@ -401,10 +402,17 @@ impl Shooter {
 }
 
 /// The body between hips and shoulders as an oval round its own axis, for arms to go round.
-pub struct Trunk { low: V3, high: V3, face: Q }
+pub struct Trunk { low: V3, high: V3, face: Q, girth: [f64; 3] }
 
 impl Trunk {
-    pub fn of(p: &Person, w: &World) -> Self { Trunk { low: w.origin(p.seg[0]), high: w.origin(p.seg[CHEST]), face: rot_y(yaw_of(w.kin[p.seg[2] as usize].q)) } }
+    /// Half the width of the ribs, how far the front stands out from the spine, and half an upper arm's thickness.
+    pub fn girth(p: &Person) -> [f64; 3] {
+        let far = |s: usize, axis: usize| p.def.hulls[NAMES[s]].iter().map(|h| h[axis]).fold([f64::MAX, f64::MIN], |[lo, hi], x| [lo.min(x), hi.max(x)]);
+        let arm = far(HAND_L - 2, 2);
+        [far(3, 0)[1].max(far(2, 0)[1]), far(3, 2)[1].max(far(2, 2)[1]), (arm[1] - arm[0]) * 0.5]
+    }
+
+    pub fn of(p: &Person, w: &World, girth: [f64; 3]) -> Self { Trunk { girth, low: w.origin(p.seg[0]), high: w.origin(p.seg[CHEST]), face: rot_y(yaw_of(w.kin[p.seg[2] as usize].q)) } }
 
     /// How far out a point is, 1 where a hand or an arm just clears the skin, and which way is out.
     pub fn out(&self, x: V3) -> (f64, V3) {
@@ -414,7 +422,7 @@ impl Trunk {
         let d = x - self.low;
         let along = d.dot(up);
         let past = along - along.clamp(0.0, (self.high - self.low).length());
-        let d = v3(d.dot(side) / 0.26, past / 0.27, d.dot(front) / 0.27);
+        let d = v3(d.dot(side) / (self.girth[0] + 0.06), past / 0.27, d.dot(front) / (self.girth[1] + 0.10));
         (d.length(), (side * d.x + up * d.y + front * d.z).normalize_or_zero())
     }
 
@@ -423,7 +431,7 @@ impl Trunk {
         let side = if i == 0 { 1.0 } else { -1.0 };
         let d = self.face.conjugate() * (x - self.low);
         let near = ((0.55 - d.z) / 0.15).clamp(0.0, 1.0);
-        let short = 0.246 * (work * 4.0).min(1.0) - d.x * side;
+        let short = (self.girth[0] + 0.5 * self.girth[2]) * (work * 4.0).min(1.0) - d.x * side;
         // The rule fades out over a few centimetres past the ribs, so the elbow comes to rest and does not hop.
         let hold = (1.0 + short / 0.06).clamp(0.0, 1.0);
         (self.face * V3::X * (side * near * hold * 40.0 * work.sqrt()), short.min(0.012))

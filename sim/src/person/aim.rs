@@ -105,7 +105,9 @@ impl Shooter {
         // Close to the body the gun goes along with every quick turn of the shoulders, as the other hand does.
         let yaw = yaw + turn(yaw_of(chest.rotation) - self.square);
         let level = facing(yaw, 0.25 * pitch);
-        let near = Pose::from_parts(s + level * v3(-0.051, -0.027, 0.770 * self.reach), facing(yaw + 0.033, 0.25 * pitch + 0.505) * qexp(V3::Z * 0.845));
+        // Over a stout front the arms have to come higher and further out.
+        let stout = self.girth[1] - 0.17;
+        let near = Pose::from_parts(s + level * v3(-0.051, -0.027 + stout, 0.770 * self.reach + 0.6 * stout), facing(yaw + 0.033, 0.25 * pitch + 0.505) * qexp(V3::Z * 0.845));
         let u = work * work * (3.0 - 2.0 * work);
         Pose::from_parts(out.translation.lerp(near.translation, u), mix(out.rotation, near.rotation, u))
     }
