@@ -15,6 +15,7 @@ import kit
 import look
 import parts
 import posed
+from noise import step
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 from scipy.spatial import cKDTree
@@ -360,8 +361,9 @@ def follow(maps, names):
         n = maps["nrm"][sel]
         n /= np.maximum(np.linalg.norm(n, axis=1), 1e-6)[:, None]
         d, want = field.sample(maps["pos"][sel] - moved)
-        ours = (np.abs(d) < 0.03) & ((want * n).sum(1) > 0.8)
-        maps["bev"][sel] += np.where(ours[:, None], want - n, 0).astype(np.float32)
+        # In a crease of the field its slope is off by more than a facet can be.
+        ours = (np.abs(d) < 0.03) * step(0.90, 0.97, (want * n).sum(1))
+        maps["bev"][sel] += (ours[:, None] * (want - n)).astype(np.float32)
 
 
 def main():

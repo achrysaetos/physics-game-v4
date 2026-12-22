@@ -19,6 +19,18 @@ def bleed(ok):
     return tuple(distance_transform_edt(~ok, return_distances=False, return_indices=True))
 
 
+def grains(pos, ok, part):
+    """Size of every texel in mm, the longer way."""
+    out = np.zeros(ok.shape, np.float32)
+    for axis in (0, 1):
+        for way in (-1, 1):
+            same = ok & np.roll(ok, way, axis) & (np.roll(part, way, axis) == part)
+            out[same] = np.maximum(out[same], np.linalg.norm(np.roll(pos, way, axis) - pos, axis=2)[same])
+    lone = ok & (out == 0)
+    out[lone] = np.median(out[ok])
+    return out
+
+
 def slopes(h, pos, nrm, bev, ok, part):
     """x and y over z of the tangent normal, in the axes the renderer builds from the uv: heights plus
     the rounded normal `bev` that stands in for the surface's own `nrm`."""
@@ -83,6 +95,7 @@ def main():
     size = ok.shape[0]
     Skin.PART = {n: i + 1 for i, n in enumerate(names)}
     pos, nrm, bev, vis = m["pos"], m["nrm"], m["bev"], m["vis"]
+    grain = grains(pos, ok, ident[..., 0])
     base = np.zeros((size, size, 3), np.float32)
     rough, metal, ao, h = (np.zeros((size, size), np.float32) for _ in range(4))
     # One job a material, cut into runs of texels so that a big one spreads over the cores.
@@ -90,7 +103,7 @@ def main():
 
     def job(todo):
         i, at = todo
-        s = Skin(*(a.reshape(-1, 3)[at] for a in (pos, nrm, vis)), ident[..., 0].ravel()[at], 100 + 7 * i)
+        s = Skin(*(a.reshape(-1, 3)[at] for a in (pos, nrm, vis)), ident[..., 0].ravel()[at], 100 + 7 * i, grain.ravel()[at])
         finish.FINISH[slots[i]](s)
         return at, s.col, s.rough, s.metal, s.h, np.clip(s.ao * s.shade, 0, 1) ** 1.1
 
