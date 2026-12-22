@@ -33,7 +33,6 @@ import { Glass } from './glass';
 import { ProbeGi } from './gi';
 import { MarkTable } from './marks';
 import { Meter } from './meter';
-import { Governor } from './quality';
 import { Reflections } from './reflections';
 import { rehearsal } from './rehearse';
 import { Overlay } from './overlay';
@@ -46,13 +45,15 @@ import { PoseTable } from './poses';
 import { TexturePress } from './press';
 import { SunShadow, draw } from './sun';
 import { clearFilm, Kind, SurfaceFactory, type Batch } from './surfaces';
+import { FINEST, Governor, sharpness, type Tier } from './quality';
 import { View } from './view';
 import { levelsOf, pickLevel } from './lod';
 import { loadWorld, ROUND_STEPS, type Leaning } from './world';
 
 export interface Renderer {
   render(frame: FrameInput, camera: CameraState, options?: RenderOptions): void;
-  resize(width: number, height: number, scale?: number): void;
+  /** Size of the canvas on the page. `scale` is the share of its pixels along an edge that get shaded; `screen` is how many the screen has for one of the page's. */
+  resize(width: number, height: number, scale?: number, screen?: number): void;
   resetHistory(): void;
   /** The surface under a canvas pixel in the last picture. Waits for the GPU, so call it before drawing the next frame. */
   pick(x: number, y: number): PickResult | null;
@@ -67,6 +68,8 @@ export interface Renderer {
 }
 
 const TILE = 24;
+/** Anything wider than this many metres from its middle is a wall, a floor or the street. */
+const BROAD = 2.2;
 /** The camera is set for midday daylight, so the low sun stays warm and the sky a little blue. */
 const WHITE = 5400;
 const SPHERE = new THREE.Sphere();
@@ -75,7 +78,7 @@ const DEBUG: Record<Exclude<DebugView, 'linear'>, number> = { albedo: 1, normal:
 export interface RendererSetup {
   /** false keeps pictures as they came, for machines where packing them takes longer than drawing them. */
   compress?: boolean;
-  /** GPU milliseconds a frame may cost. The renderer then lowers its own render scale to stay inside. Left out, the scale stays as set. */
+  /** GPU milliseconds a frame may cost. The renderer then picks the finest quality that stays inside. Left out, it is always the finest. */
   budget?: number;
   /** false skips the hidden first run that builds every shader, for tools that only want a still. */
   rehearse?: boolean;
@@ -113,7 +116,7 @@ class ShopRenderer implements Renderer {
   private settled!: () => void;
   readonly readyPromise = new Promise<void>((done) => { this.settled = done; });
 
-  private outW = 0; private outH = 0; private w = 0; private h = 0;
+  private pageW = 1; private pageH = 1; private outW = 0; private outH = 0; private w = 0; private h = 0;
   private g!: THREE.WebGLRenderTarget; private depth!: THREE.DepthTexture;
   private aoRaw!: THREE.WebGLRenderTarget; private ao!: THREE.WebGLRenderTarget; private sunMask!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private lit!: THREE.WebGLRenderTarget; private ssr!: THREE.WebGLRenderTarget; private hdr!: THREE.WebGLRenderTarget;
@@ -159,7 +162,7 @@ class ShopRenderer implements Renderer {
   private readonly governor: Governor | null;
   private most = 1;
   private lastFrame = 0;
-  private capturing = false;
+  private mode: 'play' | 'capture' | 'trial' = 'play';
   /** Everything is on the GPU. Until then the canvas stays black. */
   private open = false;
 
@@ -223,8 +226,9 @@ class ShopRenderer implements Renderer {
     this.resize(canvas.width || 1280, canvas.height || 800);
   }
 
-  resize(width: number, height: number, scale = 1): void {
-    this.most = scale;
+  resize(pageW: number, pageH: number, scale = 1, screen = 1): void {
+    const k = screen === 1 ? 1 : sharpness(pageW, pageH, screen), width = Math.round(pageW * k), height = Math.round(pageH * k);
+    this.most = scale; this.pageW = pageW; this.pageH = pageH;
     if (width !== this.outW || height !== this.outH) {
       this.outW = width; this.outH = height;
       this.three.setSize(width, height, false);
@@ -238,7 +242,7 @@ class ShopRenderer implements Renderer {
       this.out.value.set(width, height);
       this.reset = true;
     }
-    this.rescale(scale * (this.governor?.scale ?? 1));
+    this.retier();
   }
 
   /** Sets how many pixels are shaded. The history is kept at full size, so this does not show. */
@@ -274,7 +278,13 @@ class ShopRenderer implements Renderer {
     const now = performance.now();
     if (this.lastFrame) this.governor!.frame(now - this.lastFrame, this.clock.total);
     this.lastFrame = now;
-    this.rescale(this.most * this.governor!.scale);
+    this.retier();
+  }
+
+  private retier(): void {
+    const tier: Tier = this.governor && this.mode !== 'capture' ? this.governor.tier : FINEST;
+    this.rescale(this.most * tier.scale);
+    (this.view.uniforms.uEffort!.value as THREE.Vector4).set(...tier.effort);
   }
 
   resetHistory(): void { this.reset = true; this.frame = 0; this.view.reset(); this.prev = null; this.skeletons.forget(); }
@@ -392,7 +402,7 @@ class ShopRenderer implements Renderer {
     if (!this.open) return;
     const r = this.three, room = frame.world.room, clock = this.clock;
     r.info.reset();
-    if (this.governor && !this.capturing) this.keepUp();
+    if (this.governor && this.mode === 'play') this.keepUp();
     clock.split = options.perf === true;
     clock.begin();
     this.frame++;
@@ -473,16 +483,23 @@ class ShopRenderer implements Renderer {
   /** Plays one of everything where nobody sees it, so that nothing has to be built or uploaded during play. */
   private async rehearse(world: WorldDefs, specs: Parameters<typeof rehearsal>[1]): Promise<void> {
     const r = this.three, play = rehearsal(world, specs, this.fixed, (i) => this.poses.batchesOf(`body:${world.bodyMeshes[i]}`)), cam = this.view.camera;
-    const builds: Promise<unknown>[] = [this.sun, ...Object.values(this.pass)].map((p) => p.compile(r));
+    const builds: Promise<unknown>[] = Object.values(this.pass).map((p) => p.compile(r));
     for (const pick of [(b: Batch) => b.gbuffer, (b: Batch) => b.sun, (b: Batch) => b.cube]) {
       this.scene.children = this.batches.flatMap((b) => { const m = pick(b); if (!m) return []; b.mesh.material = m; return [b.mesh]; });
       builds.push(r.compileAsync(this.scene, cam));
     }
     await Promise.all(builds);
     if (this.world !== world) return;
-    this.world = play.world; this.open = this.capturing = true;
+    this.world = play.world; this.open = true; this.mode = 'trial';
     play.frames.forEach((f, i) => { if (i) this.mirrorsDirty = true; this.render(f, play.camera, { overlay: play.overlay }); });
-    this.world = world; this.open = this.capturing = false;
+    this.governor?.try(() => {
+      this.retier();
+      // The first frame of a new size also pays for its textures.
+      const times = [0, 1, 2, 3].map(() => { this.clock.drain(); const from = performance.now(); this.render(play.frames.at(-1)!, play.camera); this.clock.drain(); return performance.now() - from; });
+      return Math.min(...times.slice(1));
+    });
+    this.retier();
+    this.world = world; this.open = false; this.mode = 'play';
     this.resetHistory(); this.lastTime = NaN;
     r.setRenderTarget(null); r.clear();
   }
@@ -579,16 +596,18 @@ class ShopRenderer implements Renderer {
   private simplify(detail: number): void {
     const eye = this.view.camera.position, pixel = 2 * Math.tan(this.view.fovY / 2) / this.h;
     for (const b of this.batches) {
-      if (!b.level) continue;
       const g = b.mesh.geometry;
-      let near = b.near;
+      let near = b.near, wide = 0;
       if (near === null) {
         let s = b.bounds;
         if (b.placement.kind === 'static') { if (!g.boundingSphere) g.computeBoundingSphere(); s = SPHERE.copy(g.boundingSphere!).applyMatrix4(b.mesh.matrixWorld); }
-        near = s ? s.center.distanceTo(eye) - s.radius : 0;
+        near = s ? s.center.distanceTo(eye) - s.radius : 0; wide = s?.radius ?? 0;
       }
-      b.level = pickLevel(levelsOf(g)!, 0.25 * detail * pixel * Math.max(near, 0));
+      if (b.level) b.level = pickLevel(levelsOf(g)!, 0.25 * detail * pixel * Math.max(near, 0));
+      // Near things hide what is behind them; the shell of the room hides nothing.
+      b.turn = wide > BROAD ? 1e3 : near;
     }
+    this.batches.sort((a, b) => a.turn - b.turn);
   }
 
   private uploadPoses(f: FrameInput): void {
@@ -633,13 +652,13 @@ class ShopRenderer implements Renderer {
     const { samples = 64, ...rest } = options;
     this.resetHistory();
     const frozen = { ...frame, paused: true };
-    this.capturing = true;
+    this.mode = 'capture'; this.retier();
     for (let i = 0; i < samples; i++) this.render(frozen, camera, rest);
-    this.capturing = false;
+    this.mode = 'play'; this.retier();
   }
 
   private aim(x: number, y: number): void {
-    (this.pickPass.material.uniforms.uAt!.value as THREE.Vector2).set(THREE.MathUtils.clamp(x / this.outW, 0, 0.99999), THREE.MathUtils.clamp(1 - y / this.outH, 0, 0.99999));
+    (this.pickPass.material.uniforms.uAt!.value as THREE.Vector2).set(THREE.MathUtils.clamp(x / this.pageW, 0, 0.99999), THREE.MathUtils.clamp(1 - y / this.pageH, 0, 0.99999));
     this.pickPass.run(this.three, this.pickRt);
   }
   private picked(d: Float32Array): PickResult | null {

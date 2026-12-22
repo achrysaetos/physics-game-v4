@@ -21,7 +21,7 @@ void main() {
   float phi = ign(gl_FragCoord.xy, 0) * 6.2831853;
   w = 1.0 / (PI * sq(max(r0, 0.56))); sum = c.rgb * w;
   // Most taps fill the pixel's own circle; the rest look farther out for blurred things in front that reach over it.
-  const int N = 48, FAR = 40;
+  int N = uEffort.w, FAR = N;
   // Denser toward the middle, where things with a smaller circle than this pixel's still count.
   for (int i = 0; i < N; i++) {
     float t = (float(i) + 0.5) / float(N), a = float(i) * 2.3999632 + phi;

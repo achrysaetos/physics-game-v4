@@ -43,7 +43,8 @@ export class GpuClock {
     this.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, query);
     this.open = { query, name, frame: this.frame };
   }
-  private drain(): void {
+  /** Returns once the GPU has done all it was told. */
+  drain(): void {
     const gl = this.gl;
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     if (gl.getError()) { gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, new Float32Array(4)); gl.getError(); }

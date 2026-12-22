@@ -18,9 +18,10 @@ const PULL = 900, SHOVE = 90;
 if (query.has('studio')) void studio(canvas, base); else void play();
 
 async function play(): Promise<void> {
-  const renderer = createRenderer(canvas, base);
+  // 60 pictures a second leave 16.6 ms; the browser and the screen need the rest.
+  const renderer = createRenderer(canvas, base, query.has('scale') ? {} : { budget: 11 });
   const crane = new Crane(), hands = new Controls(canvas, crane);
-  const size = () => renderer.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 2) * Number(query.get('scale') ?? 1));
+  const size = () => renderer.resize(innerWidth, innerHeight, Number(query.get('scale') ?? 1), devicePixelRatio);
   addEventListener('resize', size);
   size();
 
