@@ -118,7 +118,7 @@ pub struct LooseRound { pub body: u32, pub kind: u8, pub spent: bool, pub dent: 
 impl LooseRound {
     /// Head centre and the way it points, +Z to the mouth.
     pub fn head(&self, w: &World) -> (V3, Q) {
-        let (o, q) = (w.origin(self.body), w.kin[self.body as usize].q);
+        let (o, q) = w.shown(self.body);
         let c = w.bodies[self.body as usize].colliders[0];
         (o - q * v3(0.0, w.colliders[c as usize].bh.y, 0.0), (q * rot_x(-0.5 * PI) * qexp(v3(0.0, 0.0, self.roll))).normalize())
     }
@@ -351,6 +351,7 @@ impl Gun {
             k.w = q * l.ang;
             for &c in &self.base { w.colliders[c as usize].alive = false; }
             w.keep_apart(self.body, b);
+            w.sleep_now_dirty();
         }
     }
 

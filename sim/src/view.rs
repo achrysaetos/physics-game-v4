@@ -78,7 +78,7 @@ impl Views {
             }
         }
         for p in &w.people {
-            for s in 0..SEGS { pose(&mut of[id::BONES], w.origin(p.seg[s]), w.kin[p.seg[s] as usize].q); }
+            for b in p.seg { let (x, q) = w.shown(b); pose(&mut of[id::BONES], x, q); }
             for finger in p.fingers().iter().flatten() { put(&mut of[id::FINGERS], finger); }
             put(&mut of[id::FACE], &p.face(w.tick, h));
             match &p.soft { Some(s) => s.show(p, w, &mut of[id::SOFT]), None => of[id::SOFT].push(0.0) }

@@ -1,7 +1,7 @@
 use crate::body::*;
 use crate::math::*;
 use arrayvec::ArrayVec;
-use parry3d_f64::query::{ContactManifold, DefaultQueryDispatcher, PersistentQueryDispatcher};
+use parry3d_f64::query::{distance, ContactManifold, DefaultQueryDispatcher, PersistentQueryDispatcher};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Point {
@@ -82,6 +82,10 @@ pub struct Pair {
     pub slide_v: f64,
     /// Base steps in one step of this contact. Stored impulses are for that long.
     pace: f64,
+    /// What lies between the two solids, on top of how far both bodies had come when that was measured. Zero when it is not known.
+    pub clear: f64,
+    /// The tick at which the last contact point went.
+    left: Option<u64>,
     man: Vec<ContactManifold<(), ()>>,
 }
 
@@ -116,7 +120,7 @@ impl Pair {
             hz: (ma.hz * a.firm).min(mb.hz * b.firm), runs: 0.0, light: 0.0,
             crr: match (round, ma.hz.min(mb.hz) < 60.0) { (true, true) => 0.002, (true, false) => 0.00011 + 0.8 / ma.hz.min(mb.hz).powi(2) + crimp, (false, true) => 0.004, _ => 0.0 } + a.drag + b.drag,
             round, n: V3::Y, t1: V3::X, t2: V3::Z, pts: ArrayVec::new(), flat: None, lt: V3::ZERO, d: V3::ZERO, ls: 0.0, da: 0.0, ca_r: V3::ZERO, cb_r: V3::ZERO, kt: 1.0, ks: 1.0, patch: 0.0, lr: V3::ZERO, kr: 0.0,
-            fresh: true, touching: false, since: 1.0, give: 0.0, hit_t: -1.0, hit_j: 0.0, hit_v: 0.0, slide_n: 0.0, slide_v: 0.0, pace: 1.0, man: vec![],
+            fresh: true, touching: false, since: 1.0, give: 0.0, hit_t: -1.0, hit_j: 0.0, hit_v: 0.0, slide_n: 0.0, slide_v: 0.0, pace: 1.0, clear: 0.0, left: Some(0), man: vec![],
         }
     }
 
@@ -142,6 +146,27 @@ impl Pair {
         self.lr *= k;
         self.ls *= k;
         self.pace = steps;
+    }
+
+    /// Distance between the two solids.
+    pub fn gap(&self, a: &Collider, b: &Collider, ka: &Kin, kb: &Kin) -> f64 {
+        distance(&(body_pose(ka) * a.local), &*a.shape, &(body_pose(kb) * b.local), &*b.shape).map_or(0.0, |d| d.distance)
+    }
+
+    /// After `collide`: notes when the two come within reach of each other and when they part.
+    pub fn met(&mut self, tick: u64, h: f64) {
+        match (self.left, self.pts.is_empty()) {
+            (None, true) => {
+                self.left = Some(tick);
+                self.touching = false;
+                self.drop_impulses();
+            }
+            (Some(t), false) => {
+                self.since += (tick - t) as f64 * h;
+                self.left = None;
+            }
+            _ => {}
+        }
     }
 
     /// Rebuild contact points. Keeps impulses and friction springs of points that persist.

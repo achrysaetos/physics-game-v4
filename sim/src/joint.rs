@@ -46,6 +46,7 @@ pub struct Joint {
     ib: [V3; 3],
     k: V3,
     err: V3,
+    pace: f64,
 }
 
 pub struct JointRates {
@@ -79,7 +80,7 @@ impl Joint {
             lo: V3::splat(-PI), hi: V3::splat(PI), soft: 0.0, k_soft: z, damp: z,
             target: z, kp: z, kd: z, tneg: z, tpos: z, alive: true,
             c: z, cdot: z, tau: z, lp: z, lm: z, ls: z, ra: z, rb: z,
-            minv: M3::IDENTITY, pg: 0.0, pb: 0.0, rows: [z; 3], ia: [z; 3], ib: [z; 3], k: V3::ONE, err: z,
+            minv: M3::IDENTITY, pg: 0.0, pb: 0.0, rows: [z; 3], ia: [z; 3], ib: [z; 3], k: V3::ONE, err: z, pace: 1.0,
         }
     }
 
@@ -93,7 +94,15 @@ impl Joint {
         self.ls = V3::ZERO;
     }
 
-    pub fn load(&self, h: f64) -> V3 { self.lp / h }
+    /// The same impulses for steps of another length, given in base steps.
+    pub fn pace(&mut self, steps: f64) {
+        if steps == self.pace { return; }
+        let k = steps / self.pace;
+        self.lp *= k;
+        self.lm *= k;
+        self.ls *= k;
+        self.pace = steps;
+    }
 
     pub fn prepare(&mut self, a: &Kin, b: &Kin, r: &JointRates) {
         let h = r.h;
@@ -253,15 +262,25 @@ pub struct Hold {
     lw: V3,
     ra: V3,
     rb: V3,
+    pace: f64,
 }
 
 impl Hold {
     pub fn new(a: u32, b: u32, la: V3, lb: V3, q_ab: Q) -> Self {
-        Hold { a, b, la, lb, q_ab, k: 4.0e4, c: 120.0, ka: 60.0, ca: 0.6, f_max: 300.0, t_max: 12.0, alive: true, run: V3::ZERO, slip: 0.0, lp: V3::ZERO, lw: V3::ZERO, ra: V3::ZERO, rb: V3::ZERO }
+        Hold { a, b, la, lb, q_ab, k: 4.0e4, c: 120.0, ka: 60.0, ca: 0.6, f_max: 300.0, t_max: 12.0, alive: true, run: V3::ZERO, slip: 0.0, lp: V3::ZERO, lw: V3::ZERO, ra: V3::ZERO, rb: V3::ZERO, pace: 1.0 }
     }
 
-    pub fn force(&self, h: f64) -> V3 { self.lp / h }
-    pub fn torque(&self, h: f64) -> V3 { self.lw / h }
+    /// Force and torque it holds with, `h` being the base step.
+    pub fn force(&self, h: f64) -> V3 { self.lp / (h * self.pace) }
+    pub fn torque(&self, h: f64) -> V3 { self.lw / (h * self.pace) }
+
+    pub fn pace(&mut self, steps: f64) {
+        if steps == self.pace { return; }
+        let k = steps / self.pace;
+        self.lp *= k;
+        self.lw *= k;
+        self.pace = steps;
+    }
 
     pub fn warm(&mut self, a: &mut Kin, b: &mut Kin) {
         self.ra = a.rot * self.la;

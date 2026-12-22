@@ -23,6 +23,11 @@ pub enum Hand {
     Push { body: u32, at: V3, way: V3, from: V3, strong: f64, time: f64, done: bool, force: f64 },
 }
 
+impl Hand {
+    /// The body it is at.
+    pub fn on(&self, w: &World) -> u32 { match self { Hand::Pull { hold, .. } => w.holds[*hold as usize].b, Hand::Push { body, .. } => *body } }
+}
+
 /// How much a hand of strength `strong` puts into this body: a cup is not gripped like a man.
 fn measure(w: &World, body: u32, strong: f64) -> f64 {
     let m = match w.bodies[body as usize].tag { Tag::Segment { person, .. } => w.people[person as usize].weight / G, _ => w.bodies[body as usize].m };
