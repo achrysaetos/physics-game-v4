@@ -16,17 +16,17 @@ pub const STYLE: usize = AGO.len() * STILL + 3;
 pub const EXTRA: usize = 48;
 pub const PRIV: usize = OBS + FRAME + EXTRA;
 pub const INFO: usize = 20;
-pub const KNOBS: usize = 21;
+pub const KNOBS: usize = 22;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Task {
     pub push: f64, pub speed: f64, pub turn: f64, pub crouch: f64, pub hurt: f64, pub vary: f64, pub play_falls: f64, pub load: f64, pub still: f64, pub effort: f64,
-    pub clip_start: f64, pub smooth: f64, pub slip: f64, pub calm: f64, pub care: f64, pub arms: f64, pub wall: f64, pub limp: f64, pub drives: f64, pub down: f64, pub jolt: f64,
+    pub clip_start: f64, pub smooth: f64, pub slip: f64, pub calm: f64, pub care: f64, pub arms: f64, pub wall: f64, pub limp: f64, pub drives: f64, pub down: f64, pub jolt: f64, pub run: f64,
 }
 impl Task {
     fn from(k: &[f32]) -> Self {
         let f = |i: usize| k[i] as f64;
-        Task { push: f(0), speed: f(1), turn: f(2), crouch: f(3), hurt: f(4), vary: f(5), play_falls: f(6), load: f(7), still: f(8), effort: f(9), clip_start: f(10), smooth: f(11), slip: f(12), calm: f(13), care: f(14), arms: f(15), wall: f(16), limp: f(17), drives: f(18), down: f(19), jolt: f(20) }
+        Task { push: f(0), speed: f(1), turn: f(2), crouch: f(3), hurt: f(4), vary: f(5), play_falls: f(6), load: f(7), still: f(8), effort: f(9), clip_start: f(10), smooth: f(11), slip: f(12), calm: f(13), care: f(14), arms: f(15), wall: f(16), limp: f(17), drives: f(18), down: f(19), jolt: f(20), run: f(21) }
     }
 }
 
@@ -421,7 +421,7 @@ impl Env {
         } else {
             let a = if r.f() < 0.55 { r.range(-0.4, 0.4) } else { r.range(-PI, PI) };
             let back = 1.0 - 0.45 * (1.0 - cos(a)) * 0.5;
-            let s = k.speed * r.range(0.2, 1.0) * back;
+            let s = if r.f() < k.run { r.range(1.3, 2.6) } else { k.speed * r.range(0.2, 1.0) } * back;
             self.d.heading = yaw + k.turn * r.range(-1.3, 1.3) * if r.f() < 0.5 { 0.2 } else { 1.0 };
             let g = self.d.heading + a;
             self.d.vel = [s * sin(g), s * cos(g)];
@@ -693,7 +693,9 @@ impl Pod {
             let tall = 1.0 - 0.36 * e.d.crouch;
             let load = &load[l];
             let low = 1.0 - 0.6 * e.d.crouch;
-            let r_vel = exp(-pow(ev / (0.13 + 0.25 * speed), 2.0));
+            let mut r_vel = exp(-pow(ev / (0.13 + 0.25 * speed), 2.0));
+            // The bell curve alone is flat for someone standing still who ought to be walking.
+            if !still { r_vel = 0.6 * r_vel + 0.4 * ((e.drift.x * e.d.vel[0] + e.drift.z * e.d.vel[1]) / (speed * speed)).clamp(-0.5, 1.0); }
             let r_head = exp(-4.0 * eh);
             let r_h = exp(-pow((h - tall) / 0.07, 2.0));
             let r_up = 0.5 * exp(-5.0 * (1.0 - up(CHEST)) * low) + 0.5 * exp(-6.0 * (1.0 - up(HEAD)) * low);
@@ -828,7 +830,7 @@ mod abi {
     #[no_mangle]
     pub unsafe extern "C" fn school_task_now(g: *const School, k: *mut f32) {
         let t = &(*g).task;
-        wr(k, KNOBS).copy_from_slice(&[t.push, t.speed, t.turn, t.crouch, t.hurt, t.vary, t.play_falls, t.load, t.still, t.effort, t.clip_start, t.smooth, t.slip, t.calm, t.care, t.arms, t.wall, t.limp, t.drives, t.down, t.jolt].map(|x| x as f32));
+        wr(k, KNOBS).copy_from_slice(&[t.push, t.speed, t.turn, t.crouch, t.hurt, t.vary, t.play_falls, t.load, t.still, t.effort, t.clip_start, t.smooth, t.slip, t.calm, t.care, t.arms, t.wall, t.limp, t.drives, t.down, t.jolt, t.run].map(|x| x as f32));
     }
     #[no_mangle]
     pub unsafe extern "C" fn school_levels(g: *mut School, lo: f64, hi: f64) { for p in (*g).pods.iter_mut() { for e in p.env.iter_mut() { e.lvl = e.rng.range(lo, hi); } } }
