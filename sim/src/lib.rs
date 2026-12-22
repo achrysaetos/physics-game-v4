@@ -1,3 +1,5 @@
+#[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))]
+pub mod batch;
 pub mod body;
 pub mod contact;
 pub mod events;
