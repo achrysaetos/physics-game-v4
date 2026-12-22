@@ -16,6 +16,35 @@ export interface PersonSpec {
   finger_axes?: Record<'l' | 'r', Record<Finger, Vec3>>;
 }
 
+/** How a garment's blend targets follow the joints; `assets/people/README.md` has the rule. Directions are for the left side. */
+export interface FoldDrive {
+  reach_m: number;
+  hinge: { target: number; parent: string; child: string; rest: Vec3; toward: Vec3; full: number }[];
+  reach?: { targets: number[]; parent: string; child: string; sharp: number; keys: Vec3[]; mix: number[][] };
+}
+const segmentIndex = (name: string, side: 'l' | 'r') => { const i = SEGMENTS.indexOf(name as Segment); return i >= 0 ? i : SEGMENTS.indexOf(`${name}_${side}` as Segment); };
+/** Fills `out` with the weights of eight targets on the left half of the garment, then of the same eight on the right. */
+export function foldWeights(bones: ArrayLike<number>, drive: FoldDrive, out: number[]): void {
+  out.fill(0);
+  (['l', 'r'] as const).forEach((side, half) => {
+    const mirror = half ? -1 : 1;
+    const relative = (parent: string, child: string, rest: Vec3) => {
+      const p = segmentIndex(parent, side) * 7 + 3, c = segmentIndex(child, side) * 7 + 3;
+      q0.set(bones[p]!, bones[p + 1]!, bones[p + 2]!, bones[p + 3]!).invert().multiply(q1.set(bones[c]!, bones[c + 1]!, bones[c + 2]!, bones[c + 3]!));
+      v0.set(rest[0] * mirror, rest[1], rest[2]).applyQuaternion(q0);
+      return v0.set(v0.x * mirror, v0.y, v0.z);
+    };
+    for (const h of drive.hinge) {
+      const d = relative(h.parent, h.child, h.rest), angle = Math.atan2(d.dot(v1.set(...h.toward)), d.dot(v2.set(...h.rest)));
+      out[half * 8 + h.target] = THREE.MathUtils.clamp(angle / h.full, 0, 1.15);
+    }
+    const r = drive.reach;
+    if (!r) return;
+    const d = relative(r.parent, r.child, r.keys[0]!), near = r.keys.map((k) => Math.exp(r.sharp * (d.dot(v1.set(...k)) - 1)));
+    r.targets.forEach((t, i) => { out[half * 8 + t] = THREE.MathUtils.clamp(r.mix[i]!.reduce((sum, m, k) => sum + m * near[k]!, 0), 0, 1.1); });
+  });
+}
+
 const HAND = { l: SEGMENTS.indexOf('hand_l'), r: SEGMENTS.indexOf('hand_r') } as const;
 const HEAD = SEGMENTS.indexOf('head');
 /** Joints that spread a limb's roll or bend along the skin: helper, parent segment, child segment, and the segment the roll axis points at. */
@@ -33,6 +62,8 @@ const EYES = BONE_NAMES.indexOf('eye_l');
 const CURL: Record<Finger, readonly [number, number, number]> = {
   thumb: [0.35, 0.65, 0.95], index: [1.25, 1.65, 1.05], middle: [1.4, 1.7, 1.1], ring: [1.45, 1.7, 1.1], little: [1.45, 1.65, 1.1],
 };
+/** The bends of all finger joints, radians, for hands of which only the curl of each finger is known. */
+export const bends = (curls: ArrayLike<number>): Float32Array => Float32Array.from({ length: 30 }, (_, i) => Math.min(Math.max(curls[Math.floor(i / 3)] ?? 0, 0), 1.1) * CURL[FINGERS[Math.floor(i / 3) % 5]!][i % 3]!);
 const WIDTH = 256;
 
 const q0 = new THREE.Quaternion(), q1 = new THREE.Quaternion(), qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), roll = new THREE.Quaternion();
@@ -74,17 +105,17 @@ export class Skeletons {
         pos.set(b[o]!, b[o + 1]!, b[o + 2]!); q.set(b[o + 3]!, b[o + 4]!, b[o + 5]!, b[o + 6]!);
       };
       SEGMENTS.forEach((s, i) => { seg(i, q0, v0); put(i, q0, v0, spec.joints[s]); });
-      let bone = SEGMENTS.length, curl = 0;
+      let bone = SEGMENTS.length, bend = 0;
       for (const side of ['l', 'r'] as const) for (const f of FINGERS) {
         const j = spec.fingers[side][f], a = spec.finger_axes?.[side][f] ?? [0, 0, side === 'l' ? -1 : 1];
-        const axis = new THREE.Vector3(...a), c = THREE.MathUtils.clamp(p.fingers[curl++] ?? 0, 0, 1.1);
+        const axis = new THREE.Vector3(...a);
         seg(HAND[side], q0, v0);
         const hand = SEGMENTS[HAND[side]]!;
         let from: Vec3 = spec.joints[hand];
         for (let k = 0; k < 3; k++) {
           const at = j[k]!;
           v0.add(v1.set(at[0] - from[0], at[1] - from[1], at[2] - from[2]).applyQuaternion(q0));
-          q0.multiply(q1.setFromAxisAngle(axis, c * CURL[f][k]!));
+          q0.multiply(q1.setFromAxisAngle(axis, p.fingers[bend++] ?? 0));
           put(bone++, q0, v0, at);
           from = at;
         }

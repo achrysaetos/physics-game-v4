@@ -1,6 +1,7 @@
 """Small solid-modelling kit on top of bpy. Everything is in gun axes and millimetres:
 x left, y up, z toward the muzzle."""
 import math
+from pathlib import Path
 
 import bpy  # has to come first: it brings bmesh with it
 import bmesh
@@ -70,24 +71,41 @@ def inset(pts, d):
     return out
 
 
+def hull(points):
+    """Convex outline."""
+    p = sorted(set((round(x, 5), round(y, 5)) for x, y in points))
+
+    def half(q):
+        out = []
+        for a in q:
+            while len(out) > 1 and (out[-1][0] - out[-2][0]) * (a[1] - out[-2][1]) - (out[-1][1] - out[-2][1]) * (a[0] - out[-2][0]) <= 0:
+                out.pop()
+            out.append(a)
+        return out[:-1]
+
+    return half(p) + half(p[::-1])
+
+
 # ---------- solids ----------
 
 AXES = {"x": ((0, 0, 1), (0, 1, 0), (-1, 0, 0)), "y": ((1, 0, 0), (0, 0, 1), (0, -1, 0)), "z": ((1, 0, 0), (0, 1, 0), (0, 0, 1))}
 
 
 class Solid:
-    def __init__(self, verts, faces, mats=None):
+    """Mesh with a material slot per face. `field` is the distance field its outside came from, with how far it has been moved."""
+
+    def __init__(self, verts, faces, mats=None, field=None):
         self.v = np.asarray(verts, float).reshape(-1, 3)
         self.f = [tuple(f) for f in faces]
         self.m = list(mats) if mats is not None else [0] * len(self.f)
+        self.field = field
 
     def paint(self, name):
-        s = Solid(self.v, self.f)
-        s.m = [slot(name)] * len(self.f)
-        return s
+        return Solid(self.v, self.f, [slot(name)] * len(self.f), self.field)
 
     def moved(self, x=0, y=0, z=0):
-        return Solid(self.v + np.array([x, y, z]), self.f, self.m)
+        by = np.array([x, y, z], float)
+        return Solid(self.v + by, self.f, self.m, self.field and (self.field[0], self.field[1] + by))
 
     def turned(self, axis, angle, about=(0, 0, 0)):
         k = "xyz".index(axis)
@@ -127,6 +145,7 @@ class Solid:
             bpy.data.meshes.remove(me)
         if len(out.f) == 0:
             raise RuntimeError(f"{op} left nothing")
+        out.field = self.field
         return out
 
     def __add__(self, o):
@@ -290,6 +309,10 @@ def tube_along(path, r, n=12, close=False):
     return stack(rings, True)
 
 
+def _font():
+    return bpy.data.fonts.load(str(Path(__file__).with_name("barlow-semibold.ttf")), check_existing=True)
+
+
 def text(s, size, depth):
     """Raised text in the x-y plane, centred, its base at z = 0 and top at `depth`."""
     cu = bpy.data.curves.new("t", "FONT")
@@ -298,7 +321,8 @@ def text(s, size, depth):
     cu.align_x = "CENTER"
     cu.align_y = "CENTER"
     cu.extrude = depth / 2
-    cu.resolution_u = 3
+    cu.resolution_u = 4
+    cu.font = _font()
     ob = bpy.data.objects.new("t", cu)
     bpy.context.scene.collection.objects.link(ob)
     me = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
@@ -319,6 +343,9 @@ def text(s, size, depth):
 
 # ---------- finishing ----------
 
+FIELDS = {}  # distance fields of the bodies made so far, by node
+
+
 def finish(s, name, bevel=0.25, angle=40, segments=2, sharp=32):
     """Object with broken edges and normals that keep the flats flat."""
     ob = to_object(s, name)
@@ -329,7 +356,7 @@ def finish(s, name, bevel=0.25, angle=40, segments=2, sharp=32):
     bmesh.ops.dissolve_limit(bm, angle_limit=math.radians(0.4), verts=bm.verts, edges=bm.edges, delimit={"MATERIAL"})
     bm.to_mesh(ob.data)
     bm.free()
-    if bevel > 0:
+    if bevel > 0 and not s.field:
         m = ob.modifiers.new("bevel", "BEVEL")
         m.width = bevel
         m.segments = segments
@@ -353,6 +380,9 @@ def finish(s, name, bevel=0.25, angle=40, segments=2, sharp=32):
     m.keep_sharp = True
     m.weight = 50
     settle(ob)
+    if s.field:
+        s.field[0].shade(ob, s.field[1])
+        FIELDS[name.split(".")[0]] = s.field
     return ob
 
 

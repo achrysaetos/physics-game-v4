@@ -39,7 +39,7 @@ import { Rafts } from './rafts';
 import { Scars } from './scars';
 import { Shards } from './shards';
 import { Occluders } from './occluders';
-import { Skeletons } from './people';
+import { foldWeights, Skeletons } from './people';
 import { PoseTable } from './poses';
 import { TexturePress } from './press';
 import { SunShadow, draw } from './sun';
@@ -81,6 +81,13 @@ export function createRenderer(canvas: HTMLCanvasElement, assetsBase: string, se
 }
 
 function blank(): THREE.Texture { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true; return t; }
+
+function join(list: readonly Float32Array[]): Float32Array {
+  const all = new Float32Array(list.reduce((n, a) => n + a.length, 0));
+  let n = 0;
+  for (const a of list) { all.set(a, n); n += a.length; }
+  return all;
+}
 
 class ShopRenderer implements Renderer {
   readonly three: THREE.WebGLRenderer;
@@ -127,6 +134,7 @@ class ShopRenderer implements Renderer {
   private readonly skeletons = new Skeletons();
   private readonly blood = new Blood(this.skeletons.uniform, blank());
   private faces: THREE.IUniform<number[]>[] = [];
+  private folds: Awaited<ReturnType<typeof loadWorld>>['folds'] = [];
   private readonly mirrors = new Reflections();
   private readonly probesU = this.mirrors.uniforms;
   private readonly debug = u(0);
@@ -137,7 +145,7 @@ class ShopRenderer implements Renderer {
   private reset = true;
   private lastTime = NaN;
   private lastEv = 0;
-  private prev: { bodies: Float32Array; rounds: Float32Array; shards: Float32Array; scars: Float32Array; guns: Float32Array[] } | null = null;
+  private prev: { bodies: Float32Array; rounds: Float32Array; shards: Float32Array; scars: Float32Array; guns: Float32Array } | null = null;
   private giDirty = true;
   private mirrorsDirty = true;
 
@@ -289,7 +297,7 @@ class ShopRenderer implements Renderer {
     this.pending = Promise.all([loadWorld(world, this.assetsBase, this.factory, this.poses), this.glass.loadFilm(this.assetsBase, this.press)]).then(async ([loaded]) => {
       if (this.world !== world) return;
       this.gi.setBaked(loaded.grid);
-      this.fixed = loaded.batches; this.scars.clear(); this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces;
+      this.fixed = loaded.batches; this.scars.clear(); this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces; this.folds = loaded.folds;
       this.skeletons.setPeople(loaded.specs);
       this.films = loaded.films.map((f) => clearFilm(f.geometry, f.person, { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU }));
       this.blood.setPeople(loaded.specs, loaded.blood);
@@ -368,6 +376,8 @@ class ShopRenderer implements Renderer {
     this.occluders.update(frame);
     this.blood.update(r, frame);
     frame.people.forEach((p, i) => { const f = this.faces[i]; if (f) for (let k = 0; k < 3; k++) f.value[k] = p.face[k] ?? 0; });
+
+    for (const f of this.folds) { const p = frame.people[f.person]; if (p) foldWeights(p.bones, f.drive, f.weights); }
 
     const shutter = options.shutter ?? 0.5;
     this.flash.update(frame, this.view.uniforms.uExposure!.value, shutter);
@@ -533,7 +543,11 @@ class ShopRenderer implements Renderer {
     const scars = this.scars.poses, before = prev?.scars.length === scars.length ? prev.scars : null;
     this.scars.setBase(p.add(scars.length / 7, () => Scars.KEY, scars, before, 7, 0, () => 0, (i) => Math.max(f.scars![i]!.body, 0)));
     this.bullets(f);
-    f.guns.forEach((g, i) => p.add(g.length / 7, (k) => `gun:${w.guns[i]!.id}:${k}`, g, prev?.guns[i] ?? null, 7, 0, () => 0, (k) => i * 64 + k));
+    // All guns together, because copies of a part are one draw.
+    const guns = join(f.guns), row = f.guns.flatMap((g, i) => Array.from({ length: g.length / 7 }, (_, k) => [i, k] as const));
+    const key = ([i, k]: readonly [number, number]) => `gun:${w.guns[i]!.id}:${k}`;
+    p.add(row.length, (r) => (guns.subarray(r * 7 + 3, r * 7 + 7).some((v) => v !== 0) ? key(row[r]!) : ''), guns, prev && prev.guns.length === guns.length ? prev.guns : null, 7, 0,
+      (r) => p.squeeze(key(row[r]!), f.guns[row[r]![0]]!), (r) => row[r]![0] * 64 + row[r]![1]);
     p.end();
   }
   private bullets(f: FrameInput): void {
@@ -549,7 +563,7 @@ class ShopRenderer implements Renderer {
     this.poses.add(n, (i) => (seen(i) ? `bullet:${B[i * S + 7]! > 0.3 ? 'spent' : 'whole'}:${Math.round(B[i * S + 6]! * 1e4)}` : ''), pose, was, 7, 0, () => 0);
   }
   private remember(f: FrameInput): void {
-    this.prev = { bodies: f.bodies.slice(), rounds: f.rounds.slice(), shards: f.shards.slice(), scars: this.scars.poses.slice(), guns: f.guns.map((g) => g.slice()) };
+    this.prev = { bodies: f.bodies.slice(), rounds: f.rounds.slice(), shards: f.shards.slice(), scars: this.scars.poses.slice(), guns: join(f.guns) };
   }
 
   capture(frame: FrameInput, camera: CameraState, options: RenderOptions & { samples?: number } = {}): void {

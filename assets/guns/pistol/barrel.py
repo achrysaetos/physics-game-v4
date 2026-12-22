@@ -28,7 +28,7 @@ def capsule(p, q, r, n=10):
 
 def barrel():
     m = B.length
-    s = lathe("z", [(20, B.r_body), (101, B.r_body), (104.5, B.r_muzzle), (m - 0.9, B.r_muzzle), (m, B.r_muzzle - 0.9)], n=96)
+    s = lathe("z", [(20, B.r_body), (101, B.r_body), (104.5, B.r_muzzle), (m - 0.9, B.r_muzzle), (m, B.r_muzzle - 0.9)], n=120)
     block = prism("z", block_outline(), 3.0, LUG_FRONT, 0.3)
     keel = prism("z", [(8.4, -3.0), (8.4, -4.2), (5.2, -8.9), (-5.2, -8.9), (-8.4, -4.2), (-8.4, -3.0)], 3.0, 21.4)
     lower = prism("z", outline([(8.0, 0), (8.0, -3.6), (5.6, -7.0, 1), (-5.6, -7.0, 1), (-8.0, -3.6), (-8.0, 0)], 3), 20, 31.0, 0.3)
@@ -39,7 +39,8 @@ def barrel():
     c = d.chamber
     cuts = [lathe("z", [(-2, 5.35), (3.02, 5.35), (3.9, 5.06), (c.depth_z, c.r_front), (c.depth_z + 0.02, 4.62), (c.depth_z + 2.2, 4.52), (24, 4.52)], n=96)]
     cuts.append(rifled(21, m + 1))
-    cuts.append(lathe("z", [(m - 0.85, 4.45), (m - 0.05, 5.5), (m + 1, 5.6)], n=72))
+    # Crown sunk below the face, so a knock on the muzzle never reaches the rifling.
+    cuts.append(lathe("z", [(m - 1.35, 4.34), (m - 1.0, 4.7), (m - 0.98, 5.4), (m - 0.3, 5.45), (m + 0.02, 5.8), (m + 1, 5.8)], n=120))
     # Feed ramp: a round cutter run up the line the mechanism uses.
     dz, dy = c.ramp_z1 - c.ramp_z0, c.ramp_y1 - c.ramp_y0
     n = math.hypot(dz, dy)

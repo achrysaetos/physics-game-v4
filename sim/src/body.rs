@@ -10,7 +10,6 @@ pub enum Tag {
     Gun(u32),
     Round(u32),
     Magazine(u32),
-    Shard(u32),
 }
 
 /// Solver state, kept small and contiguous. A sleeping or static body has `im = 0` and `ii = 0`.
@@ -74,7 +73,42 @@ pub struct Collider {
     /// Bounding box in the shape's own axes: centre and half size.
     pub bc: V3,
     pub bh: V3,
+    /// Direction of the wood's fibres in the shape's own axes, zero when it has none.
+    pub fibre: V3,
+    /// Outward face planes of a hull, normal and offset, in the shape's own axes.
+    pub planes: Option<std::sync::Arc<Vec<(V3, f64)>>>,
+    /// Something else answers for it when a bullet comes.
+    pub ghost: bool,
     pub alive: bool,
+}
+
+impl Collider {
+    /// Distance from the surface (negative inside) and the way out, for a point in the shape's own axes.
+    /// Outside a corner the distance is an underestimate, which is all that near contacts need.
+    pub fn surface(&self, p: V3) -> (f64, V3) {
+        if let Some(h) = self.half {
+            let d = p.abs() - h;
+            let k = if d.x >= d.y && d.x >= d.z { 0 } else if d.y >= d.z { 1 } else { 2 };
+            let mut n = V3::ZERO;
+            n[k] = if p[k] < 0.0 { -1.0 } else { 1.0 };
+            return (d[k], n);
+        }
+        if let Some(planes) = &self.planes {
+            let mut best = (f64::NEG_INFINITY, V3::Y);
+            for (n, o) in planes.iter() { let d = n.dot(p) - o; if d > best.0 { best = (d, *n); } }
+            return best;
+        }
+        if let Some(c) = self.shape.as_cylinder() {
+            let r = (p.x * p.x + p.z * p.z).sqrt();
+            let (side, end) = (r - c.radius, p.y.abs() - c.half_height);
+            return if side > end { (side, if r > 1e-9 { v3(p.x / r, 0.0, p.z / r) } else { V3::X }) } else { (end, if p.y < 0.0 { -V3::Y } else { V3::Y }) };
+        }
+        let q = self.shape.project_local_point(p, false);
+        let d = p - q.point;
+        let l = d.length();
+        if l < 1e-9 { return (0.0, V3::Y); }
+        if q.is_inside { (-l, -d / l) } else { (l, d / l) }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
