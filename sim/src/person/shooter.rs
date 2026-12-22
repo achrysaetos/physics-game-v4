@@ -64,7 +64,7 @@ pub struct Shooter {
     /// What the eyes are on when it is not the target.
     pub gaze: Option<V3>,
     pub shape: [HandShape; 2],
-    pub(super) girth: [f64; 3],
+    pub(super) girth: Girth,
     pub grasps: Grasps,
     pub(super) chain: [Chain; 2],
     neck: Chain,
@@ -96,7 +96,7 @@ const ARM_REST: [V3; MAX] = [V3::new(0.15, 0.10, 0.0), V3::new(1.15, -0.25, -0.1
 /// How much each joint of the arm minds being away from there.
 const ARM_EASE: [f64; MAX] = [4.0, 0.3, 0.4, 2.5];
 /// Stiffening of collar bone, shoulder, elbow and wrist in a full grip.
-const BRACED: [f64; MAX] = [2.0, 2.2, 2.5, 1.5];
+const BRACED: [f64; MAX] = [2.3, 2.55, 2.95, 1.65];
 
 /// Put a gun into a person's hands, both standing at rest. The person must have been spawned and not yet moved.
 pub fn arm(w: &mut World, person: usize, gun: usize, spares: &[usize], order: Order) {
@@ -225,7 +225,7 @@ impl Shooter {
             if u >= 1.0 { self.lift = None; }
         }
         self.goal = goal;
-        self.work(p, w, dt);
+        self.work(p, w, &chest, dt);
         self.trigger(w, dt);
         self.hold_on(p, w, dt);
         self.send_hands(p, w, &goal, dt);
@@ -290,7 +290,7 @@ impl Shooter {
             let tight = self.aim.work.x.max(way);
             let mut to = hand_goal(i, &sent, goal, if h.on == On::Gun { 30.0 } else { 14.0 * (1.0 - 0.95 * way) }, tight);
             // An elbow that would sink into the ribs is brought out beside them.
-            (to.clear, to.short) = trunk.clear(self.chain[i].lay(chest, &c).o[2], i, tight);
+            (to.clear, to.short) = trunk.clear(&self.chain[i].lay(chest, &c), i, tight);
             let mut ease = [ARM_EASE[0] + 10.0 * self.aim.work.x, ARM_EASE[1], ARM_EASE[2], ARM_EASE[3]];
             let mut rest = ARM_REST;
             if way > 0.0 {
@@ -300,7 +300,7 @@ impl Shooter {
                 if new { e = ARM_REST; }
                 let mut end = hand_goal(i, &h.goal, goal, 14.0, tight);
                 for _ in 0..if new { 12 } else { 1 } {
-                    (end.clear, end.short) = trunk.clear(self.chain[i].lay(chest, &e).o[2], i, tight);
+                    (end.clear, end.short) = trunk.clear(&self.chain[i].lay(chest, &e), i, tight);
                     self.chain[i].reach(chest, &mut e, &ARM_REST, &ease, &end, 1);
                 }
                 self.ends = (e, h.goal);
@@ -309,17 +309,17 @@ impl Shooter {
             }
             let l = self.chain[i].reach(chest, &mut c, &rest, &ease, &to, 2);
             self.arm[i] = self.arm[i].next(&c, ends, dt);
-            drive(p, w, &self.chain[i], &self.arm[i], &l, &share, Drive { eager, lead: 0.5 + 0.5 * eager, taken: self.taken[i] });
+            drive(p, w, &self.chain[i], &self.arm[i], &l, &share, Drive { eager: 0.25 * eager, lead: 0.5 + 0.5 * eager, taken: self.taken[i] });
             self.miss[i] = (l.o[3] - sent.translation).length();
             let firm = h.squeeze.max(if busy { 0.6 } else { 0.0 });
             for (n, k) in BRACED.iter().enumerate() {
                 let m = &mut p.muscles[self.chain[i].joints[n]];
-                let hard = 1.0 + (k - 1.0) * firm * (1.0 + self.aim.work.x);
+                let hard = 1.0 + (k - 1.0) * firm * (1.0 + 1.5 * self.aim.work.x);
                 // A slack hand goes with a slack wrist and elbow.
                 let hard = if h.on == On::Gun && n > 1 { hard * (h.squeeze / 0.4).clamp(0.12, 1.0) } else { hard };
                 m.stiff = V3::splat(hard);
                 // The stretch reflex adds its own share, however hard the muscles are set against each other.
-                m.quick = 1.0 / hard.max(1.0);
+                m.quick = 3.0 / hard.max(1.0);
             }
             // Physiological tremor, strongest where the levers are small.
             p.muscles[self.chain[i].joints[3]].push.y += 0.10 * self.aim.drift[2 + i][1];
@@ -375,9 +375,9 @@ impl Shooter {
             let m = &mut p.muscles[j];
             // Bracing stiffens the trunk about its own posture and leaves what balance asks for as it was.
             // Under a learned body a spine that twists softly keeps the turning of the hips from the arms.
-            let hard = if learned { v3(0.0, 0.0, -0.4) } else { v3(1.5, 1.5, 3.0) } * up;
+            let hard = if learned { v3(0.0, 0.0, 1.0 - 0.5 * self.aim.work.x) } else { v3(1.5, 1.5, 3.0) } * up;
             m.stiff = V3::ONE + hard;
-            m.push = if learned { V3::ZERO } else { push } + V3::Z * chest - hard * m.kp * m.want;
+            m.push = if learned { V3::ZERO } else { push } + V3::Z * (chest * if learned { 1.0 - 0.5 * self.aim.work.x } else { 1.0 }) - hard * m.kp * m.want;
             m.bias = v3(up * (0.03 - 0.10 * self.aim.pitch.x), 0.0, twist * z);
         }
     }
@@ -412,17 +412,22 @@ impl Shooter {
 }
 
 /// The body between hips and shoulders as an oval round its own axis, for arms to go round.
-pub struct Trunk { low: V3, high: V3, face: Q, girth: [f64; 3] }
+pub struct Trunk { low: V3, high: V3, face: Q, girth: Girth, ribs: Pose }
+
+/// Half the width of the ribs, how far the front stands out from the spine, and half an upper arm's thickness, then the
+/// box round the ribs in their own axes, m.
+#[derive(Clone, Copy, Debug)]
+pub struct Girth { pub wide: f64, pub deep: f64, pub arm: f64, ribs: (V3, V3) }
 
 impl Trunk {
-    /// Half the width of the ribs, how far the front stands out from the spine, and half an upper arm's thickness.
-    pub fn girth(p: &Person) -> [f64; 3] {
+    pub fn girth(p: &Person) -> Girth {
         let far = |s: usize, axis: usize| p.def.hulls[NAMES[s]].iter().map(|h| h[axis]).fold([f64::MAX, f64::MIN], |[lo, hi], x| [lo.min(x), hi.max(x)]);
         let arm = far(HAND_L - 2, 2);
-        [far(3, 0)[1].max(far(2, 0)[1]), far(3, 2)[1].max(far(2, 2)[1]), (arm[1] - arm[0]) * 0.5]
+        let (lo, hi) = (V3::from_array([0, 1, 2].map(|a| far(2, a)[0])), V3::from_array([0, 1, 2].map(|a| far(2, a)[1])));
+        Girth { wide: far(3, 0)[1].max(far(2, 0)[1]), deep: far(3, 2)[1].max(far(2, 2)[1]), arm: (arm[1] - arm[0]) * 0.5, ribs: ((lo + hi) * 0.5 - p.def.joint(2), (hi - lo) * 0.5) }
     }
 
-    pub fn of(p: &Person, w: &World, girth: [f64; 3]) -> Self { Trunk { girth, low: w.origin(p.seg[0]), high: w.origin(p.seg[CHEST]), face: rot_y(yaw_of(w.kin[p.seg[2] as usize].q)) } }
+    pub fn of(p: &Person, w: &World, girth: Girth) -> Self { Trunk { girth, ribs: Pose::from_parts(w.origin(p.seg[2]), w.kin[p.seg[2] as usize].q), low: w.origin(p.seg[0]), high: w.origin(p.seg[CHEST]), face: rot_y(yaw_of(w.kin[p.seg[2] as usize].q)) } }
 
     /// How far out a point is, 1 where a hand or an arm just clears the skin, and which way is out.
     pub fn out(&self, x: V3) -> (f64, V3) {
@@ -432,19 +437,42 @@ impl Trunk {
         let d = x - self.low;
         let along = d.dot(up);
         let past = along - along.clamp(0.0, (self.high - self.low).length());
-        let d = v3(d.dot(side) / (self.girth[0] + 0.06), past / 0.27, d.dot(front) / (self.girth[1] + 0.10));
+        let d = v3(d.dot(side) / (self.girth.wide + 0.06), past / 0.27, d.dot(front) / (self.girth.deep + 0.10));
         (d.length(), (side * d.x + up * d.y + front * d.z).normalize_or_zero())
     }
 
+    /// Which way the elbow of a planned arm has to go for the arm to lie clear of the trunk, times how much that
+    /// weighs, and how far.
+    fn clear(&self, arm: &Laid, i: usize, work: f64) -> (V3, f64) {
+        let (a, b) = (self.beside(arm.o[2], i, work), self.off_ribs(arm.o[1], arm.o[2], i));
+        if a.0.length() * a.1 > b.0.length() * b.1 { a } else { b }
+    }
+
+    /// Which way the elbow has to go for the upper arm to swing down past the ribs and not into them, and how far.
+    fn off_ribs(&self, shoulder: V3, elbow: V3, i: usize) -> (V3, f64) {
+        let side = if i == 0 { 1.0 } else { -1.0 };
+        let (mid, half) = self.girth.ribs;
+        let (mut far, mut hard) = (0.0f64, 0.0);
+        for part in [0.4, 0.6, 0.8] {
+            let d = self.ribs.inverse_transform_point(shoulder.lerp(elbow, part)) - mid;
+            let over = (d.y.abs() - half.y) / self.girth.arm;
+            let u = d.z / (half.z + self.girth.arm);
+            if over >= 1.0 || u.abs() >= 1.0 { continue; }
+            let short = ((half.x + self.girth.arm) * (1.0 - u * u).sqrt() - d.x * side) / part;
+            if short > far { (far, hard) = (short, 1.0 - over.max(0.0)); }
+        }
+        (self.ribs.rotation * V3::X * (side * 40.0 * hard), far.min(0.006))
+    }
+
     /// Which way an elbow that would end up on the belly has to go to be beside it, and how far.
-    fn clear(&self, x: V3, i: usize, work: f64) -> (V3, f64) {
+    fn beside(&self, x: V3, i: usize, work: f64) -> (V3, f64) {
         let side = if i == 0 { 1.0 } else { -1.0 };
         let d = self.face.conjugate() * (x - self.low);
         let near = ((0.55 - d.z) / 0.15).clamp(0.0, 1.0);
-        let short = (self.girth[0] + 0.5 * self.girth[2]) * (work * 4.0).min(1.0) - d.x * side;
+        let short = (self.girth.wide + 0.5 * self.girth.arm) * (work * 4.0).min(1.0) - d.x * side;
         // The rule fades out over a few centimetres past the ribs, so the elbow comes to rest and does not hop.
         let hold = (1.0 + short / 0.06).clamp(0.0, 1.0);
-        (self.face * V3::X * (side * near * hold * 40.0 * work.sqrt()), short.min(0.012))
+        (self.face * V3::X * (side * near * hold * 40.0 * work.sqrt()), short.min(0.006))
     }
 }
 

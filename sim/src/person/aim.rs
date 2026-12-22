@@ -106,8 +106,8 @@ impl Shooter {
         let yaw = yaw + turn(yaw_of(chest.rotation) - self.square);
         let level = facing(yaw, 0.25 * pitch);
         // Over a stout front the arms have to come higher and further out.
-        let stout = self.girth[1] - 0.17;
-        let near = Pose::from_parts(s + level * v3(-0.051, -0.027 + stout, 0.770 * self.reach + 0.6 * stout), facing(yaw + 0.033, 0.25 * pitch + 0.505) * qexp(V3::Z * 0.845));
+        let stout = self.girth.deep - 0.17;
+        let near = Pose::from_parts(s + level * v3(-0.080, 0.096 + stout, 0.693 * self.reach + 0.6 * stout), facing(yaw + 0.198, 0.25 * pitch + 0.612) * qexp(V3::Z * 0.929));
         let u = work * work * (3.0 - 2.0 * work);
         Pose::from_parts(out.translation.lerp(near.translation, u), mix(out.rotation, near.rotation, u))
     }
@@ -139,7 +139,9 @@ impl Shooter {
         a.pitch.to(goal.1.clamp(-1.35, 1.1), a.chase.1, 14.0, 0.9, 30.0, dt);
         a.up.to(if self.gun.is_some() && !low { self.order.raise } else { 0.0 }, 0.0, 13.0, 0.9, 45.0, dt);
         a.up.x = a.up.x.clamp(0.0, 1.0);
-        a.work.to(work, 0.0, 8.0, 0.95, 22.0, dt);
+        // Drawn in with care for the balance, pushed out again with less.
+        let (w, most) = if work > 0.0 { (5.0, 10.0) } else { (7.0, 14.0) };
+        a.work.to(work, 0.0, w, 0.95, most, dt);
         a.work.x = a.work.x.clamp(0.0, 1.0);
     }
 

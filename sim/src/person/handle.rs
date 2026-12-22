@@ -148,7 +148,7 @@ impl Grasps {
         let tilt = rot_x(atan2(UP.z, UP.y));
         let body = Solid { at: Pose::from_parts(UP * -0.062 + FORE * 0.0125, tilt), half: v3(0.0112, 0.0622, 0.0165), round: 0.004 };
         // Turns of the hand about the well and up along it that keep the wrist easy from belt to gun.
-        let (a, b) = (-0.638, 0.941);
+        let (a, b) = (-0.591, 0.445);
         let across = V3::X * cos(a) - FORE * sin(a);
         let palm = -(FORE * cos(a) + V3::X * sin(a)) * cos(b) + UP * sin(b);
         let mag = seat(l.facing(across, palm), UP * -0.106 + FORE * 0.012 - across * 0.010);
@@ -295,7 +295,8 @@ impl Shooter {
         h.grip = 1.0;
         h.to = match on { On::Gun => self.grasps.gun[i].1, _ => self.grasps.mag.1 };
         w.keep_apart(hand, b);
-        w.keep_apart(p.seg[HAND_L], p.seg[HAND_R]);
+        // Hands that lie round each other touch the other's wrist all along.
+        for (a, b) in [(HAND_L, HAND_R), (HAND_L, HAND_R - 1), (HAND_L - 1, HAND_R)] { w.keep_apart(p.seg[a], p.seg[b]); }
         if let On::Mag(_) = on { w.keep_apart(p.seg[HAND_R], b); w.keep_apart(p.seg[HAND_L - 1], b); w.keep_apart(p.seg[HAND_R - 1], b); }
     }
 
@@ -360,6 +361,11 @@ impl Shooter {
             if self.gun.is_some_and(|g| (w.kin[b as usize].x - w.kin[w.guns[g].body as usize].x).length() < 0.3) { self.part(p, w, b); }
             self.known += 1;
         }
+        // Once apart, a hand meets the other forearm again.
+        for (a, b) in [(HAND_L, HAND_R - 1), (HAND_R, HAND_L - 1)] {
+            let (x, y) = (w.kin[p.seg[a] as usize].x, w.kin[p.seg[b] as usize].x);
+            if (x - y).length() > 0.36 { w.let_meet(p.seg[a], p.seg[b]); }
+        }
         // What has left the hands can be bumped into again once it is clear of them.
         self.lost.retain(|&b| {
             let x = w.kin[b as usize].x;
@@ -376,7 +382,7 @@ impl Shooter {
     }
 
     /// One control tick of the drill under way. `gun` is where the gun really is.
-    pub(super) fn work(&mut self, p: &mut Person, w: &mut World, dt: f64) {
+    pub(super) fn work(&mut self, p: &mut Person, w: &mut World, chest: &Pose, dt: f64) {
         self.gaze = None;
         self.thumb = [0.0; 2];
         let Some(g) = self.gun else { self.seek(p, w, dt); return };
@@ -441,7 +447,7 @@ impl Shooter {
                 self.hands[0].goal = calm * in_well(wait) * self.grasps.mag.0;
                 self.hands[0].steer(&(gun * in_well(wait)), &body_pose(w, b), 0.09, 5.0, dt);
                 let slip = w.point_vel(b, w.origin(b)) - w.point_vel(w.guns[g].body, w.origin(b));
-                if aside < 0.008 && tilt < 0.15 && (deep - mouth - 0.025).abs() < 0.022 && slip.length() < 0.3 { self.jobs.pop_front(); self.job_t = 0.0; self.deep = deep; }
+                if aside < 0.014 && tilt < 0.25 && (deep - mouth - 0.025).abs() < 0.03 && slip.length() < 0.5 { self.jobs.pop_front(); self.job_t = 0.0; self.deep = deep; }
             }
             Some(Step::Seat) => {
                 self.gaze = Some(well);
@@ -542,7 +548,11 @@ impl Shooter {
                 match self.hands[0].on {
                     On::Gun => if self.hands[0].squeeze > 0.6 || t > 1.0 { self.next(); },
                     On::Nothing => {
-                        let at = calm * self.grasps.gun[0].0;
+                        // The hand meets the gun on its way out, where it is upright again, and does not climb over it.
+                        let out = self.aim.work.x;
+                        let at = if out > 0.02 {
+                            self.stance(p, chest, self.aim.yaw.x, self.aim.pitch.x, self.aim.up.x, out * ((0.6 - out) / 0.4).clamp(0.0, 1.0)) * self.gap
+                        } else { calm } * self.grasps.gun[0].0;
                         self.hands[0].goal = at;
                         self.hands[0].to = OPEN;
                         let (d, a) = off(&at, &hand);
