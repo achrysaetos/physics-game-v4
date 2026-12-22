@@ -42,6 +42,8 @@ enum Task {
     Guard(usize),
     /// Meet the ground first.
     Land,
+    /// Show an open hand to the danger.
+    Ward,
     /// Lean on something solid, or hold on to it if fingers go round it.
     Brace,
     /// Cover the head.
@@ -106,6 +108,10 @@ pub struct Instinct {
     /// Where they were and when, to notice being stuck.
     mark: (V3, u64),
     glance: u64,
+    /// Other people's heads, and a gun that points this way, as last seen. How long one has, s.
+    faces: Vec<V3>,
+    aimed: Option<V3>,
+    covered: f64,
     rng: Rng,
 }
 
@@ -118,7 +124,7 @@ impl Instinct {
         Instinct {
             chain: [[5, 6, 7, 8], [9, 10, 11, 12]].map(|j| Chain::new(p, w, CHEST, &j)), shape: [p.def.hand(0), p.def.hand(1)], arm: [still.clone(), still],
             jolts: vec![], wounds: 0, heard: 0, used: 0.0, fear: 0.0, threat: None, look: None, gaze: (0.0, 0.0), turn: (0.0, 0.0), looking: 0.0, felt: vec![], lean: V3::ZERO, unsteady: 0, falling: 0.0, down: false,
-            bold: rng.f(), blink: 0, mood: Mood::Calm, decide: None, way: Way::default(), mark: (V3::ZERO, 0), glance: 0, rng,
+            bold: rng.f(), blink: 0, mood: Mood::Calm, decide: None, way: Way::default(), mark: (V3::ZERO, 0), glance: rng.range(0.0, 20000.0) as u64, faces: vec![], aimed: None, covered: 0.0, rng,
         }
     }
 
@@ -141,7 +147,7 @@ impl Instinct {
 
     /// Nothing has happened to this person yet and nothing is happening.
     fn idle(&self, p: &Person, w: &World) -> bool {
-        self.fear < 0.01 && self.mood == Mood::Calm && self.decide.is_none() && self.lean == V3::ZERO && self.jolts.is_empty() && p.harm.record.len() == self.wounds && w.bangs.last().map_or(true, |b| b.tick <= self.heard) && self.arm.iter().all(|a| a.share < 0.01 && a.task == Task::Free) && self.looking < 0.01
+        self.fear < 0.01 && self.mood == Mood::Calm && self.decide.is_none() && self.lean == V3::ZERO && self.aimed.is_none() && self.covered == 0.0 && w.tick < self.glance && self.jolts.is_empty() && p.harm.record.len() == self.wounds && w.bangs.last().map_or(true, |b| b.tick <= self.heard) && self.arm.iter().all(|a| a.share < 0.01 && a.task == Task::Free) && self.looking < 0.01
     }
 
     pub fn update(&mut self, p: &mut Person, w: &mut World) {
@@ -152,6 +158,7 @@ impl Instinct {
         if self.falling < 0.05 && self.idle(p, w) { return; }
         self.notice(p, w);
         self.listen(p, w);
+        self.watch(p, w, dt);
         let (h, tick) = (w.rates.h, w.tick);
         let awake = p.harm.awake * p.tone;
         let pain = p.harm.pain;
@@ -199,7 +206,7 @@ impl Instinct {
             // The other wounds of a volley change nothing until the hands are free again.
             if let Some(o) = at {
                 if let Some(i) = self.nearer_hand(p, w, o) {
-                    if self.arm[i].task == Task::Free || self.arm[i].task == Task::Cover {
+                    if matches!(self.arm[i].task, Task::Free | Task::Cover | Task::Ward) {
                         self.arm[i].task = Task::Guard(o);
                         self.arm[i].from = after(self.rng.range(0.22, 0.42));
                     }
@@ -233,6 +240,31 @@ impl Instinct {
             if self.decide.is_none() { self.decide = Some(from(self.rng.range(0.30, 0.75))); }
             if self.look.is_none() { self.look = Some((b.at, from(self.rng.range(1.5, 3.0)))); }
         }
+    }
+
+    /// A gun that points this way holds the eyes. With nothing to fear they go to other people, or wander.
+    fn watch(&mut self, p: &Person, w: &World, dt: f64) {
+        let after = |s: f64| w.tick + (s / w.rates.h) as u64;
+        if let Some(g) = self.aimed {
+            self.covered = (self.covered + dt).min(1.5);
+            if self.covered > 0.45 {
+                self.threat = Some(g);
+                self.fear = self.fear.max(((self.covered - 0.45) * 0.6).min(0.33));
+                if self.look.map_or(true, |l| l.0 != V3::ZERO) { self.look = Some((g, after(1.2))); }
+            }
+        } else { self.covered = (self.covered - 0.7 * dt).max(0.0); }
+        if w.tick < self.glance { return; }
+        self.glance = after(self.rng.range(2.5, 8.0));
+        if self.look.is_some() || self.fear > 0.15 || self.down { return; }
+        let k = &w.kin[p.seg[CHEST] as usize];
+        let head = w.origin(p.seg[HEAD]);
+        let ahead = k.q * V3::Z;
+        let face = self.faces.iter().filter(|&&f| flat(f - head).normalize_or_zero().dot(ahead) > 0.1).min_by(|a, b| (**a - head).length().total_cmp(&(**b - head).length()));
+        let at = match face {
+            Some(&f) if self.rng.f() < 0.55 => f,
+            _ => { let a = yaw_of(k.q) + self.rng.range(-0.9, 0.9); head + v3(sin(a), self.rng.range(-0.35, 0.05), cos(a)) * 3.0 }
+        };
+        self.look = Some((at, after(self.rng.range(0.9, 3.5))));
     }
 
     /// What the inner ear and the skin say about falling, a tenth of a second late.
@@ -404,6 +436,9 @@ impl Instinct {
         let hidden = self.mood == Mood::Hide && self.fear > 0.6 && self.bold < 0.65 && (self.down || p.cmd.crouch > 0.5);
         for a in &mut self.arm {
             if a.task == Task::Free && hidden { a.task = Task::Cover; a.from = soon; }
+            let ward = self.mood == Mood::Calm && self.covered > if a.task == Task::Ward { 0.2 } else { 0.8 } && !self.down;
+            if a.task == Task::Free && ward { a.task = Task::Ward; a.from = w.tick + (self.rng.range(0.0, 0.25) / w.rates.h) as u64; }
+            if a.task == Task::Ward && !ward { a.task = Task::Free; a.from = w.tick + (self.rng.range(0.1, 0.5) / w.rates.h) as u64; }
             if a.task == Task::Cover && (self.mood != Mood::Hide || self.fear < 0.45) { a.task = Task::Free; }
         }
     }
@@ -453,6 +488,12 @@ impl Instinct {
                 }
                 (at - n * if x.slim { 0.0 } else { 0.03 }, -n, 1.8)
             }
+            Task::Ward => {
+                let s = w.origin(p.seg[[7, 11][i]]);
+                let d = flat(self.threat.unwrap_or(s + k.q * V3::Z) - s).normalize_or_zero();
+                let out = d.cross(V3::Y) * if left { -1.0 } else { 1.0 };
+                (s + d * 0.36 + out * 0.07 + v3(0.0, -0.02, 0.0), (d + v3(0.0, 0.25, 0.0)).normalize(), 1.0)
+            }
             Task::Cover => (w.origin(p.seg[HEAD]) + w.kin[p.seg[HEAD] as usize].q * side(v3(0.10, 0.16, -0.02), left), w.kin[p.seg[HEAD] as usize].q * side(v3(-0.8, -0.6, 0.0), left), 1.2),
         };
         let want = (task != Task::Free) as u32 as f64 * awake;
@@ -496,7 +537,7 @@ impl Instinct {
             m.push *= a.share;
             m.stiff = V3::splat(1.0 + (firm - 1.0f64).max(0.0) * a.share * if n == 0 { 0.5 } else { 1.0 });
         }
-        let shut = match task { Task::Guard(_) => 0.24, Task::Land => 0.05, Task::Brace => if a.prop.map_or(false, |x| x.hold.is_some()) { 0.9 } else { 0.08 }, Task::Cover => 0.35, Task::Free => 0.25 };
+        let shut = match task { Task::Guard(_) => 0.24, Task::Land => 0.05, Task::Brace => if a.prop.map_or(false, |x| x.hold.is_some()) { 0.9 } else { 0.08 }, Task::Cover => 0.35, Task::Ward => 0.12, Task::Free => 0.25 };
         a.bend = ease_bends(&a.bend, &std::array::from_fn(|f| curled(f, if f == THUMB { 0.4 * shut } else { shut })), dt);
     }
 
@@ -520,7 +561,7 @@ impl Instinct {
         }
         self.looking += (on * awake - self.looking) * (dt / 0.12).min(1.0);
         let ease = |x: f64, g: f64, r: f64| x + (g - x).clamp(-r * dt, r * dt);
-        let quick = if self.falling > 0.35 { 7.0 } else { 3.2 };
+        let quick = if self.falling > 0.35 { 7.0 } else { 1.5 + 2.0 * self.fear.min(0.9) };
         self.turn = (ease(self.turn.0, want.0.clamp(-1.1, 1.1), quick), ease(self.turn.1, want.1.clamp(-0.75, 0.9), quick));
         for (j, part) in [(3, 0.45), (4, 0.55)] {
             let m = &mut p.muscles[j];
@@ -533,6 +574,27 @@ impl Instinct {
         let k = on * awake;
         self.gaze = (ease(self.gaze.0, (gy * k).clamp(-0.6, 0.6), 9.0), ease(self.gaze.1, (gp * k).clamp(-0.5, 0.4), 9.0));
     }
+}
+
+/// What everyone can see of the others, a few times a second.
+pub fn look_about(w: &mut World) {
+    let every = (0.08 / w.rates.h).round() as u64;
+    if w.tick % every != 0 || w.people.len() < 2 { return; }
+    let heads: Vec<V3> = w.people.iter().map(|p| w.origin(p.seg[HEAD])).collect();
+    let guns: Vec<(usize, V3, V3)> = w.people.iter().filter_map(|q| q.shooter.as_ref()?.gun.map(|g| { let b = w.guns[g].body; (q.id as usize, w.origin(b), w.kin[b as usize].q * V3::Z) })).collect();
+    let mut all = vec![];
+    for p in &w.people {
+        let aimed = if p.shooter.is_some() || p.harm.awake < 0.5 { None } else {
+            let (me, chest) = (heads[p.id as usize], w.kin[p.seg[CHEST] as usize].x);
+            guns.iter().find(|&&(who, at, d)| {
+                let to = chest - at;
+                let l = to.length();
+                who != p.id as usize && to.dot(d) > 0.0 && l < 9.0 && d.cross(to / l).length() < 0.10 + 0.25 / l && seen(w, at + d * 0.3, me)
+            }).map(|g| g.1)
+        };
+        all.push((heads.iter().enumerate().filter(|(i, _)| *i != p.id as usize).map(|h| *h.1).collect::<Vec<_>>(), aimed));
+    }
+    for (p, (faces, aimed)) in w.people.iter_mut().zip(all) { if let Some(d) = &mut p.instinct { d.faces = faces; d.aimed = aimed; } }
 }
 
 fn yaw_near(a: f64, by: f64) -> f64 { by + sin(a - by).atan2(cos(a - by)) }
