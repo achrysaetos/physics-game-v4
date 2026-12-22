@@ -19,12 +19,12 @@ type Tilt = [f32; WIDTHS];
 /// Read off seven pairs of shoes walking on concrete.
 const SOLE_LOAD: Tilt = [-26.0, -8.0, -3.0, -13.0, -27.0, -35.0, -36.0, -40.0, -45.0, -51.0, -58.0, -66.0, -76.0];
 const SOLE_GROWS: Tilt = [1.0, 0.95, 0.85, 0.7, 0.4, 0.2, 0.15, 0.15, 0.15, 0.15, 0.15, 0.15, 0.15];
-const SOLE_SLIP: Tilt = [-40.0, -30.0, -19.0, -11.0, -4.0, 0.0, 0.0, -3.0, -6.0, -11.0, -18.0, -26.0, -36.0];
+const SOLE_SLIP: Tilt = [-40.0, -30.0, -21.0, -12.0, -4.0, 0.0, -3.0, -16.0, -28.0, -38.0, -48.0, -57.0, -66.0];
 /// Weight arriving through flesh, and the slap of its surface and the cloth on it. Between
 /// the two lies the dip that falls on hard floors have at 250 to 500 Hz.
 const FLESH_LOAD: Tilt = [-2.0, 0.0, -9.0, -20.0, -32.0, -42.0, -50.0, -58.0, -66.0, -74.0, -82.0, -90.0, -99.0];
 const FLESH_SLAP: Tilt = [-40.0, -26.0, -14.0, -5.0, 0.0, -6.0, -13.0, -22.0, -30.0, -39.0, -48.0, -58.0, -70.0];
-const CLOTH_SLIP: Tilt = [-46.0, -36.0, -25.0, -14.0, -4.0, 0.0, -2.0, -9.0, -17.0, -25.0, -33.0, -42.0, -52.0];
+const CLOTH_SLIP: Tilt = [-46.0, -36.0, -25.0, -14.0, -4.0, 0.0, -3.0, -15.0, -27.0, -37.0, -47.0, -57.0, -66.0];
 
 const MAX_PRESSES: usize = 16;
 
@@ -48,6 +48,18 @@ impl Shoe {
     }
 }
 
+/// What a contact remembers from one report to the next.
+#[derive(Clone, Copy, Default)]
+struct Touch {
+    /// The loudest it has been of late, and when: this sets how all of it is drawn.
+    height: f32,
+    t: f64,
+    /// How sharp an edge it last came down on, no two landings being the same.
+    edge: f32,
+    /// The patch of floor it is slipping over, in dB.
+    patch: f32,
+}
+
 /// Who is where, and which body in the events belongs to whom.
 #[derive(Default)]
 pub struct People {
@@ -55,21 +67,24 @@ pub struct People {
     pub breaths: Vec<Breath>,
     heads: BTreeMap<i32, V3>,
     owner: BTreeMap<i32, i32>,
-    /// The loudest each contact has been of late, which sets how all of it is drawn.
-    height: BTreeMap<u64, (f64, f32)>,
-    /// How sharp an edge each contact last came down on, no two landings being the same.
-    landings: BTreeMap<u64, f32>,
+    touches: BTreeMap<u64, Touch>,
+    /// The lowest body with a sole, by person: the left foot, from which the trunk is counted.
+    foot: BTreeMap<i32, i32>,
+    /// How hard the trunk is being squeezed: when, newtons gained of late, and the last gasp.
+    squeeze: BTreeMap<i32, (f64, f32, f64)>,
 }
+
+/// Bodies of a person come in one run: pelvis, belly, chest and shoulders first.
+const TRUNK: i32 = 4;
+const HEAD: i32 = 5;
+const LEFT_FOOT: i32 = 16;
 
 impl People {
     pub fn clear(&mut self) {
         self.presses.clear();
         self.breaths.clear();
-        self.height.clear();
-        self.landings.clear();
-    }
-    fn landing(&self, k: u64) -> f32 {
-        self.landings.get(&k).copied().unwrap_or(0.0)
+        self.touches.clear();
+        self.squeeze.clear();
     }
     /// The person a limb belongs to: whoever's head was nearest when it first touched something.
     fn owner(&mut self, body: i32, at: V3) -> i32 {
@@ -92,14 +107,16 @@ fn from_db(x: f32) -> f32 {
     10f32.powf(0.05 * x)
 }
 
-/// Adds `level` in pascal over `tilt`, arriving as `rate(f)` pulses a second.
-fn add_work(w: &mut Work, tilt: &Tilt, level: f32, rate: impl Fn(f32) -> f32) {
+/// Adds `level` in pascal over `tilt`, arriving as `rate(f)` pulses a second but for the
+/// `fine` share of its power, which is steady.
+fn add_work(w: &mut Work, tilt: &Tilt, level: f32, fine: f32, rate: impl Fn(f32) -> f32) {
     for j in 0..WIDTHS {
         let a = level * from_db(tilt[j]);
         let (old, new) = (w.level[j] * w.level[j], a * a);
         if new > 0.0 {
             // Two showers of pulses in one: as many as would give the same share of peaks.
             w.rate[j] = (old + new) / (old / w.rate[j] + new / rate(width(j)).max(1.0));
+            w.fine[j] = (old * w.fine[j] + new * fine) / (old + new);
             w.level[j] = (old + new).sqrt();
         }
     }
@@ -138,23 +155,32 @@ impl Engine {
         let who = self.people.owner(body, at);
         let shoe = Shoe::of(self.seed ^ who as u64);
         let k = key(PAIR, ids.0.wrapping_mul(7919) ^ ids.1);
+        let touch = self.people.touches.entry(k).or_default();
         if load - more < 1.0 {
-            self.people.landings.insert(k, rng.gauss().clamp(-2.0, 2.0));
+            touch.edge = rng.gauss().clamp(-2.0, 2.0);
         }
-        let name = self.mats.name(other_mat);
+        // Floors and walls are smoother here and rougher there, a finger's breadth apart.
+        if rng.uni() < slip * WINDOW as f32 / 0.015 {
+            touch.patch = 3.0 * rng.gauss().clamp(-2.0, 2.0);
+        }
+        let (edge, patch) = (touch.edge, from_db(touch.patch));
+        let (rough, grit) = (rough(self.mats.name(other_mat)), grit(self.mats.name(other_mat)));
 
         let mut w = Work::none();
         let mut knocks: Vec<(f32, f32)> = Vec::new();
+        let mut squeak = None;
         if foot {
+            let first = self.people.foot.entry(who).or_insert(body);
+            *first = (*first).min(body);
             let r = speed / 65_000.0;
             let hard = if bare { shoe.hard } else { 0.1 };
             let heel = 0.020 * if bare { 1.0 } else { 0.35 };
             let mut tilt = SOLE_LOAD;
             for (j, d) in tilt.iter_mut().enumerate() {
-                let bright = ((hard - 0.5) * 3.0 + 4.0 * self.people.landing(k)) * ((j as f32 - 3.0) / 2.0).clamp(-1.0, 1.5);
+                let bright = ((hard - 0.5) * 3.0 + 4.0 * edge) * ((j as f32 - 3.0) / 2.0).clamp(-1.0, 1.5);
                 *d += bright + shoe.tilt[j % 3] + 20.0 * SOLE_GROWS[j] * r.max(1e-6).log10();
             }
-            add_work(&mut w, &tilt, heel, |f| speed / (45_000.0 / f).clamp(4.0, 500.0) + 0.08 * (f - 1000.0).max(0.0));
+            add_work(&mut w, &tilt, heel, 0.0, |f| speed / (45_000.0 / f).clamp(4.0, 500.0) + 0.08 * (f - 1000.0).max(0.0));
             if more > 0.0 {
                 let n = poisson(more / 420.0, rng);
                 for _ in 0..n {
@@ -163,17 +189,25 @@ impl Engine {
                 }
             }
             if slip > 0.0 {
-                let rub = 0.005 * (load.min(600.0) / 300.0).powf(0.6) * slip.powf(0.9) / 0.55 * rough(name);
-                add_work(&mut w, &SOLE_SLIP, rub, |f| 0.35 * f * (load / 100.0).clamp(0.1, 1.0));
+                let rub = 0.0065 * patch * (load.min(600.0) / 300.0).powf(0.6) * slip.powf(0.9) / 0.55 * rough;
+                add_work(&mut w, &SOLE_SLIP, rub, (1.0 - 0.4 * grit).min(0.95), |f| 0.35 * f * (load / 100.0).clamp(0.1, 1.0));
             }
             w.creep = (0.9, 0.22);
+            // Rubber grips a clean smooth floor and lets go hundreds of times a second.
+            if grit < 0.5 && bare && shoe.hard < 0.6 && load > 120.0 && slip > 0.08 && rng.uni() < 1.6 * WINDOW as f32 {
+                let f = rng.log_range(700.0, 2200.0);
+                squeak = Some(Squeak { t0: t, f, end: rng.range(0.62, 1.03), len: rng.log_range(0.02, 0.18), pa: 0.012 * (load / 300.0).sqrt() * rng.spread(0.5) });
+            }
             // Grit lies in patches.
-            let grit = grit(name) * (0.3 + 1.4 * hash_place([at[0] * 0.12, 0.0, at[2] * 0.12]));
+            let grit = grit * (0.3 + 1.4 * hash_place([at[0] * 0.12, 0.0, at[2] * 0.12]));
             let n = poisson(grit * (more.abs() / 60.0 + load * slip / 500.0).min(6.0), rng);
             for _ in 0..n {
                 knocks.push((rng.log_range(2200.0, 15_000.0), 0.0008 * (load / 300.0).clamp(0.02, 2.0).powf(0.4) * pareto(rng)));
             }
         } else {
+            if more > 0.0 && bare {
+                self.winded(t, who, body, more, rng);
+            }
             let r = speed / 1.0e6;
             let press = |tilt: &Tilt, grows: f32| {
                 let mut t = *tilt;
@@ -182,10 +216,10 @@ impl Engine {
             };
             let bare_skin = if self.mats.name(mine) == "skin" { 5.0 } else { 0.0 };
             // A back lands dull, an open hand or a flat forearm smacks.
-            let smack = from_db(bare_skin - 9.0 + 5.0 * self.people.landing(k));
+            let smack = from_db(bare_skin - 9.0 + 5.0 * edge);
             let given = if bare { 1.0 } else { 0.1 };
-            add_work(&mut w, &press(&FLESH_LOAD, 0.9), 0.5 * given, |f| speed / (250_000.0 / f).clamp(10.0, 2500.0));
-            add_work(&mut w, &press(&FLESH_SLAP, 0.8), 0.5 * smack * given, |f| speed / (400_000.0 / f).clamp(20.0, 2500.0));
+            add_work(&mut w, &press(&FLESH_LOAD, 0.9), 0.5 * given, 0.0, |f| speed / (250_000.0 / f).clamp(10.0, 2500.0));
+            add_work(&mut w, &press(&FLESH_SLAP, 0.8), 0.5 * smack * given, 0.0, |f| speed / (400_000.0 / f).clamp(20.0, 2500.0));
             w.creep = (0.03, 0.05);
             if more > 0.0 && bare {
                 for _ in 0..poisson(more / 2500.0, rng) {
@@ -193,8 +227,8 @@ impl Engine {
                 }
             }
             if slip > 0.0 {
-                let rub = 0.006 * (load / 100.0).powf(0.5) * slip.powf(0.9) * if bare { rough(name) } else { 0.4 };
-                add_work(&mut w, &CLOTH_SLIP, rub, |f| 0.25 * f);
+                let rub = 0.006 * patch * (load / 100.0).powf(0.5) * slip.powf(0.9) * if bare { rough } else { 0.4 };
+                add_work(&mut w, &CLOTH_SLIP, rub, 0.97 - 0.2 * grit, |f| 0.1 * f);
             }
         }
         let peak = 3.0 * w.level.iter().fold(0.0f32, |a, b| a.max(*b)) + knocks.iter().fold(0.0f32, |a, k| a.max(k.1));
@@ -207,11 +241,21 @@ impl Engine {
         w.level.iter_mut().for_each(|l| *l *= g);
         let v = &mut self.people.presses[i];
         v.report(t, w, *rng);
+        if let Some(q) = squeak {
+            v.squeak(Squeak { pa: q.pa * g, ..q });
+        }
         for (f, pa) in &knocks {
             v.knock(Knock { t: t + rng.uni() as f64 * WINDOW, f: *f, pa: pa * g });
         }
         if bare && other.family != Family::Stone && more > 0.0 && other_id <= 0 {
             self.lean(t, other_mat, more, &knocks, g, at, rng);
+        }
+        // Plaster gives up crumbs to whatever slides down it.
+        if !foot && at[1] > 0.15 && matches!(self.mats.name(other_mat), "plaster" | "brick") {
+            let n = poisson(load * slip * WINDOW as f32 / 12.0, rng);
+            if n > 0 {
+                self.rain(t, e, at, at[1], 2.5 * n as f32, (2500.0, 11_000.0), 0.06, 0.02, *rng);
+            }
         }
     }
 
@@ -233,9 +277,10 @@ impl Engine {
     /// Gain for a contact whose loudest moment of late was `peak`. A whole step is drawn with
     /// one gain, so the hiss of the roll keeps its distance from the heel.
     fn drawn(&mut self, k: u64, t: f64, peak: f32) -> f32 {
-        let (t0, h) = self.people.height.get(&k).copied().unwrap_or((t, 0.0));
-        let h = (h * (-(t - t0).max(0.0) as f32 / 1.2).exp()).max(peak).max(2e-3);
-        self.people.height.insert(k, (t, h));
+        let touch = self.people.touches.entry(k).or_default();
+        touch.height = (touch.height * (-(t - touch.t).max(0.0) as f32 / 1.2).exp()).max(peak).max(2e-3);
+        touch.t = t;
+        let h = touch.height;
         self.loud(h)
     }
 
@@ -310,8 +355,8 @@ impl Engine {
     pub(super) fn hurt(&mut self, t: f64, id: i32, p: [f32; 4], rng: &mut Rng) {
         let (seg, energy) = (p[0] as i32, p[1].max(0.0));
         let Some(v) = self.people.breaths.iter_mut().find(|v| v.key == key(PERSON, id)) else { return };
-        // Nothing is felt with the head gone.
-        if seg == 5 || t - v.heard > 0.5 {
+        v.gone |= seg == HEAD;
+        if v.gone || t - v.heard > 0.5 {
             return;
         }
         let force = (energy / 250.0).powf(0.35).clamp(0.3, 1.4);
@@ -330,10 +375,39 @@ impl Engine {
         v.struck(when - 0.05, if trunk { 3.4 } else { 2.2 } * force, 0.07, Some(cry));
     }
 
+    /// Landing on the trunk drives the air out, and through closing folds if there is anyone
+    /// to close them.
+    fn winded(&mut self, t: f64, who: i32, body: i32, more: f32, rng: &mut Rng) {
+        let Some(foot) = self.people.foot.get(&who) else { return };
+        if !(0..TRUNK).contains(&(body - foot + LEFT_FOOT)) {
+            return;
+        }
+        let (t0, was, gasp) = self.people.squeeze.get(&who).copied().unwrap_or((t, 0.0, -10.0));
+        let now = was * (-(t - t0).max(0.0) as f32 / 0.03).exp() + more;
+        let hit = now > 2500.0 && t - gasp > 0.45;
+        self.people.squeeze.insert(who, (t, now, if hit { t } else { gasp }));
+        let Some(v) = self.people.breaths.iter_mut().find(|v| v.key == key(PERSON, who)) else { return };
+        if !hit {
+            return;
+        }
+        let force = (now / 4000.0).powf(0.5).min(1.6);
+        let cry = (t - v.heard < 1.0 && rng.uni() < 0.85).then(|| Cry {
+            t0: t + rng.range(0.01, 0.05) as f64,
+            len: rng.log_range(0.13, 0.32),
+            lead: rng.range(0.03, 0.2),
+            top: rng.log_range(1.05, 1.6),
+            end: rng.range(0.7, 0.95),
+            hard: rng.range(0.3, 0.6),
+            open: rng.range(0.1, 0.6),
+            pa: 0.045 * force * rng.spread(0.4),
+        });
+        v.struck(t + 0.005, 3.5 * force, 0.05, cry);
+    }
+
     /// Sleeves and trouser legs rubbing as limbs bend.
     pub(super) fn cloth(&mut self, t: f64, id: i32, at: V3, p: [f32; 4], rng: &mut Rng) {
         let (v, area, pull) = (p[0].abs().min(6.0), p[1].clamp(0.0, 2.0), p[2].clamp(0.0, 1.0));
-        let pa = 0.0012 * v.powf(1.1) * (area / 0.1).powf(0.4) * (0.7 + 0.6 * pull);
+        let pa = 0.0024 * v.powf(1.5) * (area / 0.1).powf(0.4) * (0.7 + 0.6 * pull);
         if self.lost(at, pa * 2.0) {
             return;
         }
@@ -343,7 +417,7 @@ impl Engine {
         let shoe = Shoe::of(0);
         let i = self.press_voice(k, e, false, &shoe, rng);
         let mut w = Work::none();
-        add_work(&mut w, &CLOTH_SLIP, pa * g, |f| 0.1 * f * v.min(1.0));
+        add_work(&mut w, &CLOTH_SLIP, pa * g, 0.995, |f| 0.005 * f);
         self.people.presses[i].report(t, w, *rng);
     }
 }

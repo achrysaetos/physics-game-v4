@@ -24,11 +24,13 @@ pub fn width(j: usize) -> f32 {
     64.0 * 2.2f32.powi(j as i32)
 }
 
-/// What a contact does during one window: level in pascal and pulses a second for each class.
+/// What a contact does during one window: level in pascal and pulses a second for each class,
+/// and the share of the power too finely divided to tell pulses apart, as in threads rubbing.
 #[derive(Clone, Copy)]
 pub struct Work {
     pub level: [f32; WIDTHS],
     pub rate: [f32; WIDTHS],
+    pub fine: [f32; WIDTHS],
     /// Share of the level that lingers once the load holds still, and for how long: the
     /// contact goes on giving way, patch by patch, after it was loaded.
     pub creep: (f32, f32),
@@ -36,7 +38,7 @@ pub struct Work {
 
 impl Work {
     pub fn none() -> Self {
-        Work { level: [0.0; WIDTHS], rate: [1.0; WIDTHS], creep: (0.0, 0.1) }
+        Work { level: [0.0; WIDTHS], rate: [1.0; WIDTHS], fine: [0.0; WIDTHS], creep: (0.0, 0.1) }
     }
 }
 
@@ -47,6 +49,17 @@ pub struct Knock {
     pub pa: f32,
 }
 
+/// Rubber gripping and letting go: a note that slides as it dies.
+#[derive(Clone, Copy)]
+pub struct Squeak {
+    pub t0: f64,
+    pub f: f32,
+    /// Where the pitch ends, as a multiple.
+    pub end: f32,
+    pub len: f32,
+    pub pa: f32,
+}
+
 pub struct Press {
     pub key: u64,
     pub e: usize,
@@ -54,6 +67,9 @@ pub struct Press {
     work: Work,
     t0: f64,
     knocks: Vec<Knock>,
+    squeak: Option<Squeak>,
+    /// Phase of the squeak, and its unsteady strength.
+    turn: (f32, f32),
     first: usize,
     dt: f64,
     a1: [f32; LANES],
@@ -82,6 +98,8 @@ impl Press {
             work: Work::none(),
             t0: 0.0,
             knocks: Vec::with_capacity(16),
+            squeak: None,
+            turn: (0.0, 1.0),
             first: 0,
             dt: 0.0,
             a1: [0.0; LANES],
@@ -141,6 +159,34 @@ impl Press {
             self.knocks.push(k);
         }
     }
+    pub fn squeak(&mut self, s: Squeak) {
+        if self.squeak.is_none() {
+            self.squeak = Some(s);
+        }
+    }
+    fn sing(&mut self, b: &Block, out: &mut [f32]) {
+        let Some(s) = self.squeak else { return };
+        let dt = b.dt as f32;
+        let (mut p, mut a) = self.turn;
+        for (n, o) in out.iter_mut().enumerate() {
+            let x = ((b.t - s.t0) as f32 + n as f32 * dt) / s.len;
+            if !(0.0..1.0).contains(&x) {
+                continue;
+            }
+            p += s.f * (1.0 + (s.end - 1.0) * x) * dt;
+            if p >= 1.0 {
+                p -= 1.0;
+                a = 0.6 * a + 0.4 * self.rng.range(0.3, 1.7);
+            }
+            let w = 2.0 * PI * p;
+            let wave = w.sin() + 0.4 * (2.0 * w + 0.7).sin() + 0.22 * (3.0 * w).sin();
+            *o += s.pa * a * (12.0 * x).min(1.0) * (1.0 - x * x) * wave;
+        }
+        self.turn = (p, a);
+        if b.end() > s.t0 + s.len as f64 {
+            self.squeak = None;
+        }
+    }
     fn tune(&mut self, b: &Block) {
         if (b.dt - self.dt).abs() <= b.dt * 1e-6 {
             return;
@@ -169,10 +215,12 @@ impl Press {
     }
     pub fn render(&mut self, b: &Block, out: &mut [f32]) -> bool {
         self.tune(b);
+        self.sing(b, out);
         let dt = b.dt as f32;
         let mut x = [[0.0f32; LANES]; MAX_BLOCK];
         let (u0, u1) = (self.along(b.t), self.along(b.end()));
         let mut busy = !self.knocks.is_empty();
+        let mut hiss = [(0.0f32, 0.0f32); LANES];
         if (u0 as f64) * WINDOW < 5.0 * self.work.creep.1 as f64 + 2.0 * WINDOW {
             busy = true;
             for i in 0..LANES {
@@ -185,7 +233,11 @@ impl Press {
                 // Pulses that overlap this much already sound like steady noise.
                 let rate = self.work.rate[j].clamp(1.0, 0.6 * f);
                 let mean = TAIL / (TAIL - 2.0) * (1.0 - LARGEST.powf(2.0 - TAIL));
-                let k = 1.0 / (dt * (rate * PI * f / Q * 0.66 * mean).sqrt());
+                let fine = self.work.fine[j];
+                // Unit rms out of the band for white noise in signed bytes.
+                let h = 1.25 * (fine * Q / (PI * f * dt)).sqrt() / 73.9;
+                hiss[i] = (l0 * h, (l1 - l0) * h / b.n as f32);
+                let k = (1.0 - fine).sqrt() / (dt * (rate * PI * f / Q * 0.66 * mean).sqrt());
                 let step = 1.0 / (rate * dt);
                 let mut at = self.rng.expo() * step;
                 while at < b.n as f32 {
@@ -200,6 +252,14 @@ impl Press {
                         x[n][i + 1] += l * 0.45 * w;
                     }
                     at += self.rng.expo() * step;
+                }
+            }
+        }
+        if hiss.iter().any(|h| h.0 + h.1 != 0.0) {
+            for (n, v) in x[..b.n].iter_mut().enumerate() {
+                let bits = (self.rng.next() as u64) << 32 | self.rng.next() as u64;
+                for ((v, h), r) in v.iter_mut().zip(&hiss).zip(bits.to_le_bytes()) {
+                    *v += (h.0 + h.1 * n as f32) * r as i8 as f32;
                 }
             }
         }

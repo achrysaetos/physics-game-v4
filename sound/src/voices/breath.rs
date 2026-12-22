@@ -55,6 +55,8 @@ pub struct Breath {
     now: [f32; 4],
     pub heard: f64,
     pub raw: bool,
+    /// Nobody left to cry out.
+    pub gone: bool,
     /// Deepest flow of late, L/s.
     depth: f32,
     out: bool,
@@ -106,6 +108,7 @@ impl Breath {
             now: [0.0; 4],
             heard: -10.0,
             raw: false,
+            gone: false,
             depth: 0.3,
             out: false,
             air: [Svf::default(); PARTS],
@@ -147,6 +150,9 @@ impl Breath {
         }
     }
     pub fn cry(&mut self, cry: Option<Cry>) {
+        if self.gone {
+            return;
+        }
         if self.cry.is_some_and(|c| cry.is_some_and(|n| n.t0 > c.t0 + 0.5 * c.len as f64)) {
             self.then = cry;
         } else {
@@ -164,7 +170,7 @@ impl Breath {
         }
         let [flow, effort, pain, _] = self.goal;
         self.out = flow > 0.0;
-        if self.out && pain > 0.25 && self.quiet(t) && self.rng.uni() < 0.75 * pain {
+        if self.out && !self.gone && pain > 0.25 && self.quiet(t) && self.rng.uni() < 0.75 * pain {
             // A breath let go over sore ribs: short, low, more air than tone.
             let len = self.rng.range(0.16, 0.5);
             let pa = 0.004 * (1.0 + 2.0 * pain * self.rng.uni()) * (1.0 + effort);
