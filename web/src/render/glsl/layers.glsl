@@ -82,7 +82,8 @@ Grit gritAt(vec3 k, float share) {
 vec3 broken(inout Surf s, Core c, int look, vec3 q, float deep, vec3 n, vec3 up) {
   Body b = bodyOf(look);
   float px = max(length(dFdx(q)), length(dFdy(q)));
-  vec3 k = ASKEW * q + c.seed * vec3(0.00137, 0.00071, 0.00193), lean = vec3(0.0);
+  // Drawn out in depth, or the noise would show on a steep wall as rings, seen from the front.
+  vec3 k = ASKEW * vec3(q.xy, 0.4 * q.z) + c.seed * vec3(0.00137, 0.00071, 0.00193), lean = vec3(0.0);
   vec4 a = noised(k * b.coarse), m = vec4(0.5, vec3(0.0)), f = m;
   float seeM = smoothstep(0.9, 0.35, px * b.coarse * 3.1), seeF = smoothstep(0.9, 0.35, px * b.coarse * 8.7);
   if (seeM > 0.0) m = mix(m, noised(k * b.coarse * 3.1 + 5.0), seeM);
