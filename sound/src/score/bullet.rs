@@ -4,7 +4,7 @@
 //! so one set of numbers per material, for a 9 mm bullet stopped dead, serves every hit.
 
 use super::glass::SHARDS;
-use super::rubble::Spill;
+use super::rubble::{Spill, Stuff, BRICK, CHINA, CONCRETE, GLASS, PLASTER};
 use super::{key, FIXED, PUSH};
 use crate::dsp::*;
 use crate::engine::Engine;
@@ -44,7 +44,8 @@ pub(super) struct Ring {
     pub share: f32,
 }
 
-/// Bits of fired clay, and splinters still held at one end.
+/// Flakes of aggregate, bits of fired clay, and splinters still held at one end.
+const FLAKE: Ring = Ring { f: (2400.0, 8000.0), t60: (0.006, 0.025), share: 0.35 };
 const CLINKER: Ring = Ring { f: (1100.0, 4200.0), t60: (0.02, 0.09), share: 0.4 };
 const FIBRE: Ring = Ring { f: (450.0, 3000.0), t60: (0.026, 0.12), share: 0.35 };
 
@@ -54,6 +55,18 @@ impl Ring {
         // A push longer than a period does not wake the ring.
         Knock { t, w, p, f, sigma: 6.9 / t60, ring: self.share * p / (1.0 + (3.0 * f * w).powi(2)), at: 0 }
     }
+}
+
+/// No sheet is quite even, so its bends come in pairs a few hertz apart. Struck where the two are
+/// against each other, such a pair starts near silence, swells, and beats as it fades.
+fn paired(mut leaves: Vec<Leaf>, rng: &mut Rng) -> Vec<Leaf> {
+    for i in (0..leaves.len().saturating_sub(1)).step_by(2) {
+        let one = Leaf { gain: 2.6 * leaves[i].gain, ..leaves[i] };
+        leaves[i] = one;
+        let apart = rng.log_range(4.0, 30.0).min(0.02 * one.f);
+        leaves[i + 1] = Leaf { f: one.f + apart, sigma: one.sigma * rng.log_range(0.5, 1.6), gain: one.gain * rng.range(-1.0, 0.3), ..one };
+    }
+    leaves
 }
 
 pub(super) struct Hit {
@@ -133,15 +146,30 @@ impl Engine {
         self.add_knocks(Knocks::new([h.e; 3], h.t, list));
     }
 
+    /// A tile or a coat of plaster is part of the wall behind it. Left standing a finger before that wall,
+    /// the hit would meet its own echo and lose what lies round 4 kHz.
+    fn seated(&self, at: V3, n: V3) -> V3 {
+        let mut q = at;
+        for k in 0..3 {
+            let face = if n[k] > 0.0 { self.room.lo[k] } else { self.room.hi[k] };
+            if n[k].abs() > 0.7 && (at[k] - face).abs() < 0.04 {
+                q[k] = face;
+            }
+        }
+        q
+    }
+
     /// Sets a built-in part ringing. `band` is the span of pitches worth having at full speed.
     fn sound_out(&mut self, h: &Hit, id: i32, place: [f32; 2], plate: &Plate, band: (f32, f32), len: f32) {
+        // Metal only: whatever else a wall is made of has died away before a beat could be heard.
+        let twins = plate.eta < 0.008;
         // Slowed down, the part needs modes higher up. It gets a second set, keyed by the speed.
         let slow = (self.dt() * 48_000.0) as f32;
         let gear = (-slow.log2() / 1.7).round().max(0.0);
         let lift = 2f32.powf(gear * 1.7);
         let (lo, hi) = ((band.0 * lift.sqrt()).min(0.3 * band.1 * lift), (band.1 * lift).min(400e3));
         let key = key(FIXED, id) ^ (gear as u64) << 40;
-        let i = self.panel(key, h.at, |rng| plate.leaves(lo, hi, rng));
+        let i = self.panel(key, h.at, |rng| if twins { paired(plate.leaves(lo, hi, rng), rng) } else { plate.leaves(lo, hi, rng) });
         let pa = self.panels[i].answer(place, h.j, len);
         if !self.lost(h.at, pa) {
             let k = self.loud(pa) * self.push_of(PUSH);
@@ -181,7 +209,7 @@ impl Engine {
         let thin = matches!(m.family, Family::Board | Family::Paper | Family::Metal | Family::Glass);
         let h = Hit {
             t,
-            e: self.emitter(at, None),
+            e: self.emitter(self.seated(at, n), None),
             at,
             n,
             size,
@@ -235,10 +263,17 @@ impl Engine {
     fn masonry(&mut self, h: &Hit, name: &str, mat: usize, m: &Mat, body: i32, rng: &mut Rng) {
         let less = if h.skipped { 0.6 } else { 1.0 };
         let f = match name {
-            "plaster" => Fracture { p: 90.0, w: 140e-6, dig: 170e-6, chips: 40, fine: (38e-6, 190e-6), share: 0.32, after: 100, tail: 14e-3, late: 0.18, ring: None },
+            // Soft paste over a wall: it gives slowly, then crumbles for some time.
+            "plaster" => Fracture { p: 90.0, w: 210e-6, dig: 240e-6, chips: 44, fine: (50e-6, 300e-6), share: 0.36, after: 130, tail: 24e-3, late: 0.24, ring: None },
             "brick" => Fracture { p: 150.0, w: 50e-6, dig: 75e-6, chips: 60, fine: (9e-6, 60e-6), share: 0.40, after: 100, tail: 9e-3, late: 0.22, ring: Some(CLINKER) },
-            _ => Fracture { p: 170.0, w: 35e-6, dig: 60e-6, chips: 70, fine: (3e-6, 28e-6), share: 0.5, after: 130, tail: 8e-3, late: 0.2, ring: None },
+            _ => Fracture { p: 170.0, w: 35e-6, dig: 60e-6, chips: 70, fine: (3e-6, 28e-6), share: 0.5, after: 90, tail: 6e-3, late: 0.2, ring: Some(FLAKE) },
         };
+        // Brick under plaster breaks behind what is still coming off in front of it: duller, and with less of its clink.
+        let covered = name != "plaster" && (h.t - self.skim.0).abs() < 2e-3 && len(sub(h.at, self.skim.1)) < 0.06;
+        let f = if covered { Fracture { p: 0.75 * f.p, w: 1.8 * f.w, fine: (2.5 * f.fine.0, 1.8 * f.fine.1), ring: None, ..f } } else { f };
+        if name == "plaster" {
+            self.skim = (h.t, h.at);
+        }
         self.fracture(h, &Fracture { p: f.p * less, ..f }, rng);
         if body <= 0 && h.lost > 20.0 {
             let (id, d, place) = self.part_at(h, mat, m);
@@ -246,19 +281,25 @@ impl Engine {
             // A skim coat moves with the wall behind it, and ground does not move at all.
             let wall = if d[2] < 0.03 { Plate { h: 0.215, rho: 1900.0, e: [12e9; 2], ..wall } } else { wall };
             if h.n[1] < 0.8 {
+                let bite = match name {
+                    _ if covered => 260e-6,
+                    "concrete" => 85e-6,
+                    "brick" => 130e-6,
+                    _ => 260e-6,
+                };
                 let id = if d[2] < 0.03 { 800 + (h.n[0].abs() > 0.5) as i32 } else { id };
-                self.sound_out(h, id, place, &wall, (40.0, 3200.0), 160e-6 * h.size.max(0.5) * rng.spread(0.2));
+                self.sound_out(h, id, place, &wall, (40.0, 13_000.0), bite * h.size.max(0.5) * rng.spread(0.2));
             }
         }
         // Crater radius per cube root of joule and depth to radius, as the simulation carves it.
-        let (reach, deep, touch) = match name {
-            "concrete" => (2.55e-3, 0.36, 65e-6),
-            "brick" => (3.1e-3, 0.42, 90e-6),
-            _ => (3.3e-3, 0.30, 160e-6),
+        let (reach, deep, touch, fine, stuff) = match name {
+            "concrete" => (2.55e-3, 0.36, 60e-6, 0.55, CONCRETE),
+            "brick" => (3.1e-3, 0.42, 110e-6, 0.36, BRICK),
+            _ => (3.3e-3, 0.30, 170e-6, 0.42, PLASTER),
         };
         let r = reach * (h.lost * less).cbrt();
         let mass = m.rho * 0.55 * 3.14 * r * r * r * deep * 0.55;
-        let s = Spill { rho: m.rho, mass, most: 0.55 * r, speed: 26.0, open: (0.45, 1.3), touch, ring: (0.0, 0.0), clings: if name == "plaster" { 0.45 } else { 0.25 } };
+        let s = Spill { rho: m.rho, mass, most: 0.55 * r, speed: 26.0, open: (0.45, 1.3), touch, stuff, fine, clings: if name == "plaster" { 0.45 } else { 0.25 } };
         self.spill(h.t, h.at, h.n, &s, rng);
     }
 
@@ -266,7 +307,7 @@ impl Engine {
         let f = Fracture { p: 150.0, w: 19e-6, dig: 30e-6, chips: 60, fine: (3e-6, 22e-6), share: 0.4, after: 80, tail: 8e-3, late: 0.1, ring: Some(Ring { f: (2200.0, 11_000.0), t60: (0.03, 0.25), share: 0.45 }) };
         self.fracture(h, &f, rng);
         let r = 2.9e-3 * h.lost.cbrt();
-        let s = Spill { rho: m.rho, mass: m.rho * 3.14 * r * r * 0.005, most: 0.6 * r, speed: 26.0, open: (0.3, 1.35), touch: 36e-6, ring: (55.0, 0.005), clings: 0.2 };
+        let s = Spill { rho: m.rho, mass: m.rho * 3.14 * r * r * 0.005, most: 0.6 * r, speed: 26.0, open: (0.3, 1.35), touch: 45e-6, stuff: CHINA, fine: 0.4, clings: 0.2 };
         self.spill(h.t, h.at, h.n, &s, rng);
     }
 
@@ -284,7 +325,7 @@ impl Engine {
             self.sound_out(h, id, [place[0], bay.fract().clamp(0.05, 0.95)], &p, (60.0, 16_000.0), h.stays(m.family, rng));
         }
         let r = 0.0045 + 2.4e-3 * h.lost.cbrt();
-        let s = Spill { rho: m.rho, mass: m.rho * 3.14 * r * r * 0.007, most: 0.5 * r, speed: 14.0, open: (0.0, 0.9), touch: 260e-6, ring: (0.0, 0.0), clings: 0.4 };
+        let s = Spill { rho: m.rho, mass: m.rho * 3.14 * r * r * 0.007, most: 0.5 * r, speed: 14.0, open: (0.0, 0.9), touch: 190e-6, stuff: PLASTER, fine: 0.4, clings: 0.4 };
         self.spill(h.t, h.at, h.n, &s, rng);
     }
 
@@ -320,7 +361,7 @@ impl Engine {
     fn wood(&mut self, h: &Hit, mat: usize, m: &Mat, body: i32, rng: &mut Rng) {
         let ply = self.mats.name(mat) == "plywood";
         // Fibres are pushed aside and tear one bundle after another.
-        let f = Fracture { p: 110.0, w: 90e-6, dig: 170e-6, chips: 40, fine: (28e-6, 150e-6), share: 0.4, after: 60, tail: 9e-3, late: 0.22, ring: Some(FIBRE) };
+        let f = Fracture { p: 114.0, w: 90e-6, dig: 170e-6, chips: 40, fine: (28e-6, 150e-6), share: 0.4, after: 60, tail: 9e-3, late: 0.22, ring: Some(FIBRE) };
         self.fracture(h, &f, rng);
         if body <= 0 {
             let (id, d, place) = self.part_at(h, mat, m);
@@ -331,7 +372,7 @@ impl Engine {
             let p = Plate { a: long, b: d[1].min(0.6), h: d[2], rho: m.rho, e, held: [true, d[1] > 0.5], eta: 0.014, leak: 20.0, baffled: d[1] > 0.5 };
             self.sound_out(h, id, place, &p, (60.0, 16_000.0), h.stays(m.family, rng));
         }
-        let s = Spill { rho: m.rho, mass: 0.35e-3 * h.size.powi(2), most: 0.006 * h.size, speed: 9.0, open: (0.2, 1.2), touch: 190e-6, ring: (0.0, 0.0), clings: 0.15 };
+        let s = Spill { rho: m.rho, mass: 0.35e-3 * h.size.powi(2), most: 0.006 * h.size, speed: 9.0, open: (0.2, 1.2), touch: 130e-6, stuff: Stuff { t60: 0.03, ..PLASTER }, fine: 0.4, clings: 0.15 };
         self.spill(h.t, h.at, h.n, &s, rng);
     }
 
@@ -394,7 +435,7 @@ impl Engine {
         if let Some((i, _)) = self.room.solid_at(h.at, mat).filter(|(i, _)| *i >= self.room.solids.len()) {
             self.shake_pane(h.t, (i - self.room.solids.len()) as i32, h.at, h.j, 0.03 / h.v, 0.0);
         }
-        let s = Spill { rho: 2500.0, mass: 1.2e-3 * h.size, most: 0.004, speed: 24.0, open: (0.1, 1.1), touch: 26e-6, ring: (60.0, 0.006), clings: 0.1 };
+        let s = Spill { rho: 2500.0, mass: 1.2e-3 * h.size, most: 0.004, speed: 24.0, open: (0.1, 1.1), touch: 32e-6, stuff: GLASS, fine: 0.4, clings: 0.1 };
         self.spill(h.t, h.at, h.n, &s, rng);
     }
 }

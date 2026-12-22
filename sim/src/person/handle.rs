@@ -1,6 +1,6 @@
 //! What hands do to a gun besides holding it out: reload, rack, check, clear, let go, take up. Each drill is a row of
 //! steps, and every step ends on what the hands and eyes find, not on a clock.
-use crate::gun::gunmech::Mechanism;
+use crate::gun::gunmech::{AnyGun, Mechanism};
 use super::hands::*;
 use super::shooter::*;
 use super::*;
@@ -202,6 +202,8 @@ pub(super) const HANDS: [usize; 2] = [HAND_L, HAND_R];
 pub fn body_pose(w: &World, b: u32) -> Pose { Pose::from_parts(w.origin(b), w.kin[b as usize].q) }
 
 /// Fingers on their way to closing on something.
+/// A live round is in the chamber and the slide is home.
+fn ready(m: &AnyGun) -> bool { m.in_battery() && m.chambered().is_some_and(|r| !r.spent) }
 fn half(b: &[Bend; 5]) -> [Bend; 5] { std::array::from_fn(|f| std::array::from_fn(|k| 0.5 * (OPEN[f][k] + b[f][k]))) }
 
 pub(super) fn off(want: &Pose, is: &Pose) -> (f64, f64) { ((want.translation - is.translation).length(), qlog(want.rotation * is.rotation.conjugate()).length()) }
@@ -211,9 +213,12 @@ impl Shooter {
         use Step::*;
         if let Act::Fetch(b) = act { self.fetch(p, w, b); return; }
         let Some(g) = self.gun else { return };
-        if !self.jobs.is_empty() && act != Act::Drop { return; }
+        if self.jobs.iter().any(|j| *j != Regrip) && act != Act::Drop { return; }
         let gun = &w.guns[g].mech;
-        let stuck = !gun.locked_open() && !(gun.in_battery() && gun.chambered().is_some_and(|r| !r.spent)) && gun.magazine_count() > 0;
+        // A full gun is left alone, however often it is asked for.
+        let full = gun.well().is_some_and(|m| gun.magazine_count() >= m.capacity as usize) && (gun.locked_open() || ready(gun));
+        if act == Act::Ready && full { return; }
+        let stuck = !gun.locked_open() && !ready(gun) && gun.magazine_count() > 0;
         let act = if act == Act::Ready { if stuck { Act::Clear } else { Act::Reload } } else { act };
         // The drills are for guns that take a magazine.
         if act != Act::Drop && gun.well().is_none() || act == Act::Reload && self.pouch.is_empty() { return; }
@@ -226,6 +231,25 @@ impl Shooter {
             Act::Ready | Act::Fetch(_) => unreachable!(),
         };
         self.set_out(row);
+        self.mends = if act == Act::Drop { 0 } else { 6 };
+    }
+
+    /// What the gun still wants before it can fire, as the hands feel it. `late`: the slide has had the time to go by itself.
+    fn lacks(&self, w: &World, late: bool) -> Option<&'static [Step]> {
+        use Step::*;
+        let m = &w.guns[self.gun?].mech;
+        if !m.has_magazine() { return (!self.pouch.is_empty()).then_some(&[Fetch, Bring, Seat, Latch, Regrip]); }
+        if m.magazine_travel().is_some_and(|x| !x.2) { return Some(&[Tap, Regrip]); }
+        let waits = !late && (m.locked_open() || !m.in_battery());
+        (m.magazine_count() > 0 && !ready(m) && !waits).then_some(&[Reach, Pull, LetGo, Regrip])
+    }
+
+    /// The step is through. Whoever loads a gun does not stop before it is loaded, though not for ever.
+    fn done(&mut self, w: &World, late: bool) {
+        match self.lacks(w, late) {
+            Some(row) if self.mends > 0 => { self.mends -= 1; self.instead(row); }
+            _ => self.next(),
+        }
     }
 
     pub(super) fn at_work(&self) -> bool { self.gun.is_some() && !matches!(self.jobs.front(), None | Some(Step::Regrip | Step::Drop)) }
@@ -494,7 +518,9 @@ impl Shooter {
                         let b = w.mags[i].body;
                         let (is, aside, tilt) = w.guns[g].line_up(w, b);
                         // Wait at the mouth until it will go in, and back off when it catches on the lip.
-                        let stop = if is > mouth - 0.008 && (aside > 0.007 || tilt > 0.2) { mouth + 0.006 } else { is - 0.05 };
+                        // Stood on the lip without going in, it is taken off again and brought closer to the middle.
+                        let (near, straight) = if t > 0.25 { (0.004, 0.11) } else { (0.007, 0.2) };
+                        let stop = if is > mouth - 0.008 && (aside > near || tilt > straight) { mouth + 0.006 } else { is - 0.05 };
                         self.deep = (self.deep - 0.8 * dt).max(stop);
                         let deep = self.deep;
                         self.hands[0].goal = calm * in_well(deep) * self.grasps.mag.0;
@@ -507,7 +533,8 @@ impl Shooter {
                 }
             }
             Some(Step::Latch) => {
-                self.hands[0].goal = calm * in_well(-0.012) * self.grasps.mag.0;
+                // A full magazine under a closed slide wants a good push, and more of it the longer it does not catch.
+                self.hands[0].goal = calm * in_well(-0.012 - (0.2 * (t - 0.08)).clamp(0.0, 0.06)) * self.grasps.mag.0;
                 let home = w.guns[g].mech.magazine_travel().is_some_and(|m| m.2);
                 let mech = &w.guns[g].mech;
                 // A knock can let the slide go by itself. See where it ends up first.
@@ -515,10 +542,7 @@ impl Shooter {
                 if home && still || t > 0.7 {
                     self.hands[0].on = On::Nothing;
                     self.hands[0].grip = 0.0;
-                    let gun = &w.guns[g];
-                    if !home { self.instead(&[Step::Tap, Step::Regrip]); }
-                    else if !gun.mech.locked_open() && gun.mech.chambered().is_none() { self.instead(&[Step::Reach, Step::Pull, Step::LetGo, Step::Regrip]); }
-                    else { self.next(); }
+                    self.done(w, false);
                 }
             }
             Some(Step::Tap) => {
@@ -533,7 +557,10 @@ impl Shooter {
                     if d < 0.025 && a < 0.5 { self.hands[0].on = On::Base; self.hands[0].grip = 1.0; self.job_t = 0.0; }
                 } else {
                     self.hands[0].goal = under(-0.03);
-                    if self.hands[0].push.length() > 70.0 || t > 0.35 { self.hands[0].on = On::Nothing; self.next(); }
+                    if self.hands[0].push.length() > 70.0 || t > 0.35 {
+                        self.hands[0].on = On::Nothing;
+                        if self.jobs.get(1) == Some(&Step::Reach) && w.guns[g].mech.magazine_travel().is_some_and(|x| x.2) { self.next(); } else { self.done(w, false); }
+                    }
                 }
             }
             Some(Step::Reach) => {
@@ -585,7 +612,9 @@ impl Shooter {
                 let gun = &w.guns[g];
                 if gun.mech.locked_open() && gun.mech.magazine_count() > 0 { self.thumb[1] = 45.0; }
                 match self.hands[0].on {
-                    On::Gun => if self.hands[0].squeeze > 0.6 || t > 1.0 { self.next(); },
+                    On::Gun => if self.hands[0].squeeze > 0.6 || t > 1.0 {
+                        if self.mends == 0 || self.lacks(w, true).is_none() { self.next(); } else if t > 0.8 { self.done(w, true); }
+                    },
                     On::Nothing => {
                         // The hand goes along beside the gun on its way out, a little ahead of it, and closes in as the
                         // gun comes upright. It never gets before the muzzle.

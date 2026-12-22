@@ -12,7 +12,7 @@ use std::f32::consts::PI;
 
 pub const STEPS: usize = 40;
 /// Modes slower than this many per contact time move enough to matter.
-const REACH: f32 = 7.0;
+const REACH: f32 = 4.5;
 const MOST: usize = 28;
 
 /// Four modes that give way under a blow: how far each moves the spot struck, its stiffness, where it stands, its speed.
@@ -126,12 +126,30 @@ impl Pulse {
     pub fn impulse(&self) -> f32 {
         self.force[..self.used].iter().sum::<f32>() * self.step
     }
+    /// Impulse given by the end of each step, from none on.
+    pub fn sums(&self) -> [f32; STEPS + 1] {
+        let mut out = [0.0; STEPS + 1];
+        for i in 0..self.used {
+            out[i + 1] = out[i] + self.force[i] * self.step;
+        }
+        out
+    }
+    /// Impulse given by `t` seconds after the touch began, from `sums`.
+    pub fn given(&self, sums: &[f32; STEPS + 1], t: f32) -> f32 {
+        let x = (t / self.step).clamp(0.0, self.used as f32);
+        let i = (x as usize).min(self.used - 1);
+        sums[i] + self.force[i] * self.step * (x - i as f32)
+    }
     /// Force at `t` seconds after the touch began.
     pub fn at(&self, t: f32) -> f32 {
         let x = t / self.step - 0.5;
-        let i = x.floor();
-        let get = |i: f32| if i < 0.0 || i >= self.used as f32 { 0.0 } else { self.force[i as usize] };
-        get(i) + (get(i + 1.0) - get(i)) * (x - i)
+        if x <= -1.0 || x >= self.used as f32 {
+            return 0.0;
+        }
+        let i = (x + 1.0) as usize;
+        let a = if i == 0 { 0.0 } else { self.force[i - 1] };
+        let b = if i < self.used { self.force[i] } else { 0.0 };
+        a + (b - a) * (x + 1.0 - i as f32)
     }
     /// Size of the pulse's spectrum at `f` against that of a tap with no length, times the impulse.
     pub fn reach(&self, f: f32) -> f32 {
@@ -232,7 +250,12 @@ pub fn blow(a: Face, b: Face, give: f32, v: f32) -> Vec<Pulse> {
     let scale = if v * v / give > 2.0 * soft_force * soft_at { hertz.max(punch) } else { hertz };
 
     let rough = a.rough + b.rough;
-    let filled = |deep: f32| 1.0 - (-deep / rough).exp();
+    // One less an exponential, to one part in a hundred.
+    let filled = |deep: f32| {
+        let x = deep / rough;
+        let y = x * (1.0 + x * (0.5 + x * (1.0 / 6.0 + x / 24.0)));
+        y / (1.0 + y)
+    };
 
     let mut modes = [Four::default(); MOST / 4];
     let mut n = 0;
@@ -252,22 +275,21 @@ pub fn blow(a: Face, b: Face, give: f32, v: f32) -> Vec<Pulse> {
     let fastest = modes.iter().flat_map(|m| m.stiff).fold(0.0, f32::max).sqrt();
     let deepest = v * scale * 0.4;
     let tight = (local * 1.5 * k * deepest.min(4.0 * soft_at).sqrt()).sqrt();
-    let h = (scale / 60.0).min(0.35 / fastest.max(1.0)).min(0.35 / tight);
+    let h = (scale / 60.0).min(0.5 / fastest.max(1.0)).min(0.35 / tight);
     let drain = a.drain + b.drain;
 
     let mut out: Vec<Pulse> = Vec::with_capacity(2);
-    let mut trace = [0.0f32; 400];
+    let mut trace = [0.0f32; 160];
     let (mut len, mut began) = (0usize, 0.0f32);
     let (mut x, mut u, mut t) = (0.0f32, v, 0.0f32);
     let (mut most, mut most_force) = (0.0f32, 0.0f32);
-    let mut each = 1;
+    let (mut each, mut steps) = (1, 0u32);
     let limit = (24.0 * scale).min(3e-3).max(3.0 * scale);
     while t < limit && out.len() < 4 {
-        let (mut gave, mut gives) = ([0.0f32; 4], [0.0f32; 4]);
+        let mut gave = [0.0f32; 4];
         for m in modes.iter() {
             for k in 0..4 {
                 gave[k] += m.shape[k] * m.at[k];
-                gives[k] += m.shape[k] * m.goes[k];
             }
         }
         let deep = x - gave.iter().sum::<f32>();
@@ -285,8 +307,17 @@ pub fn blow(a: Face, b: Face, give: f32, v: f32) -> Vec<Pulse> {
             let left = ((deep - most + springs) / springs).max(0.0);
             most_force * left * left.sqrt()
         };
+        let mut gives = [0.0f32; 4];
+        if f > 0.0 {
+            for m in modes.iter() {
+                for k in 0..4 {
+                    gives[k] += m.shape[k] * m.goes[k];
+                }
+            }
+        }
         let closing = u - gives.iter().sum::<f32>();
         let f = f * (1.0 + LOSS * closing).clamp(0.0, 3.0);
+        steps += 1;
         if f > 0.0 {
             if len == 0 {
                 began = t;
@@ -315,7 +346,7 @@ pub fn blow(a: Face, b: Face, give: f32, v: f32) -> Vec<Pulse> {
             }
         }
         t += h;
-        if f == 0.0 && u < 0.0 {
+        if f == 0.0 && u < 0.0 && steps % 4 == 0 {
             // Gone for good once no swing of its surface can bring it back.
             let swing: f32 = modes.iter().flat_map(|m| [0, 1, 2, 3].map(|k| m.shape[k].abs() * (m.at[k] * m.at[k] + m.goes[k] * m.goes[k] / m.stiff[k].max(1.0)).sqrt())).sum();
             if x + swing < 0.0 {

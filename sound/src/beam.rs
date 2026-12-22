@@ -66,6 +66,13 @@ pub fn all_round(gun: usize, f: f32) -> [f32; LOBES] {
     power.map(|p| (p / whole).sqrt())
 }
 
+/// Mean power over all directions against the power towards one, whose angle from the bore has the cosine `cos`.
+pub fn round_over(gun: usize, cos: f32, f: f32) -> f32 {
+    let power = |d: f32| 10f32.powf(0.1 * level(gun, f, d));
+    let (sum, whole) = (0..18).map(|k| 10.0 * k as f32 + 5.0).fold((0.0, 0.0), |s, d| (s.0 + power(d) * d.to_radians().sin(), s.1 + d.to_radians().sin()));
+    sum / whole / power(cos.clamp(-1.0, 1.0).acos().to_degrees())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
