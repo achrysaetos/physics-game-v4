@@ -52,7 +52,7 @@ pub struct Mien {
 impl Mien {
     pub fn new(id: u32) -> Self {
         let mut rng = Rng::new(id as u64 * 7_919 + 31);
-        let shows = if rng.f() < 0.2 { 0.35 } else { rng.range(0.75, 1.0) };
+        let shows = if rng.f() < 0.2 { 0.6 } else { rng.range(0.8, 1.0) };
         let rest = (if rng.f() < 0.25 { rng.range(0.85, 1.0) } else { rng.range(0.28, 0.55) }, rng.range(0.22, 0.4));
         Mien { was: [0.0; PULLS], now: [0.0; PULLS], tick: 0, wave: None, jump: (0, 0.0), gasp: (0, 0.0), next: 0, wounds: 0, shows, rest, blink: rng.range(1.0, 5.0), idle: [0.0; PULLS], idle_next: 0.0, dart: (0.0, 0.0), dart_next: 0.0, vel: V3::ZERO, rng }
     }
@@ -86,14 +86,14 @@ impl Mien {
             self.gasp = (after(self.rng.range(0.07, 0.13)), if self.rng.f() < 0.6 { self.rng.range(0.25, 0.42) } else { 0.0 });
             // One in four feels next to nothing of it at first.
             let numb = first && self.rng.f() < 0.25;
-            self.next = after(if numb { self.rng.range(3.0, 8.0) } else { self.rng.range(0.28, 0.8) });
+            self.next = after(if numb { self.rng.range(1.2, 3.0) } else { self.rng.range(0.28, 0.8) });
         }
         let jar = (vel - self.vel).length();
         self.vel = vel;
         if self.wave.as_ref().map_or(false, |x| x.over(tick, h)) { self.wave = None; }
         if self.wounds > 0 && pain > 0.08 && self.wave.is_none() && (tick >= self.next || jar > 0.25) {
             self.wave(tick, pain);
-            let gap = self.rng.range(2.0, 8.0) * (1.3 - pain);
+            let gap = self.rng.range(0.8, 4.0) * (1.3 - pain);
             self.next = after(gap + self.wave.as_ref().map_or(0.0, |x| x.rise + x.last + x.fall));
         }
 
@@ -121,7 +121,7 @@ impl Mien {
         let jump = size * if t < 0.0 { 0.0 } else { (t / 0.045).min(1.0) * (1.0 - ((t - 0.11) / 0.22).clamp(0.0, 1.0)) };
         let w = self.wave.as_ref().map_or(0.0, |x| x.at(tick, h));
         let cry = self.wave.as_ref().map_or(false, |x| x.cry);
-        let sore = 0.35 * pain * self.shows * (1.0 - w);
+        let sore = 0.75 * pain.sqrt() * self.shows * (1.0 - w);
         // Whoever has been hit is busy with that: what is left of the fright is in the eyes.
         let fright = fear * (1.0 - 0.7 * w) * if self.wounds > 0 { 0.35 } else { 1.0 };
         let faint = (0.5 * (1.0 - harm.pressure)).min(0.4);

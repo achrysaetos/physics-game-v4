@@ -961,7 +961,7 @@ impl Instinct {
             let lying = self.down as u8 as f64;
             let c = [v3(0.02, 0.04, 0.0), v3(0.06 + atan2(d.z, (-d.y).max(0.2)).clamp(-0.5, 1.2) * (1.0 - lying), -0.52, -0.10), v3(0.42 + 0.35 * p.harm.pain, 0.0, 0.0), v3(0.12, 0.0, 0.0)];
             let goal: [V3; MAX] = std::array::from_fn(|n| {
-                let c = c[n] + (w.joints[p.joint[self.chain[i].joints[n]] as usize].c - c[n]) * 0.8 * lying;
+                let c = c[n] + (w.joints[p.joint[self.chain[i].joints[n]] as usize].c - c[n]) * lying;
                 a.was.c[n] + (c - a.was.c[n]).clamp(V3::splat(-4.0 * dt), V3::splat(4.0 * dt))
             });
             a.was = Plan::still(goal);
@@ -1009,7 +1009,7 @@ impl Instinct {
             let m = &mut p.muscles[j];
             m.over_w = V3::splat(a.share);
             if !hangs { m.push *= a.share; }
-            let firm: f64 = if numb || shot && self.down || self.posture.limp() > 0.5 { 0.05 } else if hangs { if self.down { 0.1 } else { 0.4 } } else { 1.0 + (firm - 1.0f64).max(0.0) * if n == 0 { 0.5 } else { 1.0 } };
+            let firm: f64 = if numb || shot && self.down || self.posture.limp() > 0.5 { 0.02 } else if hangs { if self.down { 0.1 } else { 0.4 } } else { 1.0 + (firm - 1.0f64).max(0.0) * if n == 0 { 0.5 } else { 1.0 } };
             m.stiff = V3::splat((1.0 + (firm - 1.0) * a.share) * (1.0 + 1.6 * tense[j]));
         }
         let shut: f64 = match task { Task::Guard(_) => 0.20, Task::Join(_) => 0.26, Task::Tuck | Task::Hang => 0.34, Task::Lean => 0.16, Task::Land | Task::Post => 0.05, Task::Brace => a.prop.map_or(0.08, |x| x.shut()), Task::Cover => 0.35, Task::Ward => 0.12, Task::Free => 0.25, Task::Ready => 0.45 };
