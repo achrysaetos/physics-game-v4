@@ -530,6 +530,8 @@ pub fn teach(a: Plan) {
     let old = old.as_deref();
     if !src.is_empty() { println!("from {src} {:.0}M", m.total / 1e6); }
     let fresh = src.is_empty();
+    // A newer body can take over from an older one and keep its critic.
+    if !fresh && src != last && !a.base.is_empty() { m.pi = skills(&a.base); m.pi.nets[0].revive("will"); }
     if !fresh && src != last { m.vf.revive("critic"); if a.std > 0.0 { for s in m.std.iter_mut() { *s = s.max(a.std.ln()); } } }
     if let Some(x) = a.aid { m.aid = x; }
     if a.lr > 0.0 { m.lr = a.lr; }
