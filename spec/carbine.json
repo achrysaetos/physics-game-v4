@@ -82,7 +82,7 @@
   "magazine": {
     "mass": 0.112, "com": [0, -0.1, -0.044], "origin": [0, -0.0045, -0.0775], "capacity": 30, "axis": [0, -1, 0], "round_tilt": 0.0,
     "top_y": -0.0122, "head_z": -0.0775, "front_gap": 0.0008, "rear_gap": 0.0006, "lip_front": 0.026, "front_wall_drop": 0.0036,
-    "half_width": 0.00405, "taper": 0.0, "straight": 0.02, "bend_r": 0.44, "wall": 0.0008, "well_length": 0.066, "insert_over": 0.0008,
+    "half_width": 0.00421, "taper": 0.0, "straight": 0.02, "bend_r": 0.44, "wall": 0.0008, "well_length": 0.066, "insert_over": 0.0008,
     "friction": 0.4, "spring0": 14.0, "rate": 240.0, "spring_mass": 0.022, "follower_mass": 0.0125, "follower_height": 0.016,
     "spring_travel": 0.144, "spring_seat": 0, "follower_empty_rise": 0.005, "stop_shelf": 0.0, "mouth_tolerance": 0.004, "angle_tolerance": 0.12
   },

@@ -4,13 +4,14 @@ import math
 import dims as d
 import numpy as np
 import sdf
-from kit import box, engrave, lathe, lift, outline, prism, rod, stack
+from kit import box, engrave, lathe, lift, outline, prism, rod, spline, stack
 
 WALL = 15.8  # outside of the upper
 REAR = -178.0
 FRONT = 19.6
 SPLIT = -12.5
 LOW, WELL = 12.4, 14.7  # outside of the lower, behind and round the magazine
+SUNK = 0.7
 WELL_IN = d.HALF + 1.3 + 0.3
 WELL_Z = (-79.6, -16.0)
 RAIL_TOP = 34.0
@@ -28,9 +29,18 @@ def rail(z0, z1, first=None):
     return s - cuts
 
 
-def FLANGE():
-    """Seat of the barrel's flange in the front of both halves."""
-    return rod("z", (0, 0), 14.4, 5.4, FRONT + 1, n=96)
+def barrel_seat():
+    """Room for the ring of the barrel and its flange in the front of both halves."""
+    return [rod("z", (0, 0), 14.4, 5.4, FRONT + 1, n=96), rod("z", (0, 0), 13.05, d.chamber.ext_z - 0.1, FRONT + 1, n=96)]
+
+
+def wedge(z, x):
+    """Deflector: a forged ramp that climbs from the wall to a flat pad, its flanks leaning in, its face to the port upright."""
+    x0 = WALL - 2
+    ramp = prism("y", outline([(-x0, z), (-x0, z - 34), (-WALL, z - 31, 8), (-x, z - 11, 5), (-x, z, 1.6)], 8), -14, 16)
+    side = prism("x", outline([(z - 34, -0.6), (z - 13, -5.6, 6), (z, -5.6, 1.4), (z, 9.4, 1.4), (z - 13, 9.4, 6), (z - 34, 4.2)], 8), -x - 1, -x0 + 1)
+    lean = prism("z", outline([(-x0, 11.4), (-x0, -7.6), (-x, -3.0, 2.6), (-x, 6.6, 2.6)], 8), z - 40, z + 1)
+    return ramp & side & lean
 
 
 def upper():
@@ -40,33 +50,32 @@ def upper():
     # Deflector behind the port, and the ears of the cover's hinge.
     dz = d.port.deflector_z
     out = d.port.deflector_x
-    plan = outline([(-13, dz + 0.4), (out + 2.4, dz - 0.6, 1.4), (out, dz - 4.0, 3.0), (out + 1.5, dz - 11, 8), (-14.5, dz - 27)], 8)
-    face = outline([(-13, -11), (-16, -11, 1.5), (out, -5.5, 6), (out, 5.0, 6), (-16, 12, 1.5), (-13, 12)], 8)
-    s = s + (prism("y", plan, -12, 13) & prism("z", face, dz - 30, dz + 2))
+    s = s + wedge(dz - 0.2, -out)
     cx, cy, cz = d.cover.pivot
-    ears = [rod("z", (cx, cy), 1.9, a, b, 0.3, 28) for a, b in ((cz - 43.5, cz - 39.6), (cz + 35.4, cz + 39.5))]
+    ears = [rod("z", (cx, cy), 1.9, a, b, 0.3, 28) for a, b in ((cz - 43.5, cz - 37.3), (cz + 35.4, cz + 39.5))]
     s = s + ears
     # Bushing the piston rod runs in, which also seats its spring.
     s = s + lathe("z", [(FRONT - 1, 6.6), (29.4, 6.6), (30, 6.0)], (0, d.gas.y), 48)
 
-    cuts = [rod("z", (0, 0), 12.95, REAR - 1, d.chamber.ext_z, n=96), rod("z", (0, 0), 13.05, d.chamber.ext_z - 0.1, FRONT + 1, n=96)]
+    cuts = [rod("z", (0, 0), 12.95, REAR - 1, d.chamber.ext_z, n=96)]
     # Way of the charging handle and the carrier's key.
     cuts.append(prism("z", outline([(7.3, 6), (7.3, 26.6, 0.8), (-7.3, 26.6, 0.8), (-7.3, 6)], 3), REAR - 1, 7.5))
     cuts.append(rod("z", (0, d.gas.y), 3.45, 5, 40, n=40))
-    cuts.append(FLANGE())
+    cuts += barrel_seat()
+    cuts.append(rod("z", (cx, cy), 1.0, cz - 43.1, cz + 39.1, n=20))
+    cuts.append(box(9, 14.6, SPLIT - 1, -7.2, d.stop.z - 0.7, d.stop.z + 6.8))
     # Bed of the cover's hinge, and room for the cam pin while the bolt is locked.
-    cuts.append(rod("z", (cx, cy), 2.0, cz - 39.6, cz + 35.4, n=32))
+    cuts.append(rod("z", (cx, cy), 2.0, cz - 37.3, cz + 35.4, n=32))
     cuts.append(rod("z", (0, 0), 14.1, -49.5, -40.5, n=72) & box(-10.5, 0, 5, 20, -50, -40))
     # Open below for the magazine and the hammer.
     cuts.append(box(-WELL_IN, WELL_IN, -14, -5.5, WELL_Z[0] - 5, WELL_Z[1]))
     cuts.append(box(-8.4, 8.4, -14, -5.5, -174, WELL_Z[0]))
     p = d.port
     cuts.append(prism("x", outline([(p.z_rear, p.y_low, 2.5), (p.z_front, p.y_low, 2.5), (p.z_front, p.y_high, 2.5), (p.z_rear, p.y_high, 2.5)], 6), -30, -8))
-    # Long relief in the left side, and a step where the roof meets the wall.
+    # Long reliefs in the sides: a slim one behind on both, a tall one with slanted ends where the left has no port.
     for x in (1, -1):
-        for z0, z1 in ((-168, -112), (-4, 14)):
-            if x > 0 or z0 < -90:
-                cuts.append(prism("x", outline([(z0, 0.5, 2.6), (z1, 0.5, 2.6), (z1, 5.7, 2.6), (z0, 5.7, 2.6)], 8), *sorted((x * (WALL - 0.9), x * 20))))
+        cuts.append(prism("x", outline([(-168, 0.5, 2.6), (-121, 0.5, 2.6), (-121, 5.7, 2.6), (-168, 5.7, 2.6)], 8), *sorted((x * (WALL - 0.9), x * 20))))
+    cuts.append(prism("x", outline([(-104, -5.8, 2.4), (6, -5.8, 2.4), (12, 5.8, 2.4), (-98, 5.8, 2.4)], 8), WALL - 0.8, 20))
     # Tooth for the latch of the charging handle.
     cuts.append(box(7, 20, 17.5, 40, REAR - 1, REAR + 3.2) - box(7, 14.6, 17.5, 26.4, REAR + 1.2, REAR + 4))
     cuts.append(rod("x", (2.0, -19.0), 3, -20, 20, n=20))
@@ -98,12 +107,13 @@ def lower():
     cuts.append(box(-8.4, 8.4, -44.9, -38, -127.5, WELL_Z[0] + 1))
     cuts.append(box(-4.7, 4.7, -46.7, -38, -101, -85.4))
     cuts.append(box(-4.3, 4.3, -52, -38, -113.5, -97.5))
-    cuts.append(FLANGE())
+    cuts += barrel_seat()
     k = d.safety.pivot
     cuts.append(rod("x", (k[2], k[1]), 4.95, -20, 20, n=56))
     # Bolt catch: its arm through the wall and the room its paddle swings in.
     cuts.append(box(1.8, 30, by - 3.0, 0, bz - 0.5, bz + 5.0))
     cuts.append(box(WELL + 0.2, 30, by - 14, 0, bz - 6.2, bz + 6.8))
+    cuts.append(box(12.3, 30, by - 11.5, by - 1.5, bz - 5.0, bz + 5.2))
     # Magazine catch: button well on the right, arm on the left.
     c = d.catch
     cuts.append(prism("x", oval(c.z, c.y, 5.1, 7.0), -30, -LOW + 1.0))
@@ -115,10 +125,15 @@ def lower():
     # Bore of the ring, threads of the tube fill it.
     cuts.append(rod("z", (0, 0), 14.1, -190, -170, n=72))
     cuts.append(rod("y", (0, -150), 3.4, -50, -30, n=30))
-    for words, size, pz, py in (("OSK  MODEL 41", 5.0, -47, -26.0), ("CAL. 5.56 x 45", 3.0, -47, -32.4), ("C 004 173", 3.6, -47, -60.5)):
-        cuts.append(engrave(words, size, 0.18, (WELL, py, pz), (0, 0, -1), (0, 1, 0)))
-    # Marks of the safety: a bar for safe, a ring for fire.
-    cuts.append(prism("x", outline([(k[2] - 9.0, k[1] + 8.2, 0.5), (k[2] - 14.0, k[1] + 8.2, 0.5), (k[2] - 14.0, k[1] + 9.6, 0.5), (k[2] - 9.0, k[1] + 9.6, 0.5)], 4), LOW - 0.25, 20))
+    # A sunk field on both sides of the well, with the lettering in the left one.
+    field = outline([(-19.5, -19.0, 2.5), (-17.4, -66.0, 2.5), (-55.0, -64.4, 2.5), (-55.0, -42.0, 4), (-70.5, -27.0, 4), (-70.5, -19.0, 2.5)], 8)
+    for side in (1, -1):
+        cuts.append(prism("x", field, *sorted((side * (WELL - SUNK), side * 30))))
+    for words, size, pz, py in (("OSK  MODEL 41", 5.0, -44, -26.0), ("CAL. 5.56 x 45", 3.0, -44, -32.4), ("C 004 173", 3.6, -36.5, -58.5)):
+        cuts.append(engrave(words, size, 0.18, (WELL - SUNK, py, pz), (0, 0, -1), (0, 1, 0)))
+    # The safety's lever points at one word and uncovers the other.
+    for word, pz, py in (("SAFE", k[2] - 28.5, k[1]), ("FIRE", k[2] - 11.5, k[1] - 3.4)):
+        cuts.append(engrave(word, 3.0, 0.18, (LOW, py, pz), (0, 0, -1), (0, 1, 0)))
     s = s - cuts
     return s.paint("receiver")
 
