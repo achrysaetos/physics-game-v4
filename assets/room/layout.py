@@ -625,7 +625,7 @@ def lamp_shapes():
     return s
 
 
-SCREW = dict(tip=.00214, head=.0040, len=.050, drag=.0006)     # a line laid along head and thread is this far from the axis at the two ends; threads drag as they roll
+SCREW = dict(tip=.00214, head=.0040, len=.050, drag=.0003)     # a line laid along head and thread is this far from the axis at the two ends; threads drag as they roll
 
 
 def bench_items(R, rng, bxx, T, bzz):
@@ -640,7 +640,7 @@ def bench_items(R, rng, bxx, T, bzz):
     for sz, an in ((1, 112), (-1, -126)):
         q = quat('x', an); d = qmat(q) @ np.array([0, 1, 0]); sh.append(bx((bw - .004, .050, t), np.array([0, bh, sz * (bd / 2 - t / 2)]) + d * .0255, q))
     bp = np.array([4.76, T + e, 1.215]); bq = Y(7)
-    R.prop('screw_box', 'screw_box', 'cardboard', .042, [0, .035, 0], sh, bp, bq)
+    R.prop('screw_box', 'screw_box', 'cardboard', .042, [0, .035, 0], sh, bp, bq, carton=True)
     M = qmat(bq); m = .0042; r, ln = (SCREW['tip'] + SCREW['head']) / 2, SCREW['len']
     scr = lambda p, q: R.prop(f'screw_{len([1 for p_ in R.props if p_["mesh"] == "screw"]):02d}', 'screw', 'steel', m, [0, .004, 0], [{'cyl': [r, ln / 2], 'tip': SCREW['tip'], 'drag': SCREW['drag']}], p, q)
     poses = os.path.join(HERE, 'screws.json')
@@ -703,7 +703,7 @@ def _r(v):
 def spec(R):
     keep_s = ('id', 'mat', 'shape', 'size', 'pos', 'quat', 'points', 'thick', 'cut', 'grain', 'hollow', 'look', 'core')
     keep_n = ('id', 'mat', 'pos', 'quat', 'size', 'cut')
-    keep_p = ('id', 'mesh', 'mat', 'mass', 'com', 'shapes', 'pos', 'quat')
+    keep_p = ('id', 'mesh', 'mat', 'mass', 'com', 'shapes', 'pos', 'quat', 'carton')
     pick = lambda d, ks: {k: _r(d[k]) for k in ks if k in d}
     return {'size': [L, H, W], 'sun': {'dir': _r(sun_dir()), 'lux': SUN_LUX, 'kelvin': SUN_K},
             'solids': [pick(s, keep_s) for s in R.solids], 'panes': [pick(s, keep_n) for s in R.panes],

@@ -61,7 +61,7 @@ export class MarkTable {
       if (kind === CUT) for (let k = 0; k < S; k++) holes = (Math.imul(holes, 31) + Math.round(marks[o + k]! * 1e5)) | 0;
       if (body >= PERSON_MARK_BASE) continue;
       if (body >= 0) { push(bodies, body, i); continue; }
-      const size = marks[o + 11]!, reach = size * (kind === CUT ? 1 : kind === MARK.blood ? 1.6 : 4) + 0.004;
+      const size = marks[o + 11]!, reach = size * (kind === CUT ? 1 : kind === MARK.blood ? 1.6 : kind === MARK.rub ? 2 : 4) + 0.004;
       const lo = [0, 0, 0], hi = [0, 0, 0];
       for (let a = 0; a < 3; a++) {
         lo[a] = Math.max(0, Math.floor((marks[o + 2 + a]! - reach - MIN[a]!) * PER_METRE));

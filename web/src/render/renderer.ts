@@ -56,7 +56,7 @@ import { FINEST, Governor, PICTURE, sharpness, TIERS, type Tier } from './qualit
 import { Veil } from './veil';
 import { View } from './view';
 import { levelsOf, pickLevel } from './lod';
-import { loadWorld, ROUND_STEPS, type Leaning } from './world';
+import { loadWorld, ROUND_STEPS, type Leaning, type Loaded } from './world';
 
 export interface Renderer {
   render(frame: FrameInput, camera: CameraState, options?: RenderOptions): void;
@@ -158,6 +158,7 @@ class ShopRenderer implements Renderer {
   private history!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private bloom: THREE.WebGLRenderTarget[] = [];
   private leaning: Leaning[] = [];
+  private cartons: Loaded['cartons'] = [];
   private meters = [0, 1].map(() => target(1, 1, [{ type: THREE.FloatType, filter: THREE.NearestFilter }])) as [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private metered = false;
   private around!: THREE.WebGLRenderTarget; private near!: THREE.WebGLRenderTarget;
@@ -437,7 +438,7 @@ class ShopRenderer implements Renderer {
       this.gi.setBaked(loaded.grid); this.gi.setBeside(this.outside?.grid ?? null); if (this.outside) this.mirrors.setStreet(this.outside.probes);
       this.fixed = [...loaded.batches, ...(this.outside?.batches ?? [])]; this.scars.clear(); this.batches = [...this.fixed, ...this.shards.batches()]; this.faces = loaded.faces; this.folds = loaded.folds;
       this.skeletons.setPeople(loaded.specs);
-      this.leaning = loaded.leaning;
+      this.leaning = loaded.leaning; this.cartons = loaded.cartons;
       this.films = loaded.films.map((f) => clearFilm(f.geometry, f.person, { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU }));
       this.lenses.set(loaded.lenses, { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU });
       this.blood.setPeople(loaded.specs, loaded.blood);
@@ -555,6 +556,7 @@ class ShopRenderer implements Renderer {
     this.cuts(options, frame, camera);
 
     this.marks.update(frame.marks, frame.scars); this.outside?.marks.update(frame.marks, frame.scars);
+    for (const c of this.cartons) c.update(frame.folds, frame.world.bodyMeshes);
     this.uploadPoses(frame);
     this.skeletons.update(frame.people, paused);
     this.drapery.update(r, frame.people, paused);

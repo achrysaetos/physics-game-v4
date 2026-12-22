@@ -1,5 +1,5 @@
 //! Broken pieces: glass, chips, slugs. Rigid, but light enough to be solved one at a time against the things
-//! they touch, at a sixth of the base rate. Settled glass raises the ground for what falls on it later.
+//! they touch, at a twelfth of the base rate. Settled glass raises the ground for what falls on it later.
 use crate::body::{compound_mass, Tag};
 use crate::events::*;
 use crate::math::*;
@@ -11,7 +11,7 @@ use parry3d_f64::shape::SharedShape;
 use std::sync::Arc;
 
 /// Base steps per piece step. Pieces take turns, so the work is even.
-const EVERY: u64 = 6;
+const EVERY: u64 = 12;
 const MOST: usize = 7000;
 /// Event ids of pieces start here, above any body's.
 pub const PIECE_ID: u32 = 1_000_000;
