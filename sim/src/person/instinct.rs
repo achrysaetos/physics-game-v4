@@ -86,6 +86,8 @@ struct Arm {
     doing: Task,
     /// When the present task may begin to act.
     from: u64,
+    /// When the hand first stirs for a wound: the flinch comes before it.
+    wakes: u64,
     share: f64,
     /// Where the palm is meant to be and how it moves, chest axes.
     at: V3,
@@ -196,7 +198,7 @@ impl Instinct {
 
     pub fn new(p: &Person, w: &World) -> Self {
         let mut rng = Rng::new(p.id as u64 * 15_485_863 + 11);
-        let still = Arm { task: Task::Free, rest: Task::Free, doing: Task::Free, from: 0, share: 0.0, at: V3::ZERO, v: V3::ZERO, was: Plan::still(HANG), bend: LAX, prop: None, plant: None, round: 0.0, open: false, numb: 0 };
+        let still = Arm { task: Task::Free, rest: Task::Free, doing: Task::Free, from: 0, wakes: 0, share: 0.0, at: V3::ZERO, v: V3::ZERO, was: Plan::still(HANG), bend: LAX, prop: None, plant: None, round: 0.0, open: false, numb: 0 };
         let forms = [0, 1].map(|i| {
             let s = [HAND_L, HAND_R][i];
             let c = w.bodies[p.seg[s] as usize].colliders[0];
@@ -258,7 +260,7 @@ impl Instinct {
         self.jolts.retain(|j| !j.over(tick, h));
         // A hand that has something to do lets go of the flinch.
         for (a, c) in self.arm.iter().zip(&self.chain) { if a.doing != Task::Hang { for &j in &c.joints { bend[j] *= 1.0 - a.share; tense[j] *= 1.0 - a.share; } } }
-        for (a, c) in self.arm.iter().zip(&self.chain) { if tick < a.numb { for &j in &c.joints { bend[j] *= 0.15; tense[j] *= 0.15; } } }
+        for (a, c) in self.arm.iter().zip(&self.chain) { if tick < a.numb { for &j in &c.joints[1..] { bend[j] *= 0.15; tense[j] *= 0.15; } } }
         for i in 0..JOINTS { p.muscles[i].jolt = bend[i]; }
 
         if p.shooter.is_none() {
@@ -314,9 +316,9 @@ impl Instinct {
             // A hit a finger's width away is another hit.
             self.rng = Rng::new(self.rng.next() ^ at.x.to_bits().rotate_left(17) ^ at.y.to_bits().rotate_left(31) ^ at.z.to_bits());
             let place = Place::new(p, x.segment, at, n, x.bones.iter().any(|b| b.broken));
-            let far = if place.on_leg() || place.part == Part::Hip { 0.025 } else if place.on_arm() { 0.012 } else { 0.0 };
+            let far = if place.on_leg() || place.part == Part::Hip { 0.025 } else { 0.0 };
             let hurt = (0.45 + 0.7 * x.pain).min(1.0);
-            let from = after(self.rng.range(0.055, 0.085) + far);
+            let from = after(self.rng.range(0.040, 0.070) + far);
             self.jolts.push(Jolt { from, size: hurt * self.rng.range(0.8, 1.2), hold: self.rng.range(0.09, 0.17), fade: self.rng.range(0.16, 0.32), bend: burst(&place, &mut self.rng) });
             self.fear = (self.fear + 0.5 + 0.3 * x.pain).min(1.0);
             // A wound says where it came from.
@@ -351,6 +353,7 @@ impl Instinct {
                     self.arm[i].task = Task::Guard(k);
                     // The hand is there before they know why. Some take it for a blow, and theirs comes only when they look.
                     let late = place.on_arm() && self.rng.f() < 0.3;
+                    self.arm[i].wakes = after(self.rng.range(0.09, 0.17));
                     self.arm[i].from = after(if late { self.rng.range(0.8, 1.8) } else { self.rng.range(0.22, 0.46) });
                     let then = if whole { Task::Hang } else { self.other_for(k) };
                     let b = &mut self.arm[1 - i];
@@ -539,7 +542,7 @@ impl Instinct {
         }
         // The knees go soft before they give.
         let pang = p.mien.pang(w.tick, w.rates.h);
-        let low = if self.sore.is_some() { 0.7 * self.low + 0.08 * self.failing(w) + 0.12 * pang } else { 0.0 };
+        let low = if self.sore.is_some() { 0.35 * self.low + 0.10 * self.failing(w) + 0.12 * pang } else { 0.0 };
         let legs = [13, 14, 17, 18].iter().map(|&j| p.muscles[j].cap_neg.x.min(p.muscles[j].cap_pos.x)).fold(1.0, f64::min) * p.vigor.min(1.0);
         if self.decide.map_or(false, |t| w.tick >= t) {
             self.decide = None;
@@ -856,7 +859,7 @@ impl Instinct {
         let palm = shape.grip - shape.palm * 0.016;
         let a = &mut self.arm[i];
         if let Some(x) = &mut a.prop { if !x.grip(&Reach { i, chain: &self.chain[i], shape, p }, w, &a.bend, a.task == Task::Brace, dt) { x.drop(w); a.prop = None; } }
-        let task = if w.tick >= self.arm[i].from { self.arm[i].task } else if matches!(self.arm[i].task, Task::Guard(_)) { Task::Ready } else { Task::Free };
+        let task = if w.tick >= self.arm[i].from { self.arm[i].task } else if matches!(self.arm[i].task, Task::Guard(_)) { if w.tick >= self.arm[i].wakes || self.arm[i].doing != Task::Ward { Task::Ready } else { Task::Ward } } else { Task::Free };
         let numb = w.tick < self.arm[i].numb;
         let shot = self.sore.map_or(false, |s| s.0.on_arm() && s.0.limb() == i);
         let task = if numb || shot && self.down { Task::Hang } else if task == Task::Free { self.arm[i].rest } else { task };
