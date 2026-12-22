@@ -395,7 +395,8 @@ impl Mesh {
         const SECTORS: usize = 8;
         const MOST: usize = 72;
         let step = (self.pos.len() / MOST) | 1;
-        let rocks: Vec<[f32; 3]> = self.pos.iter().step_by(step).copied().collect();
+        let mut rocks: Vec<[f32; 3]> = self.pos.iter().step_by(step).copied().collect();
+        rocks.sort_unstable_by(|a, b| b[2].total_cmp(&a[2]));
         let deepest = self.pos.iter().map(|p| p[2]).fold(0.0, f32::min);
         let top = self.pos.iter().map(|p| p[2]).fold(0.0, f32::max);
         self.sky = vec![[0.0, 0.0, 1.0]; self.pos.len()];
@@ -403,25 +404,18 @@ impl Mesh {
             return;
         }
         const DIRS: [[f32; 2]; SECTORS] = [[0.924, 0.383], [0.383, 0.924], [-0.383, 0.924], [-0.924, 0.383], [-0.924, -0.383], [-0.383, -0.924], [0.383, -0.924], [0.924, -0.383]];
+        /// Which of `DIRS` a rock lies toward: right of here, above, and wider than high as bits.
+        const SECTOR: [usize; 8] = [5, 6, 2, 1, 4, 7, 3, 0];
         for (p, sky) in self.pos.iter().zip(&mut self.sky) {
             let mut high = [0.0f32; SECTORS];
-            for q in &rocks {
+            // Highest first: what stands no higher than this shades nothing here.
+            for q in rocks.iter().take_while(|q| q[2] > p[2]) {
                 let (x, y, z) = (q[0] - p[0], q[1] - p[1], q[2] - p[2]);
                 let flat = x * x + y * y;
-                if z <= 0.0 || flat < 4e-7 {
+                if flat < 4e-7 {
                     continue;
                 }
-                let (ax, ay) = (x.abs(), y.abs());
-                let k = match (x > 0.0, y > 0.0, ax > ay) {
-                    (true, true, true) => 0,
-                    (true, true, false) => 1,
-                    (false, true, false) => 2,
-                    (false, true, true) => 3,
-                    (false, false, true) => 4,
-                    (false, false, false) => 5,
-                    (true, false, false) => 6,
-                    (true, false, true) => 7,
-                };
+                let k = SECTOR[(x > 0.0) as usize | ((y > 0.0) as usize) << 1 | ((x.abs() > y.abs()) as usize) << 2];
                 // Squared sine of the height it stands at.
                 high[k] = high[k].max(z * z / (flat + z * z));
             }
