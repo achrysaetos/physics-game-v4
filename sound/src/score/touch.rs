@@ -11,7 +11,7 @@ use super::{default_dims, hash_place, key, soft, FIXED, LOOSE, PAIR};
 impl Engine {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn impact(&mut self, t: f64, ids: (i32, i32), mats: (usize, usize), at: V3, p: [f32; 4], rng: &mut Rng, b: &Block) {
-        let [j, v, mass, radius] = [p[0].abs(), p[1].abs(), p[2].max(1e-5), p[3]];
+        let [j, v, mass, along] = [p[0].abs(), p[1].abs(), p[2].max(1e-5), p[3].clamp(-1.0, 1.0)];
         if j <= 0.0 {
             return;
         }
@@ -22,10 +22,9 @@ impl Engine {
             return;
         }
         let stiff = pair_stiffness(&ma, &mb);
-        let tip = if radius > 1e-4 { radius.min(0.05) } else { 1.5e-3 };
         // Grit and paste crush before stone bites, so rough floors give longer, duller contacts than tile.
         let crush = |m: &Mat, id: usize| if m.family == Family::Stone && self.mats.name(id) != "tile" { 1.7 } else { 1.0 };
-        let len = contact_time(mass, tip, stiff, v) * rng.range(0.88, 1.15) * crush(&ma, mats.0) * crush(&mb, mats.1);
+        let len = contact_time(mass, 5e-3, stiff, v) * rng.range(0.88, 1.15) * crush(&ma, mats.0) * crush(&mb, mats.1);
 
         let tiny = |m: &Mat, id: i32| id > 0 && (mass < 0.0022 || (matches!(m.family, Family::Glass | Family::Stone | Family::Board) && mass < 0.09));
         if tiny(&ma, ids.0) || tiny(&mb, ids.1) {
@@ -36,7 +35,8 @@ impl Engine {
             if id > 0 {
                 let lighter = other <= 0 || id == ids.0;
                 let mm = if lighter { mass } else { mass * 4.0 };
-                self.knock_loose(t, id, &m, mat, mm, j, len, at, rng);
+                let place = if lighter { 0.5 + 0.5 * along } else { hash_place(at) };
+                self.knock_loose(t, id, &m, mat, mm, j, len, at, place, rng);
             } else {
                 self.knock_fixed(t, &m, mat, j, len, at, rng);
             }
@@ -44,7 +44,7 @@ impl Engine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn knock_loose(&mut self, t: f64, id: i32, m: &Mat, mat: usize, mass: f32, j: f32, len: f32, at: V3, rng: &mut Rng) {
+    pub(super) fn knock_loose(&mut self, t: f64, id: i32, m: &Mat, mat: usize, mass: f32, j: f32, len: f32, at: V3, place: f32, rng: &mut Rng) {
         let known = self.known.get(&id).copied();
         let mass = known.map(|k| k.mass).unwrap_or(mass);
         let kind = kind_of(m, self.mats.name(mat), mass, known.as_ref());
@@ -68,7 +68,7 @@ impl Engine {
         }
         let g = self.loud(pa);
         let body = &mut self.bodies[i];
-        body.strike(t, len, j * g, 0.0, accel, rng.uni(), None);
+        body.strike(t, len, j * g, 0.0, accel, place, None);
         let chatter = match kind {
             Kind::Gun { .. } => 4,
             Kind::Tin { .. } => 2,

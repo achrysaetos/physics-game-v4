@@ -526,7 +526,11 @@ impl World {
                     let at = p.pts.iter().find(|q| q.touching).unwrap_or(&p.pts[0]);
                     let pos = kin[p.a as usize].x + at.ra;
                     if p.hit_v > 0.6 { self.knocks.push(Knock { a: p.a, b: p.b, ca: p.ca, cb: p.cb, ma: p.ma, mb: p.mb, pos, n: p.n, j: p.hit_j, v: p.hit_v, m }); }
-                    if self.record_events { self.events.push(Event::new(IMPACT, self.tick, p.a, p.b, p.ma, p.mb, pos, p.n, [p.hit_j, p.hit_v, m, 0.005])); }
+                    if self.record_events {
+                        let s = if ma != 0.0 && (mb == 0.0 || ma <= mb) { p.a } else { p.b } as usize;
+                        let along = self.bodies[s].along(kin[s].rot.transpose() * (pos - kin[s].x));
+                        self.events.push(Event::new(IMPACT, self.tick, p.a, p.b, p.ma, p.mb, pos, p.n, [p.hit_j, p.hit_v, m, along]));
+                    }
                 }
                 p.hit_t = -1.0;
                 p.hit_v = 0.0;
@@ -557,26 +561,27 @@ impl World {
 
     fn slides(&mut self) {
         let win = 1.0 / 240.0;
-        let h = self.rates.h;
         for &i in &self.active {
             let p = &mut self.pairs[i as usize];
+            let f = p.slide_n / win;
             if p.slide_n > 0.0 && p.touching {
-                let f = p.slide_n / win;
                 let v = p.slide_v / p.slide_n;
-                let at = &p.pts[0];
-                let pos = self.kin[p.a as usize].x + at.ra;
-                if v > 0.03 && f > 0.01 {
-                    self.events.push(Event::new(SLIDE, self.tick, p.a, p.b, p.ma, p.mb, pos, p.n, [f, v, 1e-4 * p.pts.len() as f64, win]));
+                let more = f - p.slide_f;
+                // Soles, cloth and flesh are heard for as long as they take up weight, not only when they slip.
+                let presses = p.hz <= 140.0 && more.abs() > 4.0 + 0.1 * f;
+                let pos = self.kin[p.a as usize].x + p.pts[0].ra;
+                if (v > 0.03 && f > 0.01) || presses {
+                    self.events.push(Event::new(SLIDE, self.tick, p.a, p.b, p.ma, p.mb, pos, p.n, [f, v, more, win]));
                 } else if p.crr > 0.0 && p.flat.is_some() {
                     let w = (self.kin[p.b as usize].w - self.kin[p.a as usize].w).length();
                     let r = self.colliders[p.ca as usize].round.or(self.colliders[p.cb as usize].round).map_or(0.005, |r| r.r0);
                     if w * r > 0.01 { self.events.push(Event::new(ROLL, self.tick, p.a, p.b, p.ma, p.mb, pos, p.n, [f, w * r, r, win])); }
                 }
             }
+            p.slide_f = f;
             p.slide_n = 0.0;
             p.slide_v = 0.0;
         }
-        let _ = h;
     }
 
     /// Put quiet islands to sleep.

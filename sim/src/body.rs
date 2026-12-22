@@ -49,6 +49,17 @@ pub struct Body {
     pub ang_damp: f64,
 }
 
+impl Body {
+    /// Where `r`, from the centre of mass in body axes, lies along the longest axis: -1 at one end, 1 at the other.
+    /// The length is that of the box with the same mass and inertia.
+    pub fn along(&self, r: V3) -> f64 {
+        let i = v3(self.inertia.x_axis.x, self.inertia.y_axis.y, self.inertia.z_axis.z);
+        let half = [i.y + i.z - i.x, i.z + i.x - i.y, i.x + i.y - i.z].map(|s| (1.5 * s.max(0.0) / self.m).sqrt());
+        let k = (0..3).fold(0, |a, b| if half[b] > half[a] { b } else { a });
+        (r[k] / half[k].max(1e-4)).clamp(-1.0, 1.0)
+    }
+}
+
 /// A turned part lying about: cartridge, case, screw. Axis is the shape's local +Y.
 /// `r0` is the radius at y = -h (case head), `r1` at y = +h (mouth).
 #[derive(Clone, Copy, Debug)]
