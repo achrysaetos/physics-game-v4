@@ -27,6 +27,8 @@ const GROUND: [f32; 7] = [0.99, 0.985, 0.98, 0.97, 0.95, 0.92, 0.88];
 /// Brick lies flush, glass lies back, sills and pilasters stand out: share of the front and depth in units of its relief.
 const LAYERS: [(f32, f32); 3] = [(0.5, 0.0), (0.3, 0.45), (0.2, -0.6)];
 const PATCHES: usize = 14;
+/// Times at which scattered sound enters the tail outdoors. Enough that it hisses rather than rattles.
+const ENTRIES: usize = 14;
 
 struct Cover {
     at: f32,
@@ -154,6 +156,8 @@ struct View<'a, 'b> {
     mat: Vec<[f32; 4]>,
     ground: [f32; 4],
     shop: [[f32; 4]; 6],
+    /// A path that keeps less than this in every band is dropped.
+    least: f32,
 }
 
 /// The box sound is mirrored in. The ground of a pocket is where it is under the path.
@@ -220,7 +224,8 @@ impl Outside {
     pub fn open(&mut self, slot: usize, text: &str, shop: &Room, m: &Materials) -> Result<(), String> {
         let j = Json::parse(text)?;
         let s = j.get("sound");
-        let (Some(lo), Some(hi)) = (s.get("lo").vec3(), s.get("hi").vec3()) else { return Err("the area has no box of air".into()) };
+        // A place without `sound` only counts: its things have numbers and sizes, and no air of their own.
+        let (lo, hi) = s.get("lo").vec3().zip(s.get("hi").vec3()).unwrap_or(([-1e4; 3], [1.0 - 1e4; 3]));
         if slot > self.areas.len() || (0..3).any(|k| hi[k] - lo[k] < 0.5) {
             return Err("areas are opened in order, each with some air in it".into());
         }
@@ -497,7 +502,7 @@ impl Outside {
     /// Energy a source of 1 Pa at 1 m leaves scattered between the fronts, how fast that thins out along the street, 1/m, and its decay time.
     /// Sound that house fronts scatter spreads along a street as heat does along a bar, and leaks into the sky.
     fn canyon(&self, space: usize, f: f32) -> (f32, f32, f32) {
-        let p = &self.pockets[space - 1];
+        let Some(p) = self.pockets.get(space - 1) else { return (0.0, 0.0, 1.0) };
         let (w, h) = (p.wide, p.high);
         let wall = absorb_at(&p.wall, f);
         let air = air_db_per_m(f) / 4.343;
@@ -521,10 +526,11 @@ impl Outside {
         (turned * level, (loss / spread).sqrt(), 0.85 * 13.8 / loss)
     }
 
-    /// How a door passes sound in the four bands.
+    /// How a door passes sound in the four bands. Whole shop glass follows its mass up to about 30 dB; above that a front leaks
+    /// at the coincidence of the glass, round the frames and under the door.
     fn passes(&self, shop: &Room, d: &Door, f: &[f32; 4]) -> [f32; 4] {
         match d.pane {
-            Some((i, mass)) if !shop.broken[i] => f.map(|f| (224.0 / (mass * f)).min(1.0)),
+            Some((i, mass)) if !shop.broken[i] => f.map(|f| (290.0 / (mass * f)).hypot(0.025).min(1.0)),
             _ => [1.0; 4],
         }
     }
@@ -618,9 +624,9 @@ impl Outside {
     }
 
     /// Which mirror images a space can make.
-    fn orders(&self, space: usize, deep: i32) -> Vec<[i32; 3]> {
+    fn orders(&self, space: usize, deep: i32, flutter: i32) -> Vec<[i32; 3]> {
         let shut = if space == 0 { [true; 6] } else { self.pockets[space - 1].shut };
-        let most = if space == 0 { deep } else { 8 };
+        let most = if space == 0 { deep } else { flutter.max(deep) };
         let span = |a: usize| match (shut[2 * a], shut[2 * a + 1]) {
             (true, true) => -most..=most,
             (true, false) => -1..=0,
@@ -632,7 +638,7 @@ impl Outside {
             for y in span(1) {
                 for z in span(2) {
                     let n = x.abs() + y.abs() + z.abs();
-                    let flutter = space > 0 && (x == 0 || z == 0) && y.abs() <= 1;
+                    let flutter = space > 0 && n <= flutter + 1 && (x == 0 || z == 0) && y.abs() <= 1;
                     if n > 0 && (n <= deep || flutter) {
                         out.push([x, y, z]);
                     }
@@ -718,7 +724,7 @@ impl Outside {
             let radius = v.f.map(|f| 0.7 * (C / f * d * (whole - d).max(0.0) / whole).sqrt());
             let w = self.face(v, h.space, face, p, &radius, !bounce);
             (0..4).for_each(|b| g[b] *= w[b]);
-            if g.iter().all(|g| *g < 1e-4) {
+            if g.iter().all(|g| *g < v.least) {
                 return None;
             }
             if bounce {
@@ -743,11 +749,15 @@ impl Outside {
         let me = self.within(s.room, here, s.me.pos, 0.05);
         let src = self.within(s.room, there, e.pos, 0.01);
         let early = if here > 0 && here == there { self.patches_of(here, src, me, &f) } else { vec![] };
-        self.sends(e, s, &f, (here, me), (there, src), &early);
+        self.sends(e, s, &f, (here, me), (there, src), &early[..early.len().min(PATCHES)]);
+        e.scatter = scatter(&early, len(sub(src, me)), e.pos);
         e.reach = if here == 0 && there == 0 { REACH } else { FAR };
         if here == 0 && there == 0 {
             return None;
         }
+        // A shot is followed through every return of the street; a step or a case is lost in the bed after the first few.
+        let muzzle = e.axis;
+        let (deep, flutter) = if muzzle.is_some() { (3, 8) } else { (2, 3) };
         let v = View {
             s,
             f,
@@ -755,6 +765,7 @@ impl Outside {
             mat: s.mats.list.iter().map(|m| f.map(|f| (1.0 - absorb_at(&m.absorb, f) - absorb_at(&SCATTER, f)).max(0.02).sqrt())).collect(),
             ground: f.map(|f| absorb_at(&GROUND, f).min(0.99)),
             shop: std::array::from_fn(|i| f.map(|f| s.room.mirror(i, f))),
+            least: if muzzle.is_some() { 1e-4 } else { 3e-3 },
         };
         // From the shop into the passage the way leads over the street.
         let relay = if here == there || self.joined(here, there) { None } else {
@@ -770,7 +781,6 @@ impl Outside {
         let round = if extra > 0.0 { v.f.map(|f| 1.0 / (3.0 + 40.0 * 0.5 * f / C).sqrt()) } else { [1.0; 4] };
         let last = unit(sub(ear, me), s.me.fwd);
 
-        let muzzle = e.axis;
         let mut out: Vec<Tap> = Vec::with_capacity(100);
         let mut shift = 0.0f32;
         let mut straight = 1.0f32;
@@ -813,7 +823,7 @@ impl Outside {
             let r = len(sub(src, me)).max(0.12);
             let g = self.trace(&v, &h, me, src, [0; 3], 6, 0.0, r).unwrap_or([0.0; 4]);
             push(r, unit(sub(src, me), s.me.fwd), unit(sub(me, src), [1.0, 0.0, 0.0]), g, &mut out);
-            for k in self.orders(here, 3) {
+            for k in self.orders(here, deep, flutter) {
                 let img = h.mirror(src, k);
                 let (to, r) = (sub(img, me), len(sub(img, me)).max(0.12));
                 if (r / C) as f64 > FAR + 0.2 {
@@ -825,7 +835,7 @@ impl Outside {
                     push(r + more, dir, flip(mul(dir, -1.0), k), g.map(|g| g * share), &mut out);
                 }
             }
-            for (i, r, g) in early {
+            for (i, r, g) in early.into_iter().take(PATCHES) {
                 let p = &self.pockets[here - 1].patches[i];
                 push(r, unit(sub(p.at, me), s.me.fwd), unit(sub(p.at, src), [1.0, 0.0, 0.0]), g.map(|g| g.sqrt() * r), &mut out);
             }
@@ -842,7 +852,7 @@ impl Outside {
                 push(len(sub(src, ear)), unit(sub(src, ear), s.me.fwd), unit(sub(ear, src), [1.0, 0.0, 0.0]), [1e-3, 1e-4, 1e-5, 1e-6], &mut out);
             }
             // The space the sound is made in answers, and is heard through the door.
-            for k in self.orders(there, 2) {
+            for k in self.orders(there, 2, flutter) {
                 let img = a.mirror(src, k);
                 for w in self.ways(&v, img, ear, there, near, 2) {
                     let r2 = len(sub(ear, w.q));
@@ -857,7 +867,7 @@ impl Outside {
                 }
             }
             // What comes through the door is answered by the space the ear is in.
-            for k in self.orders(near, 2) {
+            for k in self.orders(near, 2, flutter) {
                 let img = b.mirror(ear, k);
                 for w in self.ways(&v, src, img, there, near, 2) {
                     let r1 = len(sub(src, w.q));
@@ -893,7 +903,6 @@ impl Outside {
             (c1 > 0.0 && c2 > 0.0).then(|| (i, r1 + r2, share.map(|s| s * e)))
         }).collect();
         out.sort_by(|a, b| b.2[1].total_cmp(&a.2[1]));
-        out.truncate(PATCHES);
         out
     }
 
@@ -967,7 +976,12 @@ impl Outside {
             // The shop's own tone already holds the street as it comes through whole glass.
             ([[1.0; 4]; 2], toward(open(false)), toward(open(true)))
         } else {
-            let g = if self.joined(0, here) { self.seen(shop, me.pos, here, 0, &f, false) } else { self.seen(shop, me.pos, here, 1, &f, false).map(|g| 0.1 * g) };
+            let g = if self.joined(0, here) { self.seen(shop, me.pos, here, 0, &f, false) } else {
+                // Round the corner: out through the shop's front, then in at the mouth.
+                let mouth = self.doors.iter().find(|d| d.sides.contains(&here)).map_or(me.pos, |d| mul(add(d.lo, d.hi), 0.5));
+                let (a, b) = (self.seen(shop, mouth, 1, 0, &f, false), self.seen(shop, me.pos, here, 1, &f, false));
+                std::array::from_fn(|q| 2.0 * a[q] * b[q])
+            };
             (toward(g), [[1.0; 4]; 2], [[1.0; 4]; 2])
         };
         let mut x = [[0.0f32; MAX_BLOCK]; 2];
@@ -997,6 +1011,23 @@ fn facing(d: &Door, p: V3) -> (f32, f32, f32) {
     (spread(d), r, ((mid[d.axis] - p[d.axis]).abs() / r).max(0.08))
 }
 
+/// Shares the scattered sound out over a few of the ways it takes, in step with what each carries.
+fn scatter(ways: &[(usize, f32, [f32; 4])], straight: f32, at: V3) -> Vec<(f64, f32)> {
+    let mut r = Rng::new(mix(at.iter().fold(7, |h, x| h * 31 + (x * 2.0).round() as i64 as u64)));
+    let mut list: Vec<(f32, f32)> = ways.iter().map(|w| ((w.1 - straight).max(0.0) / C, w.2[1])).collect();
+    if list.is_empty() {
+        list = (0..ENTRIES).map(|i| (0.004 * i as f32, 1.0)).collect();
+    }
+    list.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let sum: f32 = list.iter().map(|l| l.1).sum::<f32>().max(1e-12);
+    (0..ENTRIES).map(|i| {
+        let mut left = (i as f32 + r.uni()) / ENTRIES as f32 * sum;
+        let t = list.iter().find(|l| { left -= l.1; left <= 0.0 }).unwrap_or(&list[list.len() - 1]).0;
+        // A front four metres wide smears what it sends over some milliseconds.
+        ((t + r.range(0.0, 0.012)) as f64, (1.0 / ENTRIES as f32).sqrt() * if r.uni() < 0.5 { -1.0 } else { 1.0 })
+    }).collect()
+}
+
 fn spread(d: &Door) -> f32 {
     (0..3).filter(|&k| k != d.axis).map(|k| d.hi[k] - d.lo[k]).product()
 }
@@ -1007,9 +1038,15 @@ fn apart_ends(all: &[Pocket], lo: V3, hi: V3, along: usize, side: usize) -> bool
 }
 
 impl Emitter {
-    /// Feeds the tail outdoors.
+    /// Feeds the tail outdoors, once for every way over a house front.
     pub fn feed_outside(&self, b: &Block, map: &TimeMap, wait: f64, out: &mut [f32; MAX_BLOCK]) {
-        self.feed_by(&self.send_out, b, map, wait, out);
+        let first = self.now.first().map_or(0.0, |t| t.delay);
+        for (late, g) in &self.scatter {
+            let back = map.w as f64 - map.span(b, first + wait + late).i0;
+            if back <= (self.size() - 2 * MAX_BLOCK) as f64 && map.w as f64 - back + 2.0 * MAX_BLOCK as f64 >= self.born as f64 {
+                self.feed_by(&self.send_out.map(|s| s * g), b, map, wait + late, out);
+            }
+        }
     }
 }
 

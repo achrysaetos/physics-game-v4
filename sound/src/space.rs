@@ -86,6 +86,8 @@ pub struct Emitter {
     pub send: [f32; 4],
     /// The same for the tail outdoors, when a place outside is open.
     pub send_out: [f32; 4],
+    /// When and how strongly its sound first reaches house fronts that scatter it, s after the direct sound.
+    scatter: Vec<(f64, f32)>,
     /// Longest path counted, s.
     pub reach: f64,
     /// Frames before this one were never written since it woke.
@@ -126,6 +128,7 @@ impl Emitter {
             fade: 0,
             send: [0.0; 4],
             send_out: [0.0; 4],
+            scatter: Vec::new(),
             reach: REACH,
             born: 0,
             live: false,
