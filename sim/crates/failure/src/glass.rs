@@ -552,7 +552,8 @@ impl Pane {
         if self.settled() {
             return out;
         }
-        out.crazed = self.swept(self.front()) - self.swept(before);
+        // Once it has run past every edge there is nothing left to sweep.
+        if before < 2.0 * self.spec.size.length() { out.crazed = self.swept(self.front()) - self.swept(before); }
         self.rest += dt;
         while self.rest >= H {
             self.rest -= H;

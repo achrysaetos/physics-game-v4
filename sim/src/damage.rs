@@ -452,9 +452,8 @@ impl Damage {
             w.events.push(Event::new(SHATTER, w.tick, i as u32, 0, 0, 0, f.o - f.v * (0.25 * s.pane.spec.size.y), f.n, [s.pane.spec.size.x * s.pane.spec.size.y, s.pane.shards.len() as f64, 0.0, 0.0]));
         }
         self.sort_shards(w.tick, i);
-        let ids = self.panes[i].defs.clone();
         for x in shed.freed {
-            w.debris.add(w.tick, ids[x.id], &x.shard.hull().verts, x.shard.mass(), x.shard.material as u16, (x.pos, x.rot), (x.vel, x.ang), Some(Arc::new(x.shard)));
+            w.debris.add(w.tick, self.panes[i].defs[x.id], &x.shard.hull().verts, x.shard.mass(), x.shard.material as u16, (x.pos, x.rot), (x.vel, x.ang), Some(Arc::new(x.shard)));
         }
         crate::gas::settle(w, &shed.grains, f.n, rng);
     }
