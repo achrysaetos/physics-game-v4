@@ -2,6 +2,7 @@
 pub mod bones;
 pub mod cage;
 pub mod flesh;
+pub mod hide;
 pub mod lanes;
 pub mod layer;
 
@@ -307,9 +308,8 @@ pub fn dress(w: &mut World, person: usize, file: &[u8]) -> bool {
 fn give(w: &mut World, person: usize, file: &[u8]) -> bool {
     let twin = w.people.iter().filter_map(|p| p.flesh.as_ref()).map(|f| f.give.clone()).find(|g| g.person == w.people[person].def.id);
     let Some(g) = twin.or_else(|| {
-        let (mut g, def) = (flesh::Give::read(file)?, &w.people[person].def);
-        if let Some(h) = &mut g.hide { h.fit(&[0, 1].map(|s| def.hand(s).fingers.map(|f| f.map(|p| p + def.joint([crate::person::HAND_L, crate::person::HAND_R][s]))))); }
-        Some(Arc::new(g))
+        let def = &w.people[person].def;
+        flesh::Give::read(file, &[0, 1].map(|s| def.hand(s).fingers.map(|f| f.map(|p| p + def.joint([HAND_L, HAND_R][s]))))).map(Arc::new)
     }) else { return false };
     w.people[person].flesh = Some(Box::new(flesh::Flesh::new(g)));
     true
