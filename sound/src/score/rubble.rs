@@ -47,11 +47,11 @@ impl Engine {
         let wall = n[1].abs() < 0.5;
         let clear = self.room.flight(add(at, mul(n, 0.02)), n).max(0.3);
         let out = if wall { 0.5f32.min(0.5 * clear) } else { 0.0 };
-        let floor = |d: f32, w: f32| [at[0] + n[0] * d + side[0] * w, 0.03, at[2] + n[2] * d + side[2] * w];
+        let floor = |d: f32, w: f32| [at[0] + n[0] * d + side[0] * w, 0.0, at[2] + n[2] * d + side[2] * w];
         let e0 = self.emitter(at, None);
         let spots = [floor(out, -0.45), floor(out * 2.2, 0.6)];
         let e = [e0, self.emitter(spots[0], None), self.emitter(spots[1], None)];
-        let mut list: Vec<Knock> = Vec::with_capacity(CRUMBS * 3);
+        let mut list: Vec<Knock> = Vec::with_capacity(CRUMBS * 6);
         let start = at[1].max(0.03);
         let roof = (self.room.hi[1] - start).max(0.05);
         for i in 0..CRUMBS {
@@ -60,13 +60,25 @@ impl Engine {
                 break;
             }
             let m = body(a) * rng.range(0.6, 1.4);
-            let land = |t: f32, v: f32, at: u8, hush: f32, rng: &mut Rng| {
-                let j = 1.35 * m * v;
-                let touch = s.touch * (m / (s.rho * 1.1e-8)).cbrt() * (5.0 / v.max(0.1)).powf(0.2) * rng.spread(0.45);
-                // A small body thrown into reverse: the push of a dipole.
-                let p = 2.6e-3 * j / (s.rho * touch * touch) * hush * rng.range(0.25, 1.0);
-                let (f, ring) = if s.ring.0 > 0.0 { (s.ring.0 / a * rng.range(0.6, 1.5), 0.35 * p) } else { (0.0, 0.0) };
-                Knock { t, w: 0.17 * touch, p, f, sigma: PI * f * s.ring.1 * rng.range(0.6, 1.6), ring, at }
+            let mut land = |t: f32, v: f32, at: u8, hush: f32, rng: &mut Rng| {
+                // Crumbs are angular: one corner after another comes down before they leave again.
+                let corners = if a > 0.35 * most { 1 + (rng.next() % 3) as usize } else { 1 };
+                let (mut t, mut j) = (t, 1.35 * m * v);
+                for _ in 0..corners {
+                    let touch = s.touch * (m / (s.rho * 1.1e-8)).cbrt() * (5.0 / v.max(0.1)).powf(0.2) * rng.spread(0.55);
+                    // A small body thrown into reverse: the push of a dipole.
+                    let p = 2.6e-3 * j / (s.rho * touch * touch) * hush * rng.range(0.25, 1.0);
+                    let (f, ring) = if s.ring.0 > 0.0 { (s.ring.0 / a * rng.range(0.6, 1.5), 0.35 * p) } else { (0.0, 0.0) };
+                    let w = 0.17 * touch;
+                    list.push(Knock { t, w, p, f, sigma: PI * f * s.ring.1 * rng.range(0.6, 1.6), ring, at });
+                    // What it lands on gives way for longer than the corner bites.
+                    if a > 0.5 * most {
+                        let slow = rng.range(3.0, 7.0);
+                        list.push(Knock { t, w: w * slow, p: 0.8 * p / slow, at, ..Default::default() });
+                    }
+                    t += a / (0.4 * v + 0.2) * rng.expo();
+                    j *= rng.range(0.2, 0.8);
+                }
             };
             if wall && rng.uni() < s.clings {
                 // Down the face, brushing it, then onto the pile at its foot.
@@ -74,9 +86,9 @@ impl Engine {
                 let fall = (2.0 * start / 9.81).sqrt() * rng.range(1.0, 1.5);
                 for _ in 0..2 {
                     let u = rng.uni().sqrt();
-                    list.push(land(t0 + fall * u, 1.5 + 2.0 * u, 0, 0.35, rng));
+                    land(t0 + fall * u, 1.5 + 2.0 * u, 0, 0.35, rng);
                 }
-                list.push(land(t0 + fall, 0.8 * (2.0 * 9.81 * start).sqrt(), 1, 1.0, rng));
+                land(t0 + fall, 0.8 * (2.0 * 9.81 * start).sqrt(), 1, 1.0, rng);
                 continue;
             }
             let (turn, lean) = (rng.range(0.0, 2.0 * PI), rng.range(s.open.0, s.open.1));
@@ -93,13 +105,13 @@ impl Engine {
                 // It meets what stands opposite first and drops from there.
                 let there = clear / along;
                 let height = (start + vy * there - 4.9 * there * there).max(0.02);
-                list.push(land(there, v * 0.8, 2, 0.5, rng));
+                land(there, v * 0.8, 2, 0.5, rng);
                 when = there + (2.0 * height / 9.81).sqrt();
                 hit = (2.0 * 9.81 * height).sqrt();
             }
             let spot = 1 + (dot(go, side) > 0.0) as u8;
             for _ in 0..4 {
-                list.push(land(when, hit, spot, 1.0, rng));
+                land(when, hit, spot, 1.0, rng);
                 hit *= rng.range(0.15, 0.5);
                 when += 2.0 * hit / 9.81;
                 if hit < 0.25 {

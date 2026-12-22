@@ -59,24 +59,24 @@ impl Engine {
                 list.push(Knock { t: STEP * rng.uni(), w, p, f, sigma, ring: 0.25 * p, at: 0 });
             }
             // The dice are now too wide for the frame. They shift and tick until the pane lets go.
-            for _ in 0..(8.0 + 45.0 * area).min(90.0) as usize {
-                let u = rng.expo();
-                let w = rng.log_range(4e-6, 26e-6);
-                let p = pa * k * 0.055 * rng.spread(0.9) * (-0.35 * u).exp();
-                let (f, sigma) = rings(rng.log_range(3000.0, 14_000.0), WEDGED, rng);
-                list.push(Knock { t: 0.0015 + 0.09 * u, w, p, f, sigma, ring: 0.3 * p, at: 0 });
+            for _ in 0..(8.0 + 85.0 * area).min(130.0) as usize {
+                let u = rng.expo().powf(1.4);
+                let w = rng.log_range(4e-6, 60e-6);
+                let p = pa * k * 0.07 * rng.spread(0.9) / (1.0 + u);
+                let (f, sigma) = rings(rng.log_range(1800.0, 14_000.0), WEDGED, rng);
+                list.push(Knock { t: 0.0015 + 0.10 * u, w, p, f, sigma, ring: 0.3 * p, at: 0 });
             }
         } else {
             // Long cracks part the pane into shards, which ring as soon as they are cut free.
             for _ in 0..(3.0 + 24.0 * area).min(40.0) as usize {
                 let w = rng.log_range(3e-6, 22e-6);
                 let p = pa * k * 0.42 * rng.spread(0.6) * if rng.next() & 1 == 0 { -1.0 } else { 1.0 };
-                let (f, sigma) = rings(rng.log_range(1500.0, 13_000.0), 0.5 * WEDGED, rng);
+                let (f, sigma) = rings(rng.log_range(700.0, 12_000.0), 0.5 * WEDGED, rng);
                 list.push(Knock { t: STEP * rng.uni(), w, p, f, sigma, ring: 0.4 * p, at: 0 });
             }
             // Edge against edge as they settle: a few shards chatter, each at its own pitches.
             for _ in 0..(2.0 + 5.0 * area).min(9.0) as usize {
-                let own = [rng.log_range(900.0, 3200.0), rng.log_range(2400.0, 6500.0), rng.log_range(4500.0, 12_000.0)];
+                let own = [rng.log_range(600.0, 3200.0), rng.log_range(2400.0, 6500.0), rng.log_range(4500.0, 12_000.0)];
                 let (mut when, mut gap) = (0.003 + 0.05 * rng.expo(), rng.log_range(0.006, 0.03));
                 let mut p = pa * k * 0.11 * rng.spread(0.6);
                 for _ in 0..7 {
