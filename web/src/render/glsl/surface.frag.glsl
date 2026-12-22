@@ -34,6 +34,9 @@ uniform float uNormalScale;
 uniform float uDust;
 uniform int uClass;
 uniform float uAlphaCut;
+#ifdef SKINNED
+uniform vec3 uSunDir;
+#endif
 #ifdef MAP
 uniform sampler2D uMap;
 #endif
@@ -152,6 +155,11 @@ void main() {
     vec3 bump = layerSurface(s, vLayer, vLocal);
     s.n = normalize(ng + qrot(vTurn, bump));
   }
+#endif
+
+#ifdef SKINNED
+  // Where the sun only grazes cloth or skin, threads and pores lie in each other's shade.
+  s.n = normalize(mix(ng, s.n, smoothstep(0.03, 0.35, abs(dot(ng, uSunDir)))));
 #endif
 
 #ifdef MARKS_WORLD

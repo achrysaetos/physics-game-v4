@@ -72,8 +72,9 @@ float sunHard(vec3 p) {
   if (any(lessThan(c.xy, vec2(0.0))) || any(greaterThan(c.xy, vec2(1.0)))) return 0.0;
   return textureLod(uSunDepth, c.xy, 0.0).r >= c.z - 0.0004 ? sunGlass(c) : 0.0;
 }
-/** Share of the sun's disc in sight, and the half-width in metres of the soft edge there. */
-vec2 sunSoft(vec3 p, vec3 n, vec2 px, int taps) {
+#define SKIN_BLUR 0.0023     // half-width in metres of a sharp edge seen in red light that has been through skin
+/** Share of the sun's disc in sight, and the half-width in metres of the soft edge there, never less than `blur`. */
+vec2 sunSoft(vec3 p, vec3 n, vec2 px, int taps, float blur) {
   // `n` is the face's own normal: across the filter the surface itself recedes along the light by `slope`.
   vec3 nl = vec3(dot(n, uSunRight), dot(n, uSunUp), -dot(n, uSunDir));
   vec2 slope = clamp(-nl.xy / min(nl.z, -0.03), vec2(-14.0), vec2(14.0));
@@ -93,7 +94,7 @@ vec2 sunSoft(vec3 p, vec3 n, vec2 px, int taps) {
   if (count < 0.5) return vec2(sunGlassSoft(c, p, phi), 0.0);
   // Covered as far out as the widest edge reaches.
   if (count > 11.5 && sum / 12.0 * SUN_TAN < wide * 0.6) return vec2(0.0);
-  float radius = max(sum / count * SUN_TAN, uSunScale.w * 1.1);
+  float radius = length(vec2(max(sum / count * SUN_TAN, uSunScale.w * 1.1), blur));
   float lit = 0.0;
   // Simplified shapes stray a little from the ones that cast.
   float bias = (0.002 + 0.3 * distance(p, uCam) * 2.0 * uProjInfo.y * uRes.w + 0.0016 * (abs(slope.x) + abs(slope.y))) / uSunScale.z;
