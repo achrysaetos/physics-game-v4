@@ -2,6 +2,7 @@
 pub mod anatomy;
 pub mod balance;
 pub mod def;
+pub mod mind;
 pub mod policy;
 pub mod sense;
 
@@ -69,9 +70,9 @@ pub struct Person {
     pub tone: f64,
     /// Global multiplier on strength (fitness, blood loss).
     pub vigor: f64,
-    /// Co-contraction of legs, trunk and arms.
-    pub brace: [f64; 3],
-    brace_lag: [f64; 3],
+    /// Co-contraction of left leg, trunk, arms and right leg.
+    pub brace: [f64; 4],
+    brace_lag: [f64; 4],
     pub weight: f64,
     pub leg: f64,
     /// Centre of each sole from its ankle, and half its usable breadth and length, measured on the hulls.
@@ -86,6 +87,9 @@ pub struct Person {
     pub action: Vec<f32>,
     pub policy: Option<Arc<Policy>>,
     pub balance: balance::Balance,
+    pub mind: mind::Mind,
+    pub drives: mind::Drives,
+    build: Option<Arc<mind::Build>>,
     pub reflex_gain: f64,
     past: Vec<[V3; JOINTS]>,
     past_i: usize,
@@ -149,9 +153,10 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
     let mut p = Person {
         sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
         cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
-        tone: 1.0, vigor: 1.0, brace: [1.0; 3], brace_lag: [1.0; 3], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
-        action: vec![], policy: None, balance: Default::default(), reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false,
+        tone: 1.0, vigor: 1.0, brace: [1.0; 4], brace_lag: [1.0; 4], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
+        action: vec![], policy: None, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false,
     };
+    p.build = Some(Arc::new(p.build(w)));
     p.action = vec![0.0; p.act.len() + 3];
     p.pose(w, pos, yaw);
     w.sleep_now_dirty();
@@ -206,6 +211,8 @@ impl Person {
         let low = self.lowest(w);
         for &b in &self.seg { w.kin[b as usize].x.y += pos.y - low; }
         self.history.clear();
+        self.mind = mind::Mind::new(mind::DELAY);
+        for (i, &(j, k)) in self.act.iter().enumerate() { self.mind.last[i] = ((self.muscles[j].lag[k] - self.rest_c[i]) / self.scale[i]) as f32; }
         self.balance.rng = Rng::new(self.id as u64 * 7919 + 17);
         self.balance.reset();
         self.balance.floor = pos.y;
@@ -259,7 +266,7 @@ impl Person {
         let ms = w.rates.muscles;
         if w.tick % w.rates.collide == 0 { self.feel(w); }
         let brain = ((0.02 / h).round() as u64).max(1);
-        if !self.external && (w.tick + (self.id as u64 * 7 % 10) * (brain / 10)) % brain == 0 {
+        if self.policy.as_ref().is_some_and(|p| p.inputs() == mind::OBS) { self.live(w); } else if !self.external && (w.tick + (self.id as u64 * 7 % 10) * (brain / 10)) % brain == 0 {
             self.sense(w);
             self.think(w);
             if let Some(p) = self.policy.clone() {
@@ -271,6 +278,44 @@ impl Person {
             } else if self.balance.on { self.act_on(&vec![0.0; self.act.len() + 3]); }
         }
         if w.tick % ms == 0 { self.activate(w, h * ms as f64); }
+    }
+
+    /// The learned controller: feel at 60 Hz, decide at 30.
+    fn live(&mut self, w: &World) {
+        let sense = ((1.0 / mind::SENSE_HZ / w.rates.h).round() as u64).max(1);
+        let think = sense * (mind::SENSE_HZ / mind::THINK_HZ).round() as u64;
+        let t = w.tick + self.id as u64 * 7 % 10 * (think / 10);
+        if t % sense != 0 && !self.mind.frames.is_empty() { return; }
+        let build = self.build.clone().expect("built at spawn");
+        let n = self.load_n.max(1) as f64;
+        for s in 0..SEGS { self.load[s] = self.load_acc[s] / n / self.weight; self.load_acc[s] = 0.0; }
+        self.load_n = 0;
+        let snap = self.snap(w);
+        self.mind.feel(mind::frame(&build, &snap));
+        if t % think != 0 { return; }
+        self.drives.vel = self.cmd.vel;
+        self.drives.heading = self.cmd.heading;
+        self.drives.crouch = self.cmd.crouch;
+        let mut o = [0f32; mind::OBS];
+        self.mind.observe(&build, &snap, &self.drives, &|j| (self.muscles[j].cap_neg + self.muscles[j].cap_pos).element_sum() / 6.0, self.vigor, self.tone, &|j, k| self.muscles[j].lag[k], &mut o);
+        for x in o.iter_mut() { *x = x.clamp(-10.0, 10.0); }
+        let mut a = std::mem::take(&mut self.action);
+        if let Some(p) = &self.policy { p.eval(&o, &mut a); }
+        for (i, x) in a.iter().enumerate() { self.mind.last[i] = x.clamp(-3.0, 3.0); }
+        for (i, &(j, k)) in build.act.iter().enumerate() { self.muscles[j].want[k] = mind::target(&build, &a, i); }
+        for (i, g) in [(0, 0), (1, 3), (2, 1), (3, 2)] { self.brace[g] = mind::brace(&a, i); }
+        self.action = a;
+    }
+
+    pub fn build(&self, w: &World) -> mind::Build {
+        mind::Build { m: self.seg.map(|b| w.bodies[b as usize].m), mass: self.def.mass, leg: self.leg, height: self.def.height, act: self.act.clone(), rest_c: self.rest_c.clone(), scale: self.scale.clone() }
+    }
+
+    pub fn snap(&self, w: &World) -> mind::Snap {
+        let k = |s: usize| &w.kin[self.seg[s] as usize];
+        let j = |i: usize| &w.joints[self.joint[i] as usize];
+        mind::Snap { o: std::array::from_fn(|s| w.origin(self.seg[s])), com: std::array::from_fn(|s| k(s).x), q: std::array::from_fn(|s| k(s).q), v: std::array::from_fn(|s| k(s).v), w: std::array::from_fn(|s| k(s).w),
+            c: std::array::from_fn(|i| j(i).c), cdot: std::array::from_fn(|i| j(i).cdot), load: self.load, floor: self.balance.floor }
     }
 
     /// Ground and object loads on each segment, averaged between control steps.
@@ -329,11 +374,12 @@ impl Person {
         }
         let n = self.act.len();
         for i in 0..3 { self.brace[i] = ((1.0 + 0.5 * a[n + i] as f64) * if i == 0 { self.balance.firm } else { 1.0 }).clamp(0.35, 1.8); }
+        self.brace[3] = self.brace[0];
     }
 
     fn activate(&mut self, w: &mut World, dt: f64) {
         let k_lag = dt / 0.040;
-        for i in 0..3 { self.brace_lag[i] += (self.brace[i] - self.brace_lag[i]) * k_lag; }
+        for i in 0..4 { self.brace_lag[i] += (self.brace[i] - self.brace_lag[i]) * k_lag; }
         let old = self.past[self.past_i];
         let mut now = [V3::ZERO; JOINTS];
         for i in 0..JOINTS {
@@ -343,7 +389,7 @@ impl Person {
             let want = m.want + (m.over - m.want) * m.over_w;
             m.lag += (want - m.lag) * k_lag;
             let s = i + 1;
-            let b = if s >= 14 { self.brace_lag[0] } else if s <= 5 { self.brace_lag[1] } else { self.brace_lag[2] };
+            let b = if s >= 18 { self.brace_lag[3] } else if s >= 14 { self.brace_lag[0] } else if s <= 5 { self.brace_lag[1] } else { self.brace_lag[2] };
             let live = self.tone * self.vigor;
             let reflex = (old[i] * self.reflex_gain * self.tone).clamp(V3::splat(-0.2), V3::splat(0.2));
             j.target = m.lag - reflex;
