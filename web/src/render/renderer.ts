@@ -1,0 +1,296 @@
+import * as THREE from 'three';
+import { Pass, depthTexture, glsl, kelvinRGB, target, u, type Uniforms } from './gl';
+import lightChunk from './glsl/light.glsl?raw';
+import probesChunk from './glsl/probes.glsl?raw';
+import postChunk from './glsl/post.glsl?raw';
+import lightingFs from './glsl/lighting.frag.glsl?raw';
+import aoFs from './glsl/ao.frag.glsl?raw';
+import aoFilterFs from './glsl/aofilter.frag.glsl?raw';
+import ssrFs from './glsl/ssr.frag.glsl?raw';
+import compositeFs from './glsl/composite.frag.glsl?raw';
+import taaFs from './glsl/taa.frag.glsl?raw';
+import bloomDownFs from './glsl/bloomdown.frag.glsl?raw';
+import bloomUpFs from './glsl/bloomup.frag.glsl?raw';
+import toneFs from './glsl/tone.frag.glsl?raw';
+import type { CameraState, CutGroup, DebugView, FrameInput, PickResult, RenderOptions, RoomSpec, WorldDefs } from './frame';
+import { STRIDE } from './frame';
+import { ProbeGi } from './gi';
+import { MarkTable } from './marks';
+import { PoseTable } from './poses';
+import { SunShadow, draw } from './sun';
+import { SurfaceFactory, type Batch } from './surfaces';
+import { View } from './view';
+import { loadWorld } from './world';
+
+export interface Renderer {
+  render(frame: FrameInput, camera: CameraState, options?: RenderOptions): void;
+  resize(width: number, height: number, scale?: number): void;
+  resetHistory(): void;
+  pick(x: number, y: number): PickResult | null;
+  /** Averages `samples` jittered frames of a frozen moment. */
+  capture(frame: FrameInput, camera: CameraState, options?: RenderOptions & { samples?: number }): void;
+  readonly readyPromise: Promise<void>;
+  readonly three: THREE.WebGLRenderer;
+}
+
+const DEBUG: Record<DebugView, number> = { albedo: 1, normal: 2, rough: 3, irradiance: 4, ao: 5, sun: 6, ssr: 7, velocity: 9, air: 10, flash: 11 };
+
+export function createRenderer(canvas: HTMLCanvasElement, assetsBase: string): Renderer {
+  return new ShopRenderer(canvas, assetsBase);
+}
+
+class ShopRenderer implements Renderer {
+  readonly three: THREE.WebGLRenderer;
+  private readonly view = new View();
+  private readonly sun = new SunShadow();
+  private readonly marks = new MarkTable();
+  private readonly poses = new PoseTable();
+  private readonly gi: ProbeGi;
+  private readonly factory: SurfaceFactory;
+  private readonly shared: Uniforms;
+  private readonly lightU: Uniforms;
+  private readonly scene = new THREE.Scene();
+  private batches: Batch[] = [];
+  private world: WorldDefs | null = null;
+  private pending: Promise<void> = Promise.resolve();
+  private settled!: () => void;
+  readonly readyPromise = new Promise<void>((done) => { this.settled = done; });
+
+  private outW = 0; private outH = 0; private w = 0; private h = 0;
+  private g!: THREE.WebGLRenderTarget; private depth!: THREE.DepthTexture;
+  private aoRaw!: THREE.WebGLRenderTarget; private ao!: THREE.WebGLRenderTarget;
+  private lit!: THREE.WebGLRenderTarget; private ssr!: THREE.WebGLRenderTarget; private hdr!: THREE.WebGLRenderTarget;
+  private history!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
+  private bloom: THREE.WebGLRenderTarget[] = [];
+  private occlusion!: THREE.WebGLRenderTarget; private air!: THREE.WebGLRenderTarget;
+
+  private readonly pass: Record<'ao' | 'aoFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'down' | 'up' | 'tone', Pass>;
+  private readonly tex: Record<'gAlbedo' | 'gNormal' | 'gMotion' | 'gIndirect' | 'gParams' | 'gDepth' | 'uAo' | 'uRaw' | 'uLit' | 'uSsr' | 'uOcclusion' | 'uAir', THREE.IUniform<THREE.Texture | null>>;
+  private readonly flashU: Uniforms;
+  private readonly probesU: Uniforms;
+  private readonly debug = u(0);
+  private readonly out = u(new THREE.Vector2());
+  private frame = 0;
+  private reset = true;
+  private lastTime = NaN;
+  private lastEv = 0;
+  private prev: { bodies: Float32Array; rounds: Float32Array; shards: Float32Array; guns: Float32Array[]; bones: Float32Array[] } | null = null;
+  private giDirty = true;
+
+  constructor(canvas: HTMLCanvasElement, private readonly assetsBase: string) {
+    const r = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+    r.autoClear = false;
+    r.info.autoReset = false;
+    r.setPixelRatio(1);
+    r.setClearColor(0x000000, 0);
+    this.three = r;
+
+    const pixel = (v: number[]) => { const t = new THREE.DataTexture(new Float32Array(v), 1, 1, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; return t; };
+    this.shared = { ...this.view.uniforms, ...this.marks.uniforms, uPoses: this.poses.uniform, uBones: u<THREE.Texture | null>(null) };
+    const cube = new THREE.WebGLCubeRenderTarget(1, { type: THREE.HalfFloatType });
+    this.flashU = { uFlashDistance: u(cube.texture), uFlashPos: u(new THREE.Vector3()), uFlashDir: u(new THREE.Vector3(1, 0, 0)), uFlashI: u(new THREE.Vector3()), uFlashSize: u(0.02) };
+    this.lightU = {
+      ...this.shared,
+      uSunDepth: u(this.sun.map), uSunGlass: u<THREE.Texture>(pixel([2, 1, 0, 0])), uSunMatrix: u(this.sun.matrix), uSunScale: u(this.sun.scale), uSunDir: u(this.sun.dir), uSunE: u(new THREE.Vector3()),
+      uFlashOn: u(0), uGi: u<THREE.Texture | null>(null), uFlashGi: u<THREE.Texture | null>(null),
+    };
+    this.gi = new ProbeGi(this.lightU, this.flashU);
+    this.lightU.uGi!.value = this.gi.sun.texture;
+    this.lightU.uFlashGi!.value = this.gi.flash.texture;
+    this.probesU = {
+      uProbes: u<THREE.Texture | null>(null), uProbePos: u(Array.from({ length: 6 }, () => new THREE.Vector4())), uProbeCount: u(0), uProbeMips: u(1), uProbeScale: u(1),
+      uRoomMin: u(new THREE.Vector3()), uRoomMax: u(new THREE.Vector3()),
+    };
+    const empty = new THREE.DataArrayTexture(new Uint8Array(4), 1, 1, 1); empty.needsUpdate = true;
+    this.probesU.uProbes!.value = empty;
+
+    this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, {}, () => u<THREE.Texture | null>(this.blank()));
+    const t = () => u<THREE.Texture | null>(null);
+    this.tex = { gAlbedo: t(), gNormal: t(), gMotion: t(), gIndirect: t(), gParams: t(), gDepth: t(), uAo: t(), uRaw: t(), uLit: t(), uSsr: t(), uOcclusion: t(), uAir: t() };
+    const all = { ...this.lightU, ...this.tex, ...this.flashU, ...this.probesU, uDebug: this.debug, uOutSize: this.out };
+    this.pass = {
+      ao: new Pass('ao', glsl(aoFs), { ...all, uRadius: u(0.42) }),
+      aoFilter: new Pass('ao-filter', glsl(aoFilterFs), all),
+      light: new Pass('lighting', glsl(lightChunk, lightingFs), { ...all, uBackdrop: u(new THREE.Color(0.004, 0.004, 0.005)) }),
+      ssr: new Pass('ssr', glsl(ssrFs), all),
+      composite: new Pass('composite', glsl(lightChunk, probesChunk, compositeFs), all),
+      taa: new Pass('taa', glsl(postChunk, taaFs), { ...all, uColor: t(), uHistory: t(), uStill: u(0), uReset: u(1), uHistoryScale: u(1) }),
+      down: new Pass('bloom-down', glsl(bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
+      up: new Pass('bloom-up', glsl(bloomUpFs), { ...all, uSource: t(), uWeight: u(0.5) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
+      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, uSource: t(), uBloom: t(), uGrain: u(0.012), uSquashed: u(1) }),
+    };
+    this.pass.up.material.blendDst = THREE.OneFactor;
+    this.resize(canvas.width || 1280, canvas.height || 800);
+  }
+
+  private blankTex: THREE.Texture | null = null;
+  private blank(): THREE.Texture {
+    if (!this.blankTex) { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true; this.blankTex = t; }
+    return this.blankTex;
+  }
+
+  resize(width: number, height: number, scale = 1): void {
+    const w = Math.max(16, Math.round(width * scale)), h = Math.max(16, Math.round(height * scale));
+    if (width === this.outW && height === this.outH && w === this.w && h === this.h) return;
+    this.outW = width; this.outH = height; this.w = w; this.h = h;
+    this.three.setSize(width, height, false);
+    for (const rt of [this.g, this.aoRaw, this.ao, this.lit, this.ssr, this.hdr, this.occlusion, this.air, ...(this.history ?? []), ...this.bloom]) rt?.dispose();
+    const half = THREE.HalfFloatType, near = THREE.NearestFilter, w2 = Math.ceil(w / 2), h2 = Math.ceil(h / 2);
+    this.depth = depthTexture(w, h);
+    this.g = target(w, h, [
+      { type: THREE.UnsignedByteType, filter: near }, { type: half, filter: near }, { type: half, filter: near },
+      { type: half, filter: near }, { type: THREE.UnsignedByteType, filter: near },
+    ], this.depth);
+    this.aoRaw = target(w2, h2, [{ type: half, format: THREE.RGFormat, filter: near }]);
+    this.ao = target(w, h, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }]);
+    this.lit = target(w, h, [{}]);
+    this.ssr = target(w2, h2, [{}]);
+    this.hdr = target(w, h, [{}]);
+    this.history = [target(width, height, [{}]), target(width, height, [{}])];
+    this.occlusion = target(w2, h2, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }]);
+    this.air = target(w2, h2, [{}]);
+    this.bloom = [];
+    for (let i = 0, bw = width, bh = height; i < 6; i++) { bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); this.bloom.push(target(bw, bh, [{}])); }
+    const [a, n, m, e, p] = this.g.textures;
+    this.tex.gAlbedo.value = a!; this.tex.gNormal.value = n!; this.tex.gMotion.value = m!; this.tex.gIndirect.value = e!; this.tex.gParams.value = p!;
+    this.tex.gDepth.value = this.depth; this.tex.uRaw.value = this.aoRaw.texture; this.tex.uAo.value = this.ao.texture;
+    this.tex.uLit.value = this.lit.texture; this.tex.uSsr.value = this.ssr.texture; this.tex.uOcclusion.value = this.occlusion.texture; this.tex.uAir.value = this.air.texture;
+    this.out.value.set(width, height);
+    this.reset = true;
+  }
+
+  resetHistory(): void { this.reset = true; this.view.reset(); this.prev = null; }
+
+  private setWorld(world: WorldDefs): void {
+    this.world = world;
+    const room = world.room;
+    this.sun.fit(room);
+    (this.probesU.uRoomMin!.value as THREE.Vector3).set(-room.size[0] / 2, 0, -room.size[2] / 2);
+    (this.probesU.uRoomMax!.value as THREE.Vector3).set(room.size[0] / 2, room.size[1], room.size[2] / 2);
+    const west = room.panes.filter((p) => p.pos[0] < -room.size[0] / 2);
+    const open = (z: number, y: number) => {
+      // Share of a 0.75 m patch of the west wall that is window.
+      let a = 0;
+      for (const p of west) {
+        const oz = Math.max(0, Math.min(z + 0.375, p.pos[2] + p.size[0] / 2) - Math.max(z - 0.375, p.pos[2] - p.size[0] / 2));
+        const oy = Math.max(0, Math.min(y + 0.4, p.pos[1] + p.size[1] / 2) - Math.max(y - 0.4, p.pos[1] - p.size[1] / 2));
+        a += (oz * oy) / (0.75 * 0.8);
+      }
+      return Math.min(a, 1);
+    };
+    this.gi.setShell(room.size, [
+      { n: [0, 1, 0], color: [0.36, 0.34, 0.31] }, { n: [0, -1, 0], color: [0.42, 0.38, 0.33] },
+      { n: [1, 0, 0], color: [0.4, 0.36, 0.32], open }, { n: [-1, 0, 0], color: [0.58, 0.55, 0.49] },
+      { n: [0, 0, 1], color: [0.5, 0.46, 0.41] }, { n: [0, 0, -1], color: [0.58, 0.55, 0.49] },
+    ]);
+    this.giDirty = true;
+    this.pending = loadWorld(world, this.assetsBase, this.factory, this.poses).then((batches) => {
+      if (this.world !== world) return;
+      this.batches = batches;
+      this.reset = true; this.giDirty = true;
+      this.settled();
+    });
+  }
+
+  private exposure(ev: number, room: RoomSpec): void {
+    const k = 1 / (1.2 * 2 ** ev);
+    this.view.uniforms.uExposure!.value = k;
+    const c = kelvinRGB(room.sun.kelvin), e = room.sun.lux * k * 0.74;
+    (this.lightU.uSunE!.value as THREE.Vector3).set(c.r * e, c.g * e, c.b * e);
+    const s = kelvinRGB(6200), l = 5200 * k * 0.74;
+    this.gi.skyL.value.setRGB(s.r * l, s.g * l, s.b * l);
+    if (ev !== this.lastEv) { this.giDirty = true; this.reset = true; this.lastEv = ev; }
+  }
+
+  private cuts(options: RenderOptions): void {
+    const room = this.world!.room, cam = this.view.camera.position, H = room.size[1];
+    const auto = (nx: number, nz: number, d: number) => {
+      const v = new THREE.Vector2(cam.x - nx * d, cam.z - nz * d);
+      return THREE.MathUtils.smoothstep((v.x * nx + v.y * nz) / Math.max(v.length(), 0.01), -0.05, 0.12);
+    };
+    const amount: Record<CutGroup, number> = {
+      west: auto(-1, 0, room.size[0] / 2), east: auto(1, 0, room.size[0] / 2), north: auto(0, -1, room.size[2] / 2), south: auto(0, 1, room.size[2] / 2),
+      ceiling: cam.y > H ? 1 : 0, partition: 0,
+    };
+    for (const g of Object.keys(amount) as CutGroup[]) {
+      const a = options.cut?.[g] ?? amount[g];
+      const top = g === 'ceiling' ? H + 1 : H - 0.004, low = g === 'ceiling' ? -1 : 0.16;
+      this.factory.cutPlanes[g].value.set(0, 1, 0, THREE.MathUtils.lerp(top, low, a));
+    }
+  }
+
+  render(frame: FrameInput, camera: CameraState, options: RenderOptions = {}): void {
+    if (frame.world !== this.world) this.setWorld(frame.world);
+    const r = this.three, room = frame.world.room;
+    r.info.reset();
+    this.frame++;
+    this.exposure(options.ev ?? 9.5, room);
+    if (frame.time < this.lastTime) this.resetHistory();
+    this.view.update(camera, room, this.w, this.h, this.frame);
+    this.view.uniforms.uTime!.value = frame.time;
+    const still = this.view.still && frame.dt === 0 && !this.reset;
+    this.debug.value = options.debug ? DEBUG[options.debug] : 0;
+    this.cuts(options);
+
+    this.marks.update(frame.marks);
+    this.uploadPoses(frame);
+
+    this.sun.render(r, this.batches);
+    if (this.giDirty) { this.gi.solve(r, 'sun', 4); this.giDirty = false; }
+
+    draw(r, this.scene, this.view.camera, this.g, this.batches, (b) => b.gbuffer, true);
+    this.pass.ao.run(r, this.aoRaw);
+    this.pass.aoFilter.run(r, this.ao);
+    r.setClearColor(0xffffff, 1); r.setRenderTarget(this.occlusion); r.clear(true, false, false);
+    r.setClearColor(0x000000, 1); r.setRenderTarget(this.air); r.clear(true, false, false);
+    r.setClearColor(0x000000, 0);
+    this.pass.light.run(r, this.lit);
+    this.pass.ssr.run(r, this.ssr);
+    this.pass.composite.run(r, this.hdr);
+
+    const [now, last] = this.history;
+    const tu = this.pass.taa.material.uniforms;
+    tu.uColor!.value = this.hdr.texture; tu.uHistory!.value = last.texture;
+    tu.uStill!.value = still ? 1 : 0; tu.uReset!.value = this.reset ? 1 : 0;
+    this.pass.taa.run(r, now);
+    this.history = [last, now];
+
+    this.post(now.texture);
+    this.reset = false;
+    this.lastTime = frame.time;
+    this.remember(frame);
+  }
+
+  private post(source: THREE.Texture): void {
+    const r = this.three, d = this.pass.down.material.uniforms, up = this.pass.up.material.uniforms, t = this.pass.tone.material.uniforms;
+    let from = source;
+    this.bloom.forEach((b, i) => { d.uSource!.value = from; d.uFirst!.value = i === 0 ? 1 : 0; this.pass.down.run(r, b); from = b.texture; });
+    for (let i = this.bloom.length - 1; i > 0; i--) { up.uSource!.value = this.bloom[i]!.texture; this.pass.up.run(r, this.bloom[i - 1]!); }
+    t.uSource!.value = source; t.uBloom!.value = this.bloom[0]!.texture;
+    this.pass.tone.run(r, null);
+  }
+
+  private uploadPoses(f: FrameInput): void {
+    const w = f.world, p = this.poses, prev = this.prev;
+    p.begin();
+    p.add(f.bodies.length / STRIDE.bodies, (i) => `body:${w.bodyMeshes[f.bodies[i * STRIDE.bodies]!]}`, f.bodies, prev?.bodies ?? null, STRIDE.bodies, 1, (i) => this.marks.run(i));
+    p.add(f.rounds.length / STRIDE.rounds, (i) => `round:${f.rounds[i * STRIDE.rounds]}`, f.rounds, prev?.rounds ?? null, STRIDE.rounds, 1, (i) => f.rounds[i * STRIDE.rounds + 8]!);
+    p.add(f.shards.length / STRIDE.shards, (i) => `shard:${f.shards[i * STRIDE.shards]}`, f.shards, prev?.shards ?? null, STRIDE.shards, 1, () => 0);
+    f.guns.forEach((g, i) => p.add(g.length / 7, (k) => `gun:${w.guns[i]!.id}:${k}`, g, prev?.guns[i] ?? null, 7, 0, () => 0, (k) => i * 64 + k));
+    f.people.forEach((q, i) => p.add(22, (k) => `limb:${w.people[i]}:${k}`, q.bones, prev?.bones[i] ?? null, 7, 0, () => 0, (k) => i * 32 + k));
+    p.end();
+  }
+  private remember(f: FrameInput): void {
+    this.prev = { bodies: f.bodies.slice(), rounds: f.rounds.slice(), shards: f.shards.slice(), guns: f.guns.map((g) => g.slice()), bones: f.people.map((q) => q.bones.slice()) };
+  }
+
+  capture(frame: FrameInput, camera: CameraState, options: RenderOptions & { samples?: number } = {}): void {
+    const { samples = 64, ...rest } = options;
+    this.resetHistory();
+    const frozen = { ...frame, dt: 0 };
+    for (let i = 0; i < samples; i++) this.render(frozen, camera, rest);
+  }
+
+  pick(_x: number, _y: number): PickResult | null { return null; }
+  get loading(): Promise<void> { return this.pending; }
+}

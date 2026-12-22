@@ -1,0 +1,121 @@
+import * as THREE from 'three';
+import { glsl, u, type Uniforms } from './gl';
+import marksChunk from './glsl/marks.glsl?raw';
+import surfaceVs from './glsl/surface.vert.glsl?raw';
+import surfaceFs from './glsl/surface.frag.glsl?raw';
+import shadowFs from './glsl/shadow.frag.glsl?raw';
+import blockoutChunk from './glsl/blockout.glsl?raw';
+import type { CutGroup } from './frame';
+
+export const enum Cls { Std, Skin, Hair, Cloth, Eye, Coat, Aniso }
+export const enum Kind { Room, Prop, Person, Gun, Round, Shard, Pane }
+
+/** What a surface is made of, whichever file it came from. */
+export interface Surface {
+  mat: number;
+  color?: readonly [number, number, number];
+  rough?: number;
+  metal?: number;
+  cls?: Cls;
+  coat?: number;
+  sheen?: number;
+  aniso?: number;
+  dust?: number;
+  map?: THREE.Texture | null;
+  normalMap?: THREE.Texture | null;
+  normalScale?: number;
+  orm?: THREE.Texture | null;
+  lightMap?: THREE.Texture | null;
+  lightMapScale?: number;
+  alpha?: boolean;
+  twoSided?: boolean;
+  procedural?: boolean;
+  grain?: readonly [number, number, number];
+  cut?: CutGroup | null;
+  cutColor?: readonly [number, number, number];
+}
+
+export type Placement =
+  | { kind: 'static'; id?: number }
+  | { kind: 'instanced'; object: Kind; marks?: boolean }
+  | { kind: 'skinned'; person: number };
+
+/** One draw: a mesh and the material it wears in each pass. */
+export interface Batch {
+  mesh: THREE.Mesh;
+  gbuffer: THREE.RawShaderMaterial;
+  sun: THREE.RawShaderMaterial | null;
+  cube: THREE.RawShaderMaterial | null;
+  placement: Placement;
+  cut: CutGroup | null;
+  base: THREE.IUniform<number>;
+  hidden: boolean;
+}
+
+export class SurfaceFactory {
+  readonly cutPlanes: Record<CutGroup, THREE.IUniform<THREE.Vector4>>;
+  constructor(readonly shared: Uniforms, readonly sunU: Uniforms, readonly cubeU: Uniforms, readonly blood: (person: number) => THREE.IUniform<THREE.Texture | null>) {
+    const plane = () => u(new THREE.Vector4(0, 1, 0, 1e6));
+    this.cutPlanes = { west: plane(), east: plane(), north: plane(), south: plane(), ceiling: plane(), partition: plane() };
+  }
+
+  batch(geometry: THREE.BufferGeometry, s: Surface, placement: Placement, castsShadow = true): Batch {
+    const defines: Record<string, string> = {};
+    const has = (n: string) => geometry.hasAttribute(n);
+    if (has('uv')) defines.HAS_UV = '';
+    if (has('color')) defines.HAS_COLOR = '';
+    if (has('inner')) defines.INNER = '';
+    if (s.map) defines.MAP = '';
+    if (s.alpha) defines.ALPHA = '';
+    if (s.twoSided) defines.TWO_SIDED = '';
+    if (placement.kind === 'static') { defines.STATIC = ''; defines.MARKS_WORLD = ''; }
+    if (placement.kind === 'instanced') { defines.INSTANCED = ''; if (placement.marks) defines.MARKS_BODY = ''; }
+    if (placement.kind === 'skinned') defines.SKINNED = '';
+    const vertexOnly = { ...defines };
+    if (s.normalMap && has('uv')) defines.NORMALMAP = '';
+    if (s.orm) defines.ORM = '';
+    if (s.lightMap && has('uv1')) defines.LIGHTMAP = '';
+    if (s.procedural) defines.PROCEDURAL = '';
+    if (s.cut) defines.CUT = '';
+    const person = placement.kind === 'skinned' ? placement.person : 0;
+    if (placement.kind === 'skinned') defines.BLOOD = '';
+
+    const base = u(0);
+    const c = s.color ?? [1, 1, 1], g = s.grain ?? [1, 0, 0], cc = s.cutColor ?? [0.5, 0.47, 0.43];
+    const own: Uniforms = {
+      uMatId: u(s.mat), uColor: u(new THREE.Vector4(c[0], c[1], c[2], 1)), uRough: u(s.rough ?? 0.8), uMetal: u(s.metal ?? 0),
+      uCoat: u(s.coat ?? 0), uSheen: u(s.sheen ?? 0), uAniso: u(s.aniso ?? 0), uNormalScale: u(s.normalScale ?? 1),
+      uDust: u(s.dust ?? 0), uClass: u(s.cls ?? 0), uAlphaCut: u(0.5), uMap: u(s.map ?? null), uNormalMap: u(s.normalMap ?? null),
+      uOrm: u(s.orm ?? null), uLightMap: u(s.lightMap ?? null), uLightMapScale: u(s.lightMapScale ?? 1),
+      uGrain: u(new THREE.Vector4(g[0], g[1], g[2], 1)), uCutColor: u(new THREE.Vector3(...cc)),
+      uBase: base, uPerson: u(person), uKind: u(placement.kind === 'instanced' ? placement.object : 0),
+      uIndex: u(placement.kind === 'static' ? placement.id ?? 0 : 0), uBlood: this.blood(person),
+      ...(s.cut ? { uCut: this.cutPlanes[s.cut] } : {}),
+    };
+    const uniforms = { ...this.shared, ...own };
+    const side = s.twoSided || s.cut ? THREE.DoubleSide : THREE.FrontSide;
+    const make = (name: string, fs: string, d: Record<string, string>, extra: Uniforms, sd: THREE.Side) => new THREE.RawShaderMaterial({
+      name, glslVersion: THREE.GLSL3, defines: d, uniforms: { ...uniforms, ...extra }, side: sd, blending: THREE.NoBlending,
+      vertexShader: glsl(surfaceVs), fragmentShader: fs,
+    });
+    const gbuffer = make('gbuffer', glsl('#define MARK_SHADING', marksChunk, s.procedural ? blockoutChunk : '', surfaceFs), defines, {}, side);
+    const shadowSide = s.twoSided ? THREE.DoubleSide : THREE.FrontSide;
+    const sun = castsShadow ? make('sun', glsl(marksChunk, shadowFs), { ...vertexOnly, SHADOW: '' }, this.sunU, shadowSide) : null;
+    const cube = castsShadow ? make('cube', glsl(marksChunk, shadowFs), { ...vertexOnly, SHADOW: '', CUBE: '' }, this.cubeU, shadowSide) : null;
+
+    const mesh = new THREE.Mesh(geometry, gbuffer);
+    mesh.matrixAutoUpdate = false;
+    if (placement.kind !== 'static') mesh.frustumCulled = false;
+    return { mesh, gbuffer, sun, cube, placement, cut: s.cut ?? null, base, hidden: false };
+  }
+}
+
+/** Shares buffers of `g` but carries its own instance count. */
+export function instanced(g: THREE.BufferGeometry): THREE.InstancedBufferGeometry {
+  const out = new THREE.InstancedBufferGeometry();
+  out.index = g.index;
+  for (const [k, a] of Object.entries(g.attributes)) out.setAttribute(k, a as THREE.BufferAttribute);
+  out.groups = g.groups;
+  out.instanceCount = 0;
+  return out;
+}

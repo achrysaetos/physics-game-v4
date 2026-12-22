@@ -115,6 +115,8 @@ export type Vec3 = readonly [number, number, number];
 export type Quat = readonly [number, number, number, number];
 export type CutGroup = 'west' | 'east' | 'north' | 'south' | 'ceiling' | 'partition';
 
+export type PropShape = { pos?: Vec3; quat?: Quat } & ({ box: Vec3 } | { cyl: readonly [number, number] } | { hull: readonly Vec3[] });
+
 export interface RoomSpec {
   size: Vec3;
   sun: { dir: Vec3; lux: number; kelvin: number };
@@ -122,8 +124,8 @@ export interface RoomSpec {
     id: string; mat: string; shape: 'box' | 'hull'; size?: Vec3; pos?: Vec3; quat?: Quat;
     points?: readonly Vec3[]; thick?: number; cut?: CutGroup | null; grain?: Vec3;
   }[];
-  panes: readonly { id: string; mat: string; pos: Vec3; quat: Quat; size: Vec3 }[];
-  props: readonly { id: string; mesh: string; mat: string; mass: number; pos: Vec3; quat: Quat }[];
+  panes: readonly { id: string; mat: string; pos: Vec3; quat: Quat; size: Vec3; cut?: CutGroup | null }[];
+  props: readonly { id: string; mesh: string; mat: string; mass: number; pos: Vec3; quat: Quat; shapes?: readonly PropShape[] }[];
 }
 
 export interface CameraState {

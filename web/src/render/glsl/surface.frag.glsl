@@ -1,0 +1,199 @@
+#define MARK_SHADING
+in vec3 vPos;
+in vec3 vLocal;
+in vec3 vNormal;
+in vec3 vNormalLocal;
+in vec2 vUv;
+in vec2 vUv1;
+in vec4 vClip;
+in vec4 vPrevClip;
+flat in ivec2 vId;
+flat in vec4 vExtra;
+#ifdef HAS_COLOR
+in vec4 vColor;
+#endif
+#ifdef INNER
+in float vInner;
+#endif
+
+layout(location = 0) out vec4 oAlbedo;   // sqrt(base colour), class
+layout(location = 1) out vec4 oNormal;   // oct normal, roughness, metalness
+layout(location = 2) out vec4 oMotion;   // uv velocity, object kind, object index
+layout(location = 3) out vec4 oIndirect; // baked irradiance (exposed), 1 where baked
+layout(location = 4) out vec4 oParams;   // coat | sheen | curvature, tangent angle | thickness, anisotropy, occlusion
+
+uniform vec4 uColor;
+uniform float uRough;
+uniform float uMetal;
+uniform float uCoat;
+uniform float uSheen;
+uniform float uAniso;
+uniform float uNormalScale;
+uniform float uDust;
+uniform int uClass;
+uniform float uAlphaCut;
+#ifdef MAP
+uniform sampler2D uMap;
+#endif
+#ifdef NORMALMAP
+uniform sampler2D uNormalMap;
+#endif
+#ifdef ORM
+uniform sampler2D uOrm;
+#endif
+#ifdef LIGHTMAP
+uniform sampler2D uLightMap;
+uniform float uLightMapScale;
+#endif
+#ifdef BLOOD
+uniform sampler2D uBlood;
+#endif
+#ifdef CUT
+uniform vec4 uCut;           // keep where dot(xyz, p) < w
+uniform vec3 uCutColor;
+#endif
+
+mat3 cotangentFrame(vec3 n, vec3 p, vec2 uv) {
+  vec3 dp1 = dFdx(p), dp2 = dFdy(p);
+  vec2 d1 = dFdx(uv), d2 = dFdy(uv);
+  vec3 a = cross(dp2, n), b = cross(n, dp1);
+  vec3 t = a * d1.x + b * d2.x, s = a * d1.y + b * d2.y;
+  float m = inversesqrt(max(max(dot(t, t), dot(s, s)), 1e-20));
+  return mat3(t * m, s * m, n);
+}
+
+void main() {
+  Surf s;
+  s.p = vPos;
+  vec3 ng = normalize(vNormal);
+  vec3 toEye = normalize(uCam - vPos);
+  bool cap = false;
+#ifdef CUT
+  float over = dot(uCut.xyz, vPos) - uCut.w;
+  if (over > 0.0) discard;
+  if (!gl_FrontFacing) {
+    // Looking into a sliced solid: show the slice instead of the far inside face.
+    float t = -over / min(dot(uCut.xyz, uCam - vPos), -1e-4);
+    if (dot(uCut.xyz, uCam) <= uCut.w) discard;
+    s.p = vPos + (uCam - vPos) * (over / -dot(uCut.xyz, uCam - vPos));
+    ng = uCut.xyz; cap = true;
+  }
+#else
+  #ifdef TWO_SIDED
+  if (!gl_FrontFacing) ng = -ng;
+  #endif
+#endif
+  s.n = ng;
+  vec4 base = uColor;
+#ifdef HAS_COLOR
+  base.rgb *= vColor.rgb;
+#endif
+#ifdef MAP
+  base *= texture(uMap, vUv);
+#endif
+#ifdef ALPHA
+  // Hashed alpha: noise turns coverage into dither that the temporal filter resolves.
+  if (base.a < mix(uAlphaCut, ign(gl_FragCoord.xy, uFrame), 0.55)) discard;
+#endif
+  s.albedo = base.rgb; s.rough = uRough; s.metal = uMetal; s.ao = 1.0; s.coat = uCoat;
+#ifdef ORM
+  vec3 orm = texture(uOrm, vUv).rgb;
+  s.ao = orm.r; s.rough *= orm.g; s.metal *= orm.b;
+#endif
+  float angle = 0.0;
+#ifdef HAS_UV
+  mat3 tbn = cotangentFrame(ng, vPos, vUv);
+  #ifdef NORMALMAP
+  vec3 nt = texture(uNormalMap, vUv).xyz * 2.0 - 1.0;
+  nt.xy *= uNormalScale;
+  s.n = normalize(tbn * nt);
+  #endif
+#endif
+#ifdef PROCEDURAL
+  proceduralSurface(s, vLocal, vNormalLocal, vPos);
+#endif
+#ifdef INNER
+  if (vInner > 0.5) { s.albedo = innerAlbedo(vLocal, 0.3); s.rough = 0.95; s.metal = 0.0; }
+#endif
+
+#ifdef MARKS_WORLD
+  if (!cap) { uint run = worldMarkRun(vPos); if (run != 0u && !applyMarks(run, s, vPos, toEye)) discard; }
+#endif
+#ifdef MARKS_BODY
+  if (vExtra.x > 0.0) {
+    int code = int(vExtra.x);
+    // Marks on a body are stored in its own frame.
+    Surf l = s; l.n = normalize(vNormalLocal);
+    mat3 toWorld = mat3(normalize(cross(vec3(0.0, 1.0, 0.0), ng) + vec3(1e-5)), vec3(0.0), ng);
+    vec3 ln = l.n;
+    // Rotation local to world from the normal and the position derivatives.
+    vec3 lx = dFdx(vLocal), ly = dFdy(vLocal), wx = dFdx(vPos), wy = dFdy(vPos);
+    mat3 L = mat3(lx, ly, cross(lx, ly)), W = mat3(wx, wy, cross(wx, wy));
+    mat3 R = W * inverse(L);
+    vec3 eyeL = normalize(transpose(R) * toEye);
+    if (!applyMarks(uint(code & 63) | (uint(code >> 6) << 8u), l, vLocal, eyeL)) discard;
+    if (any(greaterThan(abs(l.n - ln), vec3(1e-4)))) l.n = normalize(R * l.n); else l.n = s.n;
+    s = l;
+  }
+#endif
+
+  vec3 params = vec3(s.coat, 0.0, 0.0);
+#ifdef BLOOD
+  vec4 blood = texture(uBlood, vUv);     // wet film, stain, dryness
+  float film = saturate(blood.r * 1.4), stain = saturate(blood.g * 1.2);
+  vec3 stainColor = mix(vec3(0.16, 0.008, 0.006), vec3(0.055, 0.010, 0.006), blood.b);
+  s.albedo = mix(s.albedo, s.albedo * stainColor * 2.2 + stainColor * 0.35, stain);
+  s.albedo = mix(s.albedo, stainColor * 0.8, film);
+  s.rough = mix(s.rough, mix(0.12, 0.6, blood.b), max(film, stain * 0.45 * (1.0 - blood.b)));
+#endif
+  float dust = 0.0;
+  if (uDust > 0.0) {
+    vec3 up = vNormalLocal;
+#ifdef STATIC
+    up = ng;
+#endif
+    float lie = smoothstep(0.35, 0.95, up.y);
+    vec3 dp = vLocal * 9.0;
+    dust = uDust * (0.12 + 0.88 * lie) * smoothstep(0.15, 0.85, 0.65 * fbm(dp) + 0.35 * vnoise(vLocal * 180.0));
+    s.albedo = mix(s.albedo, vec3(0.47, 0.435, 0.385), dust);
+    s.rough = mix(s.rough, 0.95, saturate(dust * 1.3)); s.metal *= 1.0 - dust; params.x *= 1.0 - dust;
+  }
+#ifdef CUT
+  if (cap) {
+    float n = vnoise(s.p * 60.0) * 0.5 + vnoise(s.p * 230.0) * 0.5;
+    s.albedo = uCutColor * (0.85 + 0.3 * n); s.n = uCut.xyz; s.rough = 0.95; s.metal = 0.0; s.ao = 1.0; params = vec3(0.0);
+  }
+#endif
+
+  // Widen roughness by the normal's variation in the pixel (Tokuyoshi and Kaplanyan 2019).
+  vec3 dnx = dFdx(s.n), dny = dFdy(s.n);
+  float variance = 0.25 * (dot(dnx, dnx) + dot(dny, dny));
+  float a = sq(s.rough);
+  s.rough = sqrt(sqrt(saturate(a * a + min(2.0 * variance, 0.18))));
+
+  if (uClass == CLASS_ANISO || uClass == CLASS_HAIR) {
+#ifdef HAS_UV
+    vec3 t = tbn[0];
+#else
+    vec3 t = normalize(cross(ng, abs(ng.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0)));
+#endif
+    mat3 b = basisFrom(s.n);
+    params.y = fract(atan(dot(t, b[1]), dot(t, b[0])) / PI + 1.0);
+    params.z = uAniso;
+  }
+  if (uClass == CLASS_CLOTH) params.x = uSheen;
+  if (uClass == CLASS_SKIN) {
+    params.x = saturate(length(fwidth(ng)) / max(length(fwidth(vPos)), 1e-6) * 0.01);
+    params.y = uSheen;
+  }
+
+  oAlbedo = vec4(sqrt(saturate(s.albedo)), float(uClass) / 255.0);
+  oNormal = vec4(octEncode(s.n), clamp(s.rough, 0.045, 1.0), saturate(s.metal));
+  vec2 v = (vClip.xy / vClip.w - vPrevClip.xy / vPrevClip.w) * 0.5;
+  oMotion = vec4(v, float(vId.x + 16 * (vId.y >> 11)), float(vId.y & 2047));
+  oIndirect = vec4(0.0);
+#ifdef LIGHTMAP
+  if (!cap) oIndirect = vec4(texture(uLightMap, vUv1).rgb * uLightMapScale * uExposure, 1.0);
+#endif
+  oParams = vec4(params, s.ao);
+}

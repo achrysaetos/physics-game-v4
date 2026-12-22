@@ -17,7 +17,7 @@ const { chromium } = loadPlaywright();
 const [out = '/tmp/render/shot.png', query = '', w = '1440', h = '900'] = process.argv.slice(2);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const server = await createServer({
-  root, logLevel: 'error', cacheDir: `/tmp/vite-shot-${process.pid}`,
+  root, logLevel: 'silent', cacheDir: `/tmp/vite-shot-${process.pid}`,
   server: { host: '127.0.0.1', port: 5200 + (process.pid % 500), hmr: false, watch: null },
 });
 await server.listen();
@@ -27,7 +27,15 @@ const browser = await chromium.launch({
 let failed = false;
 try {
   const page = await browser.newPage({ viewport: { width: +w, height: +h }, deviceScaleFactor: 1 });
-  page.on('console', (m) => { if (m.type() !== 'debug') console.log(`[${m.type()}] ${m.text().slice(0, 4000)}`); });
+  const seen = new Set();
+  page.on('console', (m) => {
+    let t = m.text();
+    if (m.type() === 'debug') return;
+    if (t.includes('Shader Error')) t = `shader ${t.match(/Material Name: (.*)/)?.[1]}\n${t.split('\n').filter((l) => /ERROR|^>/.test(l)).slice(0, 12).join('\n')}`;
+    if (seen.has(t)) return;
+    seen.add(t);
+    if (seen.size < 40) console.log(`[${m.type()}] ${t.slice(0, 1500)}`);
+  });
   page.on('pageerror', (e) => { failed = true; console.log('[pageerror]', e.message, e.stack?.slice(0, 1200)); });
   const t0 = Date.now();
   await page.goto(`${server.resolvedUrls.local[0]}render.html?${query}`);

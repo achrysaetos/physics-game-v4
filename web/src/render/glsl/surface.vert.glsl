@@ -1,0 +1,122 @@
+in vec3 position;
+in vec3 normal;
+#ifdef HAS_UV
+in vec2 uv;
+#endif
+#ifdef LIGHTMAP
+in vec2 uv1;
+#endif
+#ifdef HAS_COLOR
+in vec4 color;
+out vec4 vColor;
+#endif
+#ifdef INNER
+in float inner;
+out float vInner;
+#endif
+uniform mat4 modelMatrix;
+
+#ifdef INSTANCED
+uniform sampler2D uPoses;    // 4 texels: pos id | quat | prev pos, extra | prev quat
+uniform int uBase;
+vec4 poseTexel(int i) { return texelFetch(uPoses, ivec2(i & 1023, i >> 10), 0); }
+#endif
+#ifdef SKINNED
+in vec4 skinIndex;
+in vec4 skinWeight;
+uniform sampler2D uBones;    // one row a person: quat, offset for now, then for the last frame
+uniform int uPerson;
+vec3 bonePoint(int b, vec3 p, bool prev) {
+  int x = b * 2 + (prev ? 128 : 0);
+  return qrot(texelFetch(uBones, ivec2(x, uPerson), 0), p) + texelFetch(uBones, ivec2(x + 1, uPerson), 0).xyz;
+}
+#ifdef MORPH
+uniform sampler2D uMorph;    // rows: target; columns wrap at 2048
+uniform float uMorphWeight[8];
+uniform int uMorphRows;
+#endif
+#endif
+uniform int uKind;           // object kind for picking
+uniform int uIndex;
+
+#ifndef SHADOW
+out vec3 vPos;
+out vec3 vLocal;
+out vec3 vNormal;
+out vec3 vNormalLocal;
+out vec2 vUv;
+out vec2 vUv1;
+out vec4 vClip;
+out vec4 vPrevClip;
+flat out ivec2 vId;
+flat out vec4 vExtra;
+#else
+out vec2 vUv;
+out vec3 vPos;
+out vec3 vNormal;
+uniform mat4 uShadowViewProj;
+uniform float uShadowBias;
+uniform vec3 uShadowDir;
+flat out vec4 vExtra;
+#endif
+
+void main() {
+  vec3 p = position, n = normal;
+  vec3 world, prev, wn;
+  ivec2 id = ivec2(uKind, uIndex);
+  vec4 extra = vec4(0.0);
+#if defined(INSTANCED)
+  int i = (uBase + gl_InstanceID) * 4;
+  vec4 a = poseTexel(i), q = poseTexel(i + 1), c = poseTexel(i + 2), d = poseTexel(i + 3);
+  id.y = int(a.w); extra.x = c.w;
+  world = qrot(q, p) + a.xyz; wn = qrot(q, n); prev = qrot(d, p) + c.xyz;
+#elif defined(SKINNED)
+  #ifdef MORPH
+  for (int k = 0; k < 8; k++) if (uMorphWeight[k] != 0.0)
+    p += uMorphWeight[k] * texelFetch(uMorph, ivec2(gl_VertexID & 2047, (gl_VertexID >> 11) + k * uMorphRows), 0).xyz;
+  #endif
+  world = vec3(0.0); wn = vec3(0.0); prev = vec3(0.0);
+  float best = -1.0; int seg = 0;
+  for (int k = 0; k < 4; k++) {
+    float w = skinWeight[k]; if (w <= 0.0) continue;
+    int b = int(skinIndex[k] + 0.5);
+    world += w * bonePoint(b, p, false);
+    prev += w * bonePoint(b, p, true);
+    wn += w * qrot(texelFetch(uBones, ivec2(b * 2, uPerson), 0), n);
+    if (w > best) { best = w; seg = b; }
+  }
+  id = ivec2(2, uPerson * 32 + (seg < 22 ? seg : seg < 37 ? 9 : 13));
+  extra.x = float(seg);
+#else
+  world = (modelMatrix * vec4(p, 1.0)).xyz; wn = mat3(modelMatrix) * n; prev = world;
+#endif
+
+#ifdef HAS_COLOR
+  vColor = color;
+#endif
+#ifdef INNER
+  vInner = inner;
+#endif
+#ifdef HAS_UV
+  vUv = uv;
+#else
+  vUv = vec2(0.0);
+#endif
+  vExtra = extra;
+  vPos = world;
+  vNormal = wn;
+#ifdef SHADOW
+  gl_Position = uShadowViewProj * vec4(world, 1.0);
+#else
+  vLocal = p; vNormalLocal = n;
+  #ifdef LIGHTMAP
+  vUv1 = uv1;
+  #else
+  vUv1 = vec2(0.0);
+  #endif
+  vId = id;
+  vClip = uViewProjNJ * vec4(world, 1.0);
+  vPrevClip = uPrevViewProjNJ * vec4(prev, 1.0);
+  gl_Position = uViewProj * vec4(world, 1.0);
+#endif
+}

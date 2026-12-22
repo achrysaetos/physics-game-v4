@@ -1,0 +1,78 @@
+// Sun visibility and probe volumes, shared by every pass that lights something.
+uniform sampler2D uSunDepth;
+uniform sampler2D uSunGlass;   // depth of the innermost pane, what it lets through
+uniform mat4 uSunMatrix;       // world to [0,1]^3 of the shadow map
+uniform vec4 uSunScale;        // uv per metre x, y; metres of depth; texel in metres
+uniform vec3 uSunDir;          // toward the sun
+uniform vec3 uSunE;            // exposed irradiance on a surface facing the sun, after the shop front's glass
+
+uniform sampler2D uGi;         // probe atlas: nx*ny by nz*3; rows of R, G, B; texel = SH L0, L1xyz
+uniform sampler2D uFlashGi;
+uniform vec3 uGiMin;
+uniform vec3 uGiCells;
+uniform float uGiPerMetre;
+uniform float uFlashOn;
+
+#define SUN_TAN 0.00465
+
+vec4 giTexel(sampler2D atlas, vec3 g, float band) {
+  float y0 = floor(g.y), fy = g.y - y0, y1 = min(y0 + 1.0, uGiCells.y - 1.0);
+  vec2 size = vec2(uGiCells.x * uGiCells.y, uGiCells.z * 3.0);
+  vec2 at = vec2(g.x + 0.5, g.z + 0.5 + band * uGiCells.z);
+  return mix(textureLod(atlas, (at + vec2(y0 * uGiCells.x, 0.0)) / size, 0.0),
+             textureLod(atlas, (at + vec2(y1 * uGiCells.x, 0.0)) / size, 0.0), fy);
+}
+vec3 giCoord(vec3 p) { return clamp((p - uGiMin) * uGiPerMetre, vec3(0.0), uGiCells - 1.0); }
+vec3 giIrradiance(sampler2D atlas, vec3 p, vec3 n) {
+  vec3 g = giCoord(p + n * 0.22);
+  return PI * vec3(shIrradiance(giTexel(atlas, g, 0.0), n), shIrradiance(giTexel(atlas, g, 1.0), n), shIrradiance(giTexel(atlas, g, 2.0), n));
+}
+vec3 giRadiance(sampler2D atlas, vec3 p, vec3 d) {
+  vec3 g = giCoord(p);
+  vec4 b = vec4(1.0, d);
+  return max(vec3(dot(giTexel(atlas, g, 0.0), b), dot(giTexel(atlas, g, 1.0), b), dot(giTexel(atlas, g, 2.0), b)), vec3(0.0));
+}
+vec4 giDirection(sampler2D atlas, vec3 p) { // dominant direction, share of the light that is directional
+  vec3 g = giCoord(p);
+  vec4 c = giTexel(atlas, g, 0.0) * 0.21 + giTexel(atlas, g, 1.0) * 0.72 + giTexel(atlas, g, 2.0) * 0.07;
+  float l = length(c.yzw);
+  return vec4(c.yzw / max(l, 1e-6), saturate(l / max(c.x, 1e-6) / 1.8));
+}
+
+vec3 sunCoord(vec3 p) { return (uSunMatrix * vec4(p, 1.0)).xyz; }
+float sunGlass(vec3 c) {
+  vec2 g = textureLod(uSunGlass, c.xy, 0.0).rg;
+  return c.z > g.r ? g.g : 1.0;
+}
+/** One tap: hard shadow. */
+float sunHard(vec3 p) {
+  vec3 c = sunCoord(p);
+  if (any(lessThan(c.xy, vec2(0.0))) || any(greaterThan(c.xy, vec2(1.0)))) return 0.0;
+  return textureLod(uSunDepth, c.xy, 0.0).r >= c.z - 0.0004 ? sunGlass(c) : 0.0;
+}
+/** Penumbra from the sun's disc: it widens with the distance to whatever blocks it. */
+float sunSoft(vec3 p, vec3 n, vec2 px, int taps) {
+  float nl = dot(n, uSunDir);
+  p += n * (0.0012 + 0.004 * (1.0 - saturate(nl)));
+  vec3 c = sunCoord(p);
+  if (any(lessThan(c.xy, vec2(-0.01))) || any(greaterThan(c.xy, vec2(1.01)))) return 0.0;
+  float phi = ign(px, uFrame) * 6.2831853;
+  float wide = min(c.z * uSunScale.z, 12.0) * SUN_TAN;
+  float sum = 0.0, count = 0.0;
+  for (int i = 0; i < 12; i++) {
+    float d = textureLod(uSunDepth, c.xy + vogel(i, 12, phi) * wide * uSunScale.xy, 0.0).r;
+    float gap = (c.z - d) * uSunScale.z - 0.004;
+    // Only what lies inside the cone of the disc can cover it.
+    if (gap > 0.0) { sum += gap; count += 1.0; }
+  }
+  if (count < 0.5) return sunGlass(c);
+  float radius = max(sum / count * SUN_TAN, uSunScale.w * 1.1);
+  float lit = 0.0;
+  float bias = 0.002 / uSunScale.z;
+  for (int i = 0; i < taps; i++) {
+    vec2 at = c.xy + vogel(i, taps, phi + 2.4) * radius * uSunScale.xy;
+    vec2 inside = step(vec2(0.0), at) * step(at, vec2(1.0));
+    lit += step(c.z - bias, textureLod(uSunDepth, at, 0.0).r) * inside.x * inside.y;
+  }
+  return lit / float(taps) * sunGlass(c);
+}
