@@ -7,14 +7,16 @@ import { TIERS } from '../quality';
 import { draw } from '../sun';
 import { createRenderer, type CameraState, type DebugView, type FrameInput, type RenderOptions, type ScarView, type ShardDef, type Vec3 } from '../index';
 import { gunMoment, gunView } from './guns';
-import { fixture, mockFrame, mockOverlay, model, near, placed, scene, views, world } from './mock';
+import { openAreas } from '../../world/area';
+import { fixture, mockFrame, mockOverlay, model, near, openMock, placed, scene, views, world } from './mock';
 
 interface Shot { name: string; png: string }
 declare global { interface Window { shoot: (query: string) => Promise<Shot[]> } }
 
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const page = new URLSearchParams(location.search);
-const renderer = createRenderer(canvas, page.get('assets') ?? './assets/', { compress: page.get('press') === 'halve' ? 'halve' : page.has('press') ? 'pack' : 'none', rehearse: page.has('rehearse'), ...(page.has('budget') ? { budget: Number(page.get('budget')) } : {}) });
+const renderer = createRenderer(canvas, page.get('assets') ?? './assets/', { compress: page.get('press') === 'halve' ? 'halve' : page.has('press') ? 'pack' : 'none', rehearse: page.has('rehearse'), outside: page.has('world'), ...(page.has('budget') ? { budget: Number(page.get('budget')) } : {}) });
+if (page.has('world')) openMock(await openAreas(page.get('world')!.split(',')));
 /** `~x_y_z_yaw_tilt_tall`: the app's own camera, as takes give it. */
 const craned = (name: string): CameraState | null => {
   if (!name.startsWith('~')) return null;

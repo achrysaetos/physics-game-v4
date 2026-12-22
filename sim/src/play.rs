@@ -50,6 +50,8 @@ pub mod input {
     pub const PUMP: u32 = 14;
     /// stand. One shell up the tube.
     pub const FEED: u32 = 15;
+    /// how many, and two corners. Spent pistol cases let go over a stretch of floor.
+    pub const CASES: u32 = 16;
 }
 
 pub struct Play {
@@ -188,6 +190,7 @@ fn apply(w: &mut World, i: Input) {
             }
             w.stands = stands;
         }
+        input::CASES => gun::scatter(w, 0, a[0] as usize, p, v3(a[4], a[5], a[6])),
         input::SHOVE => w.impulse_at(a[0] as u32, p, v3(a[4], a[5], a[6])),
         _ => {}
     }

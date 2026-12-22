@@ -1,7 +1,7 @@
 import type { ScarView, ShardDef } from '../render/frame';
 
 /** What the player or a script does, by the numbers of `input` in sim/src/play.rs. */
-export const DO = { walk: 1, aim: 2, trigger: 3, reload: 4, drop: 5, grab: 6, haul: 7, release: 8, shove: 9, steady: 11, push: 12, squeeze: 13, pump: 14, feed: 15, shot: 100 } as const;
+export const DO = { walk: 1, aim: 2, trigger: 3, reload: 4, drop: 5, grab: 6, haul: 7, release: 8, shove: 9, steady: 11, push: 12, squeeze: 13, pump: 14, feed: 15, cases: 16, shot: 100 } as const;
 export type Deed = readonly [kind: number, ...args: number[]];
 /** A scripted deed: base steps after the last picture, and where on whom, if its point (arguments 2 to 4) sits on a person. */
 export interface Cue { after: number; deed: Deed; on?: { person: number; segment: number } }
