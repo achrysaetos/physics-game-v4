@@ -151,7 +151,7 @@ pub struct Memo { nb: usize, x: Vec<Vec<F>>, dy: Vec<Vec<F>>, dx: Vec<F>, tiles:
 #[derive(Default)]
 pub struct Grad { w: Vec<Vec<f32>>, b: Vec<Vec<f32>> }
 
-const EDGE: f32 = 6.0;
+const EDGE: f32 = 5.0;
 /// Pairs of blocks whose slopes are summed in one go.
 const PART: usize = 16;
 
@@ -296,7 +296,7 @@ impl Net {
 
     pub fn nudge(&mut self, j: usize, d: f32) { self.l.last_mut().unwrap().b[j] += d; }
 
-    pub fn size(g: &[Grad]) -> f32 {
+    pub fn size(g: &[&Grad]) -> f32 {
         let mut s = 0f64;
         for i in 0..g[0].w.len() {
             for j in (0..g[0].w[i].len()).step_by(16) { let mut x = F::ZERO; for k in g { x += load(&k.w[i][j..]); } s += (x * x).sum() as f64; }
@@ -306,7 +306,7 @@ impl Net {
     }
 
     /// One Adam step on the sum of the threads' slopes, shortened to `most`. Returns their size before that.
-    pub fn learn(&mut self, g: &[Grad], lr: f32, most: f32) -> f32 {
+    pub fn learn(&mut self, g: &[&Grad], lr: f32, most: f32) -> f32 {
         let n = Net::size(g);
         if !n.is_finite() { return n; }
         let k = (most / n.max(1e-12)).min(1.0);
@@ -339,6 +339,20 @@ impl Net {
         for x in self.norm.mean.iter().chain(&self.norm.var) { p(*x as f32); }
         for l in &self.l { for a in [&l.w, &l.m, &l.v] { for r in 0..l.no { for c in 0..l.ni { p(a[r * l.pi + c]); } } } for a in [&l.b, &l.mb, &l.vb] { for r in 0..l.no { p(a[r]); } } }
         f.write_all(&o).unwrap();
+    }
+
+    /// As the game's `Policy` reads it.
+    pub fn export(&self) -> Vec<u8> {
+        let d = self.dims();
+        let mut o = b"PGP1".to_vec();
+        for x in [d[0], self.l.len()] { o.extend((x as u32).to_le_bytes()); }
+        for x in self.norm.m.iter().chain(&self.norm.k) { o.extend(x.to_le_bytes()); }
+        for l in &self.l {
+            for x in [l.no, l.ni] { o.extend((x as u32).to_le_bytes()); }
+            for r in 0..l.no { for c in 0..l.ni { o.extend(l.w[r * l.pi + c].to_le_bytes()); } }
+            for r in 0..l.no { o.extend(l.b[r].to_le_bytes()); }
+        }
+        o
     }
 
     pub fn load(f: &mut impl Read, cap: f64) -> Self {

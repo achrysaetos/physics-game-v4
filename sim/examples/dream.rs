@@ -34,8 +34,10 @@ mod run {
         let a = Args(std::env::args().collect());
         let run: String = a.get("--run", "d".into());
         let from: String = a.get("--from", String::new());
-        let (envs, batch, span, every): (usize, usize, usize, usize) = (a.get("--envs", 4096), a.get("--batch", 1024), a.get("--span", 24), a.get("--every", 2));
-        let (minutes, lr): (f64, f32) = (a.get("--minutes", 60.0), a.get("--lr", 3e-4));
+        let (envs, batch, span, every): (usize, usize, usize, usize) = (a.get("--envs", 4096), a.get("--batch", 512), a.get("--span", 24), a.get("--every", 1));
+        let (minutes, lr, lessons): (f64, f32, usize) = (a.get("--minutes", 60.0), a.get("--lr", 1e-3), a.get("--study", 2));
+        // Pace of the habits and the body relative to the will's; they are not to forget how people move.
+        let others: f32 = a.get("--others", 1.0);
         let clip = clips::read(&std::fs::read(a.get::<String>("--clips", "/tmp/work/clips.bin".into())).unwrap());
         let w: Vec<f32> = clip.iter().map(|c| share(&c.name)).collect();
         let mats: Vec<sim::body::Material> = serde_json::from_str(include_str!("../../spec/materials.json")).unwrap();
@@ -44,18 +46,25 @@ mod run {
         let cl = Clips::of(&g);
         let mut rng = Rng::new(7);
         let (mut world, mut mind, mut lvl, mut it) = if from.is_empty() {
-            (World::new(&[768, 768, 512], &mut rng), Net::new(&[OBS, 768, 512, 256, OUT], 0.01, 3e7, &mut rng), 0.0f64, 0usize)
+            (World::new(&[768, 768, 512], &mut rng), Mind::follow(&mut rng), 0.0f64, 0usize)
         } else {
             let mut f = std::io::BufReader::new(std::fs::File::open(&from).unwrap());
             let mut b = [0u8; 16];
             std::io::Read::read_exact(&mut f, &mut b).unwrap();
             let (l, i) = (f64::from_le_bytes(b[..8].try_into().unwrap()), u64::from_le_bytes(b[8..].try_into().unwrap()));
             let w = World::load(&mut f);
-            (w, Net::load(&mut f, 3e7), l, i as usize)
+            (w, Mind::load(&mut f), l, i as usize)
         };
+        if a.0.iter().any(|x| x == "--skill") && mind.kind == Kind::Follow { mind = Mind::skill(&mind.nets[0], &mut rng); lvl = 0.0; }
+        if a.0.iter().any(|x| x == "--will") && mind.kind == Kind::Skill { mind = mind.will(&mut rng); lvl = 0.0; }
+        let out: String = a.get("--export", String::new());
+        if !out.is_empty() { std::fs::write(out, mind.export()).unwrap(); return; }
+        g.lesson = mind.lesson();
+        let start = it;
         let dir = format!("/tmp/train/{run}");
         std::fs::create_dir_all(&dir).unwrap();
-        let task = |g: &mut Gym, l: f64| g.task = Task { push: 100.0 * l, vary: 0.3 + 0.7 * l, hurt: 0.15 * l, load: 0.25 * l, effort: 0.3 + 0.7 * l, hop: 0.12 };
+        let floor = if mind.kind == Kind::Will { 0.5 } else { 0.0 };
+        let task = |g: &mut Gym, l: f64| g.task = Task { push: 100.0 * l, vary: 0.3 + 0.7 * l, hurt: 0.15 * l, load: 0.25 * l, effort: 0.3 + 0.7 * l, hop: 0.12, arms: 0.35 * l.max(floor), jolt: 0.25 * l.max(floor) };
         task(&mut g, lvl);
         let blocks = batch / 16 / threads;
         let mut desks: Vec<Worker> = (0..threads).map(|i| Worker::new(i as u64 + 100 * it as u64 + 3, blocks, span, envs / 16 / threads, &world, &mind)).collect();
@@ -63,12 +72,12 @@ mod run {
         let (mut obs, mut pri, mut rew, mut done, mut last, mut info, mut act) = (vec![0f32; envs * OBS], vec![0f32; envs * PRI], vec![0f32; envs], vec![0u8; envs], vec![0f32; envs * PRI], vec![0f32; envs * INFO], vec![0f32; envs * OUT]);
         g.observe(&mut obs, &mut pri);
         let blocks_of = |o: &[f32], n: usize| (0..n / 16).map(|b| { let mut x = vec![sim::batch::simd::F::ZERO; OBS]; turn_in(std::array::from_fn(|l| &o[(b * 16 + l) * OBS..][..OBS]), &mut x); x }).collect::<Vec<_>>();
-        if from.is_empty() { mind.norm.learn(&blocks_of(&obs, envs)); }
+        if from.is_empty() { mind.nets[0].norm.learn(&blocks_of(&obs, envs)); }
         // Some bodies act cleanly, some with up to a quarter of noise, so the model knows both.
         let noise: Vec<f32> = (0..envs).map(|i| if i % 4 == 0 { 0.0 } else { 0.25 * rng.f() as f32 }).collect();
         let (mut falls, mut seen, mut ends) = (0usize, 0usize, Vec::<[f32; INFO]>::new());
         let mut spent = [0f64; 3];
-        let mut live = |k: usize, mind: &Net, desks: &mut [Worker], past: &mut Past, g: &mut Gym, obs: &mut Vec<f32>, falls: &mut usize, seen: &mut usize, ends: &mut Vec<[f32; INFO]>| {
+        let mut live = |k: usize, mind: &Mind, desks: &mut [Worker], past: &mut Past, g: &mut Gym, obs: &mut Vec<f32>, falls: &mut usize, seen: &mut usize, ends: &mut Vec<[f32; INFO]>| {
             for _ in 0..k {
                 let per = envs / threads;
                 let parts: Vec<std::sync::Mutex<&mut [f32]>> = act.chunks_mut(per * OUT).map(std::sync::Mutex::new).collect();
@@ -81,32 +90,34 @@ mod run {
             }
         };
         live(40, &mind, &mut desks, &mut past, &mut g, &mut obs, &mut falls, &mut seen, &mut ends);
-        if from.is_empty() { for _ in 0..6 { world.measure(&past, &mut rng); } }
+        if from.is_empty() { for _ in 0..6 { world.measure(&past, &cl, &mut rng); } }
         if a.0.iter().any(|x| x == "--check") { check(&mut desks, &mut world, &mut mind, &past, &cl, span); return; }
         let (t0, first, mut tick) = (Instant::now(), it, Instant::now());
         let mut log = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/log.txt")).unwrap();
-        let (mut err, mut sum, mut size, mut n, mut m) = (0.0, vec![0.0; 1 + PARTS.len()], 0.0, 0, 0);
+        let (mut err, mut sum, mut size, mut n, mut m) = (0.0, vec![0.0; 2 + PARTS.len()], 0.0, 0, 0);
         while t0.elapsed().as_secs_f64() < minutes * 60.0 {
             let s = Instant::now();
             live(every, &mind, &mut desks, &mut past, &mut g, &mut obs, &mut falls, &mut seen, &mut ends);
-            if it < 4000 && it % 4 == 0 { mind.norm.learn(&blocks_of(&obs, envs)); }
+            if it < 4000 && it % 4 == 0 && mind.kind == Kind::Follow { mind.nets[0].norm.learn(&blocks_of(&obs, envs)); }
             spent[0] += s.elapsed().as_secs_f64();
             let s = Instant::now();
             let share = 1.0 / threads as f32;
             let k = if it < 200 { 1 } else if it < 400 { 4 } else { 8 };
-            let t = each(&mut desks, |_, w| w.study(&world, &past, k, share));
-            for x in &t { err += x[0] / threads as f64; }
-            let g_: Vec<Grad> = desks.iter_mut().map(|w| std::mem::take(&mut w.gw)).collect();
-            world.net.learn(&g_, 1e-3, 5.0);
-            for (w, g) in desks.iter_mut().zip(g_) { w.gw = g; }
-            m += 1;
+            for _ in 0..lessons {
+                let t = each(&mut desks, |_, w| w.study(&world, &past, &cl, k, share));
+                for x in &t { err += x[0] / threads as f64; }
+                let g_: Vec<Grad> = desks.iter_mut().map(|w| std::mem::take(&mut w.gw)).collect();
+                world.net.learn(&g_.iter().collect::<Vec<_>>(), 1e-3, 5.0);
+                for (w, g) in desks.iter_mut().zip(g_) { w.gw = g; }
+                m += 1;
+            }
             spent[1] += s.elapsed().as_secs_f64();
             let s = Instant::now();
-            if it >= 300 {
-                let t = each(&mut desks, |_, w| w.dream(&world, &mind, &past, &cl, span, 100.0 * lvl, share));
+            if it >= 300 && (mind.kind != Kind::Will || it >= start + 150) {
+                let t = each(&mut desks, |_, w| w.dream(&world, &mind, &past, &cl, span, 100.0 * lvl, 0.25 * lvl.max(floor), share));
                 for x in &t { for (a, b) in sum.iter_mut().zip(x) { *a += b / threads as f64; } }
-                let g_: Vec<Grad> = desks.iter_mut().map(|w| std::mem::take(&mut w.gm)).collect();
-                size += mind.learn(&g_, lr, 1.0);
+                let g_: Vec<Vec<Grad>> = desks.iter_mut().map(|w| std::mem::take(&mut w.gm)).collect();
+                size += mind.learn(&g_, [lr, lr * others]);
                 for (w, g) in desks.iter_mut().zip(g_) { w.gm = g; }
                 n += 1;
             }
@@ -120,9 +131,10 @@ mod run {
                 let pm = falls as f64 / (seen as f64 * 0.02 / 60.0);
                 let ms = spent.map(|x| (x * 10.0).round());
                 let q = n.max(1) as f64;
-                let line = format!("{it} {:.1}min {:.0}ms {ms:?} lvl {lvl:.2} falls/min {pm:.2} len {:.1}s rew {:.3} joint {:.2} key {:.2} root {:.2} tilt {:.2} vel {:.2} slip {:.3} eff {:.2} pow {:.2} rate {:.1} hit {:.2} off {:.1}cm | model {:.2} dream {:.3} size {:.1} {}",
-                    t0.elapsed().as_secs_f64() / 60.0, tick.elapsed().as_secs_f64() * 10.0, e[13] * 0.02, e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7], e[8], e[9], e[11], e[12] * 100.0, err / m as f64, sum[0] / q, size as f64 / q,
-                    PARTS.iter().enumerate().map(|(i, p)| format!("{} {:.3}", p.0, sum[1 + i] / q)).collect::<Vec<_>>().join(" "));
+                let n5 = if mind.kind == Kind::Will { ["speed", "turn", "high", "lean", "feet"] } else { ["joint", "key", "root", "tilt", "vel"] };
+                let line = format!("{it} {:.1}min {:.0}ms {ms:?} lvl {lvl:.2} falls/min {pm:.2} len {:.1}s rew {:.3} {} {:.2} {} {:.2} {} {:.2} {} {:.2} {} {:.2} slip {:.3} eff {:.2} pow {:.2} rate {:.1} hit {:.2} off {:.1}cm | model {:.2} dream {:.3} size {:.1} {}",
+                    t0.elapsed().as_secs_f64() / 60.0, tick.elapsed().as_secs_f64() * 10.0, e[13] * 0.02, e[0], n5[0], e[1], n5[1], e[2], n5[2], e[3], n5[3], e[4], n5[4], e[5], e[6], e[7], e[8], e[9], e[11], e[12] * 100.0, err / m as f64, sum[0] / q, size as f64 / q,
+                    if mind.kind == Kind::Will { ASKED.iter() } else { PARTS.iter() }.map(|p| p.0).chain(["tell"]).enumerate().map(|(i, p)| format!("{p} {:.3}", sum[1 + i] / q)).collect::<Vec<_>>().join(" "));
                 println!("{line}");
                 writeln!(log, "{line}").unwrap();
                 falls = 0; seen = 0; ends.clear(); spent = [0.0; 3]; err = 0.0; sum.fill(0.0); size = 0.0; n = 0; m = 0; tick = Instant::now();
@@ -135,31 +147,33 @@ mod run {
                 world.save(&mut o); mind.save(&mut o);
                 std::fs::write(format!("{dir}/tmp"), &o).unwrap();
                 std::fs::rename(format!("{dir}/tmp"), format!("{dir}/last.bin")).unwrap();
+                if mind.kind == Kind::Will { std::fs::write(format!("{dir}/skills.bin"), mind.export()).unwrap(); }
                 println!("  hardest: {}", g.worst().iter().take(12).map(|(n, f)| format!("{n} {f:.2}")).collect::<Vec<_>>().join(", "));
             }
         }
     }
 
     /// Slopes against small nudges of output offsets, which bfloat16 does not blur.
-    fn check(desks: &mut [Worker], world: &mut World, mind: &mut Net, past: &Past, cl: &Clips, span: usize) {
+    fn check(desks: &mut [Worker], world: &mut World, mind: &mut Mind, past: &Past, cl: &Clips, span: usize) {
         ready();
+        println!("senses from bones, mean error: {:?}", compare(past, cl, &mut Rng::new(4)));
         let w = &mut desks[0];
         for k in 0..2 {
             for j in [0usize, 1, 5, 20, 40] {
-                let f = |world: &World, mind: &Net, w: &mut Worker| { w.rng = Rng::new(99); if k == 0 { w.study(world, past, 4, 1.0)[0] } else { w.dream(world, mind, past, cl, span, 60.0, 1.0)[0] } };
+                let f = |world: &World, mind: &Mind, w: &mut Worker| { w.rng = Rng::new(99); if k == 0 { w.study(world, past, cl, 4, 1.0)[0] } else { w.dream(world, mind, past, cl, span, 60.0, 0.5, 1.0)[0] } };
                 let h = if k == 0 { 0.02 } else { 0.05 };
                 f(world, mind, w);
-                let g = if k == 0 { w.gw.offset(j) } else { w.gm.offset(j) };
-                let mut at = |d: f32| { if k == 0 { world.net.nudge(j, d) } else { mind.nudge(j, d) }; let r = f(world, mind, w); if k == 0 { world.net.nudge(j, -d) } else { mind.nudge(j, -d) }; r };
+                let g = if k == 0 { w.gw.offset(j) } else { w.gm.last().unwrap().offset(j) };
+                let mut at = |d: f32| { if k == 0 { world.net.nudge(j, d) } else { mind.nets.last_mut().unwrap().nudge(j, d) }; let r = f(world, mind, w); if k == 0 { world.net.nudge(j, -d) } else { mind.nets.last_mut().unwrap().nudge(j, -d) }; r };
                 let d = (at(h) - at(-h)) / (2.0 * h as f64);
                 println!("{} output {j}: slope {g:.5}, nudged {d:.5}", ["model", "dream"][k]);
             }
         }
         let t = Instant::now();
-        for _ in 0..5 { w.study(world, past, 8, 1.0); }
+        for _ in 0..5 { w.study(world, past, cl, 8, 1.0); }
         println!("study {:.1} ms", t.elapsed().as_secs_f64() * 200.0);
         let t = Instant::now();
-        for _ in 0..5 { w.dream(world, mind, past, cl, span, 60.0, 1.0); }
+        for _ in 0..5 { w.dream(world, mind, past, cl, span, 60.0, 0.5, 1.0); }
         println!("dream {:.1} ms on one thread", t.elapsed().as_secs_f64() * 200.0);
     }
 }
