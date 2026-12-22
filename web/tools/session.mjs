@@ -12,6 +12,7 @@
  *   down KEY | up KEY | press KEY keyboard codes
  *   wheel dy [dx] [pinch]
  *   note TEXT                     a line in the log
+ * With `fine: true` a session has every shape whole without a film too, for places as small as a wrist.
  * A session's `watch` names places like those of `onto`; the log then has where they are, in the world (`places`) and in the picture (`screen`).
  * Writes film.mp4 (silent), log.json (one entry a picture, what main.ts tells `window.seen`, and everyone's wounds) and prints what the session's own `check(log)` finds.
  */
@@ -26,9 +27,11 @@ const web = path.resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(import.meta.url)(path.join(execSync('npm root -g').toString().trim(), 'playwright'));
 const [file, out, ...rest] = process.argv.slice(2);
 if (!file || !out) { console.error('usage: node tools/session.mjs session.mjs out/dir [key=value ...]'); process.exit(2); }
-const { size = '480x300', scale = '1', fps = '60', film = 'yes', detail = film === 'no' ? '40' : '1', sheet, late = '2', pack, profile, ...own } = Object.fromEntries(rest.map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]));
+const { size = '480x300', scale = '1', fps = '60', film = 'yes', detail, sheet, late = '2', pack, profile, ...own } = Object.fromEntries(rest.map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]));
 const sessions = await Promise.all(file.split(',').map(async (f) => { const made = (await import(pathToFileURL(path.resolve(f)))).default; return { ...(typeof made === 'function' ? made(own) : made), out: file.includes(',') ? path.join(out, path.basename(f, '.mjs')) : out }; }));
 const [w, h] = size.split('x').map(Number), draws = film !== 'no', rate = Number(fps);
+// Coarse shapes are enough for numbers, but for a hand: at 40 its sleeve has holes.
+const shapes = detail ?? (draws || sessions.some((s) => s.fine) ? 1 : 40);
 
 const cacheDir = `/tmp/vite-session-${process.pid}`, port = 7200 + (process.pid % 700);
 const server = await createServer({ root: web, logLevel: 'error', cacheDir, server: { host: '127.0.0.1', port, hmr: false, watch: null } });
@@ -145,7 +148,7 @@ async function play({ out, ...session }, clock) {
 
 try {
   const t0 = Date.now(), clock = () => ((Date.now() - t0) / 1000).toFixed(0).padStart(4);
-  await page.goto(`${server.resolvedUrls.local[0]}?plain${pack ? '' : '&raw'}&scale=${scale}&detail=${detail}`, { waitUntil: 'commit' });
+  await page.goto(`${server.resolvedUrls.local[0]}?plain${pack ? '' : '&raw'}&scale=${scale}&detail=${shapes}`, { waitUntil: 'commit' });
   await Promise.race([broke, page.waitForSelector('#card button:enabled', { timeout: 400_000 })]);
   await ask(() => { document.querySelector('#card button').click(); window.clock.t = performance.now(); window.clock.on = true; });
   await Promise.race([broke, page.waitForFunction(() => window.clock.queue.length > 0, null, { polling: 20 })]);
