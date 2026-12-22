@@ -45,18 +45,25 @@ mod run {
         let mut g = Gym::new(envs, threads, 1000.0, if from.is_empty() { 1 } else { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() }, &clip, &w, &mats);
         let cl = Clips::of(&g);
         let mut rng = Rng::new(7);
-        let (mut world, mut mind, mut lvl, mut it) = if from.is_empty() {
-            (World::new(&[768, 768, 512], &mut rng), Mind::follow(&mut rng), 0.0f64, 0usize)
-        } else {
-            let mut f = std::io::BufReader::new(std::fs::File::open(&from).unwrap());
+        let read = |from: &str| {
+            let mut f = std::io::BufReader::new(std::fs::File::open(from).unwrap());
             let mut b = [0u8; 16];
             std::io::Read::read_exact(&mut f, &mut b).unwrap();
             let (l, i) = (f64::from_le_bytes(b[..8].try_into().unwrap()), u64::from_le_bytes(b[8..].try_into().unwrap()));
             let w = World::load(&mut f);
             (w, Mind::load(&mut f), l, i as usize)
         };
+        let new = |r: &mut Rng| World::new(&[1024, 768, 512], r);
+        let (mut world, mut mind, mut lvl, mut it) = if from.is_empty() { (new(&mut rng), Mind::follow(&mut rng), 0.0f64, 0usize) } else { read(&from) };
+        // The body's model may come from another run, or start afresh when it now sees more.
+        let other: String = a.get("--world", String::new());
+        if !other.is_empty() { world = read(&other).0; }
+        let fresh = world.net.dims()[0] != IN || from.is_empty();
+        if fresh { world = new(&mut rng); }
+        mind.grow();
+        lvl = a.get("--level", lvl);
         if a.0.iter().any(|x| x == "--skill") && mind.kind == Kind::Follow { mind = Mind::skill(&mind.nets[0], &mut rng); lvl = 0.0; }
-        if a.0.iter().any(|x| x == "--will") && mind.kind == Kind::Skill { mind = mind.will(&mut rng); lvl = 0.0; }
+        if a.0.iter().any(|x| x == "--will") && mind.kind == Kind::Skill { mind = mind.will(&mut rng); lvl = a.get("--level", 0.0); }
         let out: String = a.get("--export", String::new());
         if !out.is_empty() { std::fs::write(out, mind.export()).unwrap(); return; }
         g.lesson = mind.lesson();
@@ -64,7 +71,7 @@ mod run {
         let dir = format!("/tmp/train/{run}");
         std::fs::create_dir_all(&dir).unwrap();
         let floor = if mind.kind == Kind::Will { 0.5 } else { 0.0 };
-        let task = |g: &mut Gym, l: f64| g.task = Task { push: 100.0 * l, vary: 0.3 + 0.7 * l, hurt: 0.15 * l, load: 0.25 * l, effort: 0.3 + 0.7 * l, hop: 0.12, arms: 0.35 * l.max(floor), jolt: 0.25 * l.max(floor) };
+        let task = |g: &mut Gym, l: f64| g.task = Task { push: 100.0 * l, vary: 0.3 + 0.7 * l, hurt: 0.15 * l, load: 0.25 * l, effort: 0.3 + 0.7 * l, hop: 0.12, arms: 0.35 * l.max(floor), jolt: 0.25 * l.max(floor), fell: if floor > 0.0 { 0.3 } else { 0.0 }, fade: 0.6 * floor, wall: 0.6 * floor };
         task(&mut g, lvl);
         let blocks = batch / 16 / threads;
         let mut desks: Vec<Worker> = (0..threads).map(|i| Worker::new(i as u64 + 100 * it as u64 + 3, blocks, span, envs / 16 / threads, &world, &mind)).collect();
@@ -90,11 +97,11 @@ mod run {
             }
         };
         live(40, &mind, &mut desks, &mut past, &mut g, &mut obs, &mut falls, &mut seen, &mut ends);
-        if from.is_empty() { for _ in 0..6 { world.measure(&past, &cl, &mut rng); } }
+        if fresh { for _ in 0..6 { world.measure(&past, &cl, &mut rng); } }
         if a.0.iter().any(|x| x == "--check") { check(&mut desks, &mut world, &mut mind, &past, &cl, span); return; }
         let (t0, first, mut tick) = (Instant::now(), it, Instant::now());
         let mut log = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/log.txt")).unwrap();
-        let (mut err, mut sum, mut size, mut n, mut m) = (0.0, vec![0.0; 2 + PARTS.len()], 0.0, 0, 0);
+        let (mut err, mut sum, mut size, mut n, mut m) = (0.0, vec![0.0; 2 + PARTS.len().max(ASKED.len())], 0.0, 0, 0);
         while t0.elapsed().as_secs_f64() < minutes * 60.0 {
             let s = Instant::now();
             live(every, &mind, &mut desks, &mut past, &mut g, &mut obs, &mut falls, &mut seen, &mut ends);
@@ -102,7 +109,8 @@ mod run {
             spent[0] += s.elapsed().as_secs_f64();
             let s = Instant::now();
             let share = 1.0 / threads as f32;
-            let k = if it < 200 { 1 } else if it < 400 { 4 } else { 8 };
+            let age = if fresh { it - start } else { 1000 };
+            let k = if age < 200 { 1 } else if age < 400 { 4 } else { 8 };
             for _ in 0..lessons {
                 let t = each(&mut desks, |_, w| w.study(&world, &past, &cl, k, share));
                 for x in &t { err += x[0] / threads as f64; }
@@ -113,7 +121,7 @@ mod run {
             }
             spent[1] += s.elapsed().as_secs_f64();
             let s = Instant::now();
-            if it >= 300 && (mind.kind != Kind::Will || it >= start + 150) {
+            if age >= 300 && (mind.kind != Kind::Will || it >= start + 150) {
                 let t = each(&mut desks, |_, w| w.dream(&world, &mind, &past, &cl, span, 100.0 * lvl, 0.25 * lvl.max(floor), share));
                 for x in &t { for (a, b) in sum.iter_mut().zip(x) { *a += b / threads as f64; } }
                 let g_: Vec<Vec<Grad>> = desks.iter_mut().map(|w| std::mem::take(&mut w.gm)).collect();
@@ -138,7 +146,7 @@ mod run {
                 println!("{line}");
                 writeln!(log, "{line}").unwrap();
                 falls = 0; seen = 0; ends.clear(); spent = [0.0; 3]; err = 0.0; sum.fill(0.0); size = 0.0; n = 0; m = 0; tick = Instant::now();
-                if pm < 2.5 && it - first > 600 { lvl = (lvl + 0.02).min(1.0); } else if pm > 6.0 { lvl = (lvl - 0.01).max(0.0); }
+                if pm < 2.5 && it - first > 600 { lvl = (lvl + 0.04).min(1.0); } else if pm > 6.0 { lvl = (lvl - 0.01).max(0.0); }
                 task(&mut g, lvl);
             }
             if it % 1000 == 0 {

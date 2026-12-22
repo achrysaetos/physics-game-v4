@@ -13,8 +13,10 @@ pub const FELT: usize = 1 + 6 * 3 + 6 + 2 * ACTS + 9 + 12;
 pub const KNOWN: usize = 2 * ACTS + JOINTS + 4;
 pub const SELF: usize = FELT + KNOWN;
 const JOINTS: usize = SEGS - 1;
-/// What the game asks: velocity, turn, crouch, way back to its spot, arms in use elsewhere.
-pub const ASK: usize = 8;
+/// What the game asks: velocity, turn, crouch, way back to its spot, arms in use elsewhere, wall, down, load in each hand.
+pub const ASK: usize = 14;
+/// A wall further than this from the pelvis is not there.
+pub const NEAR: f64 = 1.2;
 /// Seconds between decisions, and how many of them the senses lag.
 pub const BEAT: f64 = 0.02;
 pub const DELAY: usize = 3;
@@ -85,14 +87,31 @@ pub fn known(want: &[f32], lag: &[f32], rest: &[f32], scale: &[f32], strength: &
 /// Co-contraction from the last three outputs.
 pub fn brace(a: f32) -> f32 { (1.0 + 0.5 * a).clamp(0.35, 1.8) }
 
-/// What is wanted of a body, in the heading frame it felt itself in.
-pub fn asked(vel: [f64; 2], heading: f64, crouch: f64, anchor: [f64; 2], busy: bool, root: V3, yaw: f64, o: &mut [f32]) {
+/// What is wanted of a body and what is around it, in world axes.
+#[derive(Clone, Copy)]
+pub struct Wish {
+    pub vel: [f64; 2],
+    pub heading: f64,
+    pub crouch: f64,
+    pub anchor: [f64; 2],
+    pub busy: bool,
+    /// Towards the wall, and how far it is from the pelvis.
+    pub wall: [f64; 3],
+    pub down: bool,
+    /// Kilograms in each hand.
+    pub held: [f64; 2],
+}
+
+/// The same in the heading frame the body felt itself in.
+pub fn asked(k: &Wish, root: V3, yaw: f64, o: &mut [f32]) {
     let back = rot_y(-yaw);
-    let v = back * v3(vel[0], 0.0, vel[1]);
-    let e = heading - yaw;
-    let d = if vel == [0.0; 2] { back * v3(anchor[0] - root.x, 0.0, anchor[1] - root.z) } else { V3::ZERO };
+    let v = back * v3(k.vel[0], 0.0, k.vel[1]);
+    let e = k.heading - yaw;
+    let d = if k.vel == [0.0; 2] { back * v3(k.anchor[0] - root.x, 0.0, k.anchor[1] - root.z) } else { V3::ZERO };
     let d = d * (REACH / d.length().max(REACH));
-    for (o, x) in o.iter_mut().zip([v.x, v.z, sin(e), cos(e), crouch, d.x * 2.0, d.z * 2.0, busy as u8 as f64]) { *o = x as f32; }
+    let near = (NEAR - k.wall[2]).clamp(0.0, NEAR);
+    let w = back * v3(k.wall[0], 0.0, k.wall[1]) * near;
+    for (o, x) in o.iter_mut().zip([v.x, v.z, sin(e), cos(e), k.crouch, d.x * 2.0, d.z * 2.0, k.busy as u8 as f64, w.x, w.z, near, k.down as u8 as f64, k.held[0] * 0.25, k.held[1] * 0.25]) { *o = x as f32; }
 }
 
 /// Three networks. The will turns senses and wishes into a nudge in the space of skills; the habits say which
@@ -132,10 +151,12 @@ pub struct Life {
     pub net: Arc<Skills>,
     /// Newest last.
     felt: Vec<([f32; FELT], V3, f64)>,
+    /// On the floor, until well up again.
+    pub down: bool,
 }
 
 impl Life {
-    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![] } }
+    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false } }
 
     pub fn beat(&mut self, p: &mut Person, w: &World) {
         let arms = [5, 9].map(|a| (a..a + 4).any(|j| p.muscles[j].over_w.max_element() > 0.5));
@@ -159,7 +180,9 @@ impl Life {
         let strength: [f32; JOINTS] = std::array::from_fn(|j| ((p.muscles[j].cap_neg + p.muscles[j].cap_pos).element_sum() / 6.0) as f32);
         known(&want, &lag, &f(&p.rest_c), &f(&p.scale), &strength, p.def.height as f32, p.def.mass as f32, p.vigor as f32, p.tone as f32, &mut o[FELT..SELF]);
         let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { p.cmd.vel } else { [0.0; 2] };
-        asked(vel, p.cmd.heading, p.cmd.crouch, p.cmd.anchor, busy, *root, *yaw, &mut o[SELF..]);
+        let high = (s.o[0].y - s.floor) / p.leg;
+        self.down = if self.down { high < 0.75 } else { high < 0.4 };
+        asked(&Wish { vel, heading: p.cmd.heading, crouch: p.cmd.crouch, anchor: p.cmd.anchor, busy, wall: p.drives.wall, down: self.down, held: p.drives.carried }, *root, *yaw, &mut o[SELF..]);
         for x in &mut o { *x = x.clamp(-10.0, 10.0); }
         let a = self.net.decide(&o);
         for (i, &(j, k)) in p.act.iter().enumerate() {
