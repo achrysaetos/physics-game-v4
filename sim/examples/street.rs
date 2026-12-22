@@ -6,6 +6,7 @@
 //! `fetch`: a pistol let go of on the level, at the kerb and on the slope, and whether he gets it back into his hands.
 //! `break [TARGET|all] [SECONDS]`: a shot at brick, tile, shutter, glass, steel, road, kerb and lamp, what came off, and how it lies on the ground below.
 //! `falls [PLACE|all] [RUNS]`: people struck down in the road, at a shopfront, over the kerb, a bollard, the skip and in the passage: limp and shoved, then alive and shot.
+//! `rise [PLACE|all]`: everyone pushed over with a pistol in hand, and who gets up again.
 //! `walk [COURSE|all] [player|p01..] [RUNS] [ASIDE]`: walks over the kerbs, the road and the passage at three speeds, looking ASIDE degrees from the way they go, and where they fell.
 use sim::math::*;
 use sim::play::{Input, Play};
@@ -66,6 +67,7 @@ fn main() {
         }
         "fetch" => fetch(&ids),
         "break" => shatter(&ids, a.get(3).map_or("all", |x| x.as_str()), a.get(4).map_or(6.0, |x| x.parse().unwrap())),
+        "rise" => rise(&ids, a.get(3).map_or("all", |x| x.as_str())),
         "falls" => falls(&ids, a.get(3).map_or("all", |x| x.as_str()), a.get(4).map_or(6, |x| x.parse().unwrap())),
         x => panic!("no check {x}"),
     }
@@ -146,7 +148,7 @@ fn smoke(ids: &[&str], what: &str, secs: f64) {
     }
 }
 
-const COURSES: [(&str, &[[f64; 2]]); 13] = [
+const COURSES: [(&str, &[[f64; 2]]); 12] = [
     ("kerb", &[[-7.6, 3.0], [-11.0, 3.0], [-7.6, 3.0]]),
     ("kerb far", &[[-14.2, 0.0], [-17.2, 0.0], [-14.2, 0.0]]),
     ("kerb slant", &[[-7.4, 4.9], [-10.8, 8.3], [-7.4, 4.9]]),
@@ -155,11 +157,10 @@ const COURSES: [(&str, &[[f64; 2]]); 13] = [
     ("kerb by lamp", &[[-7.6, -5.4], [-10.6, -5.4], [-7.6, -5.4]]),
     ("over", &[[-7.4, 3.0], [-17.4, 5.0]]),
     ("crown", &[[-12.6, -8.0], [-12.6, 8.0]]),
-    ("skip", &[[-9.2, 2.2], [-13.2, 2.2], [-13.2, -5.8], [-9.2, -5.8], [-9.2, 2.2]]),
+    ("skip", &[[-12.9, 2.9], [-12.9, -5.5], [-9.2, -5.5], [-9.25, -0.2], [-7.8, -0.2]]),
     ("passage up", &[[-8.0, 5.2], [-6.0, 5.2], [5.7, 5.2]]),
     ("passage down", &[[5.7, 5.2], [-6.0, 5.2], [-8.0, 5.2]]),
     ("cone", &[[-10.4, 1.3], [-13.4, 1.3]]),
-    ("door", &[[-4.6, 0.1], [-7.6, 0.1], [-10.5, 0.1]]),
 ];
 
 fn walk(ids: &[&str], what: &str, who: &str, runs: usize, aside: f64) {
@@ -259,6 +260,45 @@ fn falls(ids: &[&str], what: &str, runs: usize) {
         let x = w.kin[w.people[p].seg[0] as usize].x;
         println!("{name:10} {} {k}: still after {:.2} s, {:.1} mm deep on the way ({}), {:.1} at rest, creeps {:.2} mm, fastest {:.1} m/s, highest {:.2}, lies at {:.2} {:.2} {:.2}{}", if alive { "shot" } else { "limp" }, r.still, r.deep * 1e3, r.into, r.lies * 1e3, r.creep * 1e3, r.fast, r.high, x.x, x.y, x.z, r.inside.map_or(String::new(), |(s, t)| format!(", INSIDE: part {s} at {t:.2} s")));
     }); });
+}
+
+/// Everyone pushed over with the pistol in hand, and who is on his feet ten seconds later.
+fn rise(ids: &[&str], what: &str) {
+    let mut world = stage::place(ids);
+    world.step();
+    let places: Vec<_> = [("level", [-7.4, 1.4], [0.0, 1.0])].into_iter().chain(PLACES).filter(|p| what == "all" || what.split(',').any(|x| x == p.0)).collect();
+    let jobs: Vec<(usize, usize, f64)> = (0..places.len()).flat_map(|c| (1..=5).flat_map(move |k| [180.0, 220.0].map(|j| (c, k, j)))).collect();
+    let (next, done) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(vec![(0, 0, 0, String::new()); places.len()]));
+    std::thread::scope(|s| for _ in 0..2 { s.spawn(|| loop {
+        let Some(&(c, k, j)) = jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) else { break };
+        let (_, at, d) = places[c];
+        let d = v3(d[0], 0.0, d[1]);
+        let mut w = world.clone();
+        w.record_events = false;
+        let at = v3(at[0], w.under(v3(at[0], 2.0, at[1]), 4.0).unwrap(), at[1]);
+        // Pushed in the chest, so he falls on his back.
+        let p = stage::enter(&mut w, &[stage::Part { armed: Some((15, 0)), ..stage::Part::new(&format!("p0{k}"), at, (-d.x).atan2(-d.z)) }])[0];
+        stage::run(&mut w, 1.0);
+        let b = w.people[p].seg[sim::person::CHEST] as usize;
+        for _ in 0..(0.2 / w.rates.h) as u64 { w.kin[b].f = d * (j / 0.2); w.step(); }
+        w.kin[b].f = V3::ZERO;
+        let (mut fell, mut stood) = (false, None);
+        for i in 0..200 {
+            stage::run(&mut w, 0.05);
+            let q = &w.people[p];
+            let hips = w.origin(q.seg[0]);
+            let high = (hips.y - w.under(hips, 2.0).unwrap_or(q.balance.floor)) / q.leg;
+            fell |= high < 0.4;
+            if high < 0.85 { stood = None; } else if fell && stood.is_none() { stood = Some(i as f64 * 0.05); }
+        }
+        let mut done = done.lock().unwrap();
+        let r = &mut done[c];
+        r.0 += 1;
+        r.1 += fell as usize;
+        r.2 += (fell && stood.is_some()) as usize;
+        r.3 += &match (fell, stood) { (false, _) => " -".into(), (_, None) => " no".into(), (_, Some(t)) => format!(" {t:.1}") };
+    }); });
+    for ((name, ..), r) in places.iter().zip(done.into_inner().unwrap()) { println!("{name:10} {} pushed, {} down, {} up again, after s{}", r.0, r.1, r.2, r.3); }
 }
 
 fn flee(ids: &[&str], runs: usize, secs: f64) {
