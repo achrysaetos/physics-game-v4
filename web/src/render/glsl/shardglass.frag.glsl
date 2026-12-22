@@ -19,5 +19,5 @@ void main() {
   vec3 glint = uSunE * sun * (pow(saturate(dot(r, uSunDir)), 400.0) * 40.0 * F + pow(saturate(dot(refract(v, n, 0.72), uSunDir)), 30.0) * 0.12);
   vec3 bent = probeRadiance(vPos, t, 0.1);
   vec3 L = probeRadiance(vPos, r, 0.05) * F + bent * vec3(0.62, 0.78, 0.71) * 0.55 + giIrradiance(uGi, vPos, n) / PI * 0.10 + glint;
-  o = vec4(L, 0.55 + 0.4 * F);
+  o = vec4(eased(L, 0.55 + 0.4 * F, 3.6), 0.55 + 0.4 * F);
 }

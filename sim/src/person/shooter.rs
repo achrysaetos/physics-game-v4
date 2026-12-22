@@ -371,7 +371,9 @@ impl Shooter {
         // The arms come back once he stands: from hanging beside him they find their way, from the floor they do not.
         let pel = w.kin[p.seg[0] as usize].v.length();
         let stands = (w.kin[p.seg[CHEST] as usize].q * V3::Y).y > 0.93 && pel < 0.45 && w.origin(p.seg[0]).y - p.balance.floor > 0.85 * p.leg;
-        self.stood = if stands && !floor && !falls { self.stood + 1.0 / RATE } else { 0.0 };
+        // Until he faces roughly where the gun is wanted it hangs from his hand.
+        let faces = turn(yaw_of(w.kin[p.seg[0] as usize].q) - p.cmd.heading).abs() < 0.8;
+        self.stood = if stands && faces && !floor && !falls { self.stood + 1.0 / RATE } else { 0.0 };
         let now = self.gun.is_some() && self.seek.is_none() && self.stoop.is_none() && p.life.is_some() && (floor || falls || self.sprawls && self.stood < 0.2);
         if now {
             if !self.sprawls {

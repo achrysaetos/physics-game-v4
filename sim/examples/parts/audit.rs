@@ -10,7 +10,7 @@ const DT: f64 = 1.0 / 30.0;
 #[derive(Default)]
 pub struct Audit { looks: Vec<Look> }
 
-struct Look { t: f64, hips: f64, down: bool, shoe: [f64; 2], hip: [f64; 2], knee: [f64; 2], load: [f64; 2], feet: [V3; 2], arm: [f64; 2], palm: [f64; 2], trunk: V3, chest: V3, head: f64, head_y: f64, com: V3 }
+struct Look { t: f64, hips: f64, down: bool, shoe: [f64; 2], hip: [f64; 2], knee: [f64; 2], load: [f64; 2], feet: [V3; 2], arm: [f64; 2], palm: [f64; 2], trunk: V3, chest: V3, head: f64, head_y: f64, com: V3, elbow: [f64; 2] }
 
 impl Audit {
     pub fn look(&mut self, t: f64, p: &Person, w: &World) {
@@ -27,7 +27,7 @@ impl Audit {
             load: [16, 20].map(|s| p.load[s] + p.load[s + 1]), feet: [16, 20].map(|s| o(s)),
             arm: [7, 11].map(|s| along(s).dot(q(CHEST) * -V3::Y).clamp(-1.0, 1.0).acos() * 57.3),
             palm: [HAND_L, HAND_R].map(|h| { let s = p.def.hand((h == HAND_R) as usize); let at = o(h) + q(h) * (s.grip - s.palm * 0.016); holes.iter().map(|x| (at - *x).length()).fold(9.0, f64::min) }),
-            trunk: (0..3).fold(V3::ZERO, |a, j| a + c(j)), chest: q(CHEST) * V3::Y,
+            elbow: [(8, 7), (12, 11)].map(|(e, s)| o(e).y - o(s).y), trunk: (0..3).fold(V3::ZERO, |a, j| a + c(j)), chest: q(CHEST) * V3::Y,
             head: (q(HEAD) * V3::Y).y, head_y: o(HEAD).y - p.balance.floor, com: p.com(w).0,
         });
     }
@@ -76,6 +76,12 @@ impl Audit {
         let mut off: Vec<(f64, f64, f64)> = vec![];
         for x in l.iter().filter(|x| x.arm[side] > 45.0) { match off.last_mut() { Some(r) if x.t < r.1 + 0.1 => { r.1 = x.t; r.2 = r.2.max(x.arm[side]); } _ => off.push((x.t, x.t, x.arm[side])) } }
         println!("shot arm off the ribs {}", off.iter().filter(|r| r.1 - r.0 > 0.12).map(|r| format!("{:.2}-{:.2} s up to {:.0} deg", s(r.0), s(r.1), r.2)).collect::<Vec<_>>().join(" | "));
+        // An elbow that stays up above its own shoulder, with the chest upright, holds itself up on nothing.
+        for i in 0..2 {
+            let mut up: Vec<(f64, f64)> = vec![];
+            for x in l.iter().filter(|x| s(x.t) > 1.2 && x.elbow[i] > 0.06 && x.chest.y > 0.4) { match up.last_mut() { Some(r) if x.t < r.1 + 0.1 => r.1 = x.t, _ => up.push((x.t, x.t)) } }
+            for r in up.iter().filter(|r| r.1 - r.0 > 0.5) { println!("FAKE     {} elbow above its shoulder at {:.2} to {:.2} s", ["left", "right"][i], s(r.0), s(r.1)); }
+        }
         // Upside down heads and heads that are lower than the floor's first contact.
         let mut head: Vec<(f64, f64)> = vec![];
         for x in l.iter().filter(|x| x.head < -0.35) { match head.last_mut() { Some(r) if x.t < r.1 + 0.1 => r.1 = x.t, _ => head.push((x.t, x.t)) } }

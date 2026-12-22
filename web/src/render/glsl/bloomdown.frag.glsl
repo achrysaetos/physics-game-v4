@@ -2,6 +2,7 @@ in vec2 vUv; layout(location = 0) out vec4 o;
 uniform sampler2D uSource; uniform float uFirst;
 vec3 s(vec2 d) {
   vec3 c = textureLod(uSource, vUv + d / vec2(textureSize(uSource, 0)), 0.0).rgb;
+  if (uFirst > 0.5) c *= freed(luma(c));
   return uFirst > 0.5 ? c / (1.0 + 0.25 * luma(c)) : c;
 }
 void main() {

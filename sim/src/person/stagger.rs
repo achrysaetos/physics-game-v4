@@ -15,6 +15,8 @@ pub struct Stagger {
     /// Which way over the floor at first and at the end, and how fast, m/s.
     first: V3,
     then: V3,
+    /// For how long the first of them, s.
+    aside: f64,
     /// What the leg that gives and the other one hold at the worst moment, for how long, and which it is, once that is known.
     knee: [f64; 2],
     weak: f64,
@@ -38,6 +40,8 @@ impl Stagger {
             Part::Hip => (0.2, 0.7, 0.6, 0.85, 0.1),
             Part::Thigh | Part::Shin | Part::Foot => (0.1, 0.6, 0.6, 0.8, 0.0),
         };
+        // The arm hangs from the shoulder and drags on it, so that takes longest to come out of.
+        let (sideways, drags) = if at.part == Part::Shoulder { (0.7, 1.6) } else { (0.35, 1.0) };
         let after = |s: f64| now + (s / h) as u64;
         let from = rng.range(0.07, 0.11);
         let feet = from + rng.range(0.06, 0.18);
@@ -48,7 +52,7 @@ impl Stagger {
         let pace = 1.4 * (0.5 + 0.5 * hurt);
         let give = |k: f64| 1.0 - (k * hurt).min(0.92);
         let knees = [give(knee * rng.range(0.8, 1.3)), give(knee * rng.range(0.1, 0.5))];
-        Stagger { weak: rng.range(0.18, 0.34), near: None, side: at.limb(), from: after(from), feet: after(feet), until: after(feet + long * rng.range(0.7, 1.3)), first: (first * pace).clamp_length_max(CLEAR), then: (then * pace).clamp_length_max(CLEAR), knee: knees, turn: turn * at.side * at.front.signum() * rng.range(0.5, 1.2) }
+        Stagger { weak: rng.range(0.18, 0.34) * drags, near: None, side: at.limb(), from: after(from), feet: after(feet), until: after(feet + long * rng.range(0.7, 1.3)), first: (first * pace).clamp_length_max(CLEAR), then: (then * pace).clamp_length_max(CLEAR), aside: sideways, knee: knees, turn: turn * at.side * at.front.signum() * rng.range(0.5, 1.2) }
     }
 
     /// How far the blow still has them, 1 to 0.
@@ -62,7 +66,11 @@ impl Stagger {
     pub fn legs(&mut self, load: [f64; 2], tick: u64, h: f64) -> [f64; 2] {
         if tick < self.from { return [1.0; 2]; }
         let far = (load[0] - load[1]) / (load[0] + load[1]).max(0.1);
-        let near = *self.near.get_or_insert(if far.abs() > 0.3 { (far < 0.0) as usize } else { self.side });
+        let near = *self.near.get_or_insert_with(|| if far.abs() > 0.3 { (far < 0.0) as usize } else {
+            // Standing on both, the other one takes over what the first lets go of.
+            self.knee[1] += 0.6 * (1.0 - self.knee[1]);
+            self.side
+        });
         let t = (tick - self.from) as f64 * h;
         let k = if t < 0.05 { t / 0.05 } else { (1.0 - (t - self.weak) / 0.25).clamp(0.0, 1.0) };
         std::array::from_fn(|i| 1.0 + (self.knee[(i != near) as usize] - 1.0) * k)
@@ -71,7 +79,7 @@ impl Stagger {
     /// Where they want to be going, once the feet have caught on, and how much of the turn comes in `dt`.
     pub fn feet(&self, tick: u64, h: f64, dt: f64) -> Option<(V3, f64)> {
         if tick < self.feet || self.over(tick) { return None; }
-        let k = (((tick - self.feet) as f64 * h - 0.35) / 0.35).clamp(0.0, 1.0);
+        let k = (((tick - self.feet) as f64 * h - self.aside) / 0.35).clamp(0.0, 1.0);
         Some((self.first * (1.0 - k) + self.then * k, self.turn * dt / ((self.until - self.feet) as f64 * h)))
     }
 }

@@ -48,17 +48,17 @@ void bleed(inout Surf s, int seg, bool skin) {
     h += 1e-3 * film * (1.0 - 0.6 * dry);
   } else {
     s.albedo *= 1.0 - 0.72 * ring;
-    float thread = vnoise(vRest * 900.0) - 0.5, k = smoothstep(0.10, 0.30, soak + 0.12 * thread * step(0.01, soak));
-    float deep = k * mix(0.72, 1.0, smoothstep(0.3, 0.9, soak));
+    float thread = vnoise(vRest * 900.0) - 0.5, k = smoothstep(0.03, 0.34, soak + 0.12 * thread * step(0.01, soak));
+    float deep = k * mix(0.62, 1.0, smoothstep(0.2, 0.85, soak));
     // Soaked cloth lets light in and little of it out again. Drying it turns lighter and browner, darkest at the rim.
     float rim = k * (1.0 - smoothstep(0.30, 0.42, soak)) * dry;
     vec3 dye = mix(vec3(0.105, 0.008, 0.008), vec3(0.17, 0.026, 0.018), dry) * (1.0 - 0.35 * rim);
     s.albedo *= mix(vec3(1.0), dye, deep);
     s.albedo += deep * vec3(0.006, 0.0004, 0.0003);
     s.rough = mix(s.rough, 0.42, deep * soak * (1.0 - dry) * 0.75);
-    float cover = smoothstep(0.06, 0.22, film);
+    float cover = smoothstep(0.20, 0.60, film);
     s.albedo = mix(s.albedo, mix(vec3(0.036, 0.0016, 0.0014), vec3(0.03, 0.004, 0.003), dry), cover);
-    s.rough = mix(s.rough, mix(0.10, 0.5, dry), cover);
+    s.rough = mix(s.rough, mix(0.24, 0.5, dry), cover);
     h += 1e-3 * film * (1.0 - 0.5 * dry);
   }
   s.albedo = mix(s.albedo, vec3(0.011, 0.0013, 0.0010), core); s.ao *= 1.0 - 0.8 * core;
