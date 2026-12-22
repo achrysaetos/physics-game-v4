@@ -58,7 +58,7 @@ pub struct Field {
     /// Length of each line, when it takes from `late`, and the spread of a patch, at full speed.
     tau: [f64; NODES],
     join: [[f64; NODES]; GATES],
-    apart: [f64; NODES],
+    apart: [[f64; NODES]; 2],
     /// Share of those lengths in use: slowed far enough, they would outgrow the rings.
     short: f64,
     was_short: f64,
@@ -90,11 +90,11 @@ impl Field {
             inbox: Box::new([[0.0; MAX_BLOCK]; NODES]),
             late: [[[0.0; MAX_BLOCK]; 4]; GATES],
             lines: (0..NODES).map(|_| ring(LINE)).collect(),
-            smear: (0..NODES).map(|_| ring(SMEAR)).collect(),
+            smear: (0..2 * NODES).map(|_| ring(SMEAR)).collect(),
             late_ring: (0..GATES).map(|_| ring(LINE)).collect(),
             tau: [0.03; NODES],
             join: [[0.0; NODES]; GATES],
-            apart: [0.0; NODES],
+            apart: [[0.0; NODES]; 2],
             short: 1.0,
             was_short: 1.0,
             keep: [[0.0; NODES]; 4],
@@ -137,8 +137,13 @@ impl Field {
                 let u = (k + rng.uni() as f64) / NODES as f64 * mean;
                 join[i] = if u < a { u } else { b - ((b - a).powi(2) - 2.0 * (b - a) * (u - a)).max(0.0).sqrt() };
             }
-            let part = [0.0, 0.05, 0.35, 0.65][i / GROUPS] + 0.3 * rng.uni() as f64;
-            self.apart[i] = if i < GROUPS { 0.0 } else { part * (SPREAD * self.patches[i].area.sqrt() / C) as f64 };
+            // Two rounds of parts, coarse and fine, for sixteen returns from each patch.
+            let member = i / GROUPS;
+            let part = member as f64 * 0.3 - 0.25 + 0.3 * rng.uni() as f64;
+            let whole = (SPREAD * self.patches[i].area.sqrt() / C) as f64;
+            for (apart, share) in self.apart.iter_mut().zip([0.8, 0.27]) {
+                apart[i] = if member == 0 { 0.0 } else { part * share * whole };
+            }
         }
         self.scale = 0.0;
         self.left = 0;
@@ -183,7 +188,7 @@ impl Field {
         let longest = self.tau.iter().fold(0.0, |a: f64, x| a.max(*x));
         self.short = ((LINE - 4 * MAX_BLOCK) as f64 * dt / longest).min(1.0);
         // The spread of the patches is part of the way round.
-        let extra = self.spread_scale(dt) * self.apart.iter().sum::<f64>() / NODES as f64;
+        let extra = self.spread_scale(dt) * self.apart.iter().flatten().sum::<f64>() / NODES as f64;
         let round = self.short * self.tau.iter().sum::<f64>() / NODES as f64 + extra;
         let edges = bends(s.scale);
         self.edge = edges.map(|f| pole(f, 1.0 / s.sr));
@@ -220,7 +225,7 @@ impl Field {
 
     /// Slowed far enough, the spread of the patches would outgrow its rings.
     fn spread_scale(&self, dt: f64) -> f64 {
-        let most = self.apart.iter().fold(1e-9, |a: f64, x| a.max(*x));
+        let most = self.apart.iter().flatten().fold(1e-9, |a: f64, x| a.max(*x));
         ((SMEAR - 4 * MAX_BLOCK) as f64 * dt / most).min(1.0)
     }
 
@@ -330,14 +335,13 @@ impl Field {
         back(&v, &mut x, n);
         quads(&mut x, n);
         let spread = self.spread_scale(b.dt);
-        for i in 0..NODES {
-            store(&mut self.smear[i], SMEAR, at, &x[i][..n]);
-            if self.apart[i] > 0.0 {
-                let d = self.apart[i] * spread;
-                read(&self.smear[i], SMEAR, b, map, (d, d), &mut x[i][..n]);
+        for (apart, smear) in self.apart.iter().zip(self.smear.chunks_mut(NODES)) {
+            for i in GROUPS..NODES {
+                store(&mut smear[i], SMEAR, at, &x[i][..n]);
+                read(&smear[i], SMEAR, b, map, (apart[i] * spread, apart[i] * spread), &mut x[i][..n]);
             }
+            quads(&mut x, n);
         }
-        quads(&mut x, n);
         let mut top = 0.0f32;
         for i in 0..NODES {
             top = top.max(loud(&x[i][..n]));
