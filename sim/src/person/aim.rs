@@ -10,6 +10,8 @@ use super::*;
 pub const BLADE: f64 = 0.10;
 /// How far the finger goes when it pulls through, m.
 const PULLED: f64 = 0.016;
+/// The same when the trigger has to raise the hammer as well.
+const PULLED_LONG: f64 = 0.024;
 /// Delay of sight, in control ticks.
 const SEE: usize = 10;
 
@@ -203,9 +205,13 @@ impl Shooter {
         f.on = self.aim.up.x > 0.6 && self.aim.work.x < 0.15 && self.hands[1].squeeze > 0.1 && self.jobs.is_empty();
         // The trigger of the shotgun breaks after 3 mm.
         let wall = if gun.mech.kind() == 2 { 0.0015 } else { 0.0072 };
-        let goal = if !f.on { 0.0 } else if self.order.trigger { PULLED } else { wall };
+        // The hammer fell and the round did not go off, as when the muzzle is up against something and the slide not quite
+        // home. The pistol can be fired all the same: let the trigger go all the way, and pull it long and hard.
+        let long = gun.mech.kind() == 0 && !gun.mech.is_cocked();
+        let (wall, pulled) = if long { (0.0, PULLED_LONG) } else { (wall, PULLED) };
+        let goal = if !f.on { 0.0 } else if self.order.trigger { pulled } else { wall };
         // A click is a whole pull, however short it was and however slow the world runs.
-        if f.tap && (!f.on || f.want >= PULLED) { f.tap = false; self.order.trigger = false; }
+        if f.tap && (!f.on || f.want >= pulled) { f.tap = false; self.order.trigger = false; }
         let speed = if goal > f.want { if self.order.trigger { 0.24 } else { 0.10 } } else { 0.30 };
         f.want += (goal - f.want).clamp(-speed * dt, speed * dt);
         // The index finger lies along the frame until it goes to the trigger, then rides on the pad.

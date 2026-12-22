@@ -145,6 +145,9 @@ const CLUTTER: [f32; 7] = [0.010, 0.015, 0.020, 0.022, 0.022, 0.025, 0.030];
 /// Share of sound each bounce scatters out of the mirror direction for what no drawing shows:
 /// edges, frames, fixings, skirting. Relief that the solids do show comes on top.
 const SCATTER: [f32; 7] = [0.03, 0.04, 0.05, 0.07, 0.10, 0.14, 0.18];
+/// Surface of lamps, pipes, fittings and other loose things that no drawing shows, against that of the walls.
+/// Even bare rooms, measured, sit in a wash of scattered sound from 2 or 3 ms after the straight sound on.
+const UNDRAWN: f32 = 0.1;
 const PERSON: [f32; 7] = [0.15, 0.25, 0.50, 0.90, 1.10, 1.10, 1.05];
 
 impl Room {
@@ -296,7 +299,7 @@ impl Room {
             0.25 * area * x * x / (1.0 + x * x)
         };
         let small: f32 = self.clutter.iter().map(|c| hit(c.0, c.1)).sum();
-        (small + self.people * hit(1.8, 0.3)) / self.volume
+        (small + hit(UNDRAWN * self.surface, 0.15) + self.people * hit(1.8, 0.3)) / self.volume
     }
 
     pub fn standing(&self, s: &Slab) -> bool {

@@ -9,6 +9,7 @@ pub mod engine;
 pub mod ffi;
 pub mod field;
 pub mod ground;
+pub mod haze;
 pub mod json;
 pub mod materials;
 pub mod objects;

@@ -7,15 +7,16 @@
 //! delay lines keep the sound going round, each pass losing what the room takes in that time.
 //! The listener hears every patch from where it is, so ends, sides and nearness come by themselves.
 
+use crate::beam::LOBES;
 use crate::dsp::*;
 use crate::materials::air_db_per_m;
 use crate::room::*;
 use crate::space::*;
 
 pub const NODES: usize = 32;
-/// Ways into the late field. What is sent twice at different times has to go different ways, or the
-/// whole tail carries the colour of that one pair of times.
-pub const GATES: usize = 4;
+/// Ways into the late field, by lobe and step of time. What is sent twice at different times has to go
+/// different ways, or the whole tail carries the colour of that one pair of times.
+pub const GATES: usize = LOBES * STEPS.len();
 const LINE: usize = 1 << 16;
 const SMEAR: usize = 1 << 13;
 const GROUPS: usize = NODES / 4;
@@ -58,7 +59,7 @@ pub struct Field {
     pub late: [[Strip; 4]; GATES],
     lines: Vec<Ring>,
     smear: Vec<Vec<f32>>,
-    late_ring: Vec<Vec<f32>>,
+    late_ring: Vec<Ring>,
     /// Length of each line, when it takes from `late`, and the spread of a patch, at full speed.
     tau: [f64; NODES],
     join: [[f64; NODES]; GATES],
@@ -79,6 +80,8 @@ pub struct Field {
     /// Solid angle of each patch at the listener, and the mean time sound takes from there.
     pub seen: Row,
     pub reach: f32,
+    /// Mean time that the spread of the patches adds.
+    pub lag: f32,
     scale: f32,
     stamp: u32,
     quiet: u64,
@@ -95,7 +98,7 @@ impl Field {
             late: [[[0.0; MAX_BLOCK]; 4]; GATES],
             lines: (0..NODES).map(|_| Ring::new(LINE)).collect(),
             smear: (0..2 * NODES).map(|_| ring(SMEAR)).collect(),
-            late_ring: (0..GATES).map(|_| ring(LINE)).collect(),
+            late_ring: (0..GATES).map(|_| Ring::new(LINE)).collect(),
             tau: [0.03; NODES],
             join: [[0.0; NODES]; GATES],
             apart: [[0.0; NODES]; 2],
@@ -112,6 +115,7 @@ impl Field {
             left: 0,
             seen: [0.0; NODES],
             reach: 0.01,
+            lag: 0.0,
             scale: 0.0,
             stamp: 0,
             quiet: LINE as u64,
@@ -155,7 +159,8 @@ impl Field {
 
     pub fn clear(&mut self) {
         self.lines.iter_mut().for_each(Ring::clear);
-        self.smear.iter_mut().chain(&mut self.late_ring).for_each(|r| r.fill(0.0));
+        self.late_ring.iter_mut().for_each(Ring::clear);
+        self.smear.iter_mut().for_each(|r| r.fill(0.0));
         self.lp = [[0.0; NODES]; 6];
         self.lp_in = [[0.0; NODES]; 3];
         self.lp_late = [Split::default(); GATES];
@@ -192,6 +197,7 @@ impl Field {
         self.short = ((LINE - 4 * MAX_BLOCK) as f64 * dt / longest).min(1.0);
         // The spread of the patches is part of the way round.
         let extra = self.spread_scale(dt) * self.apart.iter().flatten().sum::<f64>() / NODES as f64;
+        self.lag = extra as f32;
         let round = self.short * self.tau.iter().sum::<f64>() / NODES as f64 + extra;
         let edges = bends(s.scale);
         self.edge = edges.map(|f| pole(f, 1.0 / s.sr));
@@ -210,7 +216,7 @@ impl Field {
             }
             for (q, g) in self.join_gain.iter_mut().enumerate() {
                 let early = (self.join[q][i] * self.short) as f32 - tau;
-                let sign = if (i.wrapping_mul(0x9e37_79b9) >> (8 + 3 * q)) & 1 == 0 { 1.0 } else { -1.0 };
+                let sign = if mix((NODES * q + i) as u64) & 1 == 0 { 1.0 } else { -1.0 };
                 g[i] = sign * (flow / NODES as f32).sqrt() * (-0.5 * self.bands.decay[1] * early).exp().clamp(0.2, 5.0);
             }
         }
@@ -274,10 +280,7 @@ impl Field {
         if self.quiet > (0.2 / b.dt) as u64 {
             // Nothing left to hear: run on with silence until the rings hold nothing else.
             let zero = [0.0; MAX_BLOCK];
-            self.lines.iter_mut().for_each(|r| r.write(at, &zero[..n]));
-            for r in self.late_ring.iter_mut() {
-                store(r, LINE, at, &zero[..n]);
-            }
+            self.lines.iter_mut().chain(&mut self.late_ring).for_each(|r| r.write(at, &zero[..n]));
             for r in self.smear.iter_mut() {
                 store(r, SMEAR, at, &zero[..n]);
             }
@@ -287,7 +290,7 @@ impl Field {
         for ((x, z), ring) in self.late.iter().zip(&mut self.lp_late).zip(&mut self.late_ring) {
             let mut mono = [0.0; MAX_BLOCK];
             z.join(x, k, &mut mono[..n]);
-            store(ring, LINE, at, &mono[..n]);
+            ring.write(at, &mono[..n]);
         }
 
         let (was, now) = (self.was_short, self.short);
@@ -299,7 +302,11 @@ impl Field {
         for i in 0..NODES {
             read(&self.lines[i].x, LINE, b, map, ((self.tau[i] * was).max(least), (self.tau[i] * now).max(least)), &mut x[i][..n]);
             for q in 0..GATES {
-                read(&self.late_ring[q], LINE, b, map, (self.join[q][i] * was, self.join[q][i] * now), &mut tap[..n]);
+                let (ring, d) = (&self.late_ring[q], (self.join[q][i] * was, self.join[q][i] * now));
+                if ring.silent(map.index(b.t - d.0), map.index(b.end() - d.1)) {
+                    continue;
+                }
+                read(&ring.x, LINE, b, map, d, &mut tap[..n]);
                 let g = self.join_gain[q][i];
                 for (a, t) in x[i][..n].iter_mut().zip(&tap) {
                     *a += t * g;
@@ -381,7 +388,7 @@ pub fn store(ring: &mut [f32], size: usize, at: usize, x: &[f32]) {
 
 /// Reads a block at a delay in simulated seconds that goes from `d.0` to `d.1`.
 /// At a steady speed of time it reads whole frames.
-fn read(ring: &[f32], size: usize, b: &Block, map: &TimeMap, d: (f64, f64), out: &mut [f32]) {
+pub fn read(ring: &[f32], size: usize, b: &Block, map: &TimeMap, d: (f64, f64), out: &mut [f32]) {
     let s = map.span(b, d.0);
     if s.whole && d.0 == d.1 {
         let i = s.i0 as usize & (size - 1);

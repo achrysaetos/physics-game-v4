@@ -3,6 +3,7 @@
 mod body;
 mod breath;
 mod burst;
+mod clink;
 mod crackle;
 mod grains;
 mod ground;
@@ -15,6 +16,7 @@ mod whine;
 pub use body::*;
 pub use breath::*;
 pub use burst::*;
+pub use clink::*;
 pub use crackle::*;
 pub use grains::*;
 pub use ground::*;

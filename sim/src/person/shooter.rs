@@ -48,6 +48,8 @@ pub struct Shooter {
     pub aim: Aim,
     pub jobs: VecDeque<Step>,
     pub job_t: f64,
+    /// How many more things the hands will put right by themselves until the gun they are loading is loaded.
+    pub(super) mends: u8,
     /// A gun being fetched, how low the body should be for it, and what gets it there.
     pub seek: Option<Seek>,
     pub low: f64,
@@ -135,7 +137,7 @@ impl Shooter {
         let gun = w.guns.first().map_or_else(|| std::sync::Arc::new(crate::gun::Shape::pistol()), |g| g.shape.clone());
         Shooter {
             order, gun: None, lost: vec![], known: w.mags.len(), hands: [Hand::new(), Hand::new()], finger: Finger::default(), aim: Aim::new(p.cmd.heading, order.raise),
-            jobs: VecDeque::new(), job_t: 0.0, seek: None, low: 0.0, stoop: None, gather: None, stumbles: false, sprawls: false, wound: [false; 2], wary: 0.0, stood: 0.0, lift: None, deep: 0.0, pouch: vec![], loops: vec![], thumb: [0.0; 2], pressed: [0.0; 2], gaze: None,
+            jobs: VecDeque::new(), job_t: 0.0, mends: 0, seek: None, low: 0.0, stoop: None, gather: None, stumbles: false, sprawls: false, wound: [false; 2], wary: 0.0, stood: 0.0, lift: None, deep: 0.0, pouch: vec![], loops: vec![], thumb: [0.0; 2], pressed: [0.0; 2], gaze: None,
             grasps: Grasps::new(&shape, &gun), shape, girth: Trunk::girth(p), chain, neck: Chain::new(p, w, CHEST, &[3, 4]),
             arm: [Plan::still(ARM_REST); 2], head: Plan::still([V3::ZERO; MAX]), taken: [0.0; 2], nods: 1.0, miss: [0.0; 2],
             felt: vec![], eyes: (0.0, 0.0), since_shot: 9.0, stir: 0.0, chance: [0.0; 4], kick: 4.0, square: p.cmd.heading, hips: p.cmd.heading,

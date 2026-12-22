@@ -3,6 +3,7 @@
 use crate::dsp::*;
 use crate::ear::Ear;
 use crate::field::Field;
+use crate::haze::{Bus, Haze, SORTS};
 use crate::materials::Materials;
 use crate::objects::{Known, What};
 use crate::room::*;
@@ -24,7 +25,10 @@ const MAX_BODIES: usize = 192;
 const MAX_SHOCKS: usize = 96;
 const MAX_BURSTS: usize = 64;
 const MAX_SHOWERS: usize = 14;
-const MAX_KNOCKS: usize = 40;
+const MAX_KNOCKS: usize = 96;
+/// Pieces still falling, and pieces ringing at once.
+const MAX_CLINKS: usize = 320;
+const MAX_RINGING: usize = 14;
 const MAX_PANELS: usize = 12;
 const MAX_QUEUE: usize = 6000;
 
@@ -58,6 +62,7 @@ pub struct Engine {
     pub emitters: Vec<Emitter>,
     pub pools: Vec<Pool>,
     field: Field,
+    haze: Haze,
     /// The listener as heard: glides after `me`, unless that jumped.
     ears: [Listener; 2],
     jump: Jump,
@@ -70,6 +75,11 @@ pub struct Engine {
     pub bodies: Vec<Body>,
     pub showers: Vec<Shower>,
     pub knocks: Vec<Knocks>,
+    pub clinks: Vec<Clink>,
+    /// Pieces that came down just now: when the last did, and their pressures at one metre squared and added up.
+    pub(crate) hail: (f64, f32),
+    /// Where a bullet last went into a coat of plaster, and when.
+    pub(crate) skim: (f64, V3),
     pub panels: Vec<Panel>,
     pub whines: Vec<Whine>,
     pub people: People,
@@ -90,6 +100,14 @@ pub struct Engine {
     /// False leaves the overloaded ear out, so that peaks go past full scale.
     pub ear_on: bool,
     pub(crate) panes_stamp: u32,
+    /// The longest touch of two surfaces of about these sizes, with this weight and speed.
+    pub(crate) touches: std::collections::HashMap<([[u32; 2]; 2], [i16; 4]), crate::contact::Pulse>,
+    /// Knocks of a gun's loose parts by gun, pair and speed.
+    pub(crate) knocked: std::collections::HashMap<(&'static str, usize, i16), Rc<Vec<crate::contact::Pulse>>>,
+    /// What the things are that have rung since the last reset.
+    pub(crate) whats: std::collections::HashMap<u64, Rc<What>>,
+    /// Loudness of everything solid that rings.
+    pub(crate) din: f32,
     /// What lies where, once asked: the solid and its size by material and place, for contacts that go on and on.
     pub(crate) found: std::collections::HashMap<(u32, usize, [i32; 3]), (i32, V3)>,
     turn: usize,
@@ -101,6 +119,13 @@ pub struct Engine {
     mute: f32,
     pub crack_from_muzzle: Vec<(f64, V3)>,
     pub stats: Stats,
+}
+
+/// A thing that can ring, by the name its body goes by.
+#[derive(Clone)]
+pub struct Voice {
+    pub key: u64,
+    pub what: Rc<What>,
 }
 
 /// A listener who is suddenly elsewhere is heard there after one block of fading out and one of
@@ -137,6 +162,7 @@ impl Engine {
         let me = Listener::new([-2.0, 1.7, 2.0], [1.0, -0.2, -0.4], [0.0, 1.0, 0.0]);
         Engine {
             field: Field::new(&room),
+            haze: Haze::new(),
             mats,
             room,
             outside: None,
@@ -160,6 +186,9 @@ impl Engine {
             bodies: Vec::with_capacity(2 * MAX_BODIES),
             showers: Vec::with_capacity(MAX_SHOWERS),
             knocks: Vec::with_capacity(MAX_KNOCKS),
+            clinks: Vec::with_capacity(MAX_CLINKS),
+            hail: (0.0, 0.0),
+            skim: (-1.0, [0.0; 3]),
             panels: Vec::with_capacity(MAX_PANELS),
             whines: Vec::with_capacity(6),
             people: People::default(),
@@ -176,6 +205,10 @@ impl Engine {
             ear_on: true,
             panes_stamp: 0,
             found: Default::default(),
+            touches: Default::default(),
+            whats: Default::default(),
+            knocked: Default::default(),
+            din: 0.0,
             turn: 0,
             offset: 0.0,
             synced: false,
@@ -276,6 +309,7 @@ impl Engine {
     pub fn reset(&mut self) {
         self.queue.clear();
         self.weighed.clear();
+        self.whats.clear();
         self.shocks.clear();
         self.bursts.clear();
         self.crackles.clear();
@@ -283,6 +317,9 @@ impl Engine {
         self.bodies.clear();
         self.showers.clear();
         self.knocks.clear();
+        self.clinks.clear();
+        self.hail = (0.0, 0.0);
+        self.skim = (-1.0, [0.0; 3]);
         self.panels.clear();
         self.whines.clear();
         self.people.clear();
@@ -292,6 +329,7 @@ impl Engine {
             *p = Pool::new();
         }
         self.field.clear();
+        self.haze.clear();
         self.jump = Jump::Land;
         self.split = [Split::default(); 2];
         self.ear.clear();
@@ -410,6 +448,13 @@ impl Engine {
             self.stats.dropped += 1;
         }
     }
+    pub fn add_clink(&mut self, c: Clink) {
+        if self.clinks.len() < MAX_CLINKS {
+            self.clinks.push(c);
+        } else {
+            self.stats.dropped += 1;
+        }
+    }
     /// Finds the built-in part for `key` or makes it from its modes, dropping the oldest when full.
     pub fn panel(&mut self, key: u64, pos: V3, make: impl FnOnce(&mut Rng) -> Vec<Leaf>) -> usize {
         let e = self.emitter(pos, None);
@@ -432,9 +477,21 @@ impl Engine {
             Body::new(key, em, pos, &modes, hold, e.dt(), seed, e.now)
         })
     }
-    /// The same for a thing.
-    pub fn thing(&mut self, key: u64, pos: V3, make: impl FnOnce(&Engine, &mut Rng) -> What) -> usize {
-        self.ringing(key, pos, |e, rng, em, seed| Body::of(key, em, pos, Rc::new(make(e, rng)), e.dt(), seed))
+    /// What the thing `key` is. It takes up no voice until it is woken.
+    pub fn thing(&mut self, key: u64, make: impl FnOnce(&Engine, &mut Rng) -> What) -> Voice {
+        if let Some(what) = self.whats.get(&key) {
+            return Voice { key, what: what.clone() };
+        }
+        let what = Rc::new(make(self, &mut Rng::new(mix(self.seed ^ mix(key)))));
+        if self.whats.len() > 1024 {
+            self.whats.clear();
+        }
+        self.whats.insert(key, what.clone());
+        Voice { key, what }
+    }
+    /// The body of a thing that is about to ring.
+    pub fn wake(&mut self, v: &Voice, pos: V3) -> usize {
+        self.ringing(v.key, pos, |e, _, em, seed| Body::of(v.key, em, pos, v.what.clone(), e.dt(), seed))
     }
     fn ringing(&mut self, key: u64, pos: V3, make: impl FnOnce(&Engine, &mut Rng, usize, u64) -> Body) -> usize {
         let e = self.emitter(pos, None);
@@ -525,7 +582,7 @@ impl Engine {
 
     fn voices(&mut self, b: &Block) {
         let n = b.n;
-        self.stats.voices = self.shocks.len() + self.bursts.len() + self.crackles.len() + self.bodies.len() + self.showers.len() + self.knocks.len() + self.panels.len() + self.people.presses.len() + self.people.breaths.len();
+        self.stats.voices = self.shocks.len() + self.bursts.len() + self.crackles.len() + self.bodies.len() + self.showers.len() + self.knocks.len() + self.clinks.len() + self.panels.len() + self.people.presses.len() + self.people.breaths.len();
         let em = &mut self.emitters;
         let one = |e: usize| [split(e).0; 3];
         let held = (self.shocks.iter().map(|v| one(v.e)))
@@ -538,6 +595,7 @@ impl Engine {
             .chain(self.people.breaths.iter().map(|v| one(v.e)))
             .chain(self.panels.iter().map(|v| one(v.e)))
             .chain(self.knocks.iter().map(|v| v.e))
+            .chain(self.clinks.iter().map(|v| one(v.e)))
             .chain(self.showers.iter().map(|v| v.e));
         held.flatten().for_each(|e| em[e].held = true);
         self.shocks.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
@@ -545,6 +603,7 @@ impl Engine {
         self.crackles.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
         self.grounds.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
         self.bodies.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
+        self.din = self.bodies.iter().map(|v| v.level * v.level).sum::<f32>().sqrt();
         self.whines.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
         self.people.presses.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
         self.people.breaths.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
@@ -555,6 +614,12 @@ impl Engine {
         self.showers.retain_mut(|v| v.render(b, pools, em));
         self.panels.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
         self.knocks.retain_mut(|v| b.end() < v.t0 || v.render(b, em));
+        self.clinks.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
+        while self.clinks.iter().filter(|v| v.t0 < b.t).count() > MAX_RINGING {
+            let ringing = self.clinks.iter().enumerate().filter(|v| v.1.t0 < b.t);
+            let i = ringing.min_by(|a, b| a.1.level.total_cmp(&b.1.level)).unwrap().0;
+            self.clinks.swap_remove(i);
+        }
     }
 
     fn hear(&mut self, b: &Block, l: &mut [f32], r: &mut [f32]) {
@@ -585,6 +650,7 @@ impl Engine {
         self.turn = (self.turn + 1) % count;
         let mut rest: Ears = [[[0.0; MAX_BLOCK]; 4]; 2];
         let mut mix = [Mixer::new(), Mixer::new()];
+        let mut buses: [Bus; SORTS] = std::array::from_fn(|_| Bus::new());
         let mut near: Ears = [[[0.0; MAX_BLOCK]; 4]; 2];
         let mut out = [[0.0f32; MAX_BLOCK]; 2];
         self.stats.taps = 0;
@@ -611,10 +677,11 @@ impl Engine {
                 budget -= if e.fresh() { 0 } else { 1 };
                 e.look(&now, &self.field);
             }
-            e.hear(b, &self.map, &now, &mut self.field, &mut mix, &mut near, &mut rest);
+            e.hear(b, &self.map, &now, &mut self.field, &mut near, &mut buses);
             e.outer_ear(&mut near, b.n, &now, &k, &mut out);
             self.stats.taps += e.tap_count();
         }
+        self.haze.run(b, &self.map, &self.field.bands, self.room.open, &mut buses, &mut rest);
         if !self.room.open {
             self.field.run(b, &self.map, &k, &mut mix, &mut rest);
         }

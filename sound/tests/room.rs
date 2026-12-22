@@ -1,7 +1,7 @@
 //! What a listener gets back from a room.
 
 use sound::engine::Engine;
-use sound::space::Track;
+use sound::space::{Bore, Track};
 use sound::voices::{Shock, Wave};
 
 const SR: f32 = 48_000.0;
@@ -149,4 +149,40 @@ fn a_rifle_bullet_cracks_ahead_of_the_gun_and_not_behind_it() {
     // The room answers both alike.
     let tail = |x: &[f32]| power(&x[(0.1 * SR) as usize..]);
     assert!((tail(&x) / tail(&y)).log10().abs() < 0.2);
+}
+
+/// What the shop gives back of one sample, from the first sound on.
+fn answer(src: [f32; 3], ear: [f32; 3], bore: Option<Bore>) -> Vec<f32> {
+    let mut e = at_rest(SHOP, ear, 1.0);
+    let i = e.emitter(src, bore);
+    e.emitters[i].inp[0] = 1.0;
+    let x = hear(&mut e, 0.9);
+    let top = x.iter().fold(0.0f32, |a, v| a.max(v.abs()));
+    x[x.iter().position(|v| v.abs() > 0.1 * top).unwrap()..].to_vec()
+}
+
+#[test]
+fn a_shot_does_not_ring_at_any_fixed_delay() {
+    for ear in [[-1.9, 1.65, 1.8], [2.0, 1.6, 1.0]] {
+        let x = answer([-1.0, 1.5, 0.4], ear, Some(Bore { dir: [1.0, 0.0, 0.1], gun: 0 }));
+        // The tail held level and with its bass taken off is noise, which is like itself at no delay.
+        let y: Vec<f32> = (1440..36_000).map(|i| (x[i] - x[i - 1]) * (8.0 * i as f32 / SR).exp()).collect();
+        let alike = |lag: usize| y.iter().zip(&y[lag..]).map(|(a, b)| a * b).sum::<f32>() / power(&y);
+        let (lag, r) = (400..2400).map(|k| (k, alike(k).abs())).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        assert!(r < 0.06, "{r} alike after {lag} samples");
+    }
+}
+
+#[test]
+fn an_echo_starts_at_full_strength_and_falls_from_there() {
+    let mut early = Vec::new();
+    for (src, ear) in [([-1.0, 1.5, 0.4], [-1.9, 1.65, 1.8]), ([2.0, 1.5, -1.0], [-0.5, 1.65, 0.0]), ([-3.0, 1.5, -1.0], [2.0, 1.6, 1.0]), ([4.0, 1.2, 2.0], [1.5, 1.65, 1.5])] {
+        let x = octave(&answer(src, ear, None), 2000.0);
+        let level = |a: f32, b: f32| 10.0 * (power(&x[(a * SR) as usize..(b * SR) as usize]) / (b - a)).log10();
+        // Against the fade from 60 to 300 ms, carried back.
+        let slope = (level(0.18, 0.3) - level(0.06, 0.18)) / 0.12;
+        early.push(level(0.003, 0.02) - level(0.06, 0.18) + slope * 0.1085);
+    }
+    early.sort_by(f32::total_cmp);
+    assert!(0.5 * (early[1] + early[2]) > -2.0, "{early:?} dB against the later fade");
 }
