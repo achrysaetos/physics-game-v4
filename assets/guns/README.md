@@ -43,3 +43,4 @@ A view is `eye/target/width`, or a name from `look.py` or `views.py`.
 - Rounding in a distance field also rounds where a body is cut off. Pass a function in place of the silhouette and cut after rounding.
 - Pictures inside a GLB are cached by name in the browser, so names carry the file's stem. Normal maps are green-up. Springs carry a shape key `compress`.
 - Judge at 2048. Fine patterns need about eight texels per bump, so only 4096 shows them as they will be. One file has to stay under 25 MB.
+- A line finer than a texel breaks into dashes and specks. The layers in `common/skin.py` fade what a texel cannot hold; when `finish.py` calls `streaks`, `fbm` or `hairlines` itself, pass `s.grain`, and scale a sine by `held(half its pitch, s.grain)`.

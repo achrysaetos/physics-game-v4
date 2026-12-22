@@ -128,7 +128,7 @@ impl Carbine {
 
         let hm = &s.hammer;
         let face = Face { pivot: hm.pivot, offset: hm.face_offset, length: hm.length, strike_r: hm.strike_r };
-        let load = sweep(k, &face, D::Hammer, D::Carrier, s.carrier.z_hammer + c, s.carrier.belly);
+        let load = sweep(k, &face, turn(k.q[D::Hammer.at()]), D::Hammer, D::Carrier, s.carrier.z_hammer + c, s.carrier.belly);
         let held = bristle(&mut self.rail_grip, cv, s.carrier.friction + s.carrier.friction_mu * load, s.carrier.mass);
         k.add(D::Carrier, -held);
 
