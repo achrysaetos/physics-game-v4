@@ -43,6 +43,11 @@ uniform sampler2D uMorph;    // rows: target; columns wrap at 2048
 uniform float uMorphWeight[8];
 uniform int uMorphRows;
 #endif
+#ifdef FOLDS
+uniform sampler2D uFolds;    // like uMorph: offsets of eight targets, then their normal offsets
+uniform float uFoldWeight[16];
+uniform int uFoldRows;
+#endif
 #endif
 uniform int uKind;           // object kind for picking
 uniform int uIndex;
@@ -95,6 +100,16 @@ void main() {
   #ifdef MORPH
   for (int k = 0; k < 8; k++) if (uMorphWeight[k] != 0.0)
     p += uMorphWeight[k] * texelFetch(uMorph, ivec2(gl_VertexID & 2047, (gl_VertexID >> 11) + k * uMorphRows), 0).xyz;
+  #endif
+  #ifdef FOLDS
+  float left = smoothstep(-0.03, 0.03, position.x);
+  for (int k = 0; k < 8; k++) {
+    float w = mix(uFoldWeight[k + 8], uFoldWeight[k], left);
+    if (w == 0.0) continue;
+    ivec2 at = ivec2(gl_VertexID & 2047, (gl_VertexID >> 11) + k * uFoldRows);
+    p += w * texelFetch(uFolds, at, 0).xyz;
+    n += w * texelFetch(uFolds, at + ivec2(0, 8 * uFoldRows), 0).xyz;
+  }
   #endif
   world = vec3(0.0); wn = vec3(0.0); prev = vec3(0.0);
   float best = -1.0; int seg = 0;

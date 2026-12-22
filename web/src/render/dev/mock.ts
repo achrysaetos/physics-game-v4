@@ -2,6 +2,7 @@ import materials from '../../../../spec/materials.json';
 import roomJson from '../../../../spec/room.json';
 import { GRAIN, SEGMENTS, type CameraState, type FrameInput, type OverlayItems, type PersonView, type RoomSpec, type ScarView, type WorldDefs } from '../frame';
 import type { PersonSpec } from '../people';
+import poses from '../../../../assets/people/poses.json';
 
 const room = roomJson as unknown as RoomSpec;
 const spawns = roomJson.spawns;
@@ -55,6 +56,17 @@ export const world: WorldDefs = {
 };
 
 export const scene = new Set<string>();
+/** Puts one person from `assets/people/poses.json` in a chosen spot: `pose=slump&at=-3.4,1.2,-90` (x, z, yaw in degrees). */
+export const model: { pose: string | null; at: [number, number, number] } = { pose: null, at: [4.8, 0.1, -90] };
+function posed(person: string): PersonView {
+  const p = (poses as Record<string, Record<string, { bones: number[]; fingers: number[]; face: number[] }>>)[model.pose!]![person]!;
+  const [x, z, deg] = model.at, turn = ax(0, 1, 0, (deg * Math.PI) / 180), bones = new Float32Array(p.bones);
+  for (let o = 0; o < bones.length; o += 7) {
+    const v = rot(turn, [...bones.slice(o, o + 3)]), q = mul(turn, [...bones.slice(o + 3, o + 7)] as Q);
+    bones.set([v[0] + x, v[1], v[2] + z, ...q], o);
+  }
+  return { bones, fingers: new Float32Array(p.fingers), face: new Float32Array(p.face) };
+}
 /** Real scars and glass from `tools/damage`, when the page has loaded them. */
 export const fixture: { scars: ScarView[]; glass: Float32Array } = { scars: [], glass: new Float32Array(0) };
 
@@ -72,6 +84,8 @@ export function mockFrame(time: number, dt: number): FrameInput {
   if (scene.has('run')) people[1] = { ...people[1]!, bones: pose([4.8 - (time % 3) * 1.6, 0, 0.1], -Math.PI / 2, { 7: ax(1, 0, 0, Math.sin(time * 9)), 11: ax(1, 0, 0, -Math.sin(time * 9)), 14: ax(1, 0, 0, -Math.sin(time * 9) * 0.6), 18: ax(1, 0, 0, Math.sin(time * 9) * 0.6) }, rest(CAST[1]!)) };
   // Lying on his back.
   add(pose([0.4, 0, 0.2], 0.7, { 7: down, 14: ax(0, 0, 1, 0.15), 15: ax(1, 0, 0, 0.5) }, rest(CAST[3]!), 0.86, ax(1, 0, 0, -Math.PI / 2)));
+
+  if (model.pose) people.forEach((_, i) => { people[i] = i === 1 ? posed(CAST[1]!) : { ...people[i]!, bones: pose([0, -40, 0], 0, {}, rest(CAST[i]!)) }; });
 
   const rounds: number[] = [];
   for (let i = 0; i < 40; i++) {
@@ -128,6 +142,12 @@ const ref = (sx: number, sz: number): CameraState => {
   const e = (35 * Math.PI) / 180, a = (42 * Math.PI) / 180, d = 25.5;
   return at([d * sx * Math.cos(e) * Math.cos(a), 0.75 + d * Math.sin(e), d * sz * Math.cos(e) * Math.sin(a)], [0, 0.75, 0], 20);
 };
+/** `cam=tx,ty,tz,az,el,dist,fov` about the posed person: target in their frame, azimuth 0 in front of them and 90 on their left. */
+export function near(spec: string): CameraState {
+  const [tx = 0, ty = 1, tz = 0, az = 0, el = 0, dist = 3, fov = 20] = spec.split(',').map(Number), [x, z, deg] = model.at;
+  const t = rot(ax(0, 1, 0, (deg * Math.PI) / 180), [tx, ty, tz]);
+  return orbit([t[0] + x, t[1], t[2] + z], az + deg, el, dist, fov);
+}
 export const views: Record<string, CameraState> = {
   // The room art's own path-traced reference cameras (assets/room/scene.py).
   r_bench: at([3.2, 2.0, 0.15], [4.75, 0.92, 1.38], 24),

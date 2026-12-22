@@ -16,6 +16,35 @@ export interface PersonSpec {
   finger_axes?: Record<'l' | 'r', Record<Finger, Vec3>>;
 }
 
+/** How a garment's blend targets follow the joints; `assets/people/README.md` has the rule. Directions are for the left side. */
+export interface FoldDrive {
+  reach_m: number;
+  hinge: { target: number; parent: string; child: string; rest: Vec3; toward: Vec3; full: number }[];
+  reach?: { targets: number[]; parent: string; child: string; sharp: number; keys: Vec3[]; mix: number[][] };
+}
+const segmentIndex = (name: string, side: 'l' | 'r') => { const i = SEGMENTS.indexOf(name as Segment); return i >= 0 ? i : SEGMENTS.indexOf(`${name}_${side}` as Segment); };
+/** Fills `out` with the weights of eight targets on the left half of the garment, then of the same eight on the right. */
+export function foldWeights(bones: ArrayLike<number>, drive: FoldDrive, out: number[]): void {
+  out.fill(0);
+  (['l', 'r'] as const).forEach((side, half) => {
+    const mirror = half ? -1 : 1;
+    const relative = (parent: string, child: string, rest: Vec3) => {
+      const p = segmentIndex(parent, side) * 7 + 3, c = segmentIndex(child, side) * 7 + 3;
+      q0.set(bones[p]!, bones[p + 1]!, bones[p + 2]!, bones[p + 3]!).invert().multiply(q1.set(bones[c]!, bones[c + 1]!, bones[c + 2]!, bones[c + 3]!));
+      v0.set(rest[0] * mirror, rest[1], rest[2]).applyQuaternion(q0);
+      return v0.set(v0.x * mirror, v0.y, v0.z);
+    };
+    for (const h of drive.hinge) {
+      const d = relative(h.parent, h.child, h.rest), angle = Math.atan2(d.dot(v1.set(...h.toward)), d.dot(v2.set(...h.rest)));
+      out[half * 8 + h.target] = THREE.MathUtils.clamp(angle / h.full, 0, 1.15);
+    }
+    const r = drive.reach;
+    if (!r) return;
+    const d = relative(r.parent, r.child, r.keys[0]!), near = r.keys.map((k) => Math.exp(r.sharp * (d.dot(v1.set(...k)) - 1)));
+    r.targets.forEach((t, i) => { out[half * 8 + t] = THREE.MathUtils.clamp(r.mix[i]!.reduce((sum, m, k) => sum + m * near[k]!, 0), 0, 1.1); });
+  });
+}
+
 const HAND = { l: SEGMENTS.indexOf('hand_l'), r: SEGMENTS.indexOf('hand_r') } as const;
 const HEAD = SEGMENTS.indexOf('head');
 /** Joints that spread a limb's roll or bend along the skin: helper, parent segment, child segment, and the segment the roll axis points at. */

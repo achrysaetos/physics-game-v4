@@ -23,19 +23,32 @@ def cached(name, key, make):
     return pickle.load(open(p, "rb"))
 
 
+def stiffness(g, kind):
+    """Bending multiplier of every vertex: bands, cuffs and plackets are several layers thick."""
+    out = {}
+    for p in g.pieces:
+        s = np.ones(p.shape)
+        if kind == "legs":
+            s[:7] = 25
+            s[-4:] = 6
+        elif p.name.startswith("sleeve"):
+            if p.info["cuff_rows"]:
+                s[-p.info["cuff_rows"]:] = 14
+        elif p.info.get("rib_rows"):
+            s[-p.info["rib_rows"]:] = 6
+        elif p.name.startswith("front"):
+            s[:, :4] = 8
+        out[p.name] = s
+    return out
+
+
 def legs(form, fabric="denim", seed=3, crease=1.0, **cut):
     """Trousers walked and crouched in, then left to hang over the boots."""
     def make():
         k = form.k
         w = W.Wearer(form, np.array([-.42, -.03, -.55]), np.array([.42, .72 * form.F["person"]["height"], .72]), h=.006)
         g = T.trousers(form, boot=w.boot[0], **cut)
-        stiff = {}
-        for p in g.pieces:
-            s = np.ones(p.shape)
-            s[:7] = 25
-            s[-4:] = 6
-            stiff[p.name] = s
-        s = D.Sim(g, fabric, substeps=30, stiff=stiff, seed=seed)
+        s = D.Sim(g, fabric, substeps=30, stiff=stiffness(g, "legs"), seed=seed)
         rest = w.field()
         s.run(rest, 50, swell=.04, swell_frames=35)
         z, a, b, c = (0, 0, 0, 0), (40, 60, -12, 8), (-12, 8, 40, 60), (50, 75, 50, 75)
@@ -95,15 +108,9 @@ def top(form, fabric="shirting", seed=3, crease=1.0, collar=None, under=None, tu
         w = W.Wearer(form, lo, hi, boots=False, h=.006)
         if under is not None:
             w.solids = [waistband(form, under, yw)]
-        stiff = {p.name: np.ones(p.shape) for p in g.pieces}
         for p in g.pieces:
-            if p.name.startswith("sleeve") and p.info["cuff_rows"]:
-                stiff[p.name][-p.info["cuff_rows"]:] = 14
-            if p.name.startswith("front") and cut.get("rib") is None:
-                stiff[p.name][:, :4] = 8
-            if cut.get("rib") is not None and not p.name.startswith("sleeve"):
-                stiff[p.name][-int(cut["rib"][0] * k / .0068):] = 6
-        s = D.Sim(g, fabric, substeps=30, stiff=stiff, seed=seed)
+            p.info["rib_rows"] = int(cut["rib"][0] * k / .0068) if cut.get("rib") is not None and not p.name.startswith("sleeve") else 0
+        s = D.Sim(g, fabric, substeps=30, stiff=stiffness(g, "top"), seed=seed)
         rest = w.field()
         s.run(rest, 60, swell=.035, swell_frames=40)
         arms = lambda *q: W.arm_pose(form, *q)
