@@ -2,7 +2,7 @@ import { earPosition } from '../audio/ears';
 import { createRenderer, type CameraState, type RenderOptions, type Vec3 } from '../render';
 import { openAreas } from '../world/area';
 import { brain, Game, type Moment, type Spot } from '../sim/game';
-import { DO, type Cue, type Deed } from '../sim/protocol';
+import { DO, type Cue, type Deed, type Stand } from '../sim/protocol';
 import { Crane } from './camera';
 
 type Point = Vec3 | { who: number; seg: number; off?: Vec3 };
@@ -15,6 +15,8 @@ export interface Take {
   /** Places beside the shop that are part of it. */
   areas?: string[];
   people?: Spot[];
+  /** Pump guns on stands. Acts name them with `who`, from 0. */
+  stands?: Stand[];
   settle?: number;
   acts: Act[];
   /** The camera moves smoothly from one pose to the next. */
@@ -82,7 +84,7 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
     async open(t, w, h) {
       take = t;
       renderer.resize(w, h, 1);
-      game = await Game.start(base, t.people ?? null, t.settle ?? 1.2, await brain(base), await openAreas(t.areas ?? []));
+      game = await Game.start(base, t.people ?? null, t.settle ?? 1.2, await brain(base), await openAreas(t.areas ?? []), t.stands);
       now = await game.ask({ run: 0 });
       begun = now.tick;
       times = t.stills ? t.stills.map((p) => p.t) : moments(t);

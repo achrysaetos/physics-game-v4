@@ -12,6 +12,7 @@ interface Exports {
   sim_person_soft(h: number, person: number, p: number, n: number): number;
   sim_person_tone(h: number, person: number, tone: number): void;
   sim_arm(h: number, person: number, rounds: number, kind: number): void;
+  sim_stand(h: number, rounds: number, x: number, y: number, z: number, yaw: number, rise: number): void;
   play_new(h: number, settle: number): number;
   play_input(p: number, kind: number, a: number, b: number, c: number, d: number, e: number, f: number, g: number): void;
   play_run(p: number, ticks: number): void; play_seek(p: number, tick: number): void;
@@ -84,6 +85,7 @@ export class Engine {
       if (p.limp) x.sim_person_tone(world, i, 0);
       if (p.armed !== undefined) x.sim_arm(world, i, p.armed, 0);
     }
+    for (const g of s.stands) x.sim_stand(world, g.rounds, ...g.at, g.yaw, g.rise ?? 0);
     this.play = x.play_new(world, s.settle);
   }
 

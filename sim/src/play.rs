@@ -1,6 +1,7 @@
 //! A running game: the world, everything that was put into it, and the last ten seconds to go back to.
 //! Rewinding restores a saved world and plays the same input again, so what comes back is what happened.
 use crate::hand;
+use crate::gun::{self, gunmech::rig::Stroke, stand::Stand};
 use crate::math::*;
 use crate::person;
 use crate::view::{self, Views};
@@ -43,6 +44,12 @@ pub mod input {
     pub const PUSH: u32 = 12;
     /// body, point, impulse: a blow without a hand, for tests and films.
     pub const SHOVE: u32 = 9;
+    /// stand, seconds the finger stays.
+    pub const SQUEEZE: u32 = 13;
+    /// stand, seconds back, at the end and forward, how far back in metres, and the strength of the arm in newtons.
+    pub const PUMP: u32 = 14;
+    /// stand. One shell up the tube.
+    pub const FEED: u32 = 15;
 }
 
 pub struct Play {
@@ -170,6 +177,17 @@ fn apply(w: &mut World, i: Input) {
             let dir = v3(a[4], a[5], a[6]).normalize();
             w.fire(&crate::damage::Muzzle { kind, gun: i.kind - 100, dt: 0.0, pos: p, dir, vel: dir * speed, gas_mass: gas, gas_pressure: 35e6, gas_temperature: 1400.0 });
         }
+        input::SQUEEZE | input::PUMP | input::FEED => {
+            let mut stands = std::mem::take(&mut w.stands);
+            if let Some(s) = stands.get_mut(a[0] as usize) {
+                match i.kind {
+                    input::SQUEEZE => s.squeeze(w, a[1]),
+                    input::PUMP => s.pump(w, Stroke { start: 0.0, back: a[1], dwell: a[2], forward: a[3], depth: a[4] }, a[5]),
+                    _ => s.feed(w),
+                }
+            }
+            w.stands = stands;
+        }
         input::SHOVE => w.impulse_at(a[0] as u32, p, v3(a[4], a[5], a[6])),
         _ => {}
     }
@@ -191,6 +209,16 @@ pub fn arm(w: &mut World, person: usize, rounds: usize, kind: usize) {
     let full = w.guns[g].mech.well().map(|m| m.capacity as usize);
     let spares = full.map_or(vec![], |full| [1, 2].map(|n| { gun::add_magazine(w, AnyMagazine::loaded(kind, full, seed * 100 + n), at, Q::IDENTITY); w.mags.len() - 1 }).to_vec());
     person::shooter::arm(w, person, g, &spares, person::shooter::Order::at(ahead, 0.0));
+}
+
+/// Put a loaded pump gun on a stand, its bore at this point, `yaw` as for people and `rise` upward from there.
+#[no_mangle]
+pub unsafe extern "C" fn sim_stand(host: *mut crate::ffi::Host, rounds: u32, x: f64, y: f64, z: f64, yaw: f64, rise: f64) {
+    let w = &mut (*host).world;
+    let mech = gun::gunmech::AnyGun::loaded(2, rounds as usize, w.guns.len() as u64 + 1);
+    let g = gun::add(w, mech, v3(x, y, z), rot_y(yaw) * rot_x(-rise));
+    let s = Stand::new(w, g);
+    w.stands.push(s);
 }
 
 /// `host` comes from `sim_new` and is used up: spawn people and set brains first.

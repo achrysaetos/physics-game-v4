@@ -3,7 +3,7 @@ import { STRIDE } from '../render/frame';
 import { join, type Area, type Spawn } from '../world/area';
 import materialsText from '../../../spec/materials.json?raw';
 import roomText from '../../../spec/room.json?raw';
-import { VIEW, type Ask, type Cast, type Deed, type FromWorker, type Move, type Reply, type Setup, type ToWorker, type ViewName } from './protocol';
+import { VIEW, type Ask, type Cast, type Deed, type FromWorker, type Move, type Reply, type Setup, type ToWorker, type ViewName, type Stand } from './protocol';
 
 const files = import.meta.glob<string>('../../../spec/people/*.json', { query: '?raw', import: 'default', eager: true });
 const personFile = (id: string) => files[`../../../spec/people/${id}.json`] ?? '';
@@ -51,13 +51,13 @@ export class Game {
     };
   }
 
-  static async start(base: string, spots: readonly Spot[] | null, settle = 1.2, brain: string | null = null, areas: readonly Area[] = []): Promise<Game> {
+  static async start(base: string, spots: readonly Spot[] | null, settle = 1.2, brain: string | null = null, areas: readonly Area[] = [], stands: readonly Stand[] = []): Promise<Game> {
     const room = JSON.parse(roomText) as RoomSpec & { spawns: { shooter: Spawn; people: Spawn[] } };
     const { shooter, people } = areas.findLast((a) => a.spawns)?.spawns ?? room.spawns;
     const all: readonly Spot[] = spots ?? [{ id: 'shooter', at: shooter.pos, yaw: shooter.yaw, armed: 15 }, ...people.slice(0, 4).map((s, i) => ({ id: `p0${i + 1}`, at: s.pos, yaw: s.yaw }))];
     const cast = all.map(({ id, at = [0, 0, 0], yaw = 0, limp, armed, untaught }): Cast => ({ id, def: personFile(id), x: at[0], y: at[1], z: at[2], yaw, limp, armed, untaught }));
     const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-    const setup: Setup = { wasm: new URL(`${base}sim.wasm`, document.baseURI).href, materials: materialsText, room: areas.length ? JSON.stringify(join(room, areas)) : roomText, people: cast, brain: brain && new URL(brain, document.baseURI).href, soft: new URL(`${base}people/soft/`, document.baseURI).href, settle };
+    const setup: Setup = { wasm: new URL(`${base}sim.wasm`, document.baseURI).href, materials: materialsText, room: areas.length ? JSON.stringify(join(room, areas)) : roomText, people: cast, stands, brain: brain && new URL(brain, document.baseURI).href, soft: new URL(`${base}people/soft/`, document.baseURI).href, settle };
     const ready = await new Promise<{ step: number; props: number[]; segments: number[][] }>((yes, no) => {
       worker.onmessage = ({ data }: MessageEvent<FromWorker>) => { if ('ready' in data) yes(data.ready); else if ('failed' in data) no(new Error(data.failed)); };
       worker.onerror = (e) => no(new Error(e.message));
