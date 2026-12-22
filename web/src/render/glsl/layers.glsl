@@ -39,8 +39,8 @@ vec4 noised(vec3 p) {
 struct Body { vec3 low, high; float coarse, steep; float cell, share; vec3 dark, pale; float rough; };
 Body bodyOf(int look) {
   switch (look) {
-    case MAT_CONCRETE: return Body(vec3(0.15, 0.14, 0.123), vec3(0.325, 0.307, 0.272), 260.0, 0.62, 0.0098, 0.62, vec3(0.095, 0.09, 0.085), vec3(0.40, 0.355, 0.295), 0.95);
-    case MAT_BRICK: return Body(vec3(0.40, 0.135, 0.07), vec3(0.62, 0.275, 0.155), 330.0, 0.66, 0.0062, 0.42, vec3(0.20, 0.085, 0.06), vec3(0.72, 0.55, 0.40), 0.95);
+    case MAT_CONCRETE: return Body(vec3(0.235, 0.222, 0.197), vec3(0.385, 0.366, 0.328), 260.0, 0.62, 0.0098, 0.62, vec3(0.115, 0.11, 0.104), vec3(0.45, 0.405, 0.345), 0.95);
+    case MAT_BRICK: return Body(vec3(0.38, 0.137, 0.075), vec3(0.60, 0.285, 0.17), 330.0, 0.66, 0.0062, 0.42, vec3(0.20, 0.085, 0.06), vec3(0.72, 0.55, 0.40), 0.95);
     case MAT_PLASTER: return Body(vec3(0.70, 0.685, 0.65), vec3(0.83, 0.815, 0.78), 420.0, 0.34, 0.0, 0.0, vec3(0.0), vec3(0.0), 0.95);
     case LOOK_BASE: return Body(vec3(0.445, 0.41, 0.35), vec3(0.545, 0.505, 0.435), 640.0, 0.52, 0.0018, 0.20, vec3(0.34, 0.30, 0.24), vec3(0.51, 0.47, 0.40), 0.95);
     case LOOK_ADHESIVE: return Body(vec3(0.30, 0.297, 0.285), vec3(0.44, 0.437, 0.42), 520.0, 0.36, 0.0016, 0.35, vec3(0.22, 0.215, 0.20), vec3(0.52, 0.51, 0.475), 0.95);
@@ -74,6 +74,9 @@ Grit gritAt(vec3 k, float share) {
   }
   return g;
 }
+
+/** How much of the brickwork that was hit is joint here and not brick. */
+float jointed = 0.0;
 
 /**
  * A broken face. `deep` is metres below the struck face, `up` is the world's up and `n` the face's normal, both in the
@@ -109,6 +112,7 @@ vec3 broken(inout Surf s, Core c, int look, vec3 q, float deep, vec3 n, vec3 up)
       lean = mix(lean, 0.5 * lean + 0.8 * (g.lean * ASKEW) * (1.0 - g.inside), edge);
     }
   }
+  if (look == MAT_BRICK && jointed > 0.0) colour = mix(colour, mix(vec3(0.27, 0.247, 0.21), vec3(0.47, 0.437, 0.375), smoothstep(0.28, 0.72, high)), jointed);
   if (look == LOOK_BASE && c.known) {
     // A film of the finish coat stays on it in places.
     float film = smoothstep(0.50, 0.78, 0.7 * noised(k * 95.0 + 21.0).x + 0.3 * m.x) * smoothstep(0.75, 0.35, high);
@@ -134,7 +138,7 @@ vec3 broken(inout Surf s, Core c, int look, vec3 q, float deep, vec3 n, vec3 up)
     float wipe = mix(c.lead, 1.0, 0.4) * smoothstep(1.75, 0.45, r / c.pit + 1.5 * (blot - 0.5) + 0.9 * (m.x - 0.5));
     colour = mix(colour, vec3(0.075, 0.075, 0.08), 0.88 * wipe); s.rough = mix(s.rough, 0.62, wipe); s.metal = 0.12 * wipe;
   }
-  s.albedo = colour; s.ao *= 1.0 - (look == LOOK_BASE ? 0.32 : 0.58) * hollow;
+  s.albedo = colour; s.ao *= 1.0 - (look == LOOK_BASE ? 0.32 : look == MAT_CONCRETE ? 0.40 : 0.58) * hollow;
   return lean;
 }
 vec3 noiseSlope(vec3 q, float f, float amp) {
