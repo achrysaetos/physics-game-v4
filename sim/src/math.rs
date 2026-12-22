@@ -65,6 +65,16 @@ pub fn yaw_of(q: Q) -> f64 {
     atan2(h.x, h.z)
 }
 
+/// Rotation about the vertical, and about the sideways axis. glam's own use the platform's sine, which differs
+/// between native and WebAssembly.
+pub fn rot_y(a: f64) -> Q { Q::from_xyzw(0.0, sin(0.5 * a), 0.0, cos(0.5 * a)) }
+pub fn rot_x(a: f64) -> Q { Q::from_xyzw(sin(0.5 * a), 0.0, 0.0, cos(0.5 * a)) }
+/// Blend of two rotations the short way round.
+pub fn mix(a: Q, b: Q, t: f64) -> Q {
+    let b = if a.dot(b) < 0.0 { -b } else { b };
+    (a * (1.0 - t) + b * t).normalize()
+}
+
 /// Small counter-based generator so `World` stays cloneable and replayable.
 #[derive(Clone, Copy, Debug)]
 pub struct Rng(pub u64);

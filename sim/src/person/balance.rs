@@ -147,7 +147,7 @@ impl Balance {
         let sum = s.load[0] + s.load[1];
         let yaw_f = [s.q[16], s.q[20]].map(yaw_of);
         let ankle = [s.o[16], s.o[20]];
-        let sole = [0, 1].map(|i| flat(ankle[i]) + Q::from_rotation_y(yaw_f[i]) * v3(0.0, 0.0, SOLE * leg));
+        let sole = [0, 1].map(|i| flat(ankle[i]) + rot_y(yaw_f[i]) * v3(0.0, 0.0, SOLE * leg));
         let cop0 = if sum > 0.1 { (sole[0] * s.load[0] + sole[1] * s.load[1]) / sum } else { flat(s.com) };
         let v = flat(s.vel) + (flat(s.com) - cop0) * (om * om * ahead * if sum > 0.1 { 1.0 } else { 0.0 });
         let c = flat(s.com) + (flat(s.vel) + v) * (0.5 * ahead);
@@ -158,7 +158,7 @@ impl Balance {
         let pel_yaw = yaw_of(s.q[0]) + s.w0.y * ahead;
         let lead = turn(p.cmd.heading - pel_yaw);
         let face = pel_yaw + lead.clamp(-0.5, 0.5);
-        let q_face = Q::from_rotation_y(face);
+        let q_face = rot_y(face);
 
         // Speed is asked for gradually, as people pick it up.
         let goal = v3(p.cmd.vel[0], 0.0, p.cmd.vel[1]);
@@ -167,7 +167,7 @@ impl Balance {
         let moving = goal.length() > 0.05 || self.vel.length() > 0.1;
 
         let clip = |i: usize, at: V3| {
-            let q = Q::from_rotation_y(yaw_f[i]);
+            let q = rot_y(yaw_f[i]);
             let l = q.conjugate() * (at - sole[i]);
             sole[i] + q * v3(l.x.clamp(-SOLE_X * leg, SOLE_X * leg), 0.0, l.z.clamp(-SOLE_Z * leg, SOLE_Z * leg))
         };
@@ -220,7 +220,7 @@ impl Balance {
                     self.t = 0.0;
                 } else if self.t > 0.5 && (xi - mid).length() < 0.05 * leg {
                     // Gather the feet under the body, or turn them to the heading, one at a time.
-                    let r = Q::from_rotation_y(-(yaw_f[1] + turn(yaw_f[0] - yaw_f[1]) * 0.5));
+                    let r = rot_y(-(yaw_f[1] + turn(yaw_f[0] - yaw_f[1]) * 0.5));
                     let g = r * (sole[0] - sole[1]);
                     let twist = [0, 1].map(|i| turn(face - yaw_f[i]).abs());
                     if (g.x - width).abs() > 0.085 * leg || g.z.abs() > 0.13 * leg || twist[0].max(twist[1]) > 0.32 {
@@ -231,7 +231,7 @@ impl Balance {
             }
             Mode::Shift(i) => {
                 let st = 1 - i;
-                let l = (Q::from_rotation_y(yaw_f[st]).conjugate() * (xi - sole[st])).x * side(st);
+                let l = (rot_y(yaw_f[st]).conjugate() * (xi - sole[st])).x * side(st);
                 if out > k[10] * leg && self.t > 0.02 { begin = Some((i, !moving || out > 0.3 * leg)); }
                 else if l > -0.055 * leg || self.t > 0.6 { begin = Some((i, false)); }
             }
@@ -262,7 +262,7 @@ impl Balance {
             Mode::Stand | Mode::Shift(_) => {
                 let aim = if let Mode::Shift(i) = self.mode {
                     let st = 1 - i;
-                    sole[st] - Q::from_rotation_y(yaw_f[st]) * v3(side(st) * 0.02 * leg, 0.0, 0.0) + b_fwd * 0.6
+                    sole[st] - rot_y(yaw_f[st]) * v3(side(st) * 0.02 * leg, 0.0, 0.0) + b_fwd * 0.6
                 } else { mid };
                 let at = xi + (xi - aim) * k[0];
                 let (l, r, a, _) = both(at);
@@ -274,7 +274,7 @@ impl Balance {
                 share[i] = 0.0;
                 share[st] = 1.0;
                 let left = (self.swing_t - self.t).max(0.0) + k[5] * 0.5;
-                let q_st = Q::from_rotation_y(yaw_f[st]);
+                let q_st = rot_y(yaw_f[st]);
                 let out_dir = q_face * v3(side(i), 0.0, 0.0);
                 let track = if self.hurry { xi } else {
                     let r = sole[st] + (b_fwd + out_dir * b_lat) * exp(om * self.t);
@@ -290,7 +290,7 @@ impl Balance {
                 let d_yaw = turn(face - yaw_f[st]).clamp(-k[17], k[17]);
                 self.to_yaw = yaw_f[st] + d_yaw;
                 let spot = sole[st] + q_face * v3(lat * side(i), 0.0, fwd) + flat(q_face * v3(bf.x * -1.0 + if moving { (q_face.conjugate() * stride).x * 0.5 } else { 0.0 }, 0.0, 0.0));
-                let spot = spot - Q::from_rotation_y(self.to_yaw) * v3(0.0, 0.0, SOLE * leg);
+                let spot = spot - rot_y(self.to_yaw) * v3(0.0, 0.0, SOLE * leg);
                 // The last part of a step is committed.
                 if self.t < k[31] * self.swing_t { self.to = v3(spot.x, floor + p.def.joint(16).y, spot.z); }
             }
@@ -298,7 +298,7 @@ impl Balance {
 
         // Joint targets that put the feet there with the trunk upright.
         let lean = (k[12] * (q_face.conjugate() * self.vel).z + 0.55 * p.cmd.crouch).clamp(-0.1, 0.7);
-        let q_up = q_face * Q::from_rotation_x(lean * (1.0 - k[23]));
+        let q_up = q_face * rot_x(lean * (1.0 - k[23]));
         let spin = s.w0;
         let q_now = (qexp(spin * ahead) * s.q[0]).normalize();
         let damp = qexp(-v3(spin.x, 0.0, spin.z) * k[15]);
@@ -328,13 +328,13 @@ impl Balance {
                 let plan = |later: f64| {
                     let u = ((self.t + k[7] + later) / self.swing_t).clamp(0.0, 1.0);
                     let m = smooth((u - 0.06) / 0.88);
-                    let lift = k[6] * leg / 0.92 * (4.0 * u * (1.0 - u)).powf(0.8);
+                    let lift = k[6] * leg / 0.92 * pow(4.0 * u * (1.0 - u), 0.8);
                     let lift = lift.max(hold);
                     let g = self.from.lerp(self.to, m);
                     let walk = if self.hurry { 0.3 } else { (self.vel.length() / 1.2).min(1.0) };
                     let yaw = self.from_yaw + turn(self.to_yaw - self.from_yaw) * m;
-                    let air = Q::from_rotation_y(yaw) * Q::from_rotation_x(walk * (k[21] * (1.0 - u * 2.2).max(0.0) - k[22] * smooth(u)));
-                    let q_foot = self.from_q.slerp(air, smooth((self.t + later) / (self.swing_t * k[25].max(0.02))));
+                    let air = rot_y(yaw) * rot_x(walk * (k[21] * (1.0 - u * 2.2).max(0.0) - k[22] * smooth(u)));
+                    let q_foot = mix(self.from_q, air, smooth((self.t + later) / (self.swing_t * k[25].max(0.02))));
                     reach_leg(p, w, LEG[i], q_now, hip_of(q_now, pel + flat(v) * later), v3(g.x, g.y + lift, g.z), q_foot)
                 };
                 let e = 0.02;
@@ -351,8 +351,8 @@ impl Balance {
                 }
                 r
             } else {
-                let q_p = s.q[0].slerp((damp * q_up).normalize(), k[14].min(1.0));
-                reach_leg(p, w, LEG[i], q_p, hip_of(q_p, v3(pel.x, floor + high, pel.z)), v3(ankle[i].x, floor + p.def.joint(16).y, ankle[i].z), Q::from_rotation_y(yaw_f[i]))
+                let q_p = mix(s.q[0], (damp * q_up).normalize(), k[14].min(1.0));
+                reach_leg(p, w, LEG[i], q_p, hip_of(q_p, v3(pel.x, floor + high, pel.z)), v3(ankle[i].x, floor + p.def.joint(16).y, ankle[i].z), rot_y(yaw_f[i]))
             };
             for n in 0..3 { want[LEG[i] - 1 + n] = r[n]; }
             thigh_x[i] = r[0].x;
@@ -393,7 +393,7 @@ impl Balance {
 
         // Going down: let the legs fold, get the hands between the body and the floor, tuck the chin.
         if self.hope < 1.0 {
-            let d = Q::from_rotation_y(-yaw_of(s.q[0])) * self.fall;
+            let d = rot_y(-yaw_of(s.q[0])) * self.fall;
             let mut g = vec![V3::ZERO; JOINTS];
             let (f, b) = (d.z.max(0.0), (-d.z).max(0.0));
             for (j, v) in [(0, 0.12), (1, 0.12), (2, 0.1), (3, 0.35), (4, 0.25)] { g[j].x = v * (b + 0.3 * d.x.abs()) - if j > 2 { 0.5 * v * f } else { 0.0 }; }

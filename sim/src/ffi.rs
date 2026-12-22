@@ -200,3 +200,10 @@ pub unsafe extern "C" fn sim_poll(h: *mut Host) -> usize {
 }
 #[no_mangle]
 pub unsafe extern "C" fn sim_events(h: *mut Host) -> *const f32 { (*h).events.as_ptr() }
+/// Bit pattern of body numbers for comparing builds: 0 mass, 1..3 centre of mass, 4..6 first inertia column, 7..9 position, 10..13 rotation.
+#[no_mangle]
+pub unsafe extern "C" fn sim_body_bits(h: *mut Host, b: u32, k: u32) -> f64 {
+    let w = &(*h).world;
+    let (d, n) = (&w.bodies[b as usize], &w.kin[b as usize]);
+    [d.m, d.com.x, d.com.y, d.com.z, d.inertia.x_axis.x, d.inertia.x_axis.y, d.inertia.x_axis.z, n.x.x, n.x.y, n.x.z, n.q.x, n.q.y, n.q.z, n.q.w][k as usize]
+}

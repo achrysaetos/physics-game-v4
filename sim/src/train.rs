@@ -72,7 +72,7 @@ pub fn amp_points(p: &Person, w: &World) -> [V3; AMP_POINTS] {
 pub fn amp_frame(q: &[V3; AMP_POINTS], prev: &[V3; AMP_POINTS], leg: f64, dt: f64, floor: f64) -> [f32; AMP_FRAME] {
     let yaw = |p: &[V3; AMP_POINTS]| { let f = (p[0] - p[1]).cross(V3::Y); atan2(f.x, f.z) };
     let a = yaw(q);
-    let r = Q::from_rotation_y(-a);
+    let r = rot_y(-a);
     let mid = |p: &[V3; AMP_POINTS], i: usize| (p[i] + p[i + 1]) * 0.5;
     let (h, s) = (mid(q, 0), mid(q, 8));
     let mut o = [0f32; AMP_FRAME];

@@ -10,7 +10,7 @@ pub struct Frame { pub q: Q, pub yaw: f64, pub o: V3 }
 
 pub fn heading(p: &Person, w: &World) -> Frame {
     let yaw = yaw_of(w.kin[p.seg[PELVIS] as usize].q);
-    Frame { q: Q::from_rotation_y(-yaw), yaw, o: w.origin(p.seg[PELVIS]) }
+    Frame { q: rot_y(-yaw), yaw, o: w.origin(p.seg[PELVIS]) }
 }
 
 pub fn ground(p: &Person, _w: &World) -> f64 { p.balance.floor }

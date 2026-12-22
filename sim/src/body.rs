@@ -93,15 +93,48 @@ pub struct Material {
 }
 
 /// Mass, centre and inertia of a set of shapes scaled to a total mass (density 1 weighting).
+/// Volume, centroid and unit-density inertia about it. Plain arithmetic: parry's own goes through an
+/// eigen-solve whose last bit differs between native and WebAssembly.
+fn solid(s: &SharedShape) -> (f64, V3, M3) {
+    if let Some(b) = s.as_cuboid() {
+        let h = b.half_extents;
+        let v = 8.0 * h.x * h.y * h.z;
+        let q = h * h;
+        return (v, V3::ZERO, M3::from_diagonal(v3(q.y + q.z, q.x + q.z, q.x + q.y) * (v / 3.0)));
+    }
+    if let Some(c) = s.as_cylinder() {
+        let (r2, h) = (c.radius * c.radius, c.half_height);
+        let v = 2.0 * PI * r2 * h;
+        let side = v * (r2 / 4.0 + h * h / 3.0);
+        return (v, V3::ZERO, M3::from_diagonal(v3(side, v * r2 / 2.0, side)));
+    }
+    if let Some(p) = s.as_convex_polyhedron() {
+        let (pts, tris) = p.to_trimesh();
+        let (mut v, mut c, mut q) = (0.0, V3::ZERO, M3::ZERO);
+        for t in &tris {
+            let [a, b, d] = t.map(|i| pts[i as usize]);
+            let six = a.dot(b.cross(d));
+            v += six / 6.0;
+            c += (a + b + d) * (six / 24.0);
+            let sum = a + b + d;
+            q += (outer(a, a) + outer(b, b) + outer(d, d) + outer(sum, sum)) * (six / 120.0);
+        }
+        c /= v;
+        q -= outer(c, c) * v;
+        let tr = q.x_axis.x + q.y_axis.y + q.z_axis.z;
+        return (v, c, M3::IDENTITY * tr - q);
+    }
+    let mp = s.mass_properties(1.0);
+    (if mp.inv_mass > 0.0 { 1.0 / mp.inv_mass } else { 0.0 }, mp.local_com, mp.reconstruct_inertia_matrix())
+}
+
 pub fn compound_mass(shapes: &[(SharedShape, Pose)], total: f64) -> (f64, V3, M3) {
     let mut m = 0.0;
     let mut c = V3::ZERO;
     let mut parts = vec![];
     for (s, p) in shapes {
-        let mp = s.mass_properties(1.0);
-        let mi = if mp.inv_mass > 0.0 { 1.0 / mp.inv_mass } else { 0.0 };
-        let com = p.transform_point(mp.local_com);
-        let i = mp.reconstruct_inertia_matrix();
+        let (mi, com, i) = solid(s);
+        let com = p.transform_point(com);
         let r = M3::from_quat(p.rotation);
         parts.push((mi, com, r * i * r.transpose()));
         m += mi;

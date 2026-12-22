@@ -90,7 +90,7 @@ pub struct Person {
 
 pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
     let id = w.people.len() as u32;
-    let r = Q::from_rotation_y(yaw);
+    let r = rot_y(yaw);
     let (skin, cloth, sole) = (w.mat("skin"), w.mat("cloth"), w.mat("sole"));
     let mut seg = [0u32; SEGS];
     for s in 0..SEGS {
@@ -188,7 +188,7 @@ impl Person {
             self.muscles[j].want[k] = c;
             self.muscles[j].lag[k] = c;
         }
-        let r = Q::from_rotation_y(yaw);
+        let r = rot_y(yaw);
         let mut o = [V3::ZERO; SEGS];
         let mut q = [r; SEGS];
         o[0] = pos + r * self.def.joint(0);
