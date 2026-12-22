@@ -1,0 +1,141 @@
+# Contracts between the parts
+
+Read `docs/BRIEF.md` first. This file fixes what the parts share so they can be built at the same time. The lead owns it. If you need a change, make the smallest one, mark it in your report, and keep every existing field working.
+
+## Machine and working rules
+
+- 4 vCPUs, 15 GB RAM, no GPU, shared by every agent. Run anything that takes more than about 20 s of CPU through `tools/heavy.sh <cmd>`. It takes one of two slots and lowers priority. Never run two heavy jobs yourself. Never use `make -j` above 2 or Cycles above 2 threads outside a slot.
+- Do not start other agents.
+- Blender is the `bpy` 5.3 module in `/opt/bl/bin/python`. PyTorch CPU, numpy, scipy and pillow are in `/opt/tr/bin/python`. Rust has the `wasm32-unknown-unknown` target. Node 22 and Playwright with Chromium are installed. Headless WebGL2 works through SwiftShader.
+- Reachable: pypi, npm, crates.io, huggingface, polyhaven, ambientcg, download.blender.org, files2.makehumancommunity.org. GitHub repositories other than this one are out of scope. Do not read them.
+- Only use assets whose license allows redistribution in this repo (CC0, CC-BY with credit, MIT, Apache). Record each in `assets/LICENSES.md` (name, source URL, license, where used).
+- Put raw downloads in `/tmp/dl/<agent>/`, never in the repo. Commit scripts and final runtime assets only. Total runtime assets stay under 150 MB, no single file above 25 MB.
+- Commit only your own paths with `tools/commit.sh "message" path...`. It takes a lock. Do not push, rebase, stash, checkout or reset.
+- Judge your work by looking at rendered pictures (Read the PNG) or listening evidence (spectrograms, waveforms), never by the code. Compare with real reference you know or can find. Iterate until you cannot name an obvious flaw, then report what still falls short, plainly.
+- Comments only for a non-obvious why.
+
+## Units and axes
+
+Metres, kilograms, seconds, newtons, radians, kelvin. Right-handed, **Y up**. glTF files use the same axes (export from Blender with +Y up).
+
+- A person in rest pose faces **+Z**, their left side is **+X**, soles on y = 0, centred on the pelvis in x and z.
+- A gun's local frame has the muzzle toward **+Z**, up **+Y**, its left side **+X**, and its right side (ejection port) **-X**. The origin sits on the bore axis at the breech face with the slide in battery.
+- The room is centred on the origin in x and z. Floor top surface is y = 0. x runs along the 12 m length from the storefront at x = -6 to the back wall at x = +6. z runs from -3.75 to +3.75. Ceiling underside is y = 3.2.
+- Quaternions are stored x, y, z, w.
+
+## Files and owners
+
+| Path | Owner | Contents |
+|---|---|---|
+| `sim/src/{math,body,shape,joint,contact,world,events,ffi,view}*.rs` | lead (core) | shared world, solver, exports |
+| `sim/src/person/` | body and balance | anatomy, muscles, senses, controller, injuries |
+| `sim/src/gun/` | guns | mechanisms |
+| `sim/src/ballistics/`, `sim/src/fracture/` | ballistics | bullets, material failure |
+| `sim/src/air/` | air | dust, smoke, blast flow |
+| `spec/materials.json` | lead | material table, ids are the array index |
+| `spec/room.json` + `assets/room/` | room | layout and art, baked light |
+| `spec/pistol.json` + `assets/guns/` | guns | part masses, travels, springs, geometry |
+| `spec/people/*.json` + `assets/people/` | people art | skeleton, hulls, skins, clothes |
+| `web/src/render/` | rendering | everything drawn |
+| `web/src/audio/` | sound | everything heard |
+| `web/src/app/`, `tools/`, `web/src/sim.ts` | lead | input, camera, timeline, captures |
+| `web/public/assets/` | generated | runtime GLB, textures, lightmaps |
+
+## Simulation shape
+
+One `World` owns everything that changes, and `World: Clone`. Rewind and replay are "restore a clone, run the recorded inputs again". So:
+
+- No simulation state may live outside `World`. No wall clock, no unseeded randomness, no hash-map iteration order.
+- The renderer and the audio engine are pure readers of world state and events. Anything they cache must be rebuildable when time jumps backward.
+- Base step is 1/6000 s (`DT`). At 1/100 speed each 60 fps frame is one base step. Gun mechanisms may take smaller inner steps.
+
+## Skeleton (22 segments)
+
+Index order is fixed: `pelvis, abdomen, thorax, chest, neck, head, clav_l, uarm_l, farm_l, hand_l, clav_r, uarm_r, farm_r, hand_r, thigh_l, shank_l, foot_l, toes_l, thigh_r, shank_r, foot_r, toes_r`.
+
+Each segment's joint connects it to its parent at the segment's proximal joint centre. Parents: abdomen→pelvis (about L4/L5), thorax→abdomen (about T12), chest→thorax (about T6), neck→chest (C7), head→neck (atlas), clav→chest (sternoclavicular), uarm→clav (glenohumeral), farm→uarm, hand→farm (wrist), thigh→pelvis (hip centre), shank→thigh, foot→shank (ankle), toes→foot (ball of foot).
+
+**Every segment frame is axis-aligned with the world in rest pose.** So a bone's world transform is just its joint position and its rotation from rest. Rest pose is an A-pose with arms about 45 degrees below horizontal, palms facing in and down, feet parallel, legs hip width.
+
+`spec/people/<id>.json`:
+
+```json
+{ "id": "p01", "sex": "m", "height": 1.80, "mass": 82.0,
+  "joints": { "pelvis": [x,y,z], "...all 22": [x,y,z] },
+  "tips": { "head": [..], "hand_l": [..], "toes_l": [..] },
+  "hulls": { "pelvis": [[x,y,z], "at most 24 points, rest-pose world coordinates, wrapped round the clothed surface"] },
+  "eyes": [[..],[..]], "grip_l": [..], "grip_r": [..],
+  "fingers": { "l": { "thumb": [[base],[mid],[tip-joint],[tip]], "index": [...], "middle": [...], "ring": [...], "little": [...] }, "r": {} } }
+```
+
+`web/public/assets/people/<id>.glb`: skinned meshes with a skeleton whose bones are the 22 segments plus `finger_{l,r}_{thumb,index,middle,ring,little}_{0,1,2}`, all with identity rest rotation, at most 4 weights per vertex.
+
+## What the sim shows the outside each frame
+
+`web/src/sim.ts` wraps the WASM memory. Everything is `Float32Array` views that are valid until the next step.
+
+| View | Stride | Fields |
+|---|---|---|
+| `bodies` | 8 | `def, px,py,pz, qx,qy,qz,qw` for every loose prop, `def` indexes `defs` |
+| `people[i].bones` | 7 × 22 | position of the segment's joint centre, rotation from rest |
+| `people[i].fingers` | 10 | curl 0 (straight) to 1 (fist): thumb, index, middle, ring, little of left, then right |
+| `people[i].face` | 6 | `lids` 0 open to 1 shut, `jaw` 0..1, `grimace` 0..1, `gaze_yaw`, `gaze_pitch`, `pallor` 0..1 |
+| `guns[i]` | 7 × (1 + parts) | pose of the frame, then of each part in the order of `parts` in the gun's spec |
+| `rounds` | 9 | `kind, px..qw, heat` for every cartridge and case, in the gun, magazine or on the floor. kind 0 live 9 mm, 1 empty 9 mm, 2 live 5.56, 3 empty 5.56, 4 live 12 ga, 5 empty 12 ga |
+| `bullets` | 8 | `px,py,pz, vx,vy,vz, caliber, deform` in flight |
+| `shards` | 8 | `def, pose` pieces broken off things; `shardDefs[def]` has material and mesh |
+| `marks` | 14 | `kind, body(-1 static), px,py,pz, nx,ny,nz, tx,ty,tz, size, depth, seed` permanent damage: holes, dents, chips, scuffs, blood |
+| `grains` | 8 | `px,py,pz, size, opacity, kind, heat, seed` dust, smoke, spall, splinters small enough to be particles |
+| `light` | 8 per flash | `px,py,pz, dx,dy,dz, energy_J, temperature_K` light emitted since the last frame |
+| `air` | grid | coarse 3D density of dust and smoke over the room, `nx,ny,nz` cells, one byte each |
+| `events` | 16 | see below, everything since the last poll |
+
+## Events
+
+`[kind, dt, idA, idB, matA, matB, px,py,pz, nx,ny,nz, p0,p1,p2,p3]`, where `dt` is seconds after the start of the polled interval.
+
+| Kind | Name | p0..p3 |
+|---|---|---|
+| 1 | impact | impulse N·s, normal speed m/s, smaller mass kg, contact radius m |
+| 2 | slide | normal force N, slip speed m/s, contact area m², duration s (about 240 per second per sliding contact) |
+| 3 | roll | normal force N, rolling speed m/s, radius m, duration s |
+| 4 | muzzle | gun kind, muzzle pressure Pa, powder gas mass kg, bullet speed m/s |
+| 5 | gun_part | part index, energy J, relative speed m/s, contact id from the gun spec's `sounds` |
+| 6 | bullet_hit | energy lost J, speed in m/s, speed out m/s (0 stopped), outcome 0 stop 1 through 2 ricochet 3 breakup |
+| 7 | bullet_pass | closest distance to listener m, speed m/s, 0, 0 |
+| 8 | craze | pane id in idA, area m², 0, 0 |
+| 9 | shatter | pane id in idA, area m², pieces, 0 |
+| 10 | wound | segment index, energy J, depth m, 1 if it left the body |
+| 11 | breath | flow L/s signed (+ out), effort 0..1, pain 0..1, wetness 0..1 |
+| 12 | cloth | rubbing speed m/s, area m², tension 0..1, 0 |
+| 13 | crack | stress energy J, length m, 0, 0 (wood, plaster, tile giving way) |
+
+`matA`, `matB` index `spec/materials.json`.
+
+## Room layout (the room agent details it and writes `spec/room.json`)
+
+A long shop unit, 12 × 7.5 × 3.2 m, seen half-way through a renovation.
+
+- **West end, x = -6:** storefront. Masonry piers, two large dusty windows and a glazed shop door. Sun is low in the west-south-west, elevation about 17 degrees, and rakes the length of the room across the floor and onto the partition and back wall.
+- **North wall, z = -3.75:** old masonry, plaster partly hacked off. Toward x = 0.5 to 3 a stretch newly tiled, edge of the tiling unfinished with adhesive ribs showing.
+- **North-east corner:** raised landing 1.02 m high, 2.2 m (x) by 1.6 m (z), with a painted steel fire door in the east wall at landing level, a stair of 6 risers of 170 mm going down toward the west along the north wall, and a steel railing on the open side.
+- **East wall, x = 6, south of the landing:** plastered and part-painted. This is the wall the man in the brief ends against.
+- **Concrete column:** 0.40 × 0.40 at about x = -1.2, z = -0.9.
+- **Stud partition:** in the plane x = 1.6 from the south wall (z = 3.75) to about z = 1.0, with a framed door opening 0.9 m wide. Timber studs 45 × 95 at 400 centres, 12.5 mm drywall on both faces of one bay, one face of the next, none on the last, so the inside of the wall is on show (cables, boxes, some mineral wool).
+- **Glass partition:** one 10 mm tempered pane about 2.0 × 2.4 m in an aluminium channel, in the plane x = -3.0 from the south side.
+- **Workbench:** timber, about 1.8 × 0.7 × 0.9 m near x = 5.0, z = 1.5, covered in loose hardware: open box of screws at the edge nearest the clear lane, tins, clamp, hammer, tape, drill, offcuts.
+- **Clear lane:** from the shooter's start (-4.6, 0, 0.1) facing +X to the first person's start (4.8, 0, 0.1) facing -X, at least 1.2 m wide, nothing in it.
+- Elsewhere: sawhorses with a sheet of ply, stacked drywall sheets, buckets, a stepladder, dust sheet, cable reel, a work lamp (off).
+
+`spec/room.json`:
+
+```json
+{ "size": [12, 3.2, 7.5],
+  "sun": { "dir": "unit vector the light travels along", "lux": 62000, "kelvin": 4300 },
+  "solids": [ { "id": "", "mat": "concrete", "shape": "box|hull", "size": [], "pos": [centre], "quat": [], "points": [], "thick": "sheet thickness if a sheet", "cut": "west|east|north|south|ceiling|partition|null", "grain": [x,y,z] } ],
+  "panes":  [ { "id": "", "mat": "glass_tempered|glass_annealed", "pos": [], "quat": [], "size": [w,h,t] } ],
+  "props":  [ { "id": "", "mesh": "node name in props.glb", "mat": "", "mass": 0, "com": [], "shapes": [ { "box": [hx,hy,hz], "pos": [], "quat": [] }, { "cyl": [r, half_height] }, { "hull": [[...]] } ], "pos": [], "quat": [] } ],
+  "spawns": { "shooter": { "pos": [], "yaw": 0 }, "people": [ { "pos": [], "yaw": 0 } ] } }
+```
+
+Fixed things are `solids`. Anything a person could knock over or pick up is a `prop` with true mass and is loose in the sim, down to single screws (give the screws collision as one small cylinder each).
