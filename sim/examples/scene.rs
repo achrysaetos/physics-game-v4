@@ -174,7 +174,7 @@ fn main() {
             }
             if get("arms").is_some() && i > 0 {
                 let at = |i: u32| match w.bodies[i as usize].tag { sim::body::Tag::Segment { person, seg } => format!("{person}/{}", NAMES[seg as usize]), t => format!("{t:?}") };
-                for j in 9..13 { let (m, c) = (&q.muscles[j], w.joints[q.joint[j] as usize].c * 57.3); print!("  {}: is ({:.0} {:.0} {:.0}) told ({:.0} {:.0} {:.0}) push ({:.0} {:.0} {:.0}) |", NAMES[j + 1], c.x, c.y, c.z, m.over.x * 57.3, m.over.y * 57.3, m.over.z * 57.3, m.push.x, m.push.y, m.push.z); }
+                for j in if get("arms").as_deref() == Some("l") { 5..9 } else { 9..13 } { let (m, c) = (&q.muscles[j], w.joints[q.joint[j] as usize].c * 57.3); print!("  {}: is ({:.0} {:.0} {:.0}) told ({:.0} {:.0} {:.0}) push ({:.0} {:.0} {:.0}) |", NAMES[j + 1], c.x, c.y, c.z, m.over.x * 57.3, m.over.y * 57.3, m.over.z * 57.3, m.push.x, m.push.y, m.push.z); }
                 let arms = (10..14).map(|s| q.seg[s]).collect::<Vec<_>>();
                 for &c in &w.active { let c = &w.pairs[c as usize]; if arms.contains(&c.a) || arms.contains(&c.b) { print!("{} on {} {:.0} N, ", at(c.a), at(c.b), c.load() / w.rates.h); } }
                 println!();

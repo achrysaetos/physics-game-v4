@@ -1,8 +1,7 @@
 //! Someone badly hurt with a body that will not carry them any longer: the legs give, they go down, close round the
 //! wound, shift about, and tire. All of it is targets for slow, weak muscles; how the body lands is up to its weight.
 use super::balance::flat;
-use super::footing;
-use super::limb::{Chain, MAX};
+use super::limb::{Chain, Goal, MAX};
 use super::reflex::*;
 use super::*;
 
@@ -57,6 +56,7 @@ impl Giving {
 const SLIPS: f64 = 0.4;
 
 const TRUNK: [usize; 3] = [0, 1, 2];
+const LEG: [[usize; 3]; 2] = [[13, 14, 15], [17, 18, 19]];
 const LEGS: [usize; 6] = [13, 14, 15, 17, 18, 19];
 
 /// How trunk and legs are held against or along with the learned body.
@@ -216,8 +216,16 @@ fn curled_up(at: &Place, back: f64, left: f64, tight: f64, heel: (usize, f64)) -
     b.0
 }
 
+/// The coordinates `goal` changed as little as it takes to have the foot on the floor. `warm` is what this gave before.
+fn grounded(ch: &Chain, hips: &Pose, goal: &[V3; MAX], warm: &mut [V3; MAX], floor: f64) {
+    let l = ch.lay(hips, goal);
+    let to = v3(l.o[2].x, floor + 0.055, l.o[2].z);
+    let g = Goal { point: V3::ZERO, at: to, q: l.q[2], w_at: 12.0, w_q: V3::ZERO, elbow: V3::ZERO, clear: V3::ZERO, short: 0.0 };
+    ch.reach(hips, warm, goal, &[1.2, 0.8, 1.0, 0.0], &g, 2);
+}
+
 impl Posture {
-    pub fn new(p: &Person, w: &World, rng: &mut Rng) -> Self { Posture { c: [V3::ZERO; JOINTS], share: [0.0; JOINTS], firm: 1.0, lain: 0.0, turn: [rng.f() * 6.0, rng.f() * 6.0, rng.f() * 6.0], effort: None, last: Stir::Curl, rest: 0.0, sit: None, hung: 0.0, lowers: None, sinks: 0.3, legs: footing::legs(p, w), laid: [[V3::ZERO; MAX]; 2] } }
+    pub fn new(p: &Person, w: &World, rng: &mut Rng) -> Self { Posture { c: [V3::ZERO; JOINTS], share: [0.0; JOINTS], firm: 1.0, lain: 0.0, turn: [rng.f() * 6.0, rng.f() * 6.0, rng.f() * 6.0], effort: None, last: Stir::Curl, rest: 0.0, sit: None, hung: 0.0, lowers: None, sinks: 0.3, legs: LEG.map(|j| Chain::new(p, w, PELVIS, &j)), laid: [[V3::ZERO; MAX]; 2] } }
 
     pub fn tell(&self) -> String { self.sit.map_or(String::new(), |s| format!(" sits {:.1} of {:.1} to {}{}", s.since, s.lasts, if s.side > 0.0 { "left" } else { "right" }, if s.rests { ", back rests" } else { "" })) }
 
@@ -342,7 +350,7 @@ impl Posture {
                 let j = 13 + 4 * l;
                 let now = [j, j + 1, j + 2].map(|j| w.joints[p.joint[j] as usize].c);
                 if self.lain <= dt { self.laid[l] = [now[0], now[1], now[2], V3::ZERO]; }
-                footing::grounded(&self.legs[l], &hips, &[goal[j], goal[j + 1], goal[j + 2], V3::ZERO], &mut self.laid[l], p.balance.floor);
+                grounded(&self.legs[l], &hips, &[goal[j], goal[j + 1], goal[j + 2], V3::ZERO], &mut self.laid[l], p.balance.floor);
                 for k in 0..3 { goal[j + k] = self.laid[l][k]; }
             }
         }
