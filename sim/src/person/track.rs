@@ -272,24 +272,27 @@ pub struct Life {
 }
 
 /// What the present weights can follow without falling (`examples/player.rs`): m/s², rad/s, how far ahead of the hips a
-/// new facing may run, speed ahead, speed sideways or backwards, crouch and how fast it comes. Widen them as training does.
+/// new facing may run, speed ahead with the arms at work and without, speed sideways or backwards, crouch and how fast it
+/// comes. Widen them as training does.
 const GAIN: f64 = 3.0;
 const TURN: f64 = 3.0;
 const LEAD: f64 = 0.6;
 const AHEAD: f64 = 1.3;
+const RUN: f64 = 3.0;
 const ASIDE: f64 = 0.7;
 const LOW: f64 = 0.5;
 const SINK: f64 = 1.5;
 
 /// Nobody can be asked for a step change: speed builds and fades, the hips turn at a rate, and going sideways or
 /// backwards is slower than going ahead. Everything starts on the very next beat.
-fn ease(was: ([f64; 2], f64, f64), vel: [f64; 2], heading: f64, crouch: f64, yaw: f64) -> ([f64; 2], f64, f64) {
+fn ease(was: ([f64; 2], f64, f64), vel: [f64; 2], heading: f64, crouch: f64, yaw: f64, busy: bool) -> ([f64; 2], f64, f64) {
+    let ahead = if busy { AHEAD } else { RUN };
     let near = |a: f64| sin(a).atan2(cos(a));
     let turn = near(heading - was.1).clamp(-TURN * BEAT, TURN * BEAT);
     let face = yaw + near(was.1 + turn - yaw).clamp(-LEAD, LEAD);
     let v = vel[0].hypot(vel[1]);
     let off = if v > 0.0 { near(vel[0].atan2(vel[1]) - face).abs() } else { 0.0 };
-    let most = (AHEAD + (ASIDE - AHEAD) * ((off - 0.5) / 0.6).clamp(0.0, 1.0)) * (1.0 - 0.4 * was.2);
+    let most = (ahead + (ASIDE - ahead) * ((off - 0.5) / 0.6).clamp(0.0, 1.0)) * (1.0 - 0.4 * was.2);
     let to = vel.map(|x| if v > most { x * most / v } else { x });
     let d = [to[0] - was.0[0], to[1] - was.0[1]];
     let k = (GAIN * BEAT / d[0].hypot(d[1]).max(1e-9)).min(1.0);
@@ -338,7 +341,7 @@ impl Life {
         let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { p.cmd.vel } else { [0.0; 2] };
         let high = (s.o[0].y - s.floor) / p.leg;
         self.down = floored(self.down, high);
-        let (vel, heading, crouch) = ease(self.eased.unwrap_or(([0.0; 2], *yaw, 0.0)), vel, p.cmd.heading, p.cmd.crouch, *yaw);
+        let (vel, heading, crouch) = ease(self.eased.unwrap_or(([0.0; 2], *yaw, 0.0)), vel, p.cmd.heading, p.cmd.crouch, *yaw, busy);
         self.eased = Some(if self.down { ([0.0; 2], *yaw, 0.0) } else { (vel, heading, crouch) });
         // Coming to a stop, the place to stand is wherever that ends.
         if vel != [0.0; 2] { p.cmd.anchor = [root.x + vel[0] * 0.2, root.z + vel[1] * 0.2]; }
