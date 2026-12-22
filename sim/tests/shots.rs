@@ -101,6 +101,29 @@ fn glass_partition_crazes_hangs_and_drops() {
 }
 
 #[test]
+fn a_holed_cement_sack_trickles_out_one_small_heap() {
+    use sim::damage::MARK_SPILL;
+    let mut w = shop();
+    w.fire(&muzzle(v3(3.2, 1.10, -0.8), v3(4.55, 0.10, -2.85)));
+    run(&mut w, 0.05);
+    let heaps = |w: &World| w.damage.marks.iter().filter(|m| m.kind == MARK_SPILL).map(|m| (m.pos, m.size)).collect::<Vec<_>>();
+    let young = heaps(&w);
+    assert_eq!(young.len(), 1);
+    let (mut most, mut early) = (0, 0.0);
+    for k in 0..40 {
+        run(&mut w, 0.05);
+        most = most.max(w.specks.live().count());
+        if k == 4 { early = heaps(&w)[0].1; }
+    }
+    let old = heaps(&w);
+    println!("heap {early} then {old:?}, {most} specks");
+    assert_eq!(old.len(), 1);
+    assert_eq!(old[0].0, young[0].0, "the heap grows where it began");
+    assert!(old[0].0.y.abs() < 0.01 && old[0].1 > early && early > young[0].1, "a heap on the floor that grows");
+    assert!(most < 1500, "{most} specks from one bullet hole");
+}
+
+#[test]
 fn shots_replay_exactly_from_a_clone() {
     let mut w = shop();
     man(&mut w, v3(3.2, 0.0, 0.1), -PI / 2.0);

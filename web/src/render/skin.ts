@@ -63,6 +63,28 @@ export class Skin {
     return best;
   }
 
+  /**
+   * The hit moved to the nearest place of the thing as it is drawn, no further than `most` from it. A bag tied at the neck
+   * is a stack of boxes to the simulation, and the drawn neck passes well below the top of the last one.
+   */
+  static nearest(hosts: readonly Batch[], frame: ArrayLike<number>, most: number): Float32Array | null {
+    const o = vec(frame, 0), w = vec(frame, 9), t = new THREE.Triangle(), n = new THREE.Vector3(), p = new THREE.Vector3(), at = new THREE.Vector3(), out = new THREE.Vector3(), near = new THREE.Sphere(o, most);
+    let least = most;
+    for (const b of hosts) {
+      const g = b.mesh.geometry, pos = g.getAttribute('position'), ix = g.index, last = Math.min(ix ? ix.count : pos.count, g.drawRange.start + g.drawRange.count);
+      if (!boxes.has(g)) { g.computeBoundingBox(); boxes.set(g, g.boundingBox!.clone()); }
+      if (b.placement.kind === 'static' || !boxes.get(g)!.intersectsSphere(near)) continue;
+      for (let i = g.drawRange.start; i + 2 < last; i += 3) {
+        t.a.fromBufferAttribute(pos, ix ? ix.getX(i) : i); t.b.fromBufferAttribute(pos, ix ? ix.getX(i + 1) : i + 1); t.c.fromBufferAttribute(pos, ix ? ix.getX(i + 2) : i + 2);
+        const far = t.closestPointToPoint(o, p).distanceTo(o);
+        if (far < least && t.getNormal(n).dot(w) > 0.1) { least = far; at.copy(p); out.copy(n); }
+      }
+    }
+    if (least === most) return null;
+    const u = vec(frame, 3).addScaledVector(out, -vec(frame, 3).dot(out)).normalize(), v = new THREE.Vector3().crossVectors(out, u);
+    return new Float32Array([...at, ...u, ...v, ...out]);
+  }
+
   /** Files a triangle and returns how high it stands over the middle, when it covers it. */
   private keep(X: number[], Y: number[], Z: number[], V: number[]): number | null {
     const id = this.verts.length / 3, bin = (v: number) => Math.min(BINS - 1, Math.max(0, Math.floor((v / this.reach + 1) * 0.5 * BINS)));
