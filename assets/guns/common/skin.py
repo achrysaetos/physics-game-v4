@@ -73,6 +73,10 @@ class Skin:
         """Fine lines of a belt or a stone."""
         self.h += 3.0 * where * depth * (streaks(self.p, along, self.seed + 4, across, length, self.grain) - 0.5)
 
+    def polish(self, along, amount, where=1.0, across=1.2, length=34.0):
+        """Lines too shallow for the 8 bits of a normal map. They change only how sharp the shine is."""
+        self.rough *= 1 + 2 * amount * where * (streaks(self.p, along, self.seed + 4, across, length, self.grain) - 0.5)
+
     def wear(self, amount, col=WORN, rough=0.22, reach=0.0):
         """Finish rubbed off the outside corners, thin and broken up. `reach` lets it creep in from the corner."""
         nick = 0.55 * (self.fine - 0.5) + 0.8 * (self.cloud - 0.5) + 0.5 * (self.broad - 0.5)

@@ -17,8 +17,11 @@ def barrel():
     # Notch for the block, way of the claw.
     cuts.append(box(-5.8, 5.8, 9, 20, K.z - 5.1, K.z + 5.3))
     cuts.append(box(-16, -9.4, -3.95, 3.95, -10, 4.7))
-    bead = lathe("y", [(9.0, 0), (9.0, 1.15), (14.6, 1.15), (14.75, 1.3), (15.3, 1.6), (16.1, 1.75), (16.9, 1.5), (17.4, 0.8), (17.5, 0)], (0, d.grips_front), 32)
-    s = s - cuts + rod("y", (0, d.grips_front), 2.6, 9.6, 11.1, 0.25, 32)
+    # The bead stands on a low ramp, as high as the line over the receiver asks.
+    f = d.grips_front
+    ramp = prism("x", outline([(f - 7.5, 9.6), (f - 2.6, 14.3, 1.2), (f + 2.4, 14.3, 0.8), (f + 3.4, 9.6)], 5), -2.1, 2.1, 0.5)
+    bead = lathe("y", [(13.0, 0), (13.0, 1.0), (14.55, 1.0), (14.7, 1.3), (15.2, 1.62), (15.8, 1.75), (16.6, 1.55), (17.2, 0.95), (17.5, 0)], (0, f), 32)
+    s = s - cuts + ramp
     return s.paint("blued"), bead.paint("bead")
 
 
