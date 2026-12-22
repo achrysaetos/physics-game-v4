@@ -1,20 +1,21 @@
 """One garment over another: what the outer one hides, and how the inner one gives way so it never shows through."""
 import numpy as np
 from scipy.spatial import cKDTree
+from atlas import unit
 from tailor import smooth
 
 
 BEHIND = .020
 
 
-def room(inner, outer, reach=.07):
+def room(inner, outer, reach=.07, behind=BEHIND):
     """How far in front of each vertex of `inner` the cloth of `outer` lies: negative where it is behind, inf where there is none."""
     import bpy  # noqa: F401, provides mathutils
     from mathutils import Vector
     from mathutils.bvhtree import BVHTree
     b = BVHTree.FromPolygons(outer["v"].tolist(), outer["t"].tolist())
-    hit = [b.ray_cast(Vector(p) - Vector(n) * BEHIND, Vector(n), reach)[3] for p, n in zip(inner["v"], inner["n"])]
-    return np.array([np.inf if h is None else h - BEHIND for h in hit])
+    hit = [b.ray_cast(Vector(p) - Vector(n) * behind, Vector(n), reach + behind - BEHIND)[3] for p, n in zip(inner["v"], inner["n"])]
+    return np.array([np.inf if h is None else h - behind for h in hit])
 
 
 def covered(inner, outer, reach=.07):
@@ -73,6 +74,58 @@ def ride(part, who, shirt, on, near=.008, far=.030, share=None):
     mine = part.get("fold") or {k: (still, still) for k in shirt["fold"]}
     fold = {k: tuple(carry(a, b) for a, b in zip(mine[k], shirt["fold"][k])) for k in mine}
     return part | dict(W=carry(part["W"], shirt["W"]), fold=fold, drive=shirt["drive"])
+
+
+def beneath(legs, shirt, out=.060):
+    """Trousers under a loose hem, and a hand's width below it, bend at the hip as the hem does, so that neither comes through
+    the other when someone sits. The knee stays their own."""
+    under = covered(legs, shirt)
+    share = 1 - smooth(apart(legs["v"], under), .0, out)
+    still = np.zeros(shirt["v"].shape, np.float32)
+    over = shirt | dict(fold={k: shirt["fold"].get(k, (still, still)) for k in legs["fold"]})
+    return ride(legs, share > 0, over, np.ones(len(shirt["v"]), bool), .035, .090, share) | dict(drive=legs["drive"])
+
+
+# how someone sits, as shares of the key poses: (hip, stoop, thighs apart in degrees)
+SITTING = ((.35, 0, 0), (.7, 0, 0), (1, 0, 0), (.7, .5, 10), (.95, .7, 0), (.95, .4, 24))
+
+
+def posed(form, part, hip, stoop, wide):
+    """Vertices and normals of a part on someone who sits."""
+    import folds as F
+    import weights as Wt
+    local = F.KEYS["legs"]["hip"](form, hip) | F.KEYS["top"]["stoop"](form, stoop)
+    for s, sign in (("l", 1), ("r", -1)):
+        local[f"thigh_{s}"] = F.Z(sign * wide) @ local[f"thigh_{s}"]
+    M, t = F.blend(*Wt.top4(part["W"]), *Wt.pose(form, local))
+    bend = [(share, part["fold"][k]) for k, share in (("hip", hip), ("stoop", stoop)) if k in part["fold"]]
+    v, n = (part[a] + sum(share * f[j] for share, f in bend) for j, a in enumerate("vn"))
+    return np.einsum("vab,vb->va", M, v) + t, unit(np.einsum("vab,vb->va", M, n))
+
+
+def giving_way(form, legs, shirt, out=.10, deepest=.045):
+    """Trousers sink by as much as they would come through a loose hem when their wearer sits."""
+    who = apart(legs["v"], covered(legs, shirt)) < out
+    i = np.flatnonzero(who)
+    push = np.zeros(len(legs["v"]))
+    for sit in SITTING:
+        (v, n), (sv, _) = posed(form, legs, *sit), posed(form, shirt, *sit)
+        gap = room(dict(v=v[i], n=n[i]), dict(v=sv, t=shirt["t"]), deepest + .02, deepest)
+        push[i] = np.maximum(push[i], np.where(np.isfinite(gap), .005 - gap, 0))
+    near = cKDTree(legs["v"]).query(legs["v"][i], k=24, distance_upper_bound=.03)
+    most = np.append(push, 0)[near[1]]
+    wide = push.copy()
+    wide[i] = most.max(1) * (near[0][:, :1] == 0).ravel()
+    for _ in range(2):
+        w = np.append(wide, 0)[near[1]]
+        wide[i] = (w * np.isfinite(near[0])).sum(1) / np.isfinite(near[0]).sum(1)
+    d = wide.clip(0, deepest)[:, None].astype(np.float32)
+    # what shows on someone standing gives way only as the hip bends
+    under = covered(legs, shirt)
+    still = smooth(apart(legs["v"], ~under) * under, .004, .040)[:, None].astype(np.float32)
+    dp, dn = legs["fold"]["hip"]
+    print(f"sitting: {(push > .005).sum()} trouser vertices came through the hem, most {push.max() * 1e3:.0f} mm", flush=True)
+    return legs | dict(v=legs["v"] - legs["n"] * d * still, fold=legs["fold"] | dict(hip=(dp - legs["n"] * d * (1 - still) / .85, dn)))
 
 
 def pinned(inner, outer, near=.014, far=.045, share=None):

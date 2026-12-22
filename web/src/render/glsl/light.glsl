@@ -66,6 +66,7 @@ float sunGlassSoft(vec3 c, vec3 p, float phi) {
   }
   return sum / 8.0;
 }
+#define CLOTH_WRAP 0.12      // how far past the edge of the light, as a cosine, cloth still catches some
 /** One tap: hard shadow. */
 float sunHard(vec3 p) {
   vec3 c = sunCoord(p);

@@ -205,7 +205,7 @@ def layer_stage(P):
     P.put("under", [layers.under_hem(p, shirt, .010, .012, .012, way=A.unit(p["v"] * [4, 0, 0] + [0, .3, 1])) for p in tee])
     if P.look["top"]["drape"].get("tucked", True):
         return
-    P.put("legs", [layers.under_hem(p, shirt) for p in P.get("legs_cut")])
+    P.put("legs", [layers.giving_way(P.form, layers.under_hem(layers.beneath(p, shirt), shirt), shirt) for p in P.get("legs_cut")])
 
 
 def detail(look, width):
