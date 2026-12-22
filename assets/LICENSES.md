@@ -70,6 +70,29 @@ Painted textures in `web/public/assets/room/tex/` mix several of these scans. `a
 | clipboard | https://polyhaven.com/a/clipboard | CC0 1.0 | room prop: clipboard |
 | urban_street_04 | https://polyhaven.com/a/urban_street_04 | CC0 1.0 | room: street, skylight |
 
+## Street
+
+Painted textures in `web/areas/street/tex/` are made by `assets/world/street_paint.py` from these and from scans listed under Room. `assets/world/fetch.py` downloads them.
+
+| Name | Source | License | Used for |
+|---|---|---|---|
+| yellow_brick | https://polyhaven.com/a/yellow_brick | CC0 1.0 | street: London stock brick |
+| yellow_bricks | https://polyhaven.com/a/yellow_bricks | CC0 1.0 | street: London stock brick |
+| medieval_red_brick | https://polyhaven.com/a/medieval_red_brick | CC0 1.0 | street: red brick |
+| brick_4 | https://polyhaven.com/a/brick_4 | CC0 1.0 | street: red brick |
+| red_brick_03 | https://polyhaven.com/a/red_brick_03 | CC0 1.0 | street: dark red brick |
+| brick_wall_001 | https://polyhaven.com/a/brick_wall_001 | CC0 1.0 | street: dark red brick |
+| white_stucco | https://polyhaven.com/a/white_stucco | CC0 1.0 | street: stucco, mouldings |
+| clean_asphalt | https://polyhaven.com/a/clean_asphalt | CC0 1.0 | street: road, trench |
+| tarred_gravel | https://polyhaven.com/a/tarred_gravel | CC0 1.0 | street: road |
+| painted_metal_shutter | https://polyhaven.com/a/painted_metal_shutter | CC0 1.0 | street: shutter |
+| green_metal_rust | https://polyhaven.com/a/green_metal_rust | CC0 1.0 | street: rust on painted steel |
+| Granite002B | https://ambientcg.com/a/Granite002B | CC0 1.0 | street: kerb |
+| Moss001 | https://ambientcg.com/a/Moss001 | CC0 1.0 | street: moss in joints |
+| GraffitiSet001 | https://ambientcg.com/a/GraffitiSet001 | CC0 1.0 | street: scrubbed-off tag on the shutter |
+| Liberation Serif Bold, Liberation Sans Bold | https://github.com/liberationfonts/liberation-fonts | SIL Open Font License 1.1 | street: lettering painted into the signs; no font file is shipped |
+| Caladea Bold | https://github.com/huertatipografica/Caladea | SIL Open Font License 1.1 | street: lettering painted into the signs; no font file is shipped |
+
 ## People
 
 Every picture on the people is painted by `assets/people/build/` from these. Hair, stubble, seams, creases and folds are generated.
