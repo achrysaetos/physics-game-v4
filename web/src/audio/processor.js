@@ -12,8 +12,15 @@ class SoundProcessor extends AudioWorkletProcessor {
 
   receive({ call, args = [], text, events }) {
     const { wasm, engine } = this;
-    if (text) new Uint8Array(wasm.memory.buffer, wasm.sound_text(engine, text.length), text.length).set(text);
-    if (events) new Float32Array(wasm.memory.buffer, wasm.sound_events(engine, events.length / 16), events.length).set(events);
+    // Asking for room can move the memory, so the buffer is looked up after it.
+    if (text) {
+      const at = wasm.sound_text(engine, text.length);
+      new Uint8Array(wasm.memory.buffer, at, text.length).set(text);
+    }
+    if (events) {
+      const at = wasm.sound_events(engine, events.length / 16);
+      new Float32Array(wasm.memory.buffer, at, events.length).set(events);
+    }
     const failed = wasm[`sound_${call}`](engine, ...args);
     if (failed) this.port.postMessage({ error: `sound_${call}(${args.join(', ')}) was refused` });
   }

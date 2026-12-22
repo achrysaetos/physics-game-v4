@@ -498,8 +498,8 @@ impl Instinct {
                     self.mood = Mood::Freeze;
                     self.decide = Some(after(self.rng.range(0.9, 3.4)));
                 } else if able && r < freeze + drop {
-                    // Down flat: the knees are let go and the hands go out in front.
-                    self.giving = Some(Giving { from: w.tick, over: self.rng.range(0.4, 0.8), left: [self.rng.range(0.10, 0.30), self.rng.range(0.10, 0.30)] });
+                    // Small, right there. Nobody unhurt lets the knees go for it: that looks like being hit.
+                    self.mood = Mood::Hide;
                 } else {
                     let way = if able { escape(w, at, threat, p.balance.floor, self.bold, &self.others, &mut self.rng) } else { None };
                     self.mood = if way.as_ref().map_or(false, |x| !x.turns.is_empty()) { Mood::Run } else { Mood::Hide };
@@ -576,8 +576,10 @@ impl Instinct {
                 p.cmd.crouch = ease(p.cmd.crouch, if sore > 0.0 { low } else if self.fear > 0.2 { 0.25 + 0.3 * self.fear } else { 0.0 }, 1.5);
                 // The bold keep an eye on the danger, the others turn from it.
                 if let Some(t) = self.threat.filter(|_| sore == 0.0) {
-                    let d = (t - at) * if self.bold > 0.45 { 1.0 } else { -1.0 };
+                    let d = t - at;
                     let turn = yaw_near(atan2(d.x, d.z), p.cmd.heading);
+                    // A shoulder towards it is enough: whoever turns about in a crouch does not see what lies behind.
+                    let turn = if self.bold > 0.45 { turn } else { turn + if p.cmd.heading < turn { -1.7 } else { 1.7 } };
                     p.cmd.heading = ease(p.cmd.heading, turn, 2.5);
                 }
                 if self.fear < 0.12 && p.cmd.crouch < 0.02 + low { self.mood = Mood::Calm; }

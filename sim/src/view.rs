@@ -6,7 +6,7 @@ use crate::math::*;
 use crate::person::SEGS;
 use crate::world::*;
 
-pub const COUNT: usize = 19;
+pub const COUNT: usize = 20;
 /// Index of each array in `Views::of`.
 pub mod id {
     pub const BODIES: usize = 0;
@@ -36,6 +36,8 @@ pub mod id {
     pub const GLOW: usize = 17;
     /// For every person how many nodes follow, then four words each. See `soft::Soft::show`.
     pub const SOFT: usize = 18;
+    /// Cardboard boxes that have given, 8 each: which prop, what is left of width, height and depth, how far each flap is bent.
+    pub const FOLDS: usize = 19;
 }
 
 /// While the crack front runs the pane is drawn as one sheet; after that every shard is drawn on its own.
@@ -137,6 +139,11 @@ impl Views {
             of[id::SHARDS].push(c.def as f32);
             pose(&mut of[id::SHARDS], x, q);
         }
+        for c in &w.cartons {
+            let (Tag::Prop(d), Some(f)) = (w.bodies[c.body as usize].tag, c.shown()) else { continue };
+            of[id::FOLDS].push(d as f32);
+            put(&mut of[id::FOLDS], &f);
+        }
         for m in &w.damage.marks {
             of[id::MARKS].push(m.kind as f32);
             of[id::MARKS].push(m.body as f32);
@@ -150,13 +157,14 @@ impl Views {
         // What moved while the shutter was open is smeared along its way.
         let open = 0.5 * (w.tick - since.min(w.tick)) as f64 * h;
         for c in &w.gas.clouds {
-            let mut s = c.spread;
+            let (at, mut s) = c.now(w.tick, h);
             let way = c.v * open.min(((w.tick - c.first) as f64 + 1.0) * h);
             s.along(way.clamp_length_max(0.35), 1.0 / 12.0);
-            vec(&mut of[id::CLOUDS], c.now(w));
+            vec(&mut of[id::CLOUDS], at);
             put(&mut of[id::CLOUDS], &s.0);
             put(&mut of[id::CLOUDS], &[c.area, if c.of == crate::gas::SMOKE { -1.0 } else { c.of as f64 }]);
         }
+        w.gas.shine(w.tick, h);
         // All the burning gas of one shot as one lamp. The share of a glow that eyes see grows about as the seventh power
         // of its temperature.
         for f in w.gas.flashes.clone() {
@@ -240,7 +248,7 @@ pub fn def(o: &mut Vec<f32>, d: &crate::damage::Def) {
 struct Sketch { lines: Vec<f32>, points: Vec<f32>, arrows: Vec<f32>, arcs: Vec<f32>, areas: Vec<f32>, n: usize }
 
 mod ink {
-    pub const HELP: f64 = 0.0;
+    pub const HAND: f64 = 0.0;
     pub const BULLET: f64 = 1.0;
     pub const SUPPORT: f64 = 2.0;
     pub const FORCE: f64 = 3.0;
@@ -316,11 +324,6 @@ pub fn overlay(o: &mut Vec<f32>, w: &World) {
         s.line(foot, stop, ink::WEIGHT);
         s.dot(c, 4.5, ink::WEIGHT);
         s.dot(stop, 3.0, ink::WEIGHT);
-        // The hidden help the player's own shooter gets, five times as long as other forces, and its turning.
-        if let Some(h) = &p.steady {
-            if h.push.length() > 1.0 { s.arrow(c, h.push * LONG * 5.0, ink::HELP); }
-            if h.turn.length() > 0.5 { s.arc(c, (h.turn * TURN).clamp_length_max(5.0), 0.12, ink::HELP); }
-        }
     }
     // Where the barrel of a gun in somebody's hands points now.
     for i in 0..w.people.len() {
@@ -331,7 +334,7 @@ pub fn overlay(o: &mut Vec<f32>, w: &World) {
         s.line(at, at + d * far, ink::BULLET);
         s.dot(at + d * far, 2.5, ink::BULLET);
     }
-    if let Some((_, at, f)) = crate::hand::feel(w) { s.dot(at, 4.0, ink::HELP); s.arrow(at, f * LONG, ink::HELP); }
+    if let Some((_, at, f)) = crate::hand::feel(w) { s.dot(at, 4.0, ink::HAND); s.arrow(at, f * LONG, ink::HAND); }
     o.clear();
     put(o, &[s.lines.len() as f64, s.points.len() as f64, s.arrows.len() as f64, s.arcs.len() as f64, s.n as f64]);
     for part in [&s.lines, &s.points, &s.arrows, &s.arcs, &s.areas] { o.extend(part); }

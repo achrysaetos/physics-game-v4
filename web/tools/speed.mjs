@@ -1,6 +1,6 @@
 /**
  * How long the browser's simulation takes for one picture at 60 a second, without the renderer:
- * node tools/speed.mjs [scene ...]     scenes: quiet, panic, floor (ten bodies and 500 cases), spill (the box of screws swept off the bench)
+ * node tools/speed.mjs [scene ...]     scenes: quiet, panic, stroll (a magazine while walking to and fro, the last of it through the glass partition), floor (ten bodies and 500 cases), spill (the box of screws swept off the bench)
  * BARE=1 leaves the clothes stiff, to see what they cost.
  */
 import { readFileSync } from 'node:fs';
@@ -35,6 +35,17 @@ const scenes = {
     const ms = time(g, 8, (t, k) => { x.play_input(g.p, 2, 0, 5.6, 1.5, t < 2 ? -1.3 : -0.2, 1, 0, 0); if (at.has(k)) x.play_input(g.p, 3, 0, 1, 0, 0, 0, 0, 0); if (at.has(k - 6)) x.play_input(g.p, 3, 0, 0, 0, 0, 0, 0, 0); });
     for (let s = 0; s < 8; s += 2) say(`under fire, ${s} to ${s + 2} s`, ms.slice(s * 60, s * 60 + 120));
   },
+  stroll() {
+    const g = open(all), a = Math.PI - 0.3, shot = (k) => k >= 30 && k < 30 + 26 * 16 && (k - 30) % 26;
+    const ms = time(g, 9, (t, k) => {
+      const v = (Math.floor(t / 1.7) % 2 ? -1.5 : 1.5), aim = t < 4 ? [4.8, 1.3, 0.1] : [-3, 1.3, 2.7];
+      x.play_input(g.p, 2, 0, ...aim, 1, 0, 0);
+      x.play_input(g.p, 1, 0, Math.sin(a) * v, Math.cos(a) * v, Math.PI / 2, 0, 0, 0);
+      if (shot(k) === 0) x.play_input(g.p, 3, 0, 1, 0, 0, 0, 0, 0);
+      if (shot(k) === 6) x.play_input(g.p, 3, 0, 0, 0, 0, 0, 0, 0);
+    });
+    for (let s = 0; s < 9; s++) say(`walking and firing, ${s} to ${s + 1} s`, ms.slice(s * 60, s * 60 + 60));
+  },
   spill() {
     const g = open(all.slice(0, 2)), k = room.props.findIndex((p) => p.id === 'screw_box'), [bx, by, bz] = room.props[k].pos, body = 1 + k;
     const ms = time(g, 5, (t, n) => {
@@ -46,8 +57,9 @@ const scenes = {
   },
   floor() {
     const g = open(Array.from({ length: 10 }, (_, i) => ({ id: ['p01', 'p02', 'p03', 'p04'][i % 4], at: [-3.5 + (i % 5) * 1.3, 0, -1.6 + Math.floor(i / 5) * 1.6], yaw: i, limp: true })), false);
+    x.play_input(g.p, 16, 500, -4.6, 0.05, -2.6, 1.8, 0.4, 2);
     const ms = time(g, 8);
-    for (let s = 0; s < 8; s += 2) say(`ten going limp, ${s} to ${s + 2} s`, ms.slice(s * 60, s * 60 + 120));
+    for (let s = 0; s < 8; s += 2) say(`ten limp, 500 cases, ${s} to ${s + 2} s`, ms.slice(s * 60, s * 60 + 120));
   },
 };
 for (const s of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(scenes)) { scenes[s](); console.log(`${''.padEnd(28)} memory ${(x.memory.buffer.byteLength / 2 ** 20).toFixed(0)} MB`); }

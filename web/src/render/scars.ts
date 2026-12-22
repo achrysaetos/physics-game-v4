@@ -134,7 +134,7 @@ export class Scars {
       return [[at[0]!, at[1]!], [du[0]![0], du[1]![0]], [du[0]![1], du[1]![1]]];
     };
     const col = g.getAttribute('color');
-    return { surface: best.batch.surface, object, uv: affine('uv'), uv1: affine('uv1'), tint: col ? [col.getX(a), col.getY(a), col.getZ(a), 1] : null };
+    return { surface: best.batch.surface, object, uv: affine('uv'), uv1: affine('uv1'), tint: col ? [col.getX(a), col.getY(a), col.getZ(a), best.batch.surface.looks ? col.getW(a) : 1] : null };
   }
 }
 
