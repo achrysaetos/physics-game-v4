@@ -1,7 +1,8 @@
-import { createRenderer, type CameraState, type RenderOptions, type Vec3 } from '../render';
 import { earPosition } from '../audio/ears';
+import { createRenderer, type CameraState, type Renderer, type RenderOptions, type Vec3 } from '../render';
+import { openAreas } from '../world/area';
 import { brain, Game, type Moment, type Spot } from '../sim/game';
-import { DO, type Cue, type Deed } from '../sim/protocol';
+import { DO, type Cue, type Deed, type Stand } from '../sim/protocol';
 import { Crane } from './camera';
 
 type Point = Vec3 | { who: number; seg: number; off?: Vec3 };
@@ -11,7 +12,11 @@ interface Pose { t: number; at: Point; yaw: number; tilt: number; tall: number; 
 
 /** A scripted scene: everything in simulated seconds since the room was opened. The same take gives the same pictures. */
 export interface Take {
+  /** Places beside the shop that are part of it. */
+  areas?: string[];
   people?: Spot[];
+  /** Pump guns on stands. Acts name them with `who`, from 0. */
+  stands?: Stand[];
   settle?: number;
   acts: Act[];
   /** The camera moves smoothly from one pose to the next. */
@@ -44,7 +49,7 @@ const AGAIN = 1 / 60;
 
 export async function studio(canvas: HTMLCanvasElement, base: string): Promise<void> {
   canvas.style.cssText = 'width:auto;height:auto';
-  const renderer = createRenderer(canvas, base, { compress: 'none' });
+  let renderer: Renderer;
   let game: Game, take: Take, now: Moment, cues: Cue[] = [], begun = 0, still = 0, times: number[] = [], warm = false, worked = 0;
   const heard: number[][] = [], ears: number[][] = [];
   const crane = new Crane();
@@ -78,8 +83,9 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
   window.studio = {
     async open(t, w, h) {
       take = t;
+      renderer = createRenderer(canvas, base, { compress: 'none', outside: !!t.areas?.length });
       renderer.resize(w, h, 1);
-      game = await Game.start(base, t.people ?? null, t.settle ?? 1.2, await brain(base));
+      game = await Game.start(base, t.people ?? null, t.settle ?? 1.2, await brain(base), await openAreas(t.areas ?? []), t.stands);
       now = await game.ask({ run: 0 });
       begun = now.tick;
       times = t.stills ? t.stills.map((p) => p.t) : moments(t);
@@ -124,7 +130,7 @@ export async function studio(canvas: HTMLCanvasElement, base: string): Promise<v
   };
 
   function draw(): void {
-    const t = (now.tick - begun) * game.step, view = camera(t), options: RenderOptions = { keep: [view.target], ...take.options, ...(take.overlay && now.overlay ? { overlay: { lines: now.overlay } } : {}) };
+    const t = (now.tick - begun) * game.step, view = camera(t), options: RenderOptions = { keep: [view.target], ...take.options, ...(take.overlay && now.overlay ? { overlay: now.overlay } : {}) };
     if (take.samples) renderer.capture(now.frame, view, { ...options, samples: take.samples });
     else renderer.render(now.frame, view, options);
   }

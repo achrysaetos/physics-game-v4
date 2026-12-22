@@ -56,6 +56,11 @@ pub struct Shape {
     #[serde(rename = "box")]
     pub cuboid: Option<[f64; 3]>,
     pub cyl: Option<[f64; 2]>,
+    /// Radius of a `cyl` at its lower end, where it is thicker towards the upper one. The radius in `cyl` is then the mean.
+    pub tip: Option<f64>,
+    /// Extra rolling drag, m. See `Collider::drag`.
+    #[serde(default)]
+    pub drag: f64,
     pub hull: Option<Vec<[f64; 3]>>,
     #[serde(default)]
     pub pos: [f64; 3],
@@ -75,6 +80,12 @@ pub fn quat(q: [f64; 4]) -> Q { Q::from_xyzw(q[0], q[1], q[2], q[3]).normalize()
 /// Collider ids of what was placed, in file order, so ballistics and breakage can find them.
 #[derive(Clone, Debug, Default)]
 pub struct Placed { pub solids: Vec<u32>, pub panes: Vec<u32>, pub props: Vec<u32> }
+
+/// A turned thing along Y with the thin end down.
+fn taper(h: f64, r0: f64, r1: f64) -> SharedShape {
+    let ring = |r: f64, y: f64| (0..12).map(move |k| { let (s, c) = libm::sincos(k as f64 * std::f64::consts::PI / 6.0); v3(r * c, y, r * s) });
+    SharedShape::convex_hull(&ring(r0, -h).chain(ring(r1, h)).collect::<Vec<_>>()).unwrap()
+}
 
 pub fn load(w: &mut World, room: &Room) -> Placed {
     let mut out = Placed::default();
@@ -103,6 +114,7 @@ pub fn load(w: &mut World, room: &Room) -> Placed {
         let mut shapes = vec![];
         for s in &p.shapes {
             let sh = if let Some(b) = s.cuboid { SharedShape::cuboid(b[0], b[1], b[2]) }
+                else if let (Some(c), Some(tip)) = (s.cyl, s.tip) { taper(c[1], tip, 2.0 * c[0] - tip) }
                 else if let Some(c) = s.cyl { SharedShape::cylinder(c[1], c[0]) }
                 else if let Some(h) = &s.hull { SharedShape::convex_hull(&h.iter().map(|p| arr(*p)).collect::<Vec<_>>()).unwrap_or_else(|| panic!("prop {} has a flat hull", p.id)) }
                 else { continue };
@@ -110,7 +122,13 @@ pub fn load(w: &mut World, room: &Room) -> Placed {
         }
         let b = w.add_prop(&shapes, p.mass, m, arr(p.pos), quat(p.quat), Tag::Prop(i as u32));
         let cs = w.bodies[b as usize].colliders.clone();
-        for (c, s) in cs.iter().zip(&p.shapes) { if let Some(n) = &s.mat { w.colliders[*c as usize].mat = w.mat(n); } }
+        for (c, s) in cs.iter().zip(&p.shapes) {
+            if let Some(n) = &s.mat { w.colliders[*c as usize].mat = w.mat(n); }
+            let col = &mut w.colliders[*c as usize];
+            col.drag = s.drag;
+            col.rod = cs.len() == 1 && s.cyl.map_or(false, |c| c[1] > 4.0 * c[0]);
+            if let (Some(c), Some(tip)) = (s.cyl, s.tip) { col.round = Some(Round { r0: tip, r1: 2.0 * c[0] - tip, h: c[1] }); }
+        }
         out.props.push(b);
     }
     out
