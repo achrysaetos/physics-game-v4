@@ -103,7 +103,7 @@ function threads(f: FrameInput): number[] {
     for (let i = 0; i < BEADS; i++) {
       const s = (0.0018 / 0.035) * (Math.exp(grow * i) - 1), k = s * 26, wave = s * s * 14;
       out.push(px + wave * 0.05 * Math.sin(k - t * 7 + seed * 20) + 0.02 * s, py + s, pz + wave * 0.05 * Math.sin(k * 0.8 - t * 5.4 + seed * 31),
-        0.0018 + s * 0.035, 0.42 * heat * (1 - s / rise), GRAIN.smoke, 0, seed);
+        0.0018 + s * 0.035, 0.06 * heat * (1 - s / rise) ** 1.5, GRAIN.smoke, 0, seed);
     }
   }
   return out;

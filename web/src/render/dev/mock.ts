@@ -76,11 +76,15 @@ export function mockFrame(time: number, dt: number): FrameInput {
     const a = hash(i) * 6.283;
     rounds.push(1, -4.3 + hash(i + 50) * 1.6, 0.005, 0.5 + hash(i + 90) * 1.8, 0, Math.sin(a / 2), 0, Math.cos(a / 2), i > 37 ? 0.8 : 0);
   }
-  const muzzle = [-4.02, 1.43, 0.1], T0 = 2, light: number[] = [], events: number[] = [], grains: number[] = [], marks: number[] = [];
+  const muzzle = scene.has('near') ? [1.1, 1.28 + hash(4) * 0.1, 2.09] : [-4.02, 1.43, 0.1], T0 = 2, light: number[] = [], events: number[] = [], grains: number[] = [], marks: number[] = [];
   if (time >= T0 && time - dt <= T0 && dt > 0) events.push(4, T0 - (time - dt), 0, 0, 6, 6, ...muzzle, 1, 0.01, 0, 0, 2.6e7, 3.8e-4, 360);
   const pulse = (t: number) => (t < 0 ? 0 : 1 - Math.exp(-((t / 0.0009) ** 1.5)));
   const joules = 14 * (pulse(time - T0) - pulse(time - dt - T0));
   if (joules > 1e-6) light.push(...muzzle, 1, 0.01, 0, joules, 2900);
+  if (scene.has('heap')) for (let i = 0; i < 500; i++) {
+    const a = hash(i + 900) * 6.283, d = 0.9 * Math.sqrt(hash(i + 1500));
+    rounds.push(1, -2.6 + d * Math.cos(a * 7), 0.005, 0.8 + d * Math.sin(a * 7), 0, Math.sin(a / 2), 0, Math.cos(a / 2), i % 40 ? 0 : 0.5);
+  }
   if (scene.has('dust')) for (let i = 0; i < 90; i++) {
     const s = hash(i + 700), k = i % 3 === 0 ? GRAIN.smoke : GRAIN.dust + 16 * (i % 3 === 1 ? 3 : 4);
     const at = k === GRAIN.smoke ? [-3.7 + hash(i + 1) * 0.7, 1.45 + hash(i + 2) * 0.25, 0.1 + (hash(i + 3) - 0.5) * 0.25] : [1.45 - hash(i + 4) * 0.5, 1.3 + (hash(i + 5) - 0.7) * 0.7, 2.0 + (hash(i + 6) - 0.5) * 0.5];
@@ -155,6 +159,8 @@ export const views: Record<string, CameraState> = {
   steelhit: orbit([6, 1.66, -3.0], -70, 12, 2.4, 9),
   floorhit: orbit([3.0, 0, 0.6], -20, 30, 2.4, 7),
   floor: orbit([0, 0, 0.9], 10, 38, 6, 12),
+  through: at([2.0, 1.7, 3.3], [6, 1.2, 1.9], 44),
+  heap: orbit([-2.6, 0, 0.8], 160, 34, 3, 26),
   glass: orbit([-3, 1.4, 2.4], 60, 16, 9, 16),
   ruin: orbit([-3, 1.0, 2.6], 60, 14, 9, 17),
   dice: orbit([-2.8, 0.02, 2.4], 60, 30, 3, 9),

@@ -88,9 +88,12 @@ export interface FrameInput {
   bodies: Float32Array;
   people: readonly PersonView[];
   guns: readonly GunView[];
+  /** `heat` 0 at room temperature to 1 just fired; from 0.12 up an empty case smokes. */
   rounds: Float32Array;
   bullets: Float32Array;
+  /** 8 each: index into `world.shardDefs`, position, quaternion. */
   shards: Float32Array;
+  /** `size` is a radius and `depth` how deep it goes, both in metres. For blood `depth` is the thickness of the film. Only ever grows, except on a rewind. */
   marks: Float32Array;
   /**
    * Real holes, craters and dents, oldest first. Each entry is compared by identity, so keep the same
@@ -98,7 +101,12 @@ export interface FrameInput {
    */
   scars?: readonly ScarView[];
   grains: Float32Array;
+  /** Flash light given off since the last frame. This alone lights the room; the muzzle event only shapes the gas. */
   light: Float32Array;
+  /**
+   * The renderer reads only `muzzle`: position, normal = the way the bore points, p0 the gun kind (0 pistol, 1 rifle, 2 shotgun; it sets the bore),
+   * p1 the pressure left at the muzzle in Pa and p2 the mass of gas in kg, for the shape of the plume.
+   */
   events: Float32Array;
   air: AirGrid | null;
   /** Per pane, 8 each: state 0 whole, 1 crazed, 2 gone; impact u, v (m from the pane centre); seed; seconds since crazing; mean width of a die (0 means 8 mm); spare x2. */
