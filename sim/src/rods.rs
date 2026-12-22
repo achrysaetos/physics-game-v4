@@ -51,6 +51,24 @@ pub fn rod_rod(ra: &Round, pa: &Pose, rb: &Round, pb: &Pose, margin: f64) -> Opt
     Some(Touch { n, at })
 }
 
+/// At least this far apart are two rods, and a rod and a box. Quicker than the true distance and never more than it.
+pub fn rods_apart(ra: &Round, pa: &Pose, rb: &Round, pb: &Pose) -> f64 {
+    let ((x, d), (y, e)) = ((pa.translation, pa.rotation * V3::Y), (pb.translation, pb.rotation * V3::Y));
+    let w = y - x;
+    let (c, u, f) = (d.dot(e), d.dot(w), e.dot(w));
+    let wide = 1.0 - c * c;
+    let s = if wide > 1e-6 { ((u - c * f) / wide).clamp(-ra.h, ra.h) } else { u.clamp(-ra.h, ra.h) };
+    let t = (c * s - f).clamp(-rb.h, rb.h);
+    let s = (u + c * t).clamp(-ra.h, ra.h);
+    (w + e * t - d * s).length() - ra.r0.max(ra.r1) - rb.r0.max(rb.r1)
+}
+pub fn rod_off_box(half: V3, bp: &Pose, r: &Round, rp: &Pose) -> f64 {
+    let (x, d) = (bp.rotation.inverse() * (rp.translation - bp.translation), (bp.rotation.inverse() * (rp.rotation * V3::Y)).abs());
+    // Along each side of the box the rod reaches out this much at most.
+    let past = x.abs() - half - d * r.h;
+    past.max(V3::ZERO).max_element() - r.r0.max(r.r1)
+}
+
 /// The box is the first thing, the rod the second. `was` is the normal of the last look, seen from the box.
 pub fn rod_box(half: V3, bp: &Pose, r: &Round, rp: &Pose, was: Option<V3>, margin: f64) -> Option<Touch> {
     let a = Axis::new(r, &bp.inv_mul(rp));
