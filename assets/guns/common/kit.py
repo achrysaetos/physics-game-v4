@@ -451,7 +451,7 @@ def comb(bm):
         for f in shut:
             a, c = max(f.edges, key=lambda e: e.calc_length()).verts
             b, way = next(v for v in f.verts if v not in (a, c)), c.co - a.co
-            b.co = a.co + way * ((b.co - a.co).dot(way) / way.length_squared)
+            b.co = a.co + way * ((b.co - a.co).dot(way) / max(way.length_squared, 1e-18))
     bmesh.ops.delete(bm, geom=shut, context="FACES")
 
 

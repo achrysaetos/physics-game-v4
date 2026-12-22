@@ -68,7 +68,7 @@ impl Views {
             let b = &w.bodies[i];
             if !b.alive { continue; }
             match b.tag {
-                Tag::Prop(d) => { of[id::BODIES].push(d as f32); pose(&mut of[id::BODIES], w.origin(i as u32), w.kin[i].q); of[id::IDS].push(i as f32); }
+                Tag::Prop(d) => { of[id::BODIES].push(d as f32); let (x, q) = w.shown(i as u32); pose(&mut of[id::BODIES], x, q); of[id::IDS].push(i as f32); }
                 Tag::Round(k) => {
                     let r = &w.rounds[k as usize];
                     let (x, q) = r.head(w);
@@ -78,7 +78,7 @@ impl Views {
             }
         }
         for p in &w.people {
-            for s in 0..SEGS { pose(&mut of[id::BONES], w.origin(p.seg[s]), w.kin[p.seg[s] as usize].q); }
+            for b in p.seg { let (x, q) = w.shown(b); pose(&mut of[id::BONES], x, q); }
             for finger in p.fingers().iter().flatten() { put(&mut of[id::FINGERS], finger); }
             put(&mut of[id::FACE], &p.face(w.tick, h));
             match &p.soft { Some(s) => s.show(p, w, &mut of[id::SOFT]), None => of[id::SOFT].push(0.0) }
@@ -235,31 +235,104 @@ pub fn def(o: &mut Vec<f32>, d: &crate::damage::Def) {
     }
 }
 
-/// Lines for the physics overlay, 7 each: from, to, colour index. See `OVERLAY_COLORS`.
-pub fn overlay(o: &mut Vec<f32>, w: &World) {
-    o.clear();
-    let mut line = |a: V3, b: V3, c: f32| { vec(o, a); vec(o, b); o.push(c); };
-    for (_, a, b) in &w.damage.paths { line(*a, *b, 1.0); }
-    for p in &w.people {
-        for s in 1..SEGS { line(w.origin(p.seg[crate::person::PARENT[s]]), w.origin(p.seg[s]), 6.0); }
-        for &j in &p.joint {
-            let j = &w.joints[j as usize];
-            let k = &w.kin[j.b as usize];
-            let at = k.x + k.rot * j.lb;
-            let t = w.kin[j.a as usize].rot * (M3::from_quat(j.fa) * j.tau);
-            line(at, at + t / 400.0, 5.0);
+/// What the physics overlay draws, in the shapes of `OverlayItems` in web/src/render/frame.ts. Last in each row is its place in `OVERLAY_COLORS`.
+#[derive(Default)]
+struct Sketch { lines: Vec<f32>, points: Vec<f32>, arrows: Vec<f32>, arcs: Vec<f32>, areas: Vec<f32>, n: usize }
+
+mod ink {
+    pub const HELP: f64 = 0.0;
+    pub const BULLET: f64 = 1.0;
+    pub const SUPPORT: f64 = 2.0;
+    pub const FORCE: f64 = 3.0;
+    pub const WEIGHT: f64 = 4.0;
+    pub const TORQUE: f64 = 5.0;
+    pub const BONE: f64 = 6.0;
+}
+
+impl Sketch {
+    fn line(&mut self, a: V3, b: V3, c: f64) { vec(&mut self.lines, a); vec(&mut self.lines, b); put(&mut self.lines, &[c]); }
+    fn dot(&mut self, a: V3, px: f64, c: f64) { vec(&mut self.points, a); put(&mut self.points, &[px, c]); }
+    fn arrow(&mut self, a: V3, d: V3, c: f64) { vec(&mut self.arrows, a); vec(&mut self.arrows, d); put(&mut self.arrows, &[c]); }
+    fn arc(&mut self, a: V3, turn: V3, r: f64, c: f64) { vec(&mut self.arcs, a); vec(&mut self.arcs, turn); put(&mut self.arcs, &[r, c]); }
+    fn area(&mut self, p: &[V3], c: f64) { put(&mut self.areas, &[c, p.len() as f64]); for q in p { vec(&mut self.areas, *q); } self.n += 1; }
+}
+
+/// The corners of the smallest fence round these points, seen from above.
+fn fence(mut p: Vec<V3>) -> Vec<V3> {
+    p.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.z.total_cmp(&b.z)));
+    let mut out: Vec<V3> = vec![];
+    for back in [false, true] {
+        let from = out.len();
+        for i in 0..p.len() {
+            let q = p[if back { p.len() - 1 - i } else { i }];
+            while out.len() >= from + 2 && { let (a, b) = (out[out.len() - 2], out[out.len() - 1]); (b.x - a.x) * (q.z - a.z) - (b.z - a.z) * (q.x - a.x) <= 0.0 } { out.pop(); }
+            out.push(q);
         }
-        let (c, v) = p.com(w);
-        line(c, v3(c.x, p.balance.floor, c.z), 4.0);
-        line(c, c + v * 0.25, 4.0);
-        // The hidden help the player's own shooter gets, 1 cm for 3 N or 2 N·m.
-        if let Some(s) = &p.steady { line(c, c + s.push / 300.0, 0.0); line(c, c + s.turn / 200.0, 0.0); }
+        out.pop();
     }
+    out
+}
+
+fn within(p: &[V3], q: V3) -> bool { p.len() > 2 && (0..p.len()).all(|i| { let (a, b) = (p[i], p[(i + 1) % p.len()]); (b.x - a.x) * (q.z - a.z) - (b.z - a.z) * (q.x - a.x) >= 0.0 }) }
+
+/// Metres an arrow is long for each newton, and radians an arc turns for each newton metre.
+const LONG: f64 = 1.0 / 1500.0;
+const TURN: f64 = 1.0 / 45.0;
+
+pub fn overlay(o: &mut Vec<f32>, w: &World) {
+    let mut s = Sketch::default();
+    for (_, a, b) in &w.damage.paths { s.line(*a, *b, ink::BULLET); }
+    let mut stands: Vec<Vec<V3>> = vec![vec![]; w.people.len()];
+    let who = |w: &World, b: u32| match w.bodies[b as usize].tag { Tag::Segment { person, .. } => Some(person), _ => None };
     for &i in &w.active {
         let p = &w.pairs[i as usize];
         if !p.touching { continue; }
-        let at = w.kin[p.a as usize].x + p.ca_r;
-        line(at, at + (p.n * p.load() + p.lt) / w.rates.h / 1500.0, 3.0);
+        let (a, b) = (who(w, p.a), who(w, p.b));
+        let (at, f) = (w.kin[p.a as usize].x + p.ca_r, (p.n * p.load() + p.drag()) / w.rates.h);
+        // The floor pushes the man, not the other way round.
+        let f = if p.b == 0 || (a.is_some() && b.is_none()) { -f } else { f };
+        if f.length() > if a.is_some() && a == b { 20.0 } else { 4.0 } { s.arrow(at, f * LONG, ink::FORCE); }
+        for (me, up) in [(a, -p.n.y), (b, p.n.y)] {
+            if a == b || up < 0.5 { continue; }
+            if let Some(me) = me { stands[me as usize].extend(p.pts.iter().filter(|q| q.touching && q.ln > 0.0).map(|q| w.kin[p.a as usize].x + q.ra)); }
+        }
     }
+    for (p, stands) in w.people.iter().zip(stands) {
+        for k in 1..SEGS { s.line(w.origin(p.seg[crate::person::PARENT[k]]), w.origin(p.seg[k]), ink::BONE); }
+        for &j in &p.joint {
+            let j = &w.joints[j as usize];
+            let k = &w.kin[j.b as usize];
+            let t = w.kin[j.a as usize].rot * (M3::from_quat(j.fa) * j.tau);
+            if t.length() > 1.5 { s.arc(k.x + k.rot * j.lb, (t * TURN).clamp_length_max(5.0), 0.035 + 0.0004 * t.length().min(150.0), ink::TORQUE); }
+        }
+        let (c, v) = p.com(w);
+        let on = fence(stands);
+        let floor = if on.is_empty() { p.balance.floor } else { on.iter().map(|q| q.y).sum::<f64>() / on.len() as f64 };
+        let foot = v3(c.x, floor, c.z);
+        // Where he would come to a stop over a foot put down now: past the edge of what he stands on, he has to step or fall.
+        let stop = foot + v3(v.x, 0.0, v.z) * ((c.y - floor).max(0.05) / G).sqrt();
+        if on.len() > 2 { s.area(&on, if within(&on, stop) { ink::SUPPORT } else { ink::FORCE }); }
+        s.line(c, foot, ink::WEIGHT);
+        s.line(foot, stop, ink::WEIGHT);
+        s.dot(c, 4.5, ink::WEIGHT);
+        s.dot(stop, 3.0, ink::WEIGHT);
+        // The hidden help the player's own shooter gets, five times as long as other forces, and its turning.
+        if let Some(h) = &p.steady {
+            if h.push.length() > 1.0 { s.arrow(c, h.push * LONG * 5.0, ink::HELP); }
+            if h.turn.length() > 0.5 { s.arc(c, (h.turn * TURN).clamp_length_max(5.0), 0.12, ink::HELP); }
+        }
+    }
+    // Where the barrel of a gun in somebody's hands points now.
+    for i in 0..w.people.len() {
+        let Some(g) = w.people[i].shooter.as_ref().and_then(|s| s.gun) else { continue };
+        let (at, d) = w.guns[g].bore(w);
+        let own = w.guns[g].body;
+        let far = w.ray(at, d, 30.0, |w, c| w.colliders[c as usize].body == own || who(w, w.colliders[c as usize].body) == Some(i as u32)).map_or(30.0, |h| h.t);
+        s.line(at, at + d * far, ink::BULLET);
+        s.dot(at + d * far, 2.5, ink::BULLET);
+    }
+    if let Some((_, at, f)) = crate::hand::feel(w) { s.dot(at, 4.0, ink::HELP); s.arrow(at, f * LONG, ink::HELP); }
+    o.clear();
+    put(o, &[s.lines.len() as f64, s.points.len() as f64, s.arrows.len() as f64, s.arcs.len() as f64, s.n as f64]);
+    for part in [&s.lines, &s.points, &s.arrows, &s.arcs, &s.areas] { o.extend(part); }
 }
-

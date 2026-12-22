@@ -8,6 +8,8 @@ use super::*;
 
 /// How far the chest turns away from the target toward the gun hand.
 pub const BLADE: f64 = 0.10;
+/// How far the finger goes when it pulls through, m.
+const PULLED: f64 = 0.016;
 /// Delay of sight, in control ticks.
 const SEE: usize = 25;
 
@@ -77,6 +79,11 @@ impl Aim {
     }
 }
 
+/// How far the gun is rolled toward the other hand when it is drawn in this far. It is upright again well before it is out.
+pub(super) fn cant(work: f64) -> f64 { 0.980 * smooth(work).powf(3.0) }
+
+fn smooth(x: f64) -> f64 { x * x * (3.0 - 2.0 * x) }
+
 impl Shooter {
     /// Where the gun should be for an aim direction, with the shoulders on a given chest.
     pub(super) fn stance(&self, p: &Person, chest: &Pose, yaw: f64, pitch: f64, up: f64, work: f64) -> Pose {
@@ -105,9 +112,11 @@ impl Shooter {
         // Close to the body the gun goes along with every quick turn of the shoulders, as the other hand does.
         let yaw = yaw + turn(yaw_of(chest.rotation) - self.square);
         let level = facing(yaw, 0.25 * pitch);
-        let near = Pose::from_parts(s + level * v3(-0.051, -0.027, 0.770 * self.reach), facing(yaw + 0.033, 0.25 * pitch + 0.505) * qexp(V3::Z * 0.845));
-        let u = work * work * (3.0 - 2.0 * work);
-        Pose::from_parts(out.translation.lerp(near.translation, u), mix(out.rotation, near.rotation, u))
+        // Over a stout front the arms have to come higher and further out.
+        let stout = self.girth.deep - 0.17;
+        let near = Pose::from_parts(s + level * v3(-0.097, 0.082 + stout, 0.703 * self.reach + 0.6 * stout), facing(yaw + 0.115, 0.25 * pitch + 0.543));
+        let u = smooth(work);
+        Pose::from_parts(out.translation.lerp(near.translation, u), mix(out.rotation, near.rotation, u) * qexp(V3::Z * cant(work)))
     }
 
     /// Let the wanted direction run toward the ordered point. `dt` 1 or more puts it there at once.
@@ -137,7 +146,8 @@ impl Shooter {
         a.pitch.to(goal.1.clamp(-1.35, 1.1), a.chase.1, 14.0, 0.9, 30.0, dt);
         a.up.to(if self.gun.is_some() && !low { self.order.raise } else { 0.0 }, 0.0, 13.0, 0.9, 45.0, dt);
         a.up.x = a.up.x.clamp(0.0, 1.0);
-        a.work.to(work, 0.0, 8.0, 0.95, 22.0, dt);
+        let (w, most) = if work > 0.0 { (6.0, 20.0) } else { (7.0, 14.0) };
+        a.work.to(work, 0.0, w, 0.95, most, dt);
         a.work.x = a.work.x.clamp(0.0, 1.0);
     }
 
@@ -172,13 +182,12 @@ impl Shooter {
         f.on = self.aim.up.x > 0.6 && self.aim.work.x < 0.15 && self.hands[1].squeeze > 0.1 && self.jobs.is_empty();
         // The trigger of the shotgun breaks after 3 mm.
         let wall = if gun.mech.kind() == 2 { 0.0015 } else { 0.0072 };
-        let goal = if !f.on { 0.0 } else if self.order.trigger { 0.016 } else { wall };
+        let goal = if !f.on { 0.0 } else if self.order.trigger { PULLED } else { wall };
+        // A click is a whole pull, however short it was and however slow the world runs.
+        if f.tap && (!f.on || f.want >= PULLED) { f.tap = false; self.order.trigger = false; }
         let speed = if goal > f.want { if self.order.trigger { 0.24 } else { 0.10 } } else { 0.30 };
         f.want += (goal - f.want).clamp(-speed * dt, speed * dt);
         // The index finger lies along the frame until it goes to the trigger, then rides on the pad.
-        if self.hands[1].on == On::Gun { self.hands[1].to[INDEX] = if f.on {
-            let pad = gun.mech.trigger_pad().0 + v3(-0.002, 0.0, PAD[INDEX][2]);
-            self.shape[1].point_at(INDEX, self.hands[1].bend[INDEX], self.grasps.gun[1].0.inverse_transform_point(pad))
-        } else { [0.10, 0.10, 0.06] }; }
+        if self.hands[1].on == On::Gun { self.hands[1].to[INDEX] = if f.on { self.grasps.press(gun.mech.trigger_pad().0) } else { self.grasps.gun[1].1[INDEX] }; }
     }
 }
