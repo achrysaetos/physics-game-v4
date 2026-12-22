@@ -103,7 +103,7 @@ float shIrradiance(vec4 c, vec3 n) {
 #define CLASS_EYE 4
 #define CLASS_COAT 5
 #define CLASS_ANISO 6
-#define CLASS_CUT 7     // face of a sliced wall; its depth is that of the wall behind the slice
+#define CLASS_CUT 7     // face that only a cutaway shows
 
 // BRDF
 float D_GGX(float a2, float nh) { float d = (nh * a2 - nh) * nh + 1.0; return a2 / (PI * d * d + 1e-9); }

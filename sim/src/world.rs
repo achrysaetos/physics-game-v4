@@ -57,6 +57,8 @@ pub struct World {
     pub mags: Vec<LooseMag>,
     /// Bodies that pass through each other for now: a hand and what it is closed round, a magazine at its well.
     apart: Vec<(u32, u32)>,
+    /// The last few shots, for ears.
+    pub bangs: Vec<crate::person::instinct::Bang>,
     pub events: Vec<Event>,
     pub record_events: bool,
     pub rng: Rng,
@@ -101,7 +103,7 @@ impl World {
             tick: 0, rates: Rates::at(6000.0), gravity: v3(0.0, -G, 0.0), mats: Arc::new(mats),
             kin: vec![], bodies: vec![], colliders: vec![], joints: vec![], holds: vec![], pairs: vec![], parked: vec![], people: vec![],
             guns: vec![], rounds: vec![], mags: vec![], apart: vec![],
-            events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], awake_joints: vec![],
+            bangs: vec![], events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], awake_joints: vec![],
             statics: Arc::new(Grid::default()), sleepers: Arc::new(Grid::default()), movers: Arc::new(Grid::default()), tracking: false,
             grid_dirty: true, sleep_dirty: true, next_group: 1,
             damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), air: Air::default(), knocks: vec![], hand: None,
@@ -621,7 +623,7 @@ impl World {
             if t > lim || (best.is_some() && t >= lim) { return; }
             let normal = if t > 1e-9 { h.normal } else {
                 // Leaving one solid must not count as entering it again.
-                if self.ray_out(c, o, d).map_or(true, |x| x.0 < 2e-5) { return; }
+                if self.ray_out(c, o, d).map_or(true, |x| x.0 < 1e-3) { return; }
                 // Layers of a wall lie face to face, so what comes out of one starts a hair inside the next.
                 let (deep, n) = col.surface(pose.rotation.inverse() * (o - pose.translation));
                 let n = pose.rotation * n;

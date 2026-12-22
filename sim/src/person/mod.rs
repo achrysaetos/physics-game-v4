@@ -2,6 +2,7 @@
 pub mod anatomy;
 pub mod balance;
 pub mod def;
+pub mod instinct;
 pub mod mind;
 pub mod hands;
 pub mod limb;
@@ -44,6 +45,8 @@ pub struct Muscle {
     pub over_w: V3,
     /// Added to the target whoever set it.
     pub bias: V3,
+    /// The same from a flinch.
+    pub jolt: V3,
     /// Torque ordered outright, for loads and movements that are known in advance, and the same after activation lag.
     pub push: V3,
     push_lag: V3,
@@ -118,6 +121,7 @@ pub struct Person {
     pub external: bool,
     pub shooter: Option<Box<shooter::Shooter>>,
     pub harm: harm::Harm,
+    pub instinct: Option<Box<instinct::Instinct>>,
 }
 
 pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
@@ -159,7 +163,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
         let q = size * sex(s);
         muscles.push(Muscle {
             kp: arr(sp.kp) * size, kd: arr(sp.kd) * size, tneg: arr(sp.tneg) * q, tpos: arr(sp.tpos) * q, vmax: sp.vmax, dry: sp.dry * size,
-            want: V3::ZERO, lag: V3::ZERO, over: V3::ZERO, over_w: V3::ZERO, bias: V3::ZERO, push: V3::ZERO, push_lag: V3::ZERO, stiff: V3::ONE, quick: 1.0,
+            want: V3::ZERO, lag: V3::ZERO, over: V3::ZERO, over_w: V3::ZERO, bias: V3::ZERO, jolt: V3::ZERO, push: V3::ZERO, push_lag: V3::ZERO, stiff: V3::ONE, quick: 1.0,
             cap_neg: V3::ONE, cap_pos: V3::ONE, tired_neg: V3::ZERO, tired_pos: V3::ZERO,
         });
         for k in 0..3 { if sp.act[k] { act.push((s - 1, k)); } }
@@ -178,8 +182,9 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
         harm: harm::Harm::new(&def, id), sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
         cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
         tone: 1.0, vigor: 1.0, brace: [1.0; 4], brace_lag: [1.0; 4], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
-        action: vec![], policy: None, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None,
+        action: vec![], policy: None, balance: Default::default(), mind: mind::Mind::new(mind::DELAY), drives: Default::default(), build: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None, instinct: None,
     };
+    p.instinct = Some(Box::new(instinct::Instinct::new(&p, w)));
     p.build = Some(Arc::new(p.build(w)));
     p.action = vec![0.0; p.act.len() + 3];
     p.pose(w, pos, yaw);
@@ -273,11 +278,12 @@ impl Person {
     }
 
     /// Bends of each finger's joints, thumb to little, left hand then right.
-    pub fn fingers(&self) -> [[hands::Bend; 5]; 2] { self.shooter.as_ref().map_or([hands::LAX; 2], |s| s.bends()) }
+    pub fn fingers(&self) -> [[hands::Bend; 5]; 2] { match (&self.shooter, &self.instinct) { (Some(s), _) => s.bends(), (_, Some(d)) => d.bends(), _ => [hands::LAX; 2] } }
 
     /// Lids, jaw, grimace, gaze yaw, gaze pitch, pallor.
-    pub fn face(&self) -> [f64; 6] {
+    pub fn face(&self, tick: u64, h: f64) -> [f64; 6] {
         let mut f = self.harm.face();
+        if let Some(d) = &self.instinct { (f[3], f[4]) = d.gaze(); f[0] = f[0].max(d.blinks(tick, h)); f[2] = f[2].max(0.5 * d.fear * self.harm.awake); }
         if let Some(s) = &self.shooter { (f[3], f[4]) = s.gaze(); }
         f
     }
@@ -310,6 +316,10 @@ impl Person {
                 self.act_on(&a);
                 self.action = a;
             } else if self.balance.on { self.act_on(&vec![0.0; self.act.len() + 3]); }
+        }
+        if let Some(mut d) = self.instinct.take() {
+            d.update(self, w);
+            self.instinct = Some(d);
         }
         if let Some(mut s) = self.shooter.take() {
             s.update(self, w);
@@ -453,7 +463,7 @@ impl Person {
             let j = &mut w.joints[self.joint[i] as usize];
             let m = &mut self.muscles[i];
             now[i] = j.cdot;
-            let want = m.want + (m.over - m.want) * m.over_w + m.bias;
+            let want = m.want + (m.over - m.want) * m.over_w + m.bias + m.jolt;
             m.push_lag += (m.push - m.push_lag) * k_lag;
             m.lag += (want - m.lag) * k_lag;
             let s = i + 1;

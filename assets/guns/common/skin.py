@@ -2,11 +2,11 @@
 import math
 
 import numpy as np
-from noise import bump, fbm, frame_of, grain, hairlines, mix, step, streaks, value
+from noise import bump, fbm, frame_of, hairlines, mix, step, streaks, value
 
 STEEL = np.array([0.56, 0.545, 0.52], np.float32)
 WORN = np.array([0.40, 0.39, 0.375], np.float32)
-BLACK = np.array([0.088, 0.089, 0.093], np.float32)
+BLACK = np.array([0.130, 0.131, 0.136], np.float32)
 CARBON = np.array([0.020, 0.018, 0.016], np.float32)
 DUST = np.array([0.30, 0.27, 0.23], np.float32)
 
@@ -31,7 +31,6 @@ class Skin:
         self.broad = fbm(p * 0.07, 4, seed)
         self.cloud = fbm(p * 0.35, 5, seed + 30)
         self.fine = fbm(p * 1.9, 4, seed + 20)
-        self.g = grain(m, seed)
 
     def named(self, name):
         return self.part == self.PART.get(name, 255)
@@ -57,7 +56,7 @@ class Skin:
 
     def blast(self, depth=0.004, where=1.0):
         """Skin left by blasting with fine glass bead."""
-        self.h += 2.4 * where * depth * (value(self.p * 4.2, self.seed + 1) - 0.5 + 0.7 * (value(self.p * 8.7, self.seed + 2) - 0.5))
+        self.h += 1.2 * where * depth * (value(self.p * 6.3, self.seed + 1) - 0.5 + 0.8 * (value(self.p * 12.1, self.seed + 2) - 0.5))
 
     def cut(self, axis, pitch, depth, where=1.0):
         """Tool marks as ridges across an axis, uneven as a real cut is."""
@@ -77,7 +76,7 @@ class Skin:
         self.lay(t * amount, col, rough, 1.0)
 
     def scratch(self, along, amount, col=WORN, rough=0.2, depth=0.004, **kw):
-        t = hairlines(self.p, along, self.seed + 40, **kw)
+        t = hairlines(self.p, self.n, along, self.seed + 40, **kw)
         self.lay(t * amount, col, rough)
         self.h -= depth * t * np.clip(amount, 0, 1)
 
@@ -94,9 +93,9 @@ class Skin:
         """A little lint and grit, most of it caught in corners that look up."""
         up = np.clip(0.2 + 0.8 * self.n[:, 1], 0, 1)
         speck = step(0.90, 0.95, value(self.p * 5.3, self.seed + 60)) * step(0.56, 0.68, fbm(self.p * 0.22, 3, self.seed + 61))
-        fibre = hairlines(self.p, (0.4, 0.2, 1), self.seed + 62, spacing=3.1, length=4.0, wander=2.2, keep=0.90, width=0.04)
+        fibre = hairlines(self.p, self.n, (0.4, 0.2, 1), self.seed + 62, spacing=2.5, length=3.0, slope=1.5, keep=0.93, width=0.03, bend=0.6)
         film = step(0.3, 1.0, self.pit) * step(0.35, 0.65, self.fine) * 0.5
-        self.lay((film + 0.5 * speck + 0.35 * fibre) * up * amount, DUST, 0.9, 0.0)
+        self.lay((film + 0.5 * speck + 0.2 * fibre) * up * amount, DUST, 0.9, 0.0)
 
     def oil(self, amount, where=1.0):
         """Thin oil fills the texture: smoother and a touch darker, gathered in soft patches."""

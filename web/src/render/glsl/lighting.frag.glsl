@@ -71,8 +71,8 @@ void main() {
   s.p = worldAt(vUv, depth);
   s.n = octDecode(g1.xy); s.rough = g1.z; s.metal = g1.w;
   s.albedo = g0.rgb * g0.rgb; s.cls = int(g0.a * 255.0 + 0.5);
-  // The slice is a drawing, not a surface in the room: even light.
-  if (s.cls == CLASS_CUT && uDebug == 0) { oColor = vec4(s.albedo * uSkyE * 0.28, 1.0); return; }
+  // The slice is a drawing, not a surface in the room: even light, dim enough to frame the picture.
+  if (s.cls == CLASS_CUT && uDebug == 0) { oColor = vec4(mix(vec3(luma(s.albedo)), s.albedo, 0.6) * uSkyE * (0.045 + 0.035 * s.n.y), 1.0); return; }
   s.v = normalize(uCam - s.p); s.nv = clamp(dot(s.n, s.v), 1e-3, 1.0);
   s.f0 = mix(vec3(0.04), s.albedo, s.metal); s.params = g4;
 

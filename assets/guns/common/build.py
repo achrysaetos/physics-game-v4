@@ -352,6 +352,18 @@ def bake(obs, size, samples):
     return out, names, slots
 
 
+def follow(maps, names):
+    """Where a node came from a distance field, take the field's own normal texel by texel, so the
+    triangles that stand for it leave no trace."""
+    for name, (field, moved) in kit.FIELDS.items():
+        sel = maps["id"][..., 0] == names.index(name) + 1
+        n = maps["nrm"][sel]
+        n /= np.maximum(np.linalg.norm(n, axis=1), 1e-6)[:, None]
+        d, want = field.sample(maps["pos"][sel] - moved)
+        ours = (np.abs(d) < 0.03) & ((want * n).sum(1) > 0.8)
+        maps["bev"][sel] += np.where(ours[:, None], want - n, 0).astype(np.float32)
+
+
 def main():
     what, size, work = sys.argv[1], int(sys.argv[2]), sys.argv[3]
     look.fresh()
@@ -368,7 +380,8 @@ def main():
         obs, seen = rounds(), None
     print("faces", {k: len(o.data.polygons) for k, o in obs.items()}, flush=True)
     unwrap(obs, seen, size)
-    maps, names, slots = bake(obs, size, 12)
+    maps, names, slots = bake(obs, size, 12 if size <= 2048 else 6)
+    follow(maps, names)
     for o in obs.values():
         o.matrix_world.identity()
         o.hide_render = False

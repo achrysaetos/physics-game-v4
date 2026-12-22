@@ -79,6 +79,8 @@ vec2 sunSoft(vec3 p, vec3 n, vec2 px, int taps) {
     if (gap > 0.0) { sum += gap; count += 1.0; }
   }
   if (count < 0.5) return vec2(sunGlass(c), 0.0);
+  // Covered as far out as the widest edge reaches.
+  if (count > 11.5 && sum / 12.0 * SUN_TAN < wide * 0.6) return vec2(0.0);
   float radius = max(sum / count * SUN_TAN, uSunScale.w * 1.1);
   float lit = 0.0, through = 0.0, open = 0.0;
   float bias = (0.002 + 0.0016 * (abs(slope.x) + abs(slope.y))) / uSunScale.z;

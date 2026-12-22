@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CutGroup, WorldDefs } from './frame';
 import { bake, classify, extra, loadBake, loadGlb, loadTexture, meshes, surfaceOf } from './art';
-import { blockoutLook, propGeometry, roomChunks } from './blockout';
+import { blockoutLook, propGeometry, roomCaps, roomChunks } from './blockout';
 import type { BloodMesh } from './blood';
 import { u } from './gl';
 import { BONE_NAMES, hullPerson, type FoldDrive, type PersonSpec } from './people';
@@ -58,7 +58,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     const c = group ? CORES[core] : undefined, map = c && slices.get(c[0]), cutMap = map && { map, metres: [c[1], c[2]] as const };
     return { cut: group, ...(cutMap ? { cutMap } : {}) }; };
 
-  const details = new Map(await Promise.all([...['concrete', 'brick', 'plaster', 'paper'].map((n) => ['room', n]), ...['denim', 'flannel', 'fleece', 'canvas'].map((n) => ['people', n]), ['guns', 'blast']].map(async ([dir, n]) => [n!, await loadTexture(`${base}${dir}/tex/detail_${n}.webp`, false)] as const)));
+  const details = new Map(await Promise.all([...['concrete', 'brick', 'plaster', 'paper'].map((n) => ['room', n]), ...['denim', 'flannel', 'fleece', 'canvas'].map((n) => ['people', n])].map(async ([dir, n]) => [n!, await loadTexture(`${base}${dir}/tex/detail_${n}.webp`, false)] as const)));
   /** `extras.detail` on a material: map name, repeats across uv in u and v, strength. */
   const detail = (m: THREE.Material): Pick<Surface, 'detail'> => {
     const d = m.userData.detail as [string, number, number, number] | undefined, map = d && details.get(d[0]);
@@ -75,6 +75,11 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     }
   } else for (const c of roomChunks(world.room))
     batches.push(factory.batch(c.geometry, { mat: id(c.material), ...blockoutLook(c.material), dust: 0.25, ...cut(c.cut, `core_${c.material}`), ...(c.grain ? { grain: c.grain } : {}) }, { kind: 'static' }));
+
+  for (const c of roomCaps(world.room)) {
+    const b = factory.batch(c.geometry, { ...blockoutLook(c.material), procedural: false, mat: id(c.material), ...cut(c.cut, `core_${c.material}`) }, { kind: 'static' }, false);
+    b.mesh.frustumCulled = false; batches.push(b);
+  }
 
   const props = new Map(world.room.props.map((p) => [p.mesh, p]));
   const capsuleOf = new Map<string, PropCapsule | null>();

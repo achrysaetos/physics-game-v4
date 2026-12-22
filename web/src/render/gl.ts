@@ -42,6 +42,9 @@ export class Pass {
     this.scene.matrixWorldAutoUpdate = false;
   }
 
+  /** Builds the program without drawing, off the main thread where the browser can. */
+  compile(renderer: THREE.WebGLRenderer): Promise<unknown> { return renderer.compileAsync(this.scene, triangleCamera); }
+
   run(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget | null, layer = 0): void {
     renderer.setRenderTarget(target, layer);
     renderer.render(this.scene, triangleCamera);

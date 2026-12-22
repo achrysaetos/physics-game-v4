@@ -63,14 +63,24 @@ class Plane:
         self.z0, self.y0 = z[0], y[0]
         self.z, self.y = np.meshgrid(np.arange(z[0], z[1] + cell, cell, np.float32), np.arange(y[0], y[1] + cell, cell, np.float32), indexing="ij")
 
-    def slab(self, shape, half, edge, slack=0.012):
-        """Body with silhouette `shape`, half width `half` and edges rounded to `edge`, all given on the grid."""
-        n = int(math.ceil(float(half.max()) / self.cell)) + 2
+    def solid(self, bodies, slack=0.012):
+        """Bodies melted together. Each is (silhouette, half width, radius of its edges, radius of the
+        fillet where it meets the ones before it), numbers or values on the grid."""
+        n = int(math.ceil(max(float(np.max(b[1])) for b in bodies) / self.cell)) + 2
         x = np.arange(-n, n + 1, dtype=np.float32) * self.cell
-        d = np.stack([meet(shape, abs(float(a)) - half, edge) for a in x])
-        at = (x[0], self.z0, self.y0)
-        s = mesh(d, at, self.cell, (0, 2, 1), slack)
-        s.field = Field(d, at, self.cell, (0, 2, 1)), np.zeros(3)
+
+        def at(a):
+            out = None
+            for shape, half, edge, fillet in bodies:
+                one = meet(shape, a - half, edge)
+                out = one if out is None else join(out, one, fillet)
+            return out
+
+        half = [at(float(a)) for a in x[n:]]
+        d = np.stack(half[:0:-1] + half)
+        origin = (x[0], self.z0, self.y0)
+        s = mesh(d, origin, self.cell, (0, 2, 1), slack)
+        s.field = Field(d, origin, self.cell, (0, 2, 1)), np.zeros(3)
         return s
 
 
