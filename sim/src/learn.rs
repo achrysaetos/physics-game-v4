@@ -16,17 +16,17 @@ pub const STYLE: usize = AGO.len() * STILL + 3;
 pub const EXTRA: usize = 48;
 pub const PRIV: usize = OBS + FRAME + EXTRA;
 pub const INFO: usize = 20;
-pub const KNOBS: usize = 22;
+pub const KNOBS: usize = 24;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Task {
     pub push: f64, pub speed: f64, pub turn: f64, pub crouch: f64, pub hurt: f64, pub vary: f64, pub play_falls: f64, pub load: f64, pub still: f64, pub effort: f64,
-    pub clip_start: f64, pub smooth: f64, pub slip: f64, pub calm: f64, pub care: f64, pub arms: f64, pub wall: f64, pub limp: f64, pub drives: f64, pub down: f64, pub jolt: f64, pub run: f64,
+    pub clip_start: f64, pub smooth: f64, pub slip: f64, pub calm: f64, pub care: f64, pub arms: f64, pub wall: f64, pub limp: f64, pub drives: f64, pub down: f64, pub jolt: f64, pub run: f64, pub guide: f64, pub lead: f64,
 }
 impl Task {
     fn from(k: &[f32]) -> Self {
         let f = |i: usize| k[i] as f64;
-        Task { push: f(0), speed: f(1), turn: f(2), crouch: f(3), hurt: f(4), vary: f(5), play_falls: f(6), load: f(7), still: f(8), effort: f(9), clip_start: f(10), smooth: f(11), slip: f(12), calm: f(13), care: f(14), arms: f(15), wall: f(16), limp: f(17), drives: f(18), down: f(19), jolt: f(20), run: f(21) }
+        Task { push: f(0), speed: f(1), turn: f(2), crouch: f(3), hurt: f(4), vary: f(5), play_falls: f(6), load: f(7), still: f(8), effort: f(9), clip_start: f(10), smooth: f(11), slip: f(12), calm: f(13), care: f(14), arms: f(15), wall: f(16), limp: f(17), drives: f(18), down: f(19), jolt: f(20), run: f(21), guide: f(22), lead: f(23) }
     }
 }
 
@@ -98,6 +98,10 @@ pub struct Clips {
     tall: Vec<f64>,
     /// Frames an episode may start from and the prior may learn from, by kind of clip: 0 upright life, 1 floor and falls.
     pub usable: [Vec<u32>; 2],
+    /// Upright frames where the person is on the way somewhere.
+    going: Vec<u32>,
+    /// One past the last frame of the clip each frame belongs to.
+    end: Vec<u32>,
     leg: f64,
 }
 
@@ -117,15 +121,39 @@ impl Clips {
         for (n, k) in len.iter().zip(kind) {
             let n = *n as usize;
             for i in at..at + n {
+                c.end.push((at + n) as u32);
                 let (a, b) = (i.saturating_sub(24).max(at), (i + 24).min(at + n - 1));
                 let far = |s: usize| { let d = c.still[a].o[s] - c.still[b].o[s]; let e = c.still[i].o[s] - c.still[b].o[s]; d.length().max(e.length()) };
                 c.calm.push(far(FOOT_L) < 0.025 && far(FOOT_R) < 0.025 && far(0) < 0.10);
                 c.tall.push((a..=b).map(|x| c.still[x].o[0].y).sum::<f64>() / (b - a + 1) as f64 / c.leg);
-                if i >= at + 14 && i + 4 < at + n { c.usable[*k as usize].push(i as u32); }
+                if i >= at + 14 && i + 4 < at + n {
+                    c.usable[*k as usize].push(i as u32);
+                    let e = c.still[i + 4].o[0] - c.still[i - 14].o[0];
+                    if *k == 0 && v3(e.x, 0.0, e.z).length() > 0.3 * 0.25 { c.going.push(i as u32); }
+                }
             }
             at += n;
         }
         c
+    }
+
+    /// How much a body moves like frame `i`, 0 to 1, whichever way either faces.
+    fn like(&self, i: usize, s: &Snap, act: &[(usize, usize)], leg: f64) -> f64 {
+        let r = &self.still[i];
+        let (a, b) = (rot_y(-yaw_of(s.q[0])), rot_y(-yaw_of(r.q)));
+        let mut e = 0.0;
+        for &(j, k) in act { e += (s.c[j][k] - r.c[j][k]).powi(2) * match j { 13.. => 1.0, 0..=4 => 0.6, 8 | 12 => 0.0, _ => 0.25 }; }
+        let mut f = 0.0;
+        for i in [FOOT_L, FOOT_R] { f += (a * (s.o[i] - s.o[0]) / leg - b * (r.o[i] - r.o[0]) / self.leg).length_squared(); }
+        let t = (s.o[0].y / leg - r.o[0].y / self.leg).powi(2) * 8.0 + (a * (s.q[0] * V3::Y) - b * (r.q * V3::Y)).length_squared() * 2.0;
+        0.45 * exp(-1.5 * e) + 0.4 * exp(-12.0 * f) + 0.15 * exp(-t)
+    }
+
+    /// Velocity over the ground around frame `i`.
+    fn vel(&self, i: usize) -> V3 {
+        let (a, b) = (i - 8, (i + 12).min(self.end[i] as usize - 1));
+        let e = self.still[b].o[0] - self.still[a].o[0];
+        v3(e.x, 0.0, e.z) * (60.0 / (b - a) as f64)
     }
 
     fn style(&self, i: usize, seen: &[(usize, usize)], out: &mut [f32]) {
@@ -212,6 +240,10 @@ struct Env {
     grab: Urge,
     jolts: Vec<Jolt>,
     jolted: bool,
+    /// How long an order to walk or turn has gone unheeded, s.
+    idle: f64,
+    /// Clip frame this body is being led along, and the turn from the clip's floor to this one.
+    guide: Option<(usize, f64)>,
     /// Segments that touched something at the last sample, and how fast each was going.
     met: [bool; SEGS],
     pace: [f64; SEGS],
@@ -279,7 +311,7 @@ impl Env {
     fn new(seed: u64) -> Self {
         Env {
             rng: Rng::new(seed), body: 0, mind: Mind::new(DELAY), d: Drives::default(), snap: SNAP0, past: [STILL0; KEEP], ago: 0, t: 0.0, end: 0.0, lvl: 0.0, next_cmd: 0.0, next_push: 0.0, shoves: vec![],
-            since_push: 9.0, since_cmd: 0.0, drift: V3::ZERO, a1: [0.0; ORDERS], a2: [0.0; ORDERS], mu: 0.7, noise: 0.0, fallen: false, down: 0.0, air: [0.0; 2], harm: UNHURT, script: SCRIPT0, wall: None, guard: Urge::default(), dread: Urge::default(), grab: Urge::default(), jolts: vec![], jolted: false, met: [false; SEGS], pace: [0.0; SEGS], sum: [0.0; INFO],
+            since_push: 9.0, since_cmd: 0.0, drift: V3::ZERO, a1: [0.0; ORDERS], a2: [0.0; ORDERS], mu: 0.7, noise: 0.0, fallen: false, down: 0.0, air: [0.0; 2], harm: UNHURT, script: SCRIPT0, wall: None, guard: Urge::default(), dread: Urge::default(), grab: Urge::default(), jolts: vec![], jolted: false, idle: 0.0, guide: None, met: [false; SEGS], pace: [0.0; SEGS], sum: [0.0; INFO],
         }
     }
 
@@ -303,10 +335,14 @@ impl Env {
         for (i, h) in [HAND_L, HAND_R].into_iter().enumerate() { if self.d.carried[i] > 0.0 { b.add_mass(l, h, self.d.carried[i] as f32); } }
         let yaw = r.range(-PI, PI);
         let mut walking = None;
+        self.guide = None;
         let floor_start = k.play_falls > 0.5 && r.f() < k.down && !clips.usable[1].is_empty();
         if (r.f() < k.clip_start || floor_start) && !clips.usable[0].is_empty() {
             let set = &clips.usable[floor_start as usize];
+            let led = !floor_start && r.f() < k.guide;
+            let set = if led && r.f() < 0.75 { &clips.going } else { set };
             let i = set[(r.next() % set.len() as u64) as usize] as usize;
+            if led { self.guide = Some((i, yaw)); }
             let ((oa, qa, ca), (ob, qb, cb)) = (&clips.pose[i], &clips.pose[i + 1]);
             let turn = rot_y(yaw);
             let place = |o: V3, q: Q, c: &[[f32; 3]; JOINTS]| { let e = o - v3(oa.x, 0.0, oa.z); Pose::of(shape, turn * e * (build.leg / clips.leg), (turn * q).normalize(), c) };
@@ -380,6 +416,7 @@ impl Env {
         }
         self.jolts.clear();
         self.jolted = false;
+        self.idle = 0.0;
         if r.f() < k.jolt { for _ in 0..1 + r.next() % 3 { let at = r.range(0.3, 9.0); self.jolts.push(Jolt::any(r, at)); } }
         self.guard = Urge { until: -1.0, ..Default::default() };
         self.dread = self.guard;
@@ -736,11 +773,30 @@ impl Pod {
             if e.d.grab_w > 0.0 { let d = (0..2).filter(|&i| e.d.arm_taken[i] == 0.0).map(|i| (s.com[[HAND_L, HAND_R][i]] - e.d.grab).length()).fold(2.0, f64::min); urge += if e.grab.held { 1.0 } else { near(d) }; }
             // Weak legs near a wall: back or side against it, chest up, sliding rather than dropping.
             if let (Some((n, d)), true) = (e.wall, legs < 0.6) { let c = d - s.o[CHEST].dot(n); urge += 0.6 * exp(-pow((c - 0.16).max(0.0) / 0.2, 2.0)) * r_up / 0.8; }
+            let mut led = 0.0;
+            if let Some((f, turn)) = e.guide {
+                if e.fallen || e.since_push == 0.0 || f + 20 >= clips.end[f] as usize { e.guide = None; e.next_cmd = e.t; } else {
+                    // Whichever of the next few frames fits best, so nobody is punished for walking slower or faster.
+                    let (f, best) = (1..=3).map(|n| (f + n, clips.like(f + n, s, &build.act, build.leg))).fold((f + 1, 0.0), |a, b| if b.1 > a.1 { b } else { a });
+                    led = best;
+                    e.guide = Some((f, turn));
+                    let v = rot_y(turn) * clips.vel(f) * (build.leg / clips.leg);
+                    e.d.vel = if v.length() > 0.12 { [v.x, v.z] } else { [0.0; 2] };
+                    e.d.heading = yaw_of(rot_y(turn) * clips.still[f + 8].q);
+                    e.d.crouch = ((0.94 - clips.tall[f]) / 0.36).clamp(0.0, 1.0);
+                    e.next_cmd = e.t + 1.0;
+                }
+            }
+            // Standing still when asked to walk must not be a safe way to live.
+            let along = if still { 1.0 } else { (e.drift.x * e.d.vel[0] + e.drift.z * e.d.vel[1]) / (speed * speed) };
+            let deaf = whole && e.guide.is_none() && !e.fallen && e.since_push > 1.5 && ((e.since_cmd > 1.2 && along < 0.25) || (e.since_cmd > 2.0 && eh > 0.3));
+            e.idle = if deaf { e.idle + dt } else { (e.idle - dt).max(0.0) };
+            let heed = if whole && e.guide.is_none() && e.d.fear == 0.0 && e.since_push > 1.5 && e.since_cmd > 0.8 { 0.3 + 0.7 * r_vel.clamp(0.0, 1.0) * r_head } else { 1.0 };
             let mut r;
             if !e.fallen {
                 let r_vel = r_vel * (1.0 - e.d.fear) + e.d.fear * (away / 1.3).clamp(-0.5, 1.0);
                 let r_h = r_h.max(1.0 - legs / 0.8).min(1.0);
-                r = urge + 0.3 + 1.0 * r_vel + 0.4 * r_head * (1.0 - e.d.fear) + 0.4 * r_h + 0.3 * r_up
+                r = urge + 1.0 * r_vel + 0.4 * r_head * (1.0 - e.d.fear) + (0.3 + 0.4 * r_h + 0.3 * r_up) * heed + k.lead * led
                     - k.slip * slip[l] - 0.15 * (bang - 1.8).clamp(0.0, 4.0) - k.effort * (0.05 * effort[l] + 0.10 * power[l])
                     - k.smooth * (0.010 * rate.min(60.0) + 0.006 * jerk.min(120.0)) - 0.5 * over.min(1.5)
                     - k.calm * (0.35 * lifted + 0.10 * lean + 0.8 * foot_v) - 0.25 * steps;
@@ -755,9 +811,9 @@ impl Pod {
             }
             let broken = b.broken(l) || !r.is_finite();
             if broken { r = -2.0; }
-            let end = broken || (e.fallen && (k.play_falls < 0.5 || e.down > if e.d.fear > 0.0 { 7.0 } else { 3.5 }));
+            let end = broken || e.idle > 1.2 || (e.fallen && (k.play_falls < 0.5 || e.down > if e.d.fear > 0.0 { 7.0 } else { 3.5 }));
             let cut = !end && e.t > e.end;
-            for (i, x) in [r, r_vel, r_head, r_h, r_up, slip[l], effort[l], power[l], rate, jerk, bang, steps, lifted, foot_v, over, calm as u8 as f64, e.fallen as u8 as f64, blow[l][HEAD], h, 1.0].into_iter().enumerate() { if !broken { e.sum[i] += x as f32; } }
+            for (i, x) in [r, r_vel, r_head, r_h, r_up, slip[l], effort[l], power[l], rate, jerk, bang, steps, lifted, foot_v, over, calm as u8 as f64, led, e.guide.is_some() as u8 as f64, h, 1.0].into_iter().enumerate() { if !broken { e.sum[i] += x as f32; } }
             rew[l] = r as f32;
             done[l] = if end { 1 } else if cut { 2 } else { 0 };
             ok[l] = (e.ago >= KEEP && !e.fallen && !broken && whole) as u8 + if e.since_push < 1.5 { 2 } else { 0 };
@@ -830,7 +886,7 @@ mod abi {
     #[no_mangle]
     pub unsafe extern "C" fn school_task_now(g: *const School, k: *mut f32) {
         let t = &(*g).task;
-        wr(k, KNOBS).copy_from_slice(&[t.push, t.speed, t.turn, t.crouch, t.hurt, t.vary, t.play_falls, t.load, t.still, t.effort, t.clip_start, t.smooth, t.slip, t.calm, t.care, t.arms, t.wall, t.limp, t.drives, t.down, t.jolt, t.run].map(|x| x as f32));
+        wr(k, KNOBS).copy_from_slice(&[t.push, t.speed, t.turn, t.crouch, t.hurt, t.vary, t.play_falls, t.load, t.still, t.effort, t.clip_start, t.smooth, t.slip, t.calm, t.care, t.arms, t.wall, t.limp, t.drives, t.down, t.jolt, t.run, t.guide, t.lead].map(|x| x as f32));
     }
     #[no_mangle]
     pub unsafe extern "C" fn school_levels(g: *mut School, lo: f64, hi: f64) { for p in (*g).pods.iter_mut() { for e in p.env.iter_mut() { e.lvl = e.rng.range(lo, hi); } } }

@@ -15,7 +15,7 @@ import torch.nn as nn
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 vp, sz = ctypes.c_void_p, ctypes.c_size_t
-KNOBS = dict(push=0, speed=0, turn=0, crouch=0, hurt=0, vary=0, play_falls=0, load=0, still=1, effort=1, clip_start=0, smooth=1, slip=1, calm=1, care=1, arms=0, wall=0, limp=0, drives=0, down=0, jolt=0, run=0)
+KNOBS = dict(push=0, speed=0, turn=0, crouch=0, hurt=0, vary=0, play_falls=0, load=0, still=1, effort=1, clip_start=0, smooth=1, slip=1, calm=1, care=1, arms=0, wall=0, limp=0, drives=0, down=0, jolt=0, run=0, guide=0, lead=2)
 FLOOR = ('90_16', '90_17', '90_18', '140_01', '140_02', '140_03', '140_04', '140_08', '140_09', '139_16', '139_17', '139_18', '111_03', '133_01')
 # Clips a calm grown-up would not produce, or that need furniture.
 SKIP = ('13_01', '143_18', '113_15', '139_05', '111_36', '111_37', '111_29', '111_30', '77_19', '77_20', '77_22', '139_19', '139_20', '139_22', '105_24', '105_26', '105_16', '140_06', '140_07',
@@ -316,7 +316,7 @@ def main():
             lvl = e[:, 20].mean()
             c = bs[..., g.calm] > 0.5
             s = (f'{it} {total/1e6:.1f}M {(time.time()-t0)/60:.0f}min fps {T*N/(time.time()-tick):.0f} sim {T*N/sim_t:.0f} roll {roll_t:.2f} of {time.time()-tick:.2f} | lvl {lvl:.2f} fell {e[:,-1].mean():.2f} len {n.mean()/30:.1f}s | rew {m[0]:.2f} vel {m[1]:.2f} head {m[2]:.2f} h {m[3]:.2f}({m[18]:.2f}) up {m[4]:.2f} '
-                 f'slip {m[5]:.3f} eff {m[6]:.2f} pow {m[7]:.2f} rate {m[8]:.1f} jerk {m[9]:.1f} bang {m[10]:.2f} steps {m[11]*30:.2f}/s lift {m[12]:.3f} footv {m[13]:.3f} over {m[14]:.2f} calm {m[15]:.2f} | '
+                 f'slip {m[5]:.3f} eff {m[6]:.2f} pow {m[7]:.2f} rate {m[8]:.1f} jerk {m[9]:.1f} bang {m[10]:.2f} steps {m[11]*30:.2f}/s lift {m[12]:.3f} footv {m[13]:.3f} over {m[14]:.2f} calm {m[15]:.2f} led {m[16]/max(m[17],1e-6):.2f}x{m[17]:.2f} | '
                  f'style {style_mean:.2f} calm {style[c & ok].mean().item() if (c & ok).any() else 0:.2f} D {dr.mean().item():.2f}/{df.mean().item():.2f} | kl {kl:.3f}/{len(kls)} lr {lr:.1e} std {ag.log_std.exp().mean():.3f} vl {np.mean(vls):.3f} V {ag.rm:.2f}+-{ag.rs:.2f}')
             print(s, flush=True); log.write(s + '\n'); log.flush()
         if time.time() - saved > 120 or time.time() - t0 >= a.minutes * 60:
