@@ -12,6 +12,7 @@ use crate::voices::*;
 use super::rubble::Spill;
 use super::{hash_place, key, soft, PAIR, PERSON};
 use std::collections::BTreeMap;
+use std::f32::consts::PI;
 
 /// Levels in dB of the classes of `WIDTHS`, 64 Hz and up, 2.2 times apart.
 type Tilt = [f32; WIDTHS];
@@ -303,11 +304,25 @@ impl Engine {
         let i = self.fixed_body(id, mat, dims, at);
         let place = hash_place(at);
         let body = &mut self.bodies[i];
-        body.strike(t, 2.0 * WINDOW as f32, more * WINDOW as f32 * 0.008 * g, 0.0, 0.0, place, None);
+        let mut blows = vec![(t, 2.0 * WINDOW as f32, 0.02 * more * WINDOW as f32)];
         for (f, _) in knocks.iter().filter(|k| k.0 < 1500.0) {
             let len = 1.5 / f;
-            body.strike(t + rng.uni() as f64 * WINDOW, len, 0.07 * more * len * pareto(rng) * g, 0.0, 0.0, place, None);
+            blows.push((t + rng.uni() as f64 * WINDOW, len, 0.07 * more * len * pareto(rng)));
         }
+        body.strike(t, 1e-3, 0.0, 0.0, 0.0, place, None);
+        // Air slips round the edges of a board that moves slowly, so its lowest modes hardly sound.
+        let mut gain = body.bank.gain;
+        for (g, f) in gain.iter_mut().zip(body.bank.f) {
+            let x = (f / 160.0).powi(2);
+            *g *= x / (1.0 + x);
+        }
+        // Bent under a steady weight a board is silent, so what the modes give to a slow push is
+        // taken off again.
+        let bent: f32 = (0..body.bank.used).map(|i| (gain[i], 2.0 * PI * body.bank.f[i], body.bank.sigma[i])).map(|(g, w, s)| g * w / (w * w + s * s)).sum();
+        for (t, len, j) in blows {
+            body.strike(t, len, j * g, -bent, 0.0, place, None);
+        }
+        body.bank.gain = gain;
     }
 
     /// Gain for a contact whose loudest moment of late was `peak`. A whole step is drawn with
