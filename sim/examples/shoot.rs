@@ -77,7 +77,7 @@ fn main() {
             out.as_mut().unwrap().stdin.as_mut().unwrap().write_all(f.frame()).unwrap();
         }
         w.step();
-        if w.shots.len() > shots { shots = w.shots.len(); println!("shot {shots} at {t:.4}, {:.4} after the last; muzzle {:.2} deg up before it", t - last_shot, peak); last_shot = t; peak = 0.0; }
+        if w.guns[g].fired > shots { shots = w.guns[g].fired; println!("shot {shots} at {t:.4}, {:.4} after the last; muzzle {:.2} deg up before it", t - last_shot, peak); last_shot = t; peak = 0.0; }
         if i % 12 == 0 {
             let p = &w.people[id];
             let sh = p.shooter.as_ref().unwrap();
@@ -93,6 +93,6 @@ fn main() {
             writeln!(csv, "{t:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.4},{:.1},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.2},{:.3},{:.3},{:.3}", y - ty, q - tq, gy - ty, gq - tq, sh.trim.0 * deg, sh.trim.1 * deg, w.guns[g].mech.slide().0, sh.finger.force, gp.x, gp.y, gp.z, sh.goal.translation.x, sh.goal.translation.y, sh.goal.translation.z, slip, atan2(chest.z, chest.y) * deg, com.x, com.z, w.joints[p.joint[12] as usize].c.y * deg).unwrap();
         }
     }
-    println!("{:.1} us a step; {} shots; slide locked {}", start.elapsed().as_secs_f64() * 1e6 / (d.end * hz), w.shots.len(), w.guns[g].mech.slide_locked());
+    println!("{:.1} us a step; {} shots; slide locked {}", start.elapsed().as_secs_f64() * 1e6 / (d.end * hz), shots, w.guns[g].mech.slide_locked());
     if let Some(mut o) = out { drop(o.stdin.take()); o.wait().unwrap(); }
 }

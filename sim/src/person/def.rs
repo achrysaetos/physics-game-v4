@@ -48,6 +48,9 @@ pub struct PersonDef {
     pub fingers: BTreeMap<String, BTreeMap<String, [[f64; 3]; 4]>>,
     #[serde(default)]
     pub finger_axes: BTreeMap<String, BTreeMap<String, [f64; 3]>>,
+    /// Segments behind a ballistic vest.
+    #[serde(default)]
+    pub armor: Vec<String>,
 }
 
 impl PersonDef {
@@ -194,6 +197,6 @@ impl PersonDef {
             let b = g(&format!("toes_{sd}"));
             tips.insert(format!("toes_{sd}"), [b.x, b.y, b.z + 0.075 * k]);
         }
-        PersonDef { id: id.into(), sex: if male { "m" } else { "f" }.into(), height: h, mass, joints: j, tips, hulls, eyes: vec![[0.031 * k, 0.936 * h, 0.092 * k], [-0.031 * k, 0.936 * h, 0.092 * k]], grip_l: None, grip_r: None, palm_l: None, palm_r: None, grip_axis_l: None, grip_axis_r: None, fingers: BTreeMap::new(), finger_axes: BTreeMap::new() }
+        PersonDef { id: id.into(), sex: if male { "m" } else { "f" }.into(), height: h, mass, joints: j, tips, hulls, eyes: vec![[0.031 * k, 0.936 * h, 0.092 * k], [-0.031 * k, 0.936 * h, 0.092 * k]], grip_l: None, grip_r: None, palm_l: None, palm_r: None, grip_axis_l: None, grip_axis_r: None, fingers: BTreeMap::new(), finger_axes: BTreeMap::new(), armor: vec![] }
     }
 }

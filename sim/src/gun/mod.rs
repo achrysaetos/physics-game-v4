@@ -2,6 +2,7 @@
 //! step it is told how its frame moves and answers with the force its insides put on it. What leaves it becomes a
 //! body of its own: cases, live rounds, magazines. The bullet goes to `World::fire`.
 use crate::body::*;
+use crate::damage;
 use crate::events::*;
 use crate::math::*;
 use crate::world::*;
@@ -81,6 +82,9 @@ pub struct Gun {
     slide: Vec<u32>,
     base: Vec<u32>,
     slide_at: f64,
+    /// Shots so far and the last of them.
+    pub fired: u32,
+    pub last: Option<Shot>,
 }
 
 /// A cartridge or case out in the world.
@@ -102,9 +106,9 @@ impl LooseRound {
 #[derive(Clone)]
 pub struct LooseMag { pub body: u32, pub mag: Magazine, pub spec: Arc<Spec> }
 
-/// A bullet and its gas at the muzzle, world axes. `gun` is the gun's body.
+/// A bullet and its gas at the muzzle, world axes.
 #[derive(Clone, Copy, Debug)]
-pub struct Shot { pub gun: u32, pub tick: u64, pub at: Muzzle }
+pub struct Shot { pub tick: u64, pub at: Muzzle }
 
 pub fn add(w: &mut World, mech: Pistol, pos: V3, q: Q) -> usize {
     let shape = match w.guns.first() { Some(g) => g.shape.clone(), None => Arc::new(Shape::pistol()) };
@@ -121,7 +125,7 @@ pub fn add(w: &mut World, mech: Pistol, pos: V3, q: Q) -> usize {
     let base = put(&shape.magazine, polymer, 0.0);
     w.colliders[frame[1] as usize].mat = polymer;
     if mech.magazine().is_none() { for &c in &base { w.colliders[c as usize].alive = false; } }
-    w.guns.push(Gun { body, mech, touch: Touch::default(), shape, slide, base, slide_at });
+    w.guns.push(Gun { body, mech, touch: Touch::default(), shape, slide, base, slide_at, fired: 0, last: None });
     w.guns.len() - 1
 }
 
@@ -269,11 +273,9 @@ impl Gun {
         let q = at.rotation;
         if let Some(m) = out.muzzle {
             let m = Muzzle { pos: at.transform_point(m.pos), dir: q * m.dir, vel: q * m.vel, ..m };
-            if w.record_events {
-                let steel = w.colliders[self.slide[0] as usize].mat;
-                w.events.push(Event::new(MUZZLE, w.tick, self.body, 0, steel, steel, m.pos, m.dir, [0.0, m.gas_pressure, m.gas_mass, m.vel.length()]));
-            }
-            w.fire(Shot { gun: self.body, tick: w.tick, at: m });
+            self.fired += 1;
+            self.last = Some(Shot { tick: w.tick, at: m });
+            w.fire(&damage::Muzzle { kind: failure::Kind::Nine, gun: 0, dt: m.dt, pos: m.pos, dir: m.dir, vel: m.vel, gas_mass: m.gas_mass, gas_pressure: m.gas_pressure, gas_temperature: m.gas_temperature });
         }
         for l in &out.rounds {
             add_round(w, &self.mech.spec, l, at.transform_point(l.pos), (q * l.rot).normalize(), q * l.vel, q * l.ang);

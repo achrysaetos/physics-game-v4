@@ -5,6 +5,7 @@ pub mod def;
 pub mod hands;
 pub mod limb;
 pub mod shooter;
+pub mod harm;
 pub mod policy;
 pub mod sense;
 
@@ -101,6 +102,7 @@ pub struct Person {
     past_i: usize,
     pub external: bool,
     pub shooter: Option<Box<shooter::Shooter>>,
+    pub harm: harm::Harm,
 }
 
 pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
@@ -158,7 +160,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
     let sole = [flat(l.0), flat(r.0)];
     let tread = v3(l.1.x * 0.62, 0.0, l.1.z * 0.66);
     let mut p = Person {
-        sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
+        harm: harm::Harm::new(&def, id), sole, tread, id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
         cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
         tone: 1.0, vigor: 1.0, brace: [1.0; 3], brace_lag: [1.0; 3], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
         action: vec![], policy: None, balance: Default::default(), reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false, shooter: None,
@@ -247,7 +249,11 @@ impl Person {
     pub fn fingers(&self) -> [[hands::Bend; 5]; 2] { self.shooter.as_ref().map_or([hands::LAX; 2], |s| s.bends()) }
 
     /// Lids, jaw, grimace, gaze yaw, gaze pitch, pallor.
-    pub fn face(&self) -> [f64; 6] { self.shooter.as_ref().map_or([0.0; 6], |s| s.face()) }
+    pub fn face(&self) -> [f64; 6] {
+        let mut f = self.harm.face();
+        if let Some(s) = &self.shooter { (f[3], f[4]) = s.gaze(); }
+        f
+    }
 
     pub fn joint_pos(&self, w: &World, s: usize) -> V3 { w.origin(self.seg[s]) }
 
@@ -282,6 +288,7 @@ impl Person {
             s.update(self, w);
             self.shooter = Some(s);
         }
+        self.suffer(w);
         if w.tick % ms == 0 { self.activate(w, h * ms as f64); }
     }
 

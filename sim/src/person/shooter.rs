@@ -48,7 +48,7 @@ struct Arm { c: [V3; MAX], v: [V3; MAX], a: [V3; MAX] }
 
 /// The trigger finger. `want` is how far it means to have the pad, metres.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Finger { pub on: bool, want: f64, pub force: f64, fired: usize, wait: f64 }
+pub struct Finger { pub on: bool, want: f64, pub force: f64, fired: u32 }
 
 #[derive(Clone)]
 pub struct Shooter {
@@ -118,7 +118,7 @@ impl Shooter {
 
     pub fn bends(&self) -> [[Bend; 5]; 2] { self.bend }
 
-    pub fn face(&self) -> [f64; 6] { [0.04, 0.0, 0.0, self.eyes.0, self.eyes.1, 0.0] }
+    pub fn gaze(&self) -> (f64, f64) { self.eyes }
 
     fn chest(&self, p: &Person, w: &World) -> Felt {
         let b = p.seg[CHEST];
@@ -265,7 +265,7 @@ impl Shooter {
         let ahead = FEEL as f64 * dt;
         let chest = Pose::from_parts(f.o + f.v * ahead, (qexp(f.w * ahead) * f.q).normalize());
         self.since_shot += dt;
-        if let Some(s) = w.shots.last() { if Some(s.gun) == self.gun.map(|g| w.guns[g].body) && w.shots.len() != self.finger.fired { self.finger.fired = w.shots.len(); self.since_shot = 0.0; } }
+        if let Some(g) = self.gun { if w.guns[g].fired != self.finger.fired { self.finger.fired = w.guns[g].fired; self.since_shot = 0.0; } }
 
         self.aim_at(p, &chest, dt);
         self.look_and_correct(p, w, dt);

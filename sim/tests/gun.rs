@@ -40,14 +40,14 @@ fn a_free_gun_keeps_the_momentum_books() {
         w.step();
         t += DT;
         let gun = (w.kin[b].x - x0) / DT * w.bodies[b].m;
-        if let (Some(s), true) = (w.shots.last(), w.rounds.is_empty()) {
+        if let (Some(s), true) = (w.guns[g].last, w.rounds.is_empty()) {
             if w.guns[g].mech.pressure() == 0.0 {
                 left += gun - push + s.at.vel * s.at.bullet_mass + s.at.dir * s.at.gas_momentum;
                 n += 1;
             }
         }
     }
-    let s = w.shots[0].at;
+    let s = w.guns[g].last.unwrap().at;
     let off = left.length() / n as f64 / (s.vel.length() * s.bullet_mass + s.gas_momentum);
     println!("momentum off by {:.2} % over {n} steps", off * 100.0);
     assert!(n > 40 && off < 0.02);
@@ -73,7 +73,7 @@ fn cycles_in_a_firm_hold_and_locks_open() {
             if t < 0.06 { squeeze(&mut w, g, t); } else { w.guns[g].touch = Touch::default(); }
             w.step();
             t += DT;
-            if w.shots.len() > shot && at == 0.0 { at = t; fired += 1; }
+            if w.guns[g].fired > shot && at == 0.0 { at = t; fired += 1; }
             let z = w.guns[g].mech.slide().0;
             if at > 0.0 && home == 0.0 && t > at + 0.01 && z > -3.0e-4 { home = t - at; }
             up = up.max(w.guns[g].bore(&w).1.y);
@@ -105,6 +105,6 @@ fn a_dropped_pistol_lands_hard_and_comes_to_rest() {
         if i > 3300 { top = top.max(w.kin[b].x.y); }
     }
     println!("{} hits {:?}, bounced to {:.3}, rests at {:?}, awake {}", hits.len(), &hits[..hits.len().min(4)], top, w.kin[b].x, w.bodies[b].awake);
-    assert!(w.shots.is_empty());
+    assert_eq!(w.guns[g].fired, 0);
     assert!(!w.bodies[b].awake && w.kin[b].x.y < 0.06 && top < 0.5);
 }
