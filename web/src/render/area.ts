@@ -74,7 +74,7 @@ export async function loadArea(area: Area, world: WorldDefs, factory: SurfaceFac
     const [cut, , cell] = (m.name || m.parent?.name || '').split('__'), material = Array.isArray(m.material) ? m.material[0]! : m.material;
     put(worn(bake(m, root!), book.add(material)), houseOf(cut), cell ?? '', true, material.transparent || material.alphaTest > 0);
   }
-  await book.upload(r);
+  await book.upload(r, factory.press);
   for (const { house, art, cut, parts } of squares.values()) {
     const batch = factory.batch(mergeGeometries(parts)!, { mat, rough: 0.85, ...(lightMap && parts[0]!.hasAttribute('uv1') ? { lightMap, lightMapScale: 1000 } : {}), ...(art ? { looks: { uniforms: book.uniforms, defines: LookBook.defines } } : {}), ...(house ? { cutPlane: house.plane } : {}), ...(cut ? { alpha: true } : {}) }, { kind: 'static' }, cut ? { sun: false, cube: false } : {});
     (house?.batches ?? open).push(batch);

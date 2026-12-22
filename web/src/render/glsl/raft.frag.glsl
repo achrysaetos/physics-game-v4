@@ -32,6 +32,9 @@ void main() {
 uniform sampler2D gDepth;
 vec3 toWorld(vec3 v) { return qrot(vec4(-vQuat.xyz, vQuat.w), v); }
 void main() {
+#ifdef OUTSIDE
+  if (unwalled(vWorld)) discard;
+#endif
   Dice d = Dice(vDice.xy, vDice.z, vDice.w);
   vec3 dir = normalize(vLocal - vEye), at = vLocal, n = vec3(0.0);
   float h = vShape.x, t = 0.0;

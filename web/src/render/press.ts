@@ -57,17 +57,40 @@ export class TexturePress {
   }
 
   private pack(t: THREE.Texture, w0: number, h0: number, srgb: boolean): THREE.Texture {
-    const { r, gl } = this, w = Math.ceil(w0 / 4) * 4, h = Math.ceil(h0 / 4) * 4, levels = Math.floor(Math.log2(Math.max(w, h))) + 1, format = srgb ? SRGB : LINEAR;
+    const w = Math.ceil(w0 / 4) * 4, h = Math.ceil(h0 / 4) * 4, packed = this.room(this.gl.TEXTURE_2D, w, h, 0, srgb);
+    this.fill(t, packed, w, h, srgb);
+    this.spent.add(t.image as Partial<ImageBitmap>);
+    const out = new THREE.ExternalTexture(packed);
+    out.name = t.name; out.colorSpace = t.colorSpace; out.flipY = t.flipY;
+    return out;
+  }
+
+  /** Square pictures of one size as the layers of one texture. Only where the card is `able`. */
+  layers(list: readonly THREE.Texture[], size: number, srgb: boolean): THREE.Texture {
+    const packed = this.room(this.gl.TEXTURE_2D_ARRAY, size, size, list.length, srgb);
+    for (const [i, t] of list.entries()) this.fill(t, packed, size, size, srgb, i);
+    return new THREE.ExternalTexture(packed);
+  }
+
+  /** A packed texture with nothing in it yet. */
+  private room(kind: number, w: number, h: number, layers: number, srgb: boolean): WebGLTexture {
+    const { r, gl } = this, packed = gl.createTexture()!, levels = Math.floor(Math.log2(Math.max(w, h))) + 1, format = srgb ? SRGB : LINEAR;
+    r.state.activeTexture(gl.TEXTURE0); r.state.bindTexture(kind, packed);
+    if (layers) gl.texStorage3D(kind, levels, format, w, h, layers); else gl.texStorage2D(kind, levels, format, w, h);
+    const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+    if (aniso) gl.texParameterf(kind, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, r.capabilities.getMaxAnisotropy()));
+    gl.texParameteri(kind, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(kind, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(kind, axis, gl.REPEAT);
+    return packed;
+  }
+
+  /** Packs `t` into a texture of that size, or into one layer of it, and lets go of `t` on the card. */
+  private fill(t: THREE.Texture, packed: WebGLTexture, w: number, h: number, srgb: boolean, layer = -1): void {
+    const { r, gl } = this, kind = layer < 0 ? gl.TEXTURE_2D : gl.TEXTURE_2D_ARRAY, levels = Math.floor(Math.log2(Math.max(w, h))) + 1, format = srgb ? SRGB : LINEAR;
     t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.needsUpdate = true;
     const blocks = new THREE.WebGLRenderTarget(w / 4, h / 4, { type: THREE.UnsignedIntType, format: THREE.RGBAIntegerFormat, internalFormat: 'RGBA32UI', minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false });
-    const buffer = gl.createBuffer(), packed = gl.createTexture()!, U = this.pass.material.uniforms;
+    const buffer = gl.createBuffer(), U = this.pass.material.uniforms;
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer); gl.bufferData(gl.PIXEL_PACK_BUFFER, w * h, gl.STATIC_COPY); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-    r.state.activeTexture(gl.TEXTURE0); r.state.bindTexture(gl.TEXTURE_2D, packed);
-    gl.texStorage2D(gl.TEXTURE_2D, levels, format, w, h);
-    const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-    if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, r.capabilities.getMaxAnisotropy()));
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, axis, gl.REPEAT);
     U.uImage!.value = t; U.uSrgb!.value = srgb ? 1 : 0;
     for (let level = 0; level < levels; level++) {
       const lw = Math.max(1, w >> level), lh = Math.max(1, h >> level), bw = Math.ceil(lw / 4), bh = Math.ceil(lh / 4);
@@ -77,16 +100,13 @@ export class TexturePress {
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
       gl.readPixels(0, 0, bw, bh, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-      r.state.activeTexture(gl.TEXTURE0); r.state.bindTexture(gl.TEXTURE_2D, packed);
+      r.state.activeTexture(gl.TEXTURE0); r.state.bindTexture(kind, packed);
       gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, buffer);
-      gl.compressedTexSubImage2D(gl.TEXTURE_2D, level, 0, 0, lw, lh, format, bw * bh * 16, 0);
+      if (layer < 0) gl.compressedTexSubImage2D(kind, level, 0, 0, lw, lh, format, bw * bh * 16, 0);
+      else gl.compressedTexSubImage3D(kind, level, 0, 0, layer, lw, lh, 1, format, bw * bh * 16, 0);
       gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
       this.bytes += bw * bh * 16;
     }
     gl.deleteBuffer(buffer); blocks.dispose(); t.dispose();
-    this.spent.add(t.image as Partial<ImageBitmap>);
-    const out = new THREE.ExternalTexture(packed);
-    out.name = t.name; out.colorSpace = t.colorSpace; out.flipY = t.flipY;
-    return out;
   }
 }
