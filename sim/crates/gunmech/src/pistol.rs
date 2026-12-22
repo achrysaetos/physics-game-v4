@@ -160,6 +160,8 @@ pub struct Pistol {
     pub(crate) tau: [f64; N],
     pub(crate) mob: Mobility,
     pub(crate) sides: Sides,
+    /// The firing pin is in front of its block.
+    pub(crate) pin_past: bool,
     pub(crate) sear_grip: f64,
     pub(crate) stop_grip: f64,
     pub(crate) rail_grip: f64,
@@ -209,6 +211,7 @@ impl Pistol {
             tau: [0.0; N],
             mob: zero,
             sides: Sides { full: Side::Past, half: Side::Past, tab: Side::Behind, lug: Side::Behind, notch: Side::Past, latch: Side::Past },
+            pin_past: false,
             sear_grip: 0.0,
             stop_grip: 0.0,
             rail_grip: 0.0,

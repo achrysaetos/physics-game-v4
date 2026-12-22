@@ -9,20 +9,24 @@ use std::sync::Arc;
 
 fn env(k: &str, d: f64) -> f64 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
 
-struct Drill { end: f64, raise: fn(f64) -> f64, target: fn(f64) -> V3, trigger: fn(f64) -> bool, act: Option<(f64, Act)>, rounds: usize }
+struct Drill { end: f64, raise: fn(f64) -> f64, target: fn(f64) -> V3, trigger: fn(f64) -> bool, act: Option<(f64, Act)>, rounds: usize, firm: fn(f64) -> f64 }
 
 const AHEAD: V3 = V3::new(0.0, 1.45, 7.0);
 
 fn drill(name: &str) -> Drill {
     match name {
-        "hold" => Drill { end: 6.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |_| false, act: None, rounds: 16 },
-        "raise" => Drill { end: 3.0, raise: |t| if t > 1.0 { 1.0 } else { 0.0 }, target: |_| AHEAD, trigger: |_| false, act: None, rounds: 16 },
-        "single" => Drill { end: 3.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| t > 1.5 && t < 1.65, act: None, rounds: 16 },
-        "pairs" => Drill { end: 5.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| [1.5, 1.7, 3.0, 3.2].iter().any(|a| t >= *a && t < *a + 0.1), act: None, rounds: 16 },
-        "magazine" => Drill { end: 6.5, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| t > 1.5 && (t - 1.5) % 0.21 < 0.1, act: None, rounds: 16 },
-        "sweep" => Drill { end: 5.0, raise: |_| 1.0, target: |t| if (t % 2.0) < 1.0 { v3(-2.0, 1.45, 6.5) } else { v3(2.0, 1.3, 6.5) }, trigger: |_| false, act: None, rounds: 16 },
-        "reload" => Drill { end: 6.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| (1.0..1.1).contains(&t) || (1.25..1.35).contains(&t) || (4.6..4.7).contains(&t), act: Some((1.6, Act::Reload)), rounds: 1 },
-        "rack" => Drill { end: 3.5, raise: |_| 1.0, target: |_| AHEAD, trigger: |_| false, act: Some((1.0, Act::Rack)), rounds: 16 },
+        "hold" => Drill { end: 6.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |_| false, act: None, rounds: 16, firm: |_| 1.0 },
+        "raise" => Drill { end: 3.0, raise: |t| if t > 1.0 { 1.0 } else { 0.0 }, target: |_| AHEAD, trigger: |_| false, act: None, rounds: 16, firm: |_| 1.0 },
+        "single" => Drill { end: 3.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| t > 1.5 && t < 1.65, act: None, rounds: 16, firm: |_| 1.0 },
+        "pairs" => Drill { end: 5.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| [1.5, 1.7, 3.0, 3.2].iter().any(|a| t >= *a && t < *a + 0.1), act: None, rounds: 16, firm: |_| 1.0 },
+        "magazine" => Drill { end: 6.5, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| t > 1.5 && (t - 1.5) % 0.21 < 0.1, act: None, rounds: 16, firm: |_| 1.0 },
+        "sweep" => Drill { end: 5.0, raise: |_| 1.0, target: |t| if (t % 2.0) < 1.0 { v3(-2.0, 1.45, 6.5) } else { v3(2.0, 1.3, 6.5) }, trigger: |_| false, act: None, rounds: 16, firm: |_| 1.0 },
+        "reload" => Drill { end: 6.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| (1.0..1.1).contains(&t) || (1.25..1.35).contains(&t) || (4.6..4.7).contains(&t), act: Some((1.6, Act::Reload)), rounds: 1, firm: |_| 1.0 },
+        "rack" => Drill { end: 3.5, raise: |_| 1.0, target: |_| AHEAD, trigger: |_| false, act: Some((1.0, Act::Rack)), rounds: 16, firm: |_| 1.0 },
+        // Two shots with slack hands, then the hands take hold and clear what that did.
+        "jam" => Drill { end: 6.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| (1.5..1.6).contains(&t) || (1.71..1.81).contains(&t) || (5.0..5.1).contains(&t), act: Some((2.4, Act::Clear)), rounds: 16, firm: |t| if t < 2.0 { 0.15 } else { 1.0 } },
+        "check" => Drill { end: 4.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| (3.5..3.6).contains(&t), act: Some((1.0, Act::PressCheck)), rounds: 16, firm: |_| 1.0 },
+        "drop" => Drill { end: 3.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |_| false, act: Some((1.0, Act::Drop)), rounds: 16, firm: |_| 1.0 },
         n => panic!("no drill {n}"),
     }
 }
@@ -66,7 +70,7 @@ fn main() {
     let mut step = None;
     for i in 0..(d.end * hz) as u64 {
         let t = i as f64 / hz;
-        if let Some(sh) = w.people[id].shooter.as_mut() { sh.order = Order { target: (d.target)(t) + aside, raise: (d.raise)(t), trigger: (d.trigger)(t), firm: env("FIRM", 1.0) }; if let Some((at, what)) = d.act { if (t - at).abs() < 0.5 / hz { sh.ask(what); } } }
+        if let Some(sh) = w.people[id].shooter.as_mut() { sh.order = Order { target: (d.target)(t) + aside, raise: (d.raise)(t), trigger: (d.trigger)(t), firm: env("FIRM", 1.0) * (d.firm)(t) }; if let Some((at, what)) = d.act { if (t - at).abs() < 0.5 / hz { sh.ask(what); } } }
         if film && t >= from && t < to && i % every == 0 {
             let p = w.people[id].clone();
             let ch_ = w.origin(p.seg[CHEST]);
@@ -88,7 +92,8 @@ fn main() {
             out.as_mut().unwrap().stdin.as_mut().unwrap().write_all(f.frame()).unwrap();
         }
         w.step();
-        if let Some(sh) = w.people[id].shooter.as_ref() { let now = sh.jobs.front().copied(); if now != step { println!("{t:.3} {now:?}, left hand {:?}, slide {:.1} mm, magazine {:?}", sh.hands[0].on, w.guns[g].mech.slide().0 * 1e3, w.guns[g].mech.magazine_travel().map(|m| (m.0 * 1e3, m.2))); step = now; } }
+        if env("FALL", 0.0) > 0.0 && t > env("FALL", 0.0) { let k = &w.kin[w.guns[g].body as usize]; let m = &w.guns[g].mech; println!("{t:.5} y {:.4} v {:.2?} w {:.1?} slide {:.2} trig {:.3} hammer {:.3}", k.x.y, k.v.to_array(), k.w.to_array(), m.slide().0 * 1e3, m.trigger_angle(), m.hammer().0); }
+        if let Some(sh) = w.people[id].shooter.as_ref() { let now = sh.jobs.front().copied(); if now != step { println!("{t:.3} {now:?}, left hand {:?}, slide {:.1} mm, magazine {:?}, chamber {}", sh.hands[0].on, w.guns[g].mech.slide().0 * 1e3, w.guns[g].mech.magazine_travel().map(|m| (m.0 * 1e3, m.2)), match w.guns[g].mech.chambered() { None => "empty", Some(r) if !r.spent => "live", _ => "fired" }); step = now; } }
         if w.guns[g].fired > shots { shots = w.guns[g].fired; println!("shot {shots} at {t:.4}, {:.4} after the last; muzzle {:.2} deg up before it, {:5.2} up {:5.2} left at the shot", t - last_shot, peak, aim[0], aim[1]); last_shot = t; peak = 0.0; }
         // TOUCH=1 lists what the left arm and what it carries are pressed against.
         if touch && i % 120 == 0 {
@@ -99,6 +104,7 @@ fn main() {
             for &b in &ours[..3] { let k = &w.kin[b as usize]; println!("      {} f {:.1?} t {:.1?} v {:.2?}", what(b), k.f, k.t, k.v); }
             for (n, h) in w.holds.iter().enumerate().filter(|h| h.1.alive) { println!("      {t:.2} hold {n}: {} to {} f_max {:.0}", what(h.a), what(h.b), h.f_max); }
         }
+        if env("ARMS", 0.0) > 0.0 && i % 1200 == 0 { let p = &w.people[id]; let sh = p.shooter.as_ref().unwrap(); println!("{t:.2} busy {:?} | {}", sh.busy(), p.instinct.as_ref().map_or(String::new(), |d| d.tell(p, &w))); for j in [6, 7, 10, 11] { let m = &p.muscles[j]; println!("     {} c {:.2?} want {:.2?} over {:.2?} w {:.2?} push {:.1?} bias {:.2?} stiff {:.1?}", NAMES[j + 1], w.joints[p.joint[j] as usize].c.to_array(), m.want.to_array(), m.over.to_array(), m.over_w.to_array(), m.push.to_array(), m.bias.to_array(), m.stiff.x); } }
         if joints && t > d.end - 1.0 {
             count += 1;
             let p = &w.people[id];

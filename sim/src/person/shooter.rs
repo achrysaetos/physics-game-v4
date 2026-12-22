@@ -290,13 +290,33 @@ impl Shooter {
         for i in 0..2 {
             let h = &self.hands[i];
             let busy = h.on != On::Nothing || (i == 0 && !self.jobs.is_empty());
-            let was = self.taken[i];
-            self.taken[i] += (if busy { 1.0 } else { 0.0 } - was) * (dt / 0.12);
-            if !busy && self.taken[i] < 0.01 {
-                if was >= 0.01 { for &n in &self.chain[i].joints { let m = &mut p.muscles[n]; (m.over_w, m.push, m.stiff, m.quick) = (V3::ZERO, V3::ZERO, V3::ONE, 1.0); } self.taken[i] = 0.0; }
-                self.arm[i] = Plan::still(std::array::from_fn(|n| w.joints[p.joint[self.chain[i].joints[n]] as usize].c));
+            let mut arm = self.arm[i];
+            if !busy {
+                if self.taken[i] == 0.0 { continue; }
+                // An arm with nothing left to do comes down beside the body, then goes back to whoever else moves it.
+                let j = &self.chain[i].joints;
+                let high = (arm.c[1].x - 0.3).clamp(0.0, 1.0);
+                let mut far = 0.0f64;
+                for n in 0..MAX {
+                    let to = p.muscles[j[n]].want + if n == 1 { V3::Y * (0.6 * high) } else { V3::ZERO };
+                    let e = (to - arm.c[n]).clamp_length_max(0.8);
+                    far = far.max(e.length());
+                    arm.c[n] += e * (dt / 0.13);
+                }
+                if far < 0.12 { self.taken[i] -= self.taken[i] * dt / 0.12; }
+                if self.taken[i] < 0.01 {
+                    for &n in j { let m = &mut p.muscles[n]; (m.over_w, m.push, m.stiff, m.quick) = (V3::ZERO, V3::ZERO, V3::ONE, 1.0); }
+                    self.taken[i] = 0.0;
+                    continue;
+                }
+                let l = self.chain[i].lay(chest, &arm.c);
+                drive(p, w, &self.chain[i], &mut arm, &self.arm[i], &l, &Load::default(), 0.5, self.taken[i], dt);
+                for &n in j { let m = &mut p.muscles[n]; (m.stiff, m.quick) = (V3::ONE, 1.0); }
+                self.arm[i] = arm;
                 continue;
             }
+            if self.taken[i] == 0.0 { arm = Plan::still(std::array::from_fn(|n| w.joints[p.joint[self.chain[i].joints[n]] as usize].c)); self.arm[i] = arm; }
+            self.taken[i] += (1.0 - self.taken[i]) * (dt / 0.12);
             let share = match (h.on, load) {
                 (On::Gun, Some((m, at))) => Load { m: m / both, at, turn: 0.004 / both, force: brace / both - if i == 1 { other } else { V3::ZERO } },
                 (On::Mag(n), _) => { let b = w.mags[n].body as usize; Load { m: w.bodies[b].m, at: w.kin[b].x, ..Load::default() } }
@@ -305,7 +325,6 @@ impl Shooter {
             };
             let eager = if h.on == On::Gun { self.aim.eager() } else { (h.vel.length() / 0.4).min(1.0) };
             let sent = h.sent();
-            let mut arm = self.arm[i];
             // On its way a free hand turns as it comes easiest, and its elbow keeps clear of the ribs.
             let way = if h.on == On::Nothing && self.jobs.front() == Some(&Step::Regrip) { ((h.goal.translation - h.at.translation).length() / 0.10).min(1.0) } else { 0.0 };
             let tight = self.aim.work.x.max(way * num("WE", 1.0));
