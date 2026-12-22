@@ -1,5 +1,5 @@
 //! scene OUT.jpg SECONDS [key=value ...]: people in the real room, seen from above with the walls cut away; a sheet of 24 pictures.
-//! people=x,z,yaw,id;...  shots=t,x,y,z,tx,ty,tz;...  shoves=t,person,seg,jx,jy,jz;...  brain=FILE  at=x,z  tall=METRES  yaw=  tilt=  from=
+//! people=x,z,yaw,id;...  armed (the first aims a pistol at the second)  shots=t,x,y,z,tx,ty,tz;...  shoves=t,person,seg,jx,jy,jz;...  brain=FILE  at=x,z  tall=METRES  yaw=  tilt=  from=
 use sim::film::{art::Art, faces, Film};
 use sim::math::*;
 use sim::person::{self, policy::Policy, *};
@@ -27,6 +27,15 @@ fn main() {
         w.people[i].policy = brain.clone();
     }
     let hz = 1.0 / w.rates.h;
+    if a.iter().any(|x| x == "armed") {
+        use sim::gun::{self, gunmech};
+        let spec = Arc::new(gunmech::Spec::pistol());
+        let mech = gunmech::Pistol::new(spec.clone(), 1).with_magazine(gunmech::Magazine::loaded(&spec, 15, 1)).with_hammer_cocked().with_chambered(gunmech::Round::live(0.7));
+        let at = w.origin(w.people[0].seg[CHEST]) + rot_y(f(&rows("people")[0][2])) * V3::Z * 0.5;
+        let g = gun::add(&mut w, mech, at, Q::IDENTITY);
+        let target = w.origin(w.people[1].seg[CHEST]);
+        person::shooter::arm(&mut w, 0, g, person::shooter::Order { target, raise: 1.0, trigger: false });
+    }
     for _ in 0..hz as u64 { w.step(); }
     let art = Art::load(&format!("{root}web/public/assets"), &["p01"]);
     let mut acts: Vec<(f64, Input)> = rows("shots").iter().map(|r| { let v: Vec<f64> = r.iter().map(f).collect(); (v[0], Input { kind: 100, a: [0.0, v[1], v[2], v[3], v[4] - v[1], v[5] - v[2], v[6] - v[3], 0.0] }) }).collect();

@@ -457,13 +457,14 @@ impl Instinct {
         let k = &w.kin[p.seg[CHEST] as usize];
         let a = &mut self.arm[i];
         let task = if w.tick >= a.from { a.task } else { Task::Free };
-        let (goal, face, firm) = match task {
-            Task::Free => (V3::ZERO, V3::ZERO, 0.0),
+        // Where the palm goes, what it faces, how hard, which way the fingers point if it matters, and how much the elbow hangs.
+        let (goal, face, firm, along, drop) = match task {
+            Task::Free => (V3::ZERO, V3::ZERO, 0.0, V3::ZERO, 0.6),
             Task::Guard(o) => {
                 let o = &p.harm.openings[o];
                 let b = p.seg[o.seg];
                 let (x, q) = (w.origin(b), w.kin[b as usize].q);
-                (x + q * o.at - q * o.n * 0.012, -(q * o.n), 1.5)
+                (x + q * o.at - q * o.n * 0.012, -(q * o.n), 1.5, V3::ZERO, 0.9)
             }
             Task::Land => {
                 let v = v3(k.v.x, 0.0, k.v.z);
@@ -472,7 +473,7 @@ impl Instinct {
                 let across = k.q * V3::X * if left { 1.0 } else { -1.0 };
                 let s = w.origin(p.seg[[7, 11][i]]);
                 let to = s + v * 0.12 + d * 0.32 + v3(across.x, 0.0, across.z) * 0.10;
-                (v3(to.x, p.balance.floor + 0.02, to.z), -V3::Y, 1.6)
+                (v3(to.x, p.balance.floor + 0.02, to.z), -V3::Y, 1.6, V3::ZERO, 0.3)
             }
             Task::Brace => {
                 let x = a.prop.as_mut().unwrap();
@@ -486,15 +487,15 @@ impl Instinct {
                     at = near - n * (near - at).dot(n);
                     x.at = b.q.conjugate() * (at - b.x);
                 }
-                (at - n * if x.slim { 0.0 } else { 0.03 }, -n, 1.8)
+                (at - n * if x.slim { 0.0 } else { 0.03 }, -n, 1.8, if n.y.abs() < 0.5 && !x.slim { V3::Y } else { V3::ZERO }, 0.9)
             }
             Task::Ward => {
                 let s = w.origin(p.seg[[7, 11][i]]);
                 let d = flat(self.threat.unwrap_or(s + k.q * V3::Z) - s).normalize_or_zero();
                 let out = d.cross(V3::Y) * if left { -1.0 } else { 1.0 };
-                (s + d * 0.36 + out * 0.07 + v3(0.0, -0.02, 0.0), (d + v3(0.0, 0.25, 0.0)).normalize(), 1.0)
+                (s + d * 0.36 + out * 0.07 + v3(0.0, -0.02, 0.0), (d - v3(0.0, 0.2, 0.0)).normalize(), 1.0, V3::Y + d * 0.25 + out * 0.2, 2.5)
             }
-            Task::Cover => (w.origin(p.seg[HEAD]) + w.kin[p.seg[HEAD] as usize].q * side(v3(0.10, 0.16, -0.02), left), w.kin[p.seg[HEAD] as usize].q * side(v3(-0.8, -0.6, 0.0), left), 1.2),
+            Task::Cover => (w.origin(p.seg[HEAD]) + w.kin[p.seg[HEAD] as usize].q * side(v3(0.10, 0.16, -0.02), left), w.kin[p.seg[HEAD] as usize].q * side(v3(-0.8, -0.6, 0.0), left), 1.2, w.kin[p.seg[HEAD] as usize].q * side(v3(-0.4, 0.6, -0.7), left), 0.3),
         };
         let want = (task != Task::Free) as u32 as f64 * awake;
         if a.share < 0.02 && want > 0.0 {
@@ -513,7 +514,11 @@ impl Instinct {
         }
         if want > 0.0 {
             // The hand heads for its goal the way hands do: fast off the mark, slowing as it arrives.
-            let g = chest.inverse_transform_point(goal);
+            // Held up in the air no hand is still: it wanders, and it shakes with fear.
+            let t = w.tick as f64 * w.rates.h + 40.0 * (2 * p.id as usize + i) as f64;
+            let loose = if task == Task::Ward { 1.0 } else { 0.15 };
+            let stir = |k: f64| 0.011 * loose * (sin(1.7 * t * k + k) + sin(2.9 * t + 4.0 * k)) + 0.0011 * self.fear * sin(2.0 * PI * (7.5 + k) * t);
+            let g = chest.inverse_transform_point(goal) + v3(stir(1.0), stir(1.3), stir(0.8));
             let hurry = matches!(task, Task::Land | Task::Brace);
             let swift = if hurry { 26.0 } else { 15.0 };
             let e = g - a.at;
@@ -521,10 +526,13 @@ impl Instinct {
             a.v += acc * dt;
             a.at += a.v * dt;
             let at = chest.transform_point(a.at);
-            let q = (Q::from_rotation_arc((hq * shape.palm).normalize(), face.normalize()) * hq).normalize();
+            let q = if along == V3::ZERO { (Q::from_rotation_arc((hq * shape.palm).normalize(), face.normalize()) * hq).normalize() } else {
+                let frame = |n: V3, f: V3| { let n = n.normalize(); let f = (f - n * n.dot(f)).normalize(); M3::from_cols(n, f, n.cross(f)) };
+                Q::from_mat3(&(frame(face, along) * frame(shape.palm, shape.fingers[2][1] - shape.fingers[2][0]).transpose()))
+            };
             let near = (1.0 - (a.at - g).length() / 0.35).clamp(0.15, 1.0);
             let s = if left { 1.0 } else { -1.0 };
-            let goal = Goal { point: palm, at, q, w_at: 40.0, w_q: V3::splat(3.5 * near), elbow: (k.q * v3(0.5 * s, -0.7, -0.3)) * 0.6 };
+            let goal = Goal { point: palm, at, q, w_at: 40.0, w_q: V3::splat(3.5 * near), elbow: (k.q * v3(0.5 * s, -0.7, -0.3)) * drop };
             let mut c = a.was.c;
             let l = self.chain[i].reach(&chest, &mut c, &HANG, &[0.5, 0.12, 0.10, 0.6], &goal, 2);
             let next = a.was.next(&c, self.chain[i].len(), dt);
