@@ -50,6 +50,8 @@ pub struct World {
     pub joints: Vec<Joint>,
     pub holds: Vec<Hold>,
     pub pairs: Vec<Pair>,
+    /// The room the pairs of the search before last took up. It is megabytes, and new memory costs more than filling it.
+    spare: Vec<Pair>,
     /// Contacts between sleepers, kept aside until something wakes. Saved worlds share them.
     parked: Arc<Vec<Pair>>,
     pub people: Vec<Person>,
@@ -133,7 +135,7 @@ impl World {
     pub fn new(mats: Vec<Material>) -> Self {
         let mut w = World {
             tick: 0, rates: Rates::at(6000.0), gravity: v3(0.0, -G, 0.0), mats: Arc::new(mats),
-            kin: vec![], bodies: vec![], colliders: vec![], joints: vec![], holds: vec![], pairs: vec![], parked: Arc::new(vec![]), people: vec![],
+            kin: vec![], bodies: vec![], colliders: vec![], joints: vec![], holds: vec![], pairs: vec![], spare: vec![], parked: Arc::new(vec![]), people: vec![],
             guns: vec![], rounds: vec![], mags: vec![], stands: vec![], apart: vec![],
             bangs: vec![], events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], lanes: Default::default(), awake_joints: vec![],
             statics: Arc::new(Grid::default()), sleepers: Arc::new(Grid::default()), movers: Arc::new(Grid::default()), tracking: false,
@@ -439,7 +441,9 @@ impl World {
         for &b in &self.awake {
             let k = self.kin_at(b, early);
             let w = &mut self.way[b as usize];
-            let room = 0.006 + 3.0 * (w.soon - w.come);
+            // Small things lie in heaps, where a wide search finds everything in the heap.
+            let (least, times) = if w.reach < 0.06 { (0.001, 1.0) } else { (0.006, 3.0) };
+            let room = least + times * (w.soon - w.come);
             w.good = w.come + room;
             let m = 0.5 * MARGIN + room;
             for &c in &self.bodies[b as usize].colliders {
@@ -472,23 +476,21 @@ impl World {
         keys.sort_unstable();
         keys.dedup();
 
-        let old = std::mem::take(&mut self.pairs);
-        let mut out: Vec<Pair> = Vec::with_capacity(keys.len() + 16);
-        let mut oi = old.into_iter().peekable();
+        let mut old = std::mem::take(&mut self.pairs);
+        let mut out = std::mem::take(&mut self.spare);
+        out.reserve(keys.len() + 16);
+        // A pair is a kilobyte or two. Cloned, it is copied once, straight to its place, and only as many points as it has.
+        let mut oi = old.iter().peekable();
         let resting = |w: &World, p: &Pair| !w.bodies[p.a as usize].awake && !w.bodies[p.b as usize].awake;
         for (key, lo, hi) in keys {
-            while oi.peek().map_or(false, |p| p.key < key) {
-                let p = oi.next().unwrap();
-                if resting(self, &p) { out.push(p); }
-            }
-            out.push(if oi.peek().map_or(false, |p| p.key == key) { oi.next().unwrap() } else {
-                let (ca, cb) = (&self.colliders[lo as usize], &self.colliders[hi as usize]);
-                let mut p = Pair::new(key, lo, hi, ca, cb, &self.mats);
-                if let (Tag::Segment { person: x, seg: s }, Tag::Segment { person: y, seg: t }) = (self.bodies[ca.body as usize].tag, self.bodies[cb.body as usize].tag) { if x == y { p.give = crate::person::flesh_give(s, t); } }
-                p
-            });
+            while let Some(p) = oi.next_if(|p| p.key < key) { if resting(self, p) { out.push(p.clone()); } }
+            if let Some(p) = oi.next_if(|p| p.key == key) { out.push(p.clone()); continue; }
+            let (ca, cb) = (&self.colliders[lo as usize], &self.colliders[hi as usize]);
+            let mut p = Pair::new(key, lo, hi, ca, cb, &self.mats);
+            if let (Tag::Segment { person: x, seg: s }, Tag::Segment { person: y, seg: t }) = (self.bodies[ca.body as usize].tag, self.bodies[cb.body as usize].tag) { if x == y { p.give = crate::person::flesh_give(s, t); } }
+            out.push(p);
         }
-        for p in oi { if resting(self, &p) { out.push(p); } }
+        for p in oi { if resting(self, p) { out.push(p.clone()); } }
         if changed {
             let (mut parked, live): (Vec<Pair>, Vec<Pair>) = out.into_iter().partition(|p| resting(self, p));
             parked.retain(|p| !p.pts.is_empty());
@@ -496,6 +498,8 @@ impl World {
             out = live;
         }
         self.pairs = out;
+        old.clear();
+        self.spare = old;
     }
 
     fn list_active(&mut self) {
