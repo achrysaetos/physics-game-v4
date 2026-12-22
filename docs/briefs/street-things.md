@@ -11,7 +11,7 @@ Read `docs/briefs/README.md` first, then `docs/AREAS.md`, `assets/room/README.md
 - Everything a bullet can reach is the real material at the real thickness: a car door is two skins of 0.7 mm steel with a gap, its side glass a tempered pane, a tyre rubber, a skip 5 mm plate. The simulation sees boxes and convex hulls only. What a push can move is a prop with a real mass and centre; what it cannot is a solid. A solid is judged thin or thick by its own depth, so hollow things are built from thin boxes.
 - Nothing tall may stand in the strip of sun described in `docs/AREAS.md`, or the shop goes dark.
 - The surfaces are worn, dirty and British. No real brands, badges, logos, council names, phone numbers or number plates that could exist.
-- At most 12 MB for everything, pictures included, and about 150,000 triangles. Record every source in `assets/LICENSES.md`; CC-BY needs author, title, link and "changed".
+- At most 12 MB for everything, pictures included, and 60,000 triangles: on a real MacBook the game is held back by triangles and draw calls, not by pixels (`docs/AREAS.md`). Record every source in `assets/LICENSES.md`; CC-BY needs author, title, link and "changed".
 - Judge each thing in a picture at 1 m and at 6 m, in the street's own light (`assets/world/concept.py` draws the street in Cycles from `area.json`'s layout in about 30 seconds), next to a photograph in your mind. Name the most fake thing and fix it.
 
 **Check** that each prop stands still when the street is left alone, that a car's window breaks, that a round goes through a door and stops in the engine, and that a person can fall against each thing without sinking in.

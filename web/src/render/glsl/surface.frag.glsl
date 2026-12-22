@@ -46,6 +46,11 @@ uniform sampler2D uMap;
 #ifdef NORMALMAP
 uniform sampler2D uNormalMap;
 #endif
+#ifdef LOOKS
+uniform sampler2DArray uMaps, uNormals, uOrms, uMapsL, uNormalsL, uOrmsL;
+uniform vec4 uLook[LOOKS];       // layer, 100 more in the large arrays, -1 for none; roughness, metalness, strength of the normals
+uniform vec4 uLookTint[LOOKS];   // colour, coat
+#endif
 #ifdef ORM
 uniform sampler2D uOrm;
 #endif
@@ -115,7 +120,7 @@ vec3 creases(vec3 n, vec3 p, vec2 uv) {
 void main() {
   Surf s;
   s.p = vPos;
-  vec3 ng = normalize(vNormal);
+  vec3 ng = unit(vNormal, normalize(uCam - vPos));
   bool cap = false; int cls = uClass;
 #ifdef CAP
   cap = true;
@@ -129,8 +134,21 @@ void main() {
   // A strip of hair is lit like the scalp it grows from, whichever side of it shows.
   if (!gl_FrontFacing && uClass != CLASS_HAIR) ng = -ng;
 #endif
-#ifdef STATIC
+#if defined(AREA) || (defined(OUTSIDE) && !defined(STATIC))
+  if (astray(vPos)) discard;
+#ifdef AREA
+  // Of the places round the shop only what clads its front stands so near to it.
+  if (uOut < 0.5 && vPos.x > -0.5 * uRoom.x) discard;
+#endif
+#elif defined(OUTSIDE)
+  // The street that is open stands in for the bit of one that belongs to the shop.
+  if (vPos.x < -0.5 * uRoom.x - (ng.y > 0.7 ? 0.328 : 0.335)) discard;
+#elif defined(STATIC)
   if (strayStreet(vPos, ng)) discard;
+#endif
+#if defined(OUTSIDE) && defined(STATIC) && !defined(AREA)
+  cap = cap || (uOut < 0.5 && ((ng.y > 0.7 && vPos.y > uRoom.y - 0.02) || (abs(ng.x) > 0.7 && vPos.x * sign(ng.x) > 0.5 * uRoom.x - 0.006) || (abs(ng.z) > 0.7 && vPos.z * sign(ng.z) > 0.5 * uRoom.z - 0.006)));
+#elif defined(STATIC) && !defined(AREA)
   // Tops of walls and whatever leans on the shell from outside or in: only a cutaway ever shows them.
   cap = cap || (vPos.x > -0.5 * uRoom.x - 0.5 && ((ng.y > 0.7 && vPos.y > uRoom.y - 0.02) || (abs(ng.x) > 0.7 && vPos.x * sign(ng.x) > 0.5 * uRoom.x - 0.006) || (abs(ng.z) > 0.7 && vPos.z * sign(ng.z) > 0.5 * uRoom.z - 0.006)));
 #endif
@@ -143,6 +161,19 @@ void main() {
 #ifdef MAP
   base *= texture(uMap, vUv);
 #endif
+#ifdef LOOKS
+  int look = int(vColor.a * 255.0 + 0.5);
+  vec4 wears = uLook[look], picture = vec4(1.0), bumps = vec4(0.5, 0.5, 1.0, 1.0), finish = vec4(1.0);
+  vec2 ax = dFdx(vUv), ay = dFdy(vUv);
+  if (wears.x >= 100.0) {
+    vec3 at = vec3(vUv, wears.x - 100.0);
+    picture = textureGrad(uMapsL, at, ax, ay); bumps = textureGrad(uNormalsL, at, ax, ay); finish = textureGrad(uOrmsL, at, ax, ay);
+  } else if (wears.x >= 0.0) {
+    vec3 at = vec3(vUv, wears.x);
+    picture = textureGrad(uMaps, at, ax, ay); bumps = textureGrad(uNormals, at, ax, ay); finish = textureGrad(uOrms, at, ax, ay);
+  }
+  base.rgb *= uLookTint[look].rgb * picture.rgb;
+#endif
 #ifdef ALPHA
   // Hashed alpha: noise turns coverage into dither that the temporal filter resolves.
   if (base.a < mix(uAlphaCut, ign(gl_FragCoord.xy, uFrame), 0.55)) discard;
@@ -152,6 +183,9 @@ void main() {
   base.rgb *= 1.0 + (fine.r * 2.0 - 1.0) * uDetailInfo.z;
 #endif
   s.albedo = base.rgb; s.rough = uRough; s.metal = uMetal; s.ao = 1.0; s.coat = uCoat;
+#ifdef LOOKS
+  s.ao = finish.r; s.rough = wears.y * finish.g; s.metal = wears.z * finish.b; s.coat = uLookTint[look].a;
+#endif
 #ifdef ORM
   vec3 orm = texture(uOrm, vUv).rgb;
 #ifdef ORM_AO
@@ -162,6 +196,9 @@ void main() {
   float angle = 0.0;
 #ifdef HAS_UV
   mat3 tbn = cotangentFrame(ng, vPos, vUv);
+  #ifdef LOOKS
+  s.n = normalize(tbn * vec3((bumps.xy * 2.0 - 1.0) * vec2(wears.w, -wears.w), bumps.z * 2.0 - 1.0));
+  #endif
   #ifdef NORMALMAP
   vec3 nt = texture(uNormalMap, vUv).xyz * 2.0 - 1.0;
   #ifdef DETAIL
@@ -184,11 +221,11 @@ void main() {
   }
   #endif
   #ifdef SOFT
-  vec3 crease = creases(normalize(vNormalLocal), vLocal, vUv);
+  vec3 crease = creases(unit(vNormalLocal, vec3(1.0, 0.0, 0.0)), vLocal, vUv);
   nt = vec3(nt.xy - crease.xy * nt.z, nt.z);
   s.ao *= 1.0 - 0.4 * saturate(crease.z);
   #endif
-  s.n = normalize(tbn * nt);
+  s.n = unit(tbn * nt, ng);
   #endif
 #endif
 #ifdef PROCEDURAL
@@ -202,13 +239,13 @@ void main() {
   if (vAmount < 0.999 && vAmount < ign(gl_FragCoord.xy, uFrame)) discard;
   if (vLayer != LAYER_FACE) {
     vec3 bump = layerSurface(s, vLayer, vLocal);
-    s.n = normalize(ng + qrot(vTurn, bump));
+    s.n = unit(ng + qrot(vTurn, bump), ng);
   }
 #endif
 
 #ifdef SKINNED
   // Where the sun only grazes cloth or skin, threads and pores lie in each other's shade.
-  s.n = normalize(mix(ng, s.n, smoothstep(0.03, 0.35, abs(dot(ng, uSunDir)))));
+  s.n = unit(mix(ng, s.n, smoothstep(0.03, 0.35, abs(dot(ng, uSunDir)))), ng);
 #endif
 
 #ifdef MARKS_WORLD
@@ -217,7 +254,7 @@ void main() {
 #ifdef MARKS_BODY
   if (vExtra.x > 0.0) {
     // Marks on a body are stored in its own frame.
-    Surf l = s; l.n = normalize(vNormalLocal);
+    Surf l = s; l.n = unit(vNormalLocal, vec3(1.0, 0.0, 0.0));
     vec3 ln = l.n;
     // Rotation local to world from the normal and the position derivatives.
     vec3 lx = dFdx(vLocal), ly = dFdy(vLocal), wx = dFdx(vPos), wy = dFdy(vPos);

@@ -41,12 +41,12 @@ class Face:
     """An upright plane to build a front on: u to the right as one stands before it, y up, d out of the wall."""
     def __init__(self, R, name, at, out, cut=None):
         self.R, self.name, self.cut = R, name, cut; self.o = np.array([at[0], 0, at[1]], float); n = np.array([out[0], 0, out[1]], float); self.n = n / np.linalg.norm(n)
-        self.r = np.cross([0, 1, 0], self.n); self.square = max(abs(self.n)) > .9999; self.q = quat('y', math.degrees(math.atan2(self.n[0], self.n[2])))
+        R.__dict__.setdefault('fronts', {}); self.r = np.cross([0, 1, 0], self.n); self.square = max(abs(self.n)) > .9999; self.q = quat('y', math.degrees(math.atan2(self.n[0], self.n[2])))
 
     def at(self, u, y, d): return self.o + self.r * u + self.n * d + np.array([0, y, 0])
 
     def box(self, id, mat, u, y, d, **kw):
-        kw.setdefault('cut', self.cut); id = f'{self.name}_{id}'
+        kw.setdefault('cut', self.cut); id = f'{self.name}_{id}'; self.R.fronts[id] = (self, u, y, d)
         if self.square: return self.R.box(id, mat, self.at(u[0], y[0], d[0]), self.at(u[1], y[1], d[1]), **kw)
         if kw.get('grain'): kw['grain'] = (qmat(self.q) @ np.array(SHOP.LONG[{'x': 'x', 'y': 'y', 'z': 'z'}[kw['grain']]])).tolist()
         return self.R.obox(id, mat, (abs(u[1] - u[0]), abs(y[1] - y[0]), abs(d[1] - d[0])), self.at((u[0] + u[1]) / 2, (y[0] + y[1]) / 2, (d[0] + d[1]) / 2), self.q, **kw)
