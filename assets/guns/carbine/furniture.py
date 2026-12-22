@@ -116,7 +116,7 @@ def tube():
     """Buffer tube with its lock ring. Under it a rib with the stops of the stock."""
     s = lathe("z", [(TUBE_END, 13.2), (TUBE_END + 0.8, 14.4), (-192.8, 14.4), (-192.8, 14.1), (-179.5, 14.1)], n=96)
     s = s + prism("x", outline([(TUBE_END + 1, -12), (TUBE_END + 1, -20.4, 1.5), (-206, -20.4, 3), (-200, -12)], 5), -5.0, 5.0, 0.6)
-    cuts = [lathe("z", [(TUBE_END + 3.5, 12.62), (-170, 12.62)], n=72), rod("z", (0, 0), 3.0, -360, -340, n=30)]
+    cuts = [lathe("z", [(TUBE_END + 2.2, 12.62), (-170, 12.62)], n=72), rod("z", (0, 0), 3.0, -360, -340, n=30)]
     for i in range(6):
         cuts.append(rod("y", (0, -226 - 17.0 * i), 3.1, -24, -16.6, n=36))
     return (s - cuts).paint("receiver")

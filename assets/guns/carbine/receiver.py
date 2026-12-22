@@ -28,9 +28,9 @@ def rail(z0, z1, first=None):
     return s - cuts
 
 
-def FLANGE():
-    """Seat of the barrel's flange in the front of both halves."""
-    return rod("z", (0, 0), 14.4, 5.4, FRONT + 1, n=96)
+def barrel_seat():
+    """Room for the ring of the barrel and its flange in the front of both halves."""
+    return [rod("z", (0, 0), 14.4, 5.4, FRONT + 1, n=96), rod("z", (0, 0), 13.05, d.chamber.ext_z - 0.1, FRONT + 1, n=96)]
 
 
 def upper():
@@ -44,18 +44,20 @@ def upper():
     face = outline([(-13, -11), (-16, -11, 1.5), (out, -5.5, 6), (out, 5.0, 6), (-16, 12, 1.5), (-13, 12)], 8)
     s = s + (prism("y", plan, -12, 13) & prism("z", face, dz - 30, dz + 2))
     cx, cy, cz = d.cover.pivot
-    ears = [rod("z", (cx, cy), 1.9, a, b, 0.3, 28) for a, b in ((cz - 43.5, cz - 39.6), (cz + 35.4, cz + 39.5))]
+    ears = [rod("z", (cx, cy), 1.9, a, b, 0.3, 28) for a, b in ((cz - 43.5, cz - 37.3), (cz + 35.4, cz + 39.5))]
     s = s + ears
     # Bushing the piston rod runs in, which also seats its spring.
     s = s + lathe("z", [(FRONT - 1, 6.6), (29.4, 6.6), (30, 6.0)], (0, d.gas.y), 48)
 
-    cuts = [rod("z", (0, 0), 12.95, REAR - 1, d.chamber.ext_z, n=96), rod("z", (0, 0), 13.05, d.chamber.ext_z - 0.1, FRONT + 1, n=96)]
+    cuts = [rod("z", (0, 0), 12.95, REAR - 1, d.chamber.ext_z, n=96)]
     # Way of the charging handle and the carrier's key.
     cuts.append(prism("z", outline([(7.3, 6), (7.3, 26.6, 0.8), (-7.3, 26.6, 0.8), (-7.3, 6)], 3), REAR - 1, 7.5))
     cuts.append(rod("z", (0, d.gas.y), 3.45, 5, 40, n=40))
-    cuts.append(FLANGE())
+    cuts += barrel_seat()
+    cuts.append(rod("z", (cx, cy), 1.0, cz - 43.1, cz + 39.1, n=20))
+    cuts.append(box(9, 14.6, SPLIT - 1, -7.2, d.stop.z - 0.7, d.stop.z + 6.8))
     # Bed of the cover's hinge, and room for the cam pin while the bolt is locked.
-    cuts.append(rod("z", (cx, cy), 2.0, cz - 39.6, cz + 35.4, n=32))
+    cuts.append(rod("z", (cx, cy), 2.0, cz - 37.3, cz + 35.4, n=32))
     cuts.append(rod("z", (0, 0), 14.1, -49.5, -40.5, n=72) & box(-10.5, 0, 5, 20, -50, -40))
     # Open below for the magazine and the hammer.
     cuts.append(box(-WELL_IN, WELL_IN, -14, -5.5, WELL_Z[0] - 5, WELL_Z[1]))
@@ -98,12 +100,13 @@ def lower():
     cuts.append(box(-8.4, 8.4, -44.9, -38, -127.5, WELL_Z[0] + 1))
     cuts.append(box(-4.7, 4.7, -46.7, -38, -101, -85.4))
     cuts.append(box(-4.3, 4.3, -52, -38, -113.5, -97.5))
-    cuts.append(FLANGE())
+    cuts += barrel_seat()
     k = d.safety.pivot
     cuts.append(rod("x", (k[2], k[1]), 4.95, -20, 20, n=56))
     # Bolt catch: its arm through the wall and the room its paddle swings in.
     cuts.append(box(1.8, 30, by - 3.0, 0, bz - 0.5, bz + 5.0))
     cuts.append(box(WELL + 0.2, 30, by - 14, 0, bz - 6.2, bz + 6.8))
+    cuts.append(box(12.3, 30, by - 11.5, by - 1.5, bz - 5.0, bz + 5.2))
     # Magazine catch: button well on the right, arm on the left.
     c = d.catch
     cuts.append(prism("x", oval(c.z, c.y, 5.1, 7.0), -30, -LOW + 1.0))
