@@ -45,7 +45,7 @@ import { PoseTable } from './poses';
 import { TexturePress } from './press';
 import { SunShadow, draw } from './sun';
 import { clearFilm, Kind, SurfaceFactory, type Batch } from './surfaces';
-import { FINEST, Governor, sharpness, type Tier } from './quality';
+import { FINEST, Governor, PICTURE, sharpness, type Tier } from './quality';
 import { View } from './view';
 import { levelsOf, pickLevel } from './lod';
 import { loadWorld, ROUND_STEPS, type Leaning } from './world';
@@ -168,7 +168,7 @@ class ShopRenderer implements Renderer {
 
   readonly clock: GpuClock;
   private readonly governor: Governor | null;
-  private most = 1;
+  private most = 1; private screen = 1; private pixels: number = PICTURE.full;
   private lastFrame = 0;
   private mode: 'play' | 'capture' | 'trial' = 'play';
   /** Everything is on the GPU. Until then the canvas stays black. */
@@ -235,8 +235,8 @@ class ShopRenderer implements Renderer {
   }
 
   resize(pageW: number, pageH: number, scale = 1, screen = 1): void {
-    const k = screen === 1 ? 1 : sharpness(pageW, pageH, screen), width = Math.round(pageW * k), height = Math.round(pageH * k);
-    this.most = scale; this.pageW = pageW; this.pageH = pageH;
+    const k = screen === 1 ? 1 : sharpness(pageW, pageH, screen, this.pixels), width = Math.round(pageW * k), height = Math.round(pageH * k);
+    this.most = scale; this.screen = screen; this.pageW = pageW; this.pageH = pageH;
     if (width !== this.outW || height !== this.outH) {
       this.outW = width; this.outH = height;
       this.three.setSize(width, height, false);
@@ -478,7 +478,7 @@ class ShopRenderer implements Renderer {
     this.pass.taa.run(r, now);
     this.history = [last, now];
 
-    clock.mark('lens and film');
+    clock.mark('lens');
     this.post(now.textures[1]!, paused ? 0 : shutter);
     clock.end();
     if (options.overlay) this.physics.draw(r, options.overlay);
@@ -500,13 +500,17 @@ class ShopRenderer implements Renderer {
     if (this.world !== world) return;
     this.world = play.world; this.open = true; this.mode = 'trial';
     play.frames.forEach((f, i) => { if (i) this.mirrorsDirty = true; this.render(f, play.camera, { overlay: play.overlay }); });
-    this.governor?.try(() => {
+    if (this.governor) {
+      const time = () => {
+        this.retier();
+        // The first frame of a new size also pays for its textures.
+        const times = [0, 1, 2, 3].map(() => { this.clock.drain(); const from = performance.now(); this.render(play.frames.at(-1)!, play.camera); this.clock.drain(); return performance.now() - from; });
+        return Math.min(...times.slice(1));
+      };
+      this.governor.try(time);
+      if (this.governor.strained && this.screen > 1) { this.pixels = PICTURE.small; this.resize(this.pageW, this.pageH, this.most, this.screen); this.governor.try(time); }
       this.retier();
-      // The first frame of a new size also pays for its textures.
-      const times = [0, 1, 2, 3].map(() => { this.clock.drain(); const from = performance.now(); this.render(play.frames.at(-1)!, play.camera); this.clock.drain(); return performance.now() - from; });
-      return Math.min(...times.slice(1));
-    });
-    this.retier();
+    }
     this.world = world; this.open = false; this.mode = 'play';
     this.resetHistory(); this.lastTime = NaN;
     r.setRenderTarget(null); r.clear();
@@ -589,10 +593,12 @@ class ShopRenderer implements Renderer {
       if (now === seen) into(this.pass.copy);
       this.over(last, [this.haze.motes, this.flash.plume, this.flash.embers]);
     }
+    this.clock.mark('glow');
     let from = now;
     this.bloom.forEach((k, i) => { d.uSource!.value = from; d.uFirst!.value = i === 0 ? 1 : 0; this.pass.down.run(r, k); from = k.texture; });
     this.pass.around.material.uniforms.uSource!.value = this.bloom[3]!.texture; this.pass.around.run(r, this.around);
     for (let i = this.bloom.length - 1; i > 0; i--) { up.uSource!.value = this.bloom[i]!.texture; this.pass.up.run(r, this.bloom[i - 1]!); }
+    this.clock.mark('film');
     t.uSource!.value = now; t.uBloom!.value = this.bloom[0]!.texture; t.uAround!.value = this.around.texture;
     this.pass.tone.run(r, null);
   }

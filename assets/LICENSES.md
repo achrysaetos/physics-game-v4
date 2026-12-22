@@ -87,3 +87,10 @@ Every picture on the people is painted by `assets/people/build/` from these. Hai
 | knitted_fleece | https://polyhaven.com/a/knitted_fleece | CC0 1.0 | people: fleece close-up |
 | brown_leather | https://polyhaven.com/a/brown_leather | CC0 1.0 | people: boots |
 | fabric_leather_01 | https://polyhaven.com/a/fabric_leather_01 | CC0 1.0 | people: boots, belts |
+
+## Code that ships in the page
+
+| Name | Source | License | Used for |
+|---|---|---|---|
+| three 0.188 | https://github.com/mrdoob/three.js | MIT | WebGL2 layer |
+| meshoptimizer 1.1.1 | https://github.com/zeux/meshoptimizer | MIT | simpler shapes for things far away |
