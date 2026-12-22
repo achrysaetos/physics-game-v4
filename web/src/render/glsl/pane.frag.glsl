@@ -45,20 +45,13 @@ void main() {
   if (uFlashOn > 0.0) { vec3 d = vWorld - uFlashPos; float r = length(d); lit += uFlashI / max(r * r, 0.01) * 0.08 * step(r, textureLod(uFlashDistance, d, 0.0).r + 0.05); }
   float F = 0.04 + 0.96 * pow(1.0 - nv, 5.0); F = 2.0 * F / (1.0 + F);
 
-  vec3 nn = n, add = vec3(0.0);
-  float crushed = 0.0;
+  float crushed = 0.0; vec4 crazed = vec4(-1.0);
   if (vState.x > 0.5) {
     vec2 c = q - vState.yz; float r = length(c);
     if (vInfo.z > 0.5) {
       if (r < vInfo.x * 1500.0) {
         Dice d = Dice(vState.yz, vDice.x, vDice.y);
-        ivec2 die = diceAt(d, q); vec3 id; diceSite(d, die, id);
-        float pxw = length(fwidth(q));
-        float crack = mix(1.0 - smoothstep(0.0, 0.0003 + pxw, diceJoint(d, die, q)), 0.55, saturate(pxw / vDice.x * 0.9 - 0.4));
-        nn = normalize(n + (id - 0.5) * 0.30);
-        float glint = pow(saturate(dot(reflect(v, nn), uSunDir)), 220.0) * 30.0 + pow(saturate(dot(refract(v, -faceforward(nn, v, nn) * -1.0, 0.9), uSunDir)), 60.0) * 1.5;
-        crushed = saturate(0.30 + 0.65 * crack + 0.4 * exp(-r * 60.0));
-        add += uSunE * sun * glint * 0.06;
+        crazed = diceLight(d, diceAt(d, q), vLocal, qrot(vec4(-vQuat.xyz, vQuat.w), v), vNl, vHalf.z, vQuat, vWorld, sun, here * uProjInfo.y * 2.0 * uRes.w, 0.0);
       }
     } else {
       float a = atan(c.y, c.x), k = 11.0 + floor(vState.w * 6.0);
@@ -70,12 +63,13 @@ void main() {
       if (r < 0.007) discard;
     }
   }
-  vec3 env = probeRadiance(vWorld, reflect(v, nn), 0.05 + dirt * 0.25);
-  if (uFlashOn > 0.0) env += giRadiance(uFlashGi, vWorld, reflect(v, nn));
-  vec3 L = lit * cover + env * F * (1.0 - cover) + add;
+  vec3 env = probeRadiance(vWorld, reflect(v, n), 0.05 + dirt * 0.25);
+  if (uFlashOn > 0.0) env += giRadiance(uFlashGi, vWorld, reflect(v, n));
+  vec3 L = lit * cover + env * F * (1.0 - cover);
   float hide = 1.0 - (1.0 - cover) * (1.0 - F) * 0.94;
   vec3 broken = (uSunE * sun * (dustPhase(through) * 0.5 + 0.05) + ambient / PI * 0.8 + (front > 0.5 ? uSkyE * 0.4 : vec3(0.0)));
   L = mix(L, broken, crushed); hide = mix(hide, 0.95, crushed);
+  if (crazed.a >= 0.0) { L = lit * cover + crazed.rgb * (1.0 - cover); hide = 1.0 - (1.0 - cover) * crazed.a; }
   if (front > 0.5 && zs >= 1.0) { L += outside(v) * (1.0 - hide); hide = 1.0; }
   o = vec4(L, hide);
 }

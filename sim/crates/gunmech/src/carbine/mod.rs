@@ -181,6 +181,7 @@ impl Carbine {
             let mut c = Cart::new(&s.cartridge, mag.rounds[0], mag.side, s.place(0.0).head - DVec2::Y * deep, DVec2::X);
             c.x = mag.side * s.magazine.half_width;
             c.v = -DVec2::Y * v;
+            self.k.welcome(&mut c);
             c
         });
         self.n = mag.n.saturating_sub(1);
@@ -196,6 +197,7 @@ impl Carbine {
     pub fn with_chambered(mut self, round: Round) -> Carbine {
         let mut c = Cart::new(&self.spec.cartridge, round, 1.0, p2(2.0e-5, 0.0), DVec2::X);
         c.hook = Hook::Under;
+        self.k.welcome(&mut c);
         self.loose[0] = Some(c);
         self.k.q[D::Ejector.at()] = 0.0;
         self.k.wake();

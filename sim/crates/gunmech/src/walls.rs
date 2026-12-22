@@ -1,7 +1,9 @@
 //! Ramps, chambers and bolt faces as lines of corners that the round parts of a cartridge slide on.
 
-use crate::cart::{p2, Cart};
+use crate::cart::{p2, radius, spot, Cart};
 use crate::events::{Hit, Hits};
+use crate::magazine::{hull, Column};
+use crate::spec::Cartridge;
 use glam::DVec2;
 
 /// A round feature of a cartridge: distance from the head, height over the axis, radius.
@@ -39,24 +41,46 @@ pub(crate) struct Walls<'a> {
     pub mu: f64,
 }
 
+/// Front and rear wall of the magazine, `sunk` below its seat, under a round near its mouth. The round can come
+/// to rest on the edge of the front one.
+pub(crate) fn throat(hits: &mut Hits, c: &mut Cart, ck: &Cartridge, col: &Column, sunk: f64) {
+    let edge = col.brim + col.down * sunk;
+    let back = col.across * (col.rear - col.lip.dot(col.across)) + col.lip + col.down * sunk;
+    if c.head().y.min(c.at(ck.nose_z, 0.0).y) > edge.y + ck.body_r {
+        return;
+    }
+    let front = [edge + col.down * 0.06, edge, edge + DVec2::X * 0.012];
+    let rear = [back + col.down * 0.002, back + col.down * 0.06];
+    let walls = Walls { origin: DVec2::ZERO, axis: DVec2::X, lines: &[&front, &rear], ride: Ride::FIXED, mu: 0.14 };
+    let long = c.len(ck);
+    let tip = if c.round.spent { (long, 0.0, 0.0) } else { (ck.nose_z, 0.0, ck.nose_r) };
+    let rim = ck.rim_r;
+    let mouth = ck.mouth_r;
+    let balls = [tip, (0.0, rim, 0.0), (0.0, -rim, 0.0), (ck.case_length, mouth, 0.0), (ck.case_length, -mouth, 0.0)];
+    let mut all = Presses::new();
+    walls.balls(c, balls.into_iter(), &mut all);
+    walls.edge(60, c, edge, -1.0, long - 0.0015, |t| if t < ck.shoulder_z { hull(ck, false, t) } else { radius(ck, c.round.spent, t) }, &mut all);
+    walls.press(hits, spot::THROAT, c, &all, |_| Hit::RoundRattle);
+}
+
 /// Deeper than this a feature belongs to some other wall.
 const DEEP: f64 = 0.0035;
 const MOST: usize = 16;
 
 pub(crate) struct Presses {
-    list: [(DVec2, DVec2, f64); MOST],
+    list: [(u32, DVec2, DVec2, f64); MOST],
     n: usize,
 }
 
 impl Presses {
     pub fn new() -> Presses {
-        Presses { list: [(DVec2::ZERO, DVec2::X, 0.0); MOST], n: 0 }
+        Presses { list: [(0, DVec2::ZERO, DVec2::X, 0.0); MOST], n: 0 }
     }
 
-    /// Contact at `p` with normal `n` toward the cartridge, both in the walls' own axes.
-    pub fn add(&mut self, p: DVec2, n: DVec2, pen: f64) {
+    /// Contact number `id` at `p` with normal `n` toward the cartridge, both in the walls' own axes.
+    pub fn add(&mut self, id: u32, p: DVec2, n: DVec2, pen: f64) {
         if pen > 0.0 && pen < DEEP && self.n < MOST {
-            self.list[self.n] = (p, n, pen);
+            self.list[self.n] = (id, p, n, pen);
             self.n += 1;
         }
     }
@@ -74,9 +98,10 @@ impl Walls<'_> {
 
     /// Round features on the walls and on the corners between them.
     pub fn balls(&self, c: &Cart, balls: impl Iterator<Item = Ball>, out: &mut Presses) {
-        for (t, u, r) in balls {
+        for (b, (t, u, r)) in balls.enumerate() {
             let p = self.local(c.at(t, u));
-            for line in self.lines {
+            for (l, line) in self.lines.iter().enumerate() {
+                let id = |i: usize| (b * 4 + l * 2 + (i & 1)) as u32;
                 // Beside an outer corner a feature is over two walls and rests on the nearer one.
                 let mut last: Option<(DVec2, f64)> = None;
                 for (i, w) in line.windows(2).enumerate() {
@@ -92,24 +117,25 @@ impl Walls<'_> {
                         let d = p - a;
                         let dist = d.length();
                         if dist < r && dist > 1.0e-6 && d.dot(a - line[i - 1]) > 0.0 && s < 0.0 {
-                            out.add(a, d / dist, r - dist);
+                            out.add(id(i), a, d / dist, r - dist);
                         }
                     }
                     match last {
-                        Some((n, deep)) if !(over && outer && deep > pen) => out.add(p - n * r, n, deep),
+                        Some((n, deep)) if !(over && outer && deep > pen) => out.add(id(i - 1), p - n * r, n, deep),
                         _ => {}
                     }
                     last = if over && !(outer && last.is_some_and(|l| l.1 <= pen)) { Some((nl, pen)) } else { None };
                 }
                 if let Some((n, pen)) = last {
-                    out.add(p - n * r, n, pen);
+                    out.add(id(line.len() - 2), p - n * r, n, pen);
                 }
             }
         }
     }
 
     /// A corner of the walls against the side of a cartridge. `way` is 1 for a corner above it, -1 below.
-    pub fn edge(&self, c: &Cart, corner: DVec2, way: f64, long: f64, hull: impl Fn(f64) -> f64, out: &mut Presses) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn edge(&self, id: u32, c: &Cart, corner: DVec2, way: f64, long: f64, hull: impl Fn(f64) -> f64, out: &mut Presses) {
         let rel = self.world(corner) - c.head();
         let t = rel.dot(c.a);
         if t > 0.0 && t < long {
@@ -117,20 +143,20 @@ impl Walls<'_> {
             let pen = hull(t) - rel.dot(c.a.perp()) * way;
             // Nearer to the flat of the head than to the side, the corner has run into the head.
             if pen < t {
-                out.add(corner, p2(n.dot(self.axis), n.dot(self.axis.perp())), pen);
+                out.add(id, corner, p2(n.dot(self.axis), n.dot(self.axis.perp())), pen);
             }
         }
     }
 
     /// Put the contacts on the cartridge. Returns the load on the coordinate that carries the walls.
-    pub fn press(&self, hits: &mut Hits, c: &mut Cart, all: &Presses, hit: impl Fn(DVec2) -> Hit) -> f64 {
+    pub fn press(&self, hits: &mut Hits, spot: u32, c: &mut Cart, all: &Presses, hit: impl Fn(DVec2) -> Hit) -> f64 {
         let mut load = 0.0;
-        for &(p, nl, pen) in &all.list[..all.n] {
+        for &(id, p, nl, pen) in &all.list[..all.n] {
             let n = self.axis * nl.x + self.axis.perp() * nl.y;
             let at = self.world(p);
             let j = self.ride.jac(at);
             let jn = j.dot(n);
-            let f = c.contact(hits, hit(p), at, n, pen, j * self.ride.v, jn * jn * self.ride.inv, self.mu);
+            let f = c.contact(hits, spot + id, hit(p), at, n, pen, j * self.ride.v, jn * jn * self.ride.inv, self.mu);
             load -= f.dot(j);
         }
         load

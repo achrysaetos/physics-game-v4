@@ -12,6 +12,7 @@ uniform vec2 uJitter;        // clip-space offset
 uniform float uTime;
 uniform float uExposure;
 uniform int uFrame;
+uniform ivec4 uEffort;       // steps through the air, occlusion slices, taps in the sun's edge, taps in the lens blur
 
 float linearDepth(float d) { return uProjInfo.z * uProjInfo.w / (uProjInfo.w - d * (uProjInfo.w - uProjInfo.z)); }
 vec3 worldAt(vec2 uv, float d) {

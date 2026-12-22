@@ -59,7 +59,7 @@ LOOKS = {
         legs=dict(drape=dict(fabric="twill", length_extra=-.012, hem=.46, knee=.47, thigh_ease=.050, hip_ease=.050, seed=6), material="cloth_jeans", extras=dict(sheen=.2), detail=("canvas", .25, .7),
                   paint=lambda c, i: C.denim(c, i, dark=(.125, .092, .055), light=(.245, .195, .130), thread=(.24, .19, .12), wear=.35, dirt=.6, asset="rough_linen", tile_m=.25, twill=.3, whisker=.10, seed=32)),
         top=dict(drape=dict(fabric="shirting", collar={}, split=.070, ease=.150, tucked=False, length=.770, seed=13,
-                            sleeve=dict(bicep=.455, elbow=.395, wrist=.330, cuff=.258, cuff_h=.062, extra=.014)),
+                            sleeve=dict(bicep=.455, elbow=.390, wrist=.316, cuff=.238, cuff_h=.062, extra=.014)),
                  sew=dict(pockets=("l", "r")), material="cloth_shirt", extras=dict(sheen=.22), detail=("denim", .30, .5), button=(.50, .48, .44),
                  paint=lambda c, i: C.shirting(c, i, dye=(.105, .150, .205), thread=(.40, .38, .34), wear=.6, dirt=.45, seed=24)),
     ),
@@ -79,7 +79,7 @@ LOOKS = {
     ),
     # dark green knit, brown trousers, grey hair and beard
     "p05": dict(
-        skin=dict(photo=CAUC_OLD, paint=dict(tone=(.440, .262, .182), beard=.9, hair=(.20, .19, .18), dirt=.35, age=.95, seed=61, freckle=.8, scalp_dark=.75)),
+        skin=dict(photo=CAUC_OLD, paint=dict(tone=(.440, .262, .182), beard=.9, hair=(.20, .19, .18), dirt=.35, age=.95, seed=61, freckle=.8, scalp_dark=1.0)),
         eyes=dict(colour=(.120, .150, .170), inner=(.150, .130, .080), seed=9, bloodshot=.7),
         hair=dict(style="short", colour=(.095, .083, .073), grey=.72, seed=61, tune=dict(top=.025, front=.029, lift=(12, 10)), beard=dict(length=.0120, count=2300), brows=dict(count=260, thick=1.1, length=.0105)),
         belt=False,
