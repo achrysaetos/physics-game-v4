@@ -4,6 +4,8 @@ import lightChunk from './glsl/light.glsl?raw';
 import probesChunk from './glsl/probes.glsl?raw';
 import airborneChunk from './glsl/airborne.glsl?raw';
 import postChunk from './glsl/post.glsl?raw';
+import holdChunk from './glsl/hold.glsl?raw';
+import meterFs from './glsl/meter.frag.glsl?raw';
 import lightingFs from './glsl/lighting.frag.glsl?raw';
 import faceChunk from './glsl/face.glsl?raw';
 import sunMaskFs from './glsl/sunmask.frag.glsl?raw';
@@ -143,12 +145,14 @@ class ShopRenderer implements Renderer {
   private history!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private bloom: THREE.WebGLRenderTarget[] = [];
   private leaning: Leaning[] = [];
+  private meters = [0, 1].map(() => target(1, 1, [{ type: THREE.FloatType, filter: THREE.NearestFilter }])) as [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
+  private metered = false;
   private around!: THREE.WebGLRenderTarget; private near!: THREE.WebGLRenderTarget;
   private picture!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private tiles!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private occlusion!: THREE.WebGLRenderTarget; private air!: THREE.WebGLRenderTarget;
 
-  private readonly pass: Record<'ao' | 'aoFilter' | 'sunMask' | 'sunFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'copy' | 'dof' | 'near' | 'tiles' | 'motion' | 'down' | 'up' | 'around' | 'tone', Pass>;
+  private readonly pass: Record<'ao' | 'aoFilter' | 'sunMask' | 'sunFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'copy' | 'dof' | 'near' | 'tiles' | 'motion' | 'down' | 'up' | 'around' | 'meter' | 'tone', Pass>;
   private readonly tex: Record<'gAlbedo' | 'gNormal' | 'gMotion' | 'gIndirect' | 'gParams' | 'gDepth' | 'uAo' | 'uSun' | 'uRaw' | 'uLit' | 'uSsr' | 'uOcclusion' | 'uAir', THREE.IUniform<THREE.Texture | null>>;
   private readonly flash: Flash;
   private readonly haze: Air;
@@ -238,7 +242,8 @@ class ShopRenderer implements Renderer {
       down: new Pass('bloom-down', glsl(bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
       up: new Pass('bloom-up', glsl(bloomUpFs), { ...all, uSource: t(), uWeight: u(0.5) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
       around: new Pass('around', glsl(airborneChunk, aroundFs), { ...all, ...this.tex, ...this.veil.drawn, uSource: t() }),
-      tone: new Pass('tone', glsl(postChunk, airborneChunk, toneFs), { ...all, ...this.tex, ...this.veil.drawn, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
+      meter: new Pass('meter', glsl(holdChunk, meterFs), { uAround: t(), uWas: t(), uEase: u(1) }),
+      tone: new Pass('tone', glsl(postChunk, holdChunk, airborneChunk, toneFs), { ...all, uMeter: t(), ...this.tex, ...this.veil.drawn, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
     this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
@@ -655,10 +660,20 @@ class ShopRenderer implements Renderer {
     let from = now;
     this.bloom.forEach((k, i) => { d.uSource!.value = from; d.uFirst!.value = i === 0 ? 1 : 0; this.pass.down.run(r, k); from = k.texture; });
     this.pass.around.material.uniforms.uSource!.value = this.bloom[3]!.texture; this.pass.around.run(r, this.around);
+    this.read(r);
     for (let i = this.bloom.length - 1; i > 0; i--) { up.uSource!.value = this.bloom[i]!.texture; this.pass.up.run(r, this.bloom[i - 1]!); }
     this.clock.mark('film');
     t.uSource!.value = now; t.uBloom!.value = this.bloom[0]!.texture; t.uAround!.value = this.around.texture;
     this.pass.tone.run(r, null);
+  }
+
+  /** Reads the light in the picture, as a camera does, and opens or closes the lens a little for it. */
+  private read(r: THREE.WebGLRenderer): void {
+    const m = this.pass.meter.material.uniforms, [now, was] = this.meters;
+    m.uAround!.value = this.around.texture; m.uWas!.value = was.texture; m.uEase!.value = this.metered ? 0.06 : 1;
+    this.pass.meter.run(r, now);
+    this.pass.tone.material.uniforms.uMeter!.value = now.texture;
+    this.meters = [was, now]; this.metered = this.mode === 'play';
   }
 
   /** Gives every mesh as many triangles as its size on screen can show: at most a quarter of a pixel off. */
