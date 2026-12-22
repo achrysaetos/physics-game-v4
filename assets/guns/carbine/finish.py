@@ -4,7 +4,7 @@ import math
 import dims as d
 import furniture as fu
 import numpy as np
-from metals import brass, copper, pin, polymer, primer
+from metals import brass, copper, polymer, primer
 from noise import bump, fbm, step, streaks, value
 from skin import CARBON, DUST, STEEL, WORN
 
@@ -12,13 +12,14 @@ ANODIZE = np.array([0.070, 0.069, 0.071], np.float32)  # hard coat over aluminiu
 BARE = np.array([0.62, 0.615, 0.60], np.float32)
 NITRIDE = np.array([0.105, 0.105, 0.109], np.float32)
 EARTH = np.array([0.158, 0.118, 0.074], np.float32)
+PEBBLE = 0.62  # pebbles per mm
 BRASS_RUB = [0.50, 0.38, 0.19]
 
 
 def bright(s, amount, reach=0.0):
     """Hard coat worn off corners: first a grey polish, then in the worst spots bare aluminium."""
-    s.wear(np.clip(amount, 0, 1) * 0.85, ANODIZE * 2.6, 0.30, reach + 0.08)
-    s.wear(np.clip(amount, 0, 1) ** 1.5 * 0.9, BARE, 0.24, reach - 0.10)
+    s.wear(np.clip(amount, 0, 1) * 0.85, ANODIZE * 2.6, 0.30, reach + 0.14)
+    s.wear(np.clip(amount, 0, 1) ** 1.5 * 0.9, BARE, 0.24, reach - 0.04)
 
 
 def receiver(s):
@@ -32,7 +33,7 @@ def receiver(s):
     # The two halves and the hand guard took the dye a little differently.
     s.col *= np.where(frame & (y < -12.5) & (z > -190), 0.92, 1.0)[:, None]
     s.col *= np.where(frame & (z > 19.8), 1.05, 1.0)[:, None]
-    zone = np.full(len(x), 0.42)
+    zone = np.full(len(x), 0.62)
     zone += 0.40 * (z > 285) + 0.35 * ((y < -66) & (z > -90) & (z < -8))  # nose, mouth of the well
     zone += 0.35 * ((x < -14) & (z > -112) & (z < -78) & (y > -12) & (y < 14))  # deflector
     zone += 0.25 * (y > 30.5) + 0.4 * s.named("handle") + 0.4 * s.named("handle_latch") + 0.2 * (z < -188)
@@ -178,6 +179,16 @@ def small(s):
     s.dust(0.55)
 
 
+def pin(s):
+    """Phosphated pins, their ends rubbed bright round the rim by the punch that drove them."""
+    s.base(NITRIDE * 1.25, 0.40)
+    s.blast(0.004)
+    s.wear(0.9, STEEL * 0.8, 0.22, 0.12)
+    s.lay((np.abs(s.n[:, 0]) > 0.8) * step(0.45, 0.70, s.fine) * 0.4, STEEL * 0.7, 0.26)
+    s.grime(0.7)
+    s.dust(0.4)
+
+
 def sight(s):
     s.base(ANODIZE * 0.75, 0.52)
     s.blast(0.0045)
@@ -220,13 +231,16 @@ def furniture(s):
     frame = s.named("frame")
     e, k = fu.grip_plane(z, y)
     hold = frame & (z > -240) & (y < -40)
-    flat = np.minimum(np.minimum(k - 14, 86 - k), 60.0) * hold
-    field = step(0.0, 1.2, flat) * hold
-    # Pebbles: worn round, close together, deeper at the front and back.
-    cell = s.p @ np.array([[0.9, 0, 0], [0, 0.9 * math.cos(fu.TILT), -0.9 * math.sin(fu.TILT)], [0, 0.9 * math.sin(fu.TILT), 0.9 * math.cos(fu.TILT)]], np.float32).T
-    peb = pebbles(cell)
-    s.h += field * 0.16 * (peb - 1)
-    s.shade *= 1 - field * 0.40 * (1 - peb)
+    # A pebbled field all round between two slanted lines, framed by a groove.
+    slant = 0.35 * (e - 16)
+    rim = np.where(hold, np.minimum(k - 15 + slant, 84 - k - 0.4 * slant), -9.0)
+    s.h -= hold * 0.28 * bump(rim, 0.0, 0.45)
+    s.shade *= 1 - 0.35 * hold * bump(rim, 0.0, 0.45)
+    field = step(0.7, 1.3, rim)
+    c, t = PEBBLE * math.cos(fu.TILT), PEBBLE * math.sin(fu.TILT)
+    peb = pebbles(s.p @ np.array([[PEBBLE, 0, 0], [0, c, -t], [0, t, c]], np.float32).T)
+    s.h += field * 0.20 * (peb - 1)
+    s.shade *= 1 - field * 0.30 * (1 - peb)
     s.lay(field * step(0.75, 1.0, peb) * (0.25 + 0.4 * step(0.4, 0.7, s.broad)), EARTH * 1.12, 0.40)
     s.lay(field * (1 - peb) * 0.4, EARTH * 0.45, 0.75)
     # Edges burnished paler, long scuffs, and grey rub-off from the aluminium.

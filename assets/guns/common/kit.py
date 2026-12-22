@@ -114,7 +114,7 @@ AXES = {"x": ((0, 0, 1), (0, 1, 0), (-1, 0, 0)), "y": ((1, 0, 0), (0, 0, 1), (0,
 
 
 class Solid:
-    """Mesh with a material slot per face. `field` is the distance field its outside came from, with how far it has been moved."""
+    """Mesh with a material slot per face. `field` is what its outside came from (`sdf.Shaded`), with how far it has been moved."""
 
     def __init__(self, verts, faces, mats=None, field=None):
         self.v = np.asarray(verts, float).reshape(-1, 3)
@@ -395,7 +395,7 @@ def text(s, size, depth):
 
 # ---------- finishing ----------
 
-FIELDS = {}  # distance fields of the bodies made so far, a list for every node
+FIELDS = {}  # what the bodies made so far came from, a list for every node
 
 
 def finish(s, name, bevel=0.25, angle=40, segments=2, sharp=32):
@@ -408,7 +408,7 @@ def finish(s, name, bevel=0.25, angle=40, segments=2, sharp=32):
     bmesh.ops.dissolve_limit(bm, angle_limit=math.radians(0.4), verts=bm.verts, edges=bm.edges, delimit={"MATERIAL"})
     bm.to_mesh(ob.data)
     bm.free()
-    if bevel > 0 and not s.field:
+    if bevel > 0 and not (s.field and s.field[0].broken):
         m = ob.modifiers.new("bevel", "BEVEL")
         m.width = bevel
         m.segments = segments

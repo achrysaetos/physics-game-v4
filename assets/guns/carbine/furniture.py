@@ -53,6 +53,7 @@ def hand_guard():
     for z in (28.0, 36.5):
         cuts.append(rod("y", (0, z), 2.7, -40, -24, n=32))
     s = s - cuts
+    s.field = sdf.Extruded(out), np.zeros(3)
     return s.paint("receiver")
 
 
@@ -93,11 +94,13 @@ def grip():
     front = [(36.5, 96), (35.6, 84), (34.2, 66), (35.4, 50), (36.6, 38), (35.6, 27), (35.4, 16), (35.6, 4), (36.2, -8), (37.2, -20), (38.5, -40)]
     line = tidy([grip_point(*q) for q in spline(back, 6) + spline(front, 6)])
     shape = sdf.polygon(line, z, y)
-    shape = sdf.meet(sdf.meet(shape, y + 43.6, 0.4), k - 95.0, 3.0)
     mid = sdf.smooth((e + 2) / 16) * (1 - sdf.smooth((e - 20) / 18))
     half = 11.8 + 3.0 * mid + 0.9 * np.exp(-((k - 52) / 24) ** 2) - 1.2 * np.exp(-((k - 14) / 12) ** 2) * (1 - mid)
     edge = 9.0 - 1.5 * sdf.smooth((k - 80) / 15)
-    s = g.solid([(shape, np.maximum(half, 6.0), np.minimum(edge, half - 1.0), 0)])
+    half = np.maximum(half, 6.0)
+    # The rounding runs on under the receiver and into the heel, which are cut straight.
+    cut = lambda a: sdf.meet(sdf.meet(sdf.meet(shape, a - half, np.minimum(edge, half - 1.0)), y + 43.6, 0.4), k - 95.0, 2.0)
+    s = g.solid([(cut, half, 0, 0)])
     # Hollow, closed by a plug in the heel.
     room = [grip_point(*q) for q in ((6, 62), (28, 62), (28, 120), (6, 120))]
     return (s - prism("x", tidy(room), -9.0, 9.0)).paint("furniture")
@@ -131,25 +134,45 @@ def lock_ring():
 BUTT = d.grips["butt"][2]
 
 
+def slab(section, y, along, r):
+    """Body with one cross-section, a closed outline of (x, y), between the ends that `along` gives as a distance."""
+    return lambda a: sdf.meet(sdf.polygon(section, np.full(y.shape, a, np.float32), y), along, r)
+
+
+def both(pts, seg=12):
+    """Outline from the corners of its left half, from the bottom up."""
+    return outline(pts + [(-x, y, r) for x, y, r in pts[::-1]], seg)
+
+
+SOCKET = (-404.0, 3.0)
+
+
 def stock():
-    """Sleeve on the tube, cheek line on top, a brace down to the toe with a window through it."""
-    g = sdf.Plane((BUTT + 2, -276), (-88, 28), 0.5)
+    """Sleeve on the tube, a butt with the cheek line, and a brace from its toe to the sleeve."""
+    g = sdf.Plane((BUTT + 4, -278), (-86, 28), 0.5)
     z, y = g.z, g.y
-    b = BUTT + 6.5
-    whole = sdf.polygon(outline([(b, 21.5, 3), (-318, 21.5, 14), (-290, 18.5, 3), (-290, -22.5, 4), (-318, -25.5, 20), (-352, -33.0, 26), (-398, -66.0, 24), (b, -80.5, 3)], 18), z, y)
-    window = sdf.polygon(outline([(b + 15, -22.5, 5), (-352, -22.5, 5), (-404, -57.0, 5), (b + 15, -61.5, 5)], 12), z, y)
-    whole = sdf.meet(whole, -window, 1.5)
-    # Full width round the tube, slim in the brace, wide again at the butt.
-    at_tube = 1 - sdf.smooth((np.abs(y) - 13.0) / 15.0)
-    at_butt = 1 - sdf.smooth((z - b - 4) / 26)
-    half = 9.0 + 9.6 * np.maximum(at_tube, 0.62 * at_butt)
-    edge = 2.4 + 9.0 * at_tube * sdf.smooth((np.abs(y) - 2) / 10)
-    s = g.solid([(whole, half, np.minimum(edge, half - 1.0), 0)])
+    b, front = BUTT + 6.5, -291.0
+    sleeve = slab(both([(13.0, -22.5, 5), (18.6, -9.0, 9), (18.6, 9.0, 9), (12.5, 21.5, 6)]), y, np.abs(z - (b + front) / 2) - (front - b) / 2, 1.2)
+    butt = slab(both([(12.4, -80.5, 8), (15.4, 21.5, 9)]), y, np.abs(z - b - 7.5) - 7.5, 1.6)
+    brace = sdf.polygon(outline([(b + 2, -10), (-300, -10), (-300, -22.5, 1), (-318, -26.5, 24), (-352, -34.0, 26), (-398, -67.0, 24), (b + 9, -80.5, 3), (b + 2, -80.5)], 18), z, y)
+    window = sdf.polygon(outline([(b + 15, -22.5, 5), (-354, -22.5, 6), (-404, -58.0, 6), (b + 15, -62.5, 5)], 12), z, y)
+    s = g.solid([(sleeve, 18.6, 0, 0), (butt, 15.4, 0, 3.0), (sdf.meet(brace, -window, 1.0), 7.2, 2.6, 4.0)])
     cuts = [rod("z", (0, 0), 14.75, TUBE_END - 1.0, -270, n=96), box(-5.4, 5.4, -21.0, -12, TUBE_END - 1, -270)]
-    # Lever of the stock's lock, and a sling slot.
+    # Lever of the stock's lock, seats of the sling sockets, and a long panel on both sides.
     cuts.append(prism("x", outline([(-336, -40), (-336, -24.5, 2), (-300, -21.0, 2), (-300, -40)], 4), -6.4, 6.4))
-    cuts.append(prism("x", [(q, v - 5) for q, v in slot(-398, 24, 5.5)], -40, 40) & box(-40, 40, -40, 40, -420, TUBE_END - 6))
+    cuts.append(rod("x", SOCKET, 7.0, -30, 30, n=64))
+    for side in (1, -1):
+        cuts.append(prism("x", outline([(-388, -6.5, 3), (-306, -6.5, 3), (-298, 6.5, 3), (-388, 6.5, 3)], 8), *sorted((side * 17.9, side * 30))))
     return (s - cuts).paint("furniture")
+
+
+def sockets():
+    """Steel cups for a sling's push button, one on each side."""
+    out = []
+    for side in (1, -1):
+        cup = [(0, 0), (0, 6.95), (18.2, 6.95), (18.6, 6.5), (18.6, 5.2), (18.2, 4.8), (16.4, 4.8), (16.4, 5.5), (14.6, 5.5), (14.6, 4.8), (8.0, 4.8), (8.0, 0)]
+        out.append(lathe("x", [(side * h, r) for h, r in cup], SOCKET, 64).paint("small"))
+    return out
 
 
 def stock_lever():
