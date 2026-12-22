@@ -56,7 +56,7 @@ export const EVENT = {
 export interface PersonView {
   /** 22 x 7: joint centre xyz, rotation from rest xyzw. */
   bones: Float32Array;
-  /** Curl 0..1: thumb, index, middle, ring, little of the left hand, then the right. */
+  /** Bend in radians of the three joints of thumb, index, middle, ring and little finger, left hand, then right: 30. */
   fingers: Float32Array;
   /** lids, jaw, grimace, gaze yaw, gaze pitch, pallor. */
   face: Float32Array;
@@ -67,7 +67,7 @@ export interface PersonView {
   wounds?: Float32Array;
 }
 
-/** (1 + parts) x 7: the frame's pose, then each part in the order of `parts` in the gun's spec. */
+/** (1 + parts) x 7: the frame's pose, then each part in the order of `parts` in the gun's spec. A part with rotation 0, 0, 0, 0 is not there: a magazine on the floor is a gun of which only that is left. */
 export type GunView = Float32Array;
 
 export interface AirGrid {
@@ -221,12 +221,16 @@ export interface RenderOptions {
   haze?: number;
   /** 0 lets the wall stand, 1 cuts it away; left out, the camera decides. */
   cut?: Partial<Record<CutGroup, number>>;
+  /** Points the inner wall must not hide. It is cut away while it stands before one of them. */
+  keep?: Vec3[];
   /** Development timings. Never for the player's view. */
   perf?: boolean;
   debug?: DebugView;
 }
 export type DebugView =
-  | 'albedo' | 'normal' | 'rough' | 'irradiance' | 'ao' | 'sun' | 'velocity' | 'ssr' | 'air' | 'flash';
+  | 'albedo' | 'normal' | 'rough' | 'irradiance' | 'ao' | 'sun' | 'velocity' | 'ssr' | 'air' | 'flash'
+  /** The finished picture before the film: (log2(exposed light) + 10) / 16 in each channel. */
+  | 'linear';
 
 /** What lies under a pixel. Glass panes are looked through, as an eye would. */
 export interface PickResult {

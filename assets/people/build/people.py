@@ -14,6 +14,8 @@ import clothes as Cl
 import clothpaint as C
 import fit
 import flesh as Fl
+import foldmap as Fm
+import folds as Fo
 import garb as G
 import glb
 import leather as Le
@@ -61,6 +63,17 @@ class Person:
         legs = G.legs(self.form, **lk["legs"]["drape"])
         top = G.top(self.form, under=legs, **lk["top"]["drape"])
         return legs, top
+
+    def cloth(self, kind):
+        """Garment, fabric and the solids it hangs over, as the fold simulation needs them."""
+        legs, top = self.drape()
+        if kind == "legs":
+            return legs, self.look["legs"]["drape"].get("fabric", "denim"), ()
+        return top["shirt"], self.look["top"]["drape"].get("fabric", "shirting"), (G.waistband(self.form, legs, self.form.J["thigh_l"][1] + .108 * self.form.k),)
+
+    def fold(self, kind, key):
+        g, fabric, solids = self.cloth(kind)
+        return Fo.posed(self.form, self.Wb, kind, key, g, fabric, solids)
 
 
 def ambient(sheets, meshes, reach=.05, rays=32):
@@ -115,9 +128,12 @@ def sheet_weights(P, sheets, low, groups):
 def clothes_stage(P):
     f, lk = P.form, P.look
     legs, top = P.drape()
-    js, jg, ji = Cl.jeans(f, legs, **lk["legs"].get("sew", {}))
-    ss, sg, si = getattr(Cl, lk["top"].get("make", "shirt"))(f, top, **lk["top"].get("sew", {}))
+    sew = dict(legs=lambda d: Cl.jeans(f, d["legs"], **lk["legs"].get("sew", {})), top=lambda d: getattr(Cl, lk["top"].get("make", "shirt"))(f, d, **lk["top"].get("sew", {})))
+    worn = dict(legs={"legs": legs}, top=top)
+    js, jg, ji = sew["legs"](worn["legs"])
+    ss, sg, si = sew["top"](top)
     around = scene_meshes(P, js + ss)
+    Fo.ahead(f, P.id, {k: P.cloth(k)[:2] for k in ("legs", "top")})
     for name, sheets, groups, info, look, rules in (
             ("legs", js, jg, ji, lk["legs"], [(lambda n: True, "leg", True)]),
             ("top", ss, sg, si, lk["top"], [(lambda n: n.startswith(("front", "back")), "trunk", True), (lambda n: n.startswith("sleeve"), "sleeve", True), (lambda n: n.startswith("collar"), "collar", False)])):
@@ -133,7 +149,9 @@ def clothes_stage(P):
         im = P.images(name, d)
         W = sheet_weights(P, sheets, low, rules)
         m = d["mesh"]
-        P.put(name, [dict(name=name, material=look["material"], v=m["P"], n=m["N"], uv=m["UV"], t=m["T"], W=W[m["src"]], images=im, extras=look.get("extras", {}) | detail(look, width))])
+        fold = Fm.targets(f, P.Wb, name, worn[name], P.cloth(name), lambda g, k=name: sew[k](g)[0], low["grid"][m["src"]], m["N"], W[m["src"]])
+        P.put(name, [dict(name=name, material=look["material"], v=m["P"], n=m["N"], uv=m["UV"], t=m["T"], W=W[m["src"]], images=im, extras=look.get("extras", {}) | detail(look, width),
+                          fold=fold, drive=Fm.drive(f, name))])
         print(f"{name}: {len(low['t'])} triangles, atlas {width:.2f} m, {width / c.size * 1e3:.2f} mm a pixel, {time.time() - t0:.0f} s", flush=True)
 
 
@@ -243,7 +261,7 @@ def glb_stage(P, path=None):
                 mats[key] = g.material(d["material"], im.get("color"), im.get("normal"), im.get("orm"), d.get("factor", (1, 1, 1, 1)), d.get("rough", 1.0),
                                        d.get("metal", 1.0 if d["material"] == "boot" else 0.0), d.get("double", d["material"].startswith("cloth")), d.get("alpha"), d.get("extras") or None, d.get("cutoff", .5))
             i, w = Wt.top4(d["W"])
-            g.mesh(d["name"], mats[key], d["v"], d["n"], d["uv"], d["t"], i, w, morph=d.get("morph"))
+            g.mesh(d["name"], mats[key], d["v"], d["n"], d["uv"], d["t"], i, w, morph=d.get("morph"), fold=d.get("fold"), drive=d.get("drive"))
             tri += len(d["t"])
     path = path or f"{ROOT}/web/public/assets/people/{P.id}.glb"
     os.makedirs(os.path.dirname(path), exist_ok=True)

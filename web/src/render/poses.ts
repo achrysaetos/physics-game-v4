@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { DataTex, u } from './gl';
 import type { Batch } from './surfaces';
 
+const AXIS = new THREE.Vector3(), TURN = new THREE.Quaternion();
+
+/** A coil that is `from` metres of travel slack and `to` metres full: the travel of one part of a gun along an axis of another. */
+export interface Spring { part: number; on: number; axis: readonly [number, number, number]; from: number; to: number }
+
 /**
  * Every rigid moving thing, packed for the GPU: this frame's pose and the last one's, grouped so that
  * all copies of a mesh are one draw.
@@ -10,6 +15,8 @@ export class PoseTable {
   private readonly tex = new DataTex(1024, 4);
   readonly uniform = u<THREE.Texture>(this.tex.texture);
   private readonly groups = new Map<string, Batch[]>();
+  /** Springs by the key of their mesh. */
+  readonly springs = new Map<string, Spring>();
   private cursor = 0;
   private counts = new Map<string, number>();
 
@@ -17,6 +24,15 @@ export class PoseTable {
   batchesOf(key: string): readonly Batch[] { return this.groups.get(key) ?? []; }
   has(key: string): boolean { return this.groups.has(key); }
   batches(): Batch[] { return [...this.groups.values()].flat(); }
+
+  /** How far the spring drawn under `key` is squeezed, 0 to 1, in the gun whose poses are `g`. */
+  squeeze(key: string, g: Float32Array): number {
+    const s = this.springs.get(key); if (!s) return 0;
+    const a = s.on * 7, b = s.part * 7;
+    AXIS.set(...s.axis).applyQuaternion(TURN.set(g[a + 3]!, g[a + 4]!, g[a + 5]!, g[a + 6]!));
+    const run = (g[b]! - g[a]!) * AXIS.x + (g[b + 1]! - g[a + 1]!) * AXIS.y + (g[b + 2]! - g[a + 2]!) * AXIS.z;
+    return (run - s.from) / (s.to - s.from);
+  }
 
   begin(): void { this.cursor = 0; this.counts.clear(); }
 

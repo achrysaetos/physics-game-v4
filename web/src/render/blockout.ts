@@ -37,6 +37,25 @@ export function propGeometry(shapes: readonly PropShape[]): THREE.BufferGeometry
   return mergeGeometries(shapes.map(shapeGeometry)) ?? new THREE.BoxGeometry(0.1, 0.1, 0.1);
 }
 
+/** What a level slice through the walls shows: one flat rectangle per solid, which the shader lifts to the height of the cut. */
+export function roomCaps(room: RoomSpec): { geometry: THREE.BufferGeometry; material: string; cut: CutGroup }[] {
+  const groups = new Map<string, { material: string; cut: CutGroup; position: number[]; span: number[] }>();
+  for (const s of room.solids) {
+    if (s.shape !== 'box' || !s.cut || s.cut === 'ceiling' || s.cut === 'partition') continue;
+    const [w, h, d] = s.size!, [x, y, z] = s.pos ?? [0, 0, 0], key = `${s.cut}|${s.mat}`;
+    let g = groups.get(key);
+    if (!g) groups.set(key, (g = { material: s.mat, cut: s.cut, position: [], span: [] }));
+    for (const [i, k] of [[-1, -1], [-1, 1], [1, 1], [-1, -1], [1, 1], [1, -1]] as const) { g.position.push(x + (i * w) / 2, 0, z + (k * d) / 2); g.span.push(y - h / 2, y + h / 2); }
+  }
+  return [...groups.values()].map(({ material, cut, position, span }) => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(position.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+    geometry.setAttribute('aSpan', new THREE.Float32BufferAttribute(span, 2));
+    return { geometry, material, cut };
+  });
+}
+
 export interface RoomChunk { geometry: THREE.BufferGeometry; material: string; cut: CutGroup | null; grain: readonly [number, number, number] | undefined }
 export function roomChunks(room: RoomSpec): RoomChunk[] {
   const groups = new Map<string, { material: string; cut: CutGroup | null; grain: RoomChunk['grain']; parts: THREE.BufferGeometry[] }>();

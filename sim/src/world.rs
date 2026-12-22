@@ -1,10 +1,15 @@
 use crate::body::*;
 use crate::contact::*;
+use crate::damage::Damage;
+use crate::debris::Debris;
 use crate::events::*;
 use crate::grid::Grid;
+use crate::gun::{self, Gun, LooseMag, LooseRound};
 use crate::joint::*;
 use crate::math::*;
 use crate::person::Person;
+use crate::specks::Specks;
+use crate::air::Air;
 use parry3d_f64::bounding_volume::{Aabb, BoundingVolume};
 use parry3d_f64::query::{Ray, ShapeCastOptions};
 use parry3d_f64::shape::SharedShape;
@@ -47,6 +52,13 @@ pub struct World {
     /// Contacts between sleepers, kept aside until something wakes.
     parked: Vec<Pair>,
     pub people: Vec<Person>,
+    pub guns: Vec<Gun>,
+    pub rounds: Vec<LooseRound>,
+    pub mags: Vec<LooseMag>,
+    /// Bodies that pass through each other for now: a hand and what it is closed round, a magazine at its well.
+    apart: Vec<(u32, u32)>,
+    /// The last few shots, for ears.
+    pub bangs: Vec<crate::person::instinct::Bang>,
     pub events: Vec<Event>,
     pub record_events: bool,
     pub rng: Rng,
@@ -55,10 +67,25 @@ pub struct World {
     awake_joints: Vec<u32>,
     statics: Arc<Grid>,
     sleepers: Arc<Grid>,
+    /// Awake bodies, kept only while something small is about that may meet them.
+    movers: Arc<Grid>,
+    tracking: bool,
     grid_dirty: bool,
     sleep_dirty: bool,
     next_group: u32,
+    pub damage: Damage,
+    pub debris: Debris,
+    pub specks: Specks,
+    pub air: Air,
+    /// The player's hold on something, an index into `holds`.
+    pub hand: Option<u32>,
+    /// Contacts that ended their first few milliseconds during this step.
+    pub knocks: Vec<Knock>,
 }
+
+/// A hard landing: normal impulse, speed and the lighter mass.
+#[derive(Clone, Copy, Debug)]
+pub struct Knock { pub a: u32, pub b: u32, pub ca: u32, pub cb: u32, pub ma: u16, pub mb: u16, pub pos: V3, pub n: V3, pub j: f64, pub v: f64, pub m: f64 }
 
 pub struct RayHit {
     pub t: f64,
@@ -67,14 +94,19 @@ pub struct RayHit {
     pub normal: V3,
 }
 
+/// How far inside a face a flying thing still counts as arriving at it, m.
+const SKIN: f64 = 0.004;
+
 impl World {
     pub fn new(mats: Vec<Material>) -> Self {
         let mut w = World {
             tick: 0, rates: Rates::at(6000.0), gravity: v3(0.0, -G, 0.0), mats: Arc::new(mats),
             kin: vec![], bodies: vec![], colliders: vec![], joints: vec![], holds: vec![], pairs: vec![], parked: vec![], people: vec![],
-            events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], awake_joints: vec![],
-            statics: Arc::new(Grid::default()), sleepers: Arc::new(Grid::default()),
+            guns: vec![], rounds: vec![], mags: vec![], apart: vec![],
+            bangs: vec![], events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], awake_joints: vec![],
+            statics: Arc::new(Grid::default()), sleepers: Arc::new(Grid::default()), movers: Arc::new(Grid::default()), tracking: false,
             grid_dirty: true, sleep_dirty: true, next_group: 1,
+            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), air: Air::default(), knocks: vec![], hand: None,
         };
         w.add_body(0.0, V3::ZERO, M3::ZERO, V3::ZERO, Q::IDENTITY, Tag::Static);
         w
@@ -110,8 +142,9 @@ impl World {
         let half = shape.as_cuboid().map(|c| c.half_extents);
         let local = Pose::from_parts(local.translation - com, local.rotation);
         let verts = shape.as_convex_polyhedron().map(|c| Arc::new(c.points().to_vec()));
+        let planes = shape.as_convex_polyhedron().map(|c| Arc::new(c.faces().iter().map(|f| (f.normal, f.normal.dot(c.points()[c.vertices_adj_to_face()[f.first_vertex_or_edge as usize] as usize]))).collect::<Vec<_>>()));
         let bb = shape.compute_local_aabb();
-        self.colliders.push(Collider { body, shape, local, mat, layer, mask, round: None, half, verts, bc: bb.center(), bh: bb.half_extents(), alive: true });
+        self.colliders.push(Collider { body, shape, local, mat, layer, mask, round: None, half, verts, bc: bb.center(), bh: bb.half_extents(), fibre: V3::ZERO, planes, ghost: false, alive: true });
         let id = (self.colliders.len() - 1) as u32;
         self.bodies[body as usize].colliders.push(id);
         if body == 0 { self.grid_dirty = true } else { self.sleep_dirty = true }
@@ -157,8 +190,39 @@ impl World {
         if body == 0 { self.grid_dirty = true } else { self.sleep_dirty = true }
         let touched: Vec<u32> = self.pairs.iter().filter(|p| p.ca == c || p.cb == c).map(|p| if p.ca == c { p.b } else { p.a }).collect();
         self.pairs.retain(|p| p.ca != c && p.cb != c);
+        self.list_active();
         for b in touched { self.wake(b); }
     }
+
+    /// Take a body out of the world for good. Its number is not used again.
+    pub fn remove_body(&mut self, b: u32) {
+        for c in self.bodies[b as usize].colliders.clone() { self.remove_collider(c); }
+        for t in self.holds.iter_mut().filter(|t| t.a == b || t.b == b) { t.alive = false; }
+        self.apart.retain(|p| p.0 != b && p.1 != b);
+        let bd = &mut self.bodies[b as usize];
+        bd.alive = false;
+        bd.awake = false;
+        let k = &mut self.kin[b as usize];
+        k.im = 0.0;
+        k.ii = M3::ZERO;
+        self.awake.retain(|&x| x != b);
+        self.sleep_dirty = true;
+    }
+
+    /// Bodies that are awake.
+    pub fn moving(&self) -> &[u32] { &self.awake }
+
+    pub fn keep_apart(&mut self, a: u32, b: u32) {
+        let p = (a.min(b), a.max(b));
+        if !self.apart.contains(&p) {
+            self.apart.push(p);
+            self.pairs.retain(|q| (q.a.min(q.b), q.a.max(q.b)) != p);
+            self.active.clear();
+            self.sleep_dirty = true;
+        }
+    }
+
+    pub fn let_meet(&mut self, a: u32, b: u32) { self.apart.retain(|p| *p != (a.min(b), a.max(b))); }
 
     pub fn sleep_now_dirty(&mut self) { self.sleep_dirty = true; }
 
@@ -223,7 +287,7 @@ impl World {
         self.sleep_dirty = true;
     }
 
-    fn collider_pose(&self, c: &Collider) -> Pose { body_pose(&self.kin[c.body as usize]) * c.local }
+    pub fn collider_pose(&self, c: &Collider) -> Pose { body_pose(&self.kin[c.body as usize]) * c.local }
 
     fn refresh_lists(&mut self) {
         if self.grid_dirty {
@@ -255,6 +319,7 @@ impl World {
 
     fn may_touch(&self, a: &Collider, b: &Collider) -> bool {
         if a.body == b.body || a.layer & b.mask == 0 || b.layer & a.mask == 0 { return false; }
+        if !self.apart.is_empty() && self.apart.contains(&(a.body.min(b.body), a.body.max(b.body))) { return false; }
         if let (Tag::Segment { person: p, seg: s }, Tag::Segment { person: q, seg: t }) = (self.bodies[a.body as usize].tag, self.bodies[b.body as usize].tag) {
             if p == q { return crate::person::self_collides(s, t); }
         }
@@ -289,6 +354,8 @@ impl World {
             }
         }
         boxes.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.2.cmp(&q.2)));
+        self.tracking = self.busy();
+        if self.tracking { self.movers = Arc::new(Grid::build(&boxes.iter().map(|b| (b.2, b.3)).collect::<Vec<_>>())); }
         let mut keys: Vec<(u64, u32, u32)> = Vec::with_capacity(boxes.len() * 4);
         let mut add = |w: &World, c: u32, d: u32| {
             let (lo, hi) = if c < d { (c, d) } else { (d, c) };
@@ -335,22 +402,47 @@ impl World {
             out = live;
         }
         self.pairs = out;
+        self.list_active();
+    }
+
+    fn list_active(&mut self) {
         self.active.clear();
         for (i, p) in self.pairs.iter().enumerate() {
             if !p.pts.is_empty() && (self.bodies[p.a as usize].awake || self.bodies[p.b as usize].awake) { self.active.push(i as u32); }
         }
     }
 
+    /// Bullets, pieces or specks are in the air.
+    fn busy(&self) -> bool { !self.damage.idle() || self.debris.moving() > 0 || self.specks.moving() > 0 }
+
     pub fn step(&mut self) {
         let h = self.rates.h;
+        crate::person::instinct::look_about(self);
         let mut people = std::mem::take(&mut self.people);
         for p in people.iter_mut() { p.update(self); }
         self.people = people;
+        gun::step(self);
         if self.tick % self.rates.collide == 0 || self.sleep_dirty || self.grid_dirty { self.collide(); }
         self.solve(h);
         self.tick += 1;
         if self.tick % ((0.02 / h) as u64).max(1) == 0 { self.rest(0.02); }
         if self.record_events && self.tick % ((h.recip() / 240.0) as u64).max(1) == 0 { self.slides(); }
+        if !self.tracking && self.busy() { self.collide(); }
+        let mut d = std::mem::take(&mut self.damage);
+        d.step(self);
+        self.damage = d;
+        let mut c = std::mem::take(&mut self.debris);
+        c.step(self);
+        self.debris = c;
+        let mut s = std::mem::take(&mut self.specks);
+        s.step(self);
+        // Anything thrown up while they were being moved joins them now.
+        for x in std::mem::take(&mut self.specks).all { s.add(self.tick, x); }
+        self.specks = s;
+        let mut a = std::mem::take(&mut self.air);
+        a.step(self);
+        self.air = a;
+        if self.tracking && !self.busy() { self.movers = Arc::new(Grid::default()); self.tracking = false; }
     }
 
     fn solve(&mut self, h: f64) {
@@ -415,12 +507,13 @@ impl World {
             let (a, b) = (&kin[p.a as usize], &kin[p.b as usize]);
             p.finish(a, b, h);
             if p.hit_t > 0.003 {
-                if p.hit_v > 0.08 && self.record_events {
+                if p.hit_v > 0.08 {
                     let (ma, mb) = (self.bodies[p.a as usize].m, self.bodies[p.b as usize].m);
                     let m = if ma == 0.0 { mb } else if mb == 0.0 { ma } else { ma.min(mb) };
                     let at = p.pts.iter().find(|q| q.touching).unwrap_or(&p.pts[0]);
                     let pos = kin[p.a as usize].x + at.ra;
-                    self.events.push(Event::new(IMPACT, self.tick, p.a, p.b, p.ma, p.mb, pos, p.n, [p.hit_j, p.hit_v, m, 0.005]));
+                    if p.hit_v > 0.6 { self.knocks.push(Knock { a: p.a, b: p.b, ca: p.ca, cb: p.cb, ma: p.ma, mb: p.mb, pos, n: p.n, j: p.hit_j, v: p.hit_v, m }); }
+                    if self.record_events { self.events.push(Event::new(IMPACT, self.tick, p.a, p.b, p.ma, p.mb, pos, p.n, [p.hit_j, p.hit_v, m, 0.005])); }
                 }
                 p.hit_t = -1.0;
                 p.hit_v = 0.0;
@@ -513,6 +606,81 @@ impl World {
             let list: Vec<u32> = self.awake.iter().copied().filter(|&b| find(&mut root, b) == r).collect();
             self.put_to_sleep(&list);
         }
+    }
+
+    /// First collider a ray meets that `real(collider, distance)` accepts. `normal` is zero when it starts inside one.
+    /// Uses the lists of the last collision pass, so it is only for use between steps of a running world.
+    pub fn cast(&self, o: V3, d: V3, max: f64, real: impl Fn(u32, f64) -> bool) -> Option<RayHit> {
+        let mut best: Option<RayHit> = None;
+        let mut seen: arrayvec::ArrayVec<u32, 64> = arrayvec::ArrayVec::new();
+        let test = |c: u32, best: &mut Option<RayHit>| {
+            let col = &self.colliders[c as usize];
+            if !col.alive || col.ghost { return; }
+            let pose = self.collider_pose(col);
+            let lim = best.as_ref().map_or(max, |b| b.t);
+            let ray = Ray::new(o, d);
+            let Some(h) = col.shape.cast_ray_and_get_normal(&pose, &ray, lim, true) else { return };
+            let t = h.time_of_impact;
+            if t > lim || (best.is_some() && t >= lim) { return; }
+            let normal = if t > 1e-9 { h.normal } else {
+                // Leaving one solid must not count as entering it again.
+                if self.ray_out(c, o, d).map_or(true, |x| x.0 < 1e-3) { return; }
+                // Layers of a wall lie face to face, so what comes out of one starts a hair inside the next.
+                let (deep, n) = col.surface(pose.rotation.inverse() * (o - pose.translation));
+                let n = pose.rotation * n;
+                if deep > -SKIN && n.dot(d) < 0.0 { n } else { V3::ZERO }
+            };
+            if real(c, t) { *best = Some(RayHit { t, collider: c, body: col.body, normal }); }
+        };
+        // Long rays are looked up in short stretches, so that the grid stays useful.
+        let n = (max / 0.5).ceil().max(1.0) as usize;
+        for i in 0..n {
+            let (s, e) = (max * i as f64 / n as f64, max * (i + 1) as f64 / n as f64);
+            if best.as_ref().map_or(false, |b| b.t < s) { break; }
+            let (p, q) = (o + d * s, o + d * e);
+            let bb = Aabb::new(p.min(q) - V3::splat(1e-6), p.max(q) + V3::splat(1e-6));
+            for g in [&self.statics, &self.sleepers, &self.movers] {
+                g.query(&bb, |c| if !seen.contains(&c) { let _ = seen.try_push(c); test(c, &mut best); });
+            }
+        }
+        best
+    }
+
+    /// Colliders whose boxes meet this one, some of them more than once.
+    pub fn around(&self, bb: &Aabb, mut f: impl FnMut(u32)) {
+        for g in [&self.statics, &self.sleepers, &self.movers] { g.query(bb, &mut f); }
+    }
+
+    /// Distance to the far side of a collider and its outward normal, for a ray that starts inside it.
+    pub fn ray_out(&self, c: u32, o: V3, d: V3) -> Option<(f64, V3)> {
+        let col = &self.colliders[c as usize];
+        let pose = self.collider_pose(col);
+        if let Some(e) = col.half {
+            let r = pose.rotation.inverse();
+            let (p, v) = (r * (o - pose.translation), r * d);
+            let mut best = (f64::INFINITY, V3::ZERO);
+            for k in 0..3 {
+                if v[k].abs() < 1e-12 { continue; }
+                let t = (e[k] * v[k].signum() - p[k]) / v[k];
+                if t < best.0 { let mut n = V3::ZERO; n[k] = v[k].signum(); best = (t, n); }
+            }
+            return (best.0 >= 0.0 && best.0.is_finite()).then(|| (best.0, pose.rotation * best.1));
+        }
+        let h = col.shape.cast_ray_and_get_normal(&pose, &Ray::new(o, d), 100.0, false)?;
+        let n = if h.normal.dot(d) < 0.0 { -h.normal } else { h.normal };
+        Some((h.time_of_impact, n))
+    }
+
+    /// Is a small ball of the room's fabric at this point?
+    pub fn filled(&self, p: V3, r: f64) -> bool {
+        let mut any = false;
+        let bb = Aabb::new(p - V3::splat(r), p + V3::splat(r));
+        self.statics.query(&bb, |c| {
+            if any { return; }
+            let col = &self.colliders[c as usize];
+            any = col.shape.distance_to_point(&self.collider_pose(col), p, true) < r * 0.5;
+        });
+        any
     }
 
     pub fn ray(&mut self, o: V3, d: V3, max: f64, skip: impl Fn(&World, u32) -> bool) -> Option<RayHit> {

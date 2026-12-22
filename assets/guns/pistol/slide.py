@@ -2,7 +2,7 @@
 import math
 
 import dims as d
-from kit import arc, box, inset, lathe, outline, prism, rod
+from kit import arc, box, engrave, hull, inset, lathe, outline, prism, rod
 
 S = d.slide
 W = S.width / 2
@@ -55,6 +55,15 @@ def slide():
         for side in (1, -1):
             g = prism("y", [(side * (W + b + 0.02), a) for a, b in groove] + [(side * (W + 1), groove[-1][0]), (side * (W + 1), groove[0][0])], -10.6, 14)
             cuts.append(g.turned("x", -0.17, (0, -2, z)))
+    # A shorter set on the slimmed nose, and the maker's line on the left.
+    for i in range(6):
+        z = 82.0 + 2.15 * i
+        for side in (1, -1):
+            w = W - 1.1
+            g = prism("y", [(side * (w + b + 0.02), z + a) for a, b in ((-0.62, 0), (-0.18, -0.8), (0.42, -0.8), (0.62, 0))] + [(side * (w + 1), z + 0.62), (side * (w + 1), z - 0.62)], -11.4, -4.2)
+            cuts.append(g.turned("x", -0.17, (0, -8, z)))
+    for words, size, z, y in (("OSK  MODEL 26", 4.4, 14.0, -2.6), ("CAL. 9 x 19", 2.5, 14.0, -6.6)):
+        cuts.append(engrave(words, size, 0.16, (W, y, z), (0, 0, -1), (0, 1, 0)))
     # Glare lines along the top.
     for x in (-3.2, -1.6, 0, 1.6, 3.2):
         for lo, hi in ((36.5, 96), (-40, -3.5)):
@@ -84,21 +93,6 @@ def slide():
     s = s + [rail, lug]
     s = s - box(2.35, 4.75, -12, -4.9, -51, 3)
     return s.paint("slide")
-
-
-def hull(points):
-    """Convex outline."""
-    p = sorted(set((round(x, 5), round(y, 5)) for x, y in points))
-
-    def half(q):
-        out = []
-        for a in q:
-            while len(out) > 1 and (out[-1][0] - out[-2][0]) * (a[1] - out[-2][1]) - (out[-1][1] - out[-2][1]) * (a[0] - out[-2][0]) <= 0:
-                out.pop()
-            out.append(a)
-        return out[:-1]
-
-    return half(p) + half(p[::-1])
 
 
 def sights():

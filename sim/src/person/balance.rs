@@ -110,7 +110,7 @@ impl Balance {
     pub fn reset(&mut self) { *self = Balance { k: self.k, on: self.on, rng: self.rng.clone(), ..Default::default() }; }
 
     /// Height of the ground the loaded foot stands on, followed as steps go up or down.
-    fn feel_floor(&self, p: &Person, w: &World) -> f64 {
+    pub(super) fn feel_floor(&self, p: &Person, w: &World) -> f64 {
         let sole = p.def.joint(16).y;
         let h = [16, 20].map(|s| w.origin(p.seg[s]).y - sole);
         let l = [p.load[16] + p.load[17], p.load[20] + p.load[21]];

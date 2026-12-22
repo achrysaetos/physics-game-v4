@@ -265,7 +265,7 @@ impl Lane {
             self.want[i] = w;
             b.want[j].at_mut(x).set(l, w);
         }
-        for i in 0..3 { b.brace[i].set(l, track::brace(a[ACTS + i])); }
+        for (i, k) in [0, 1, 2, 0].into_iter().enumerate() { b.brace[i].set(l, track::brace(a[ACTS + k])); }
         let k = g.task;
         if self.t > self.next_push && self.push_left <= 0.0 && k.push > 0.0 {
             let r = &mut self.rng;

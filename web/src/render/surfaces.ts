@@ -44,6 +44,8 @@ export interface Surface {
   /** Close-up structure over a big map: brightness ratio / 2, normal x, normal y; repeats per unit of `uv`. */
   detail?: { map: THREE.Texture; repeat: readonly [number, number]; strength: number };
   morph?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
+  /** Blend targets of clothes: eight weights for the left half, eight for the right; normals follow positions in the texture. */
+  folds?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
   /** Where this mesh's own 0..1 UV square sits in its person's blood sheet: x, y, size. */
   bloodTile?: readonly [number, number, number];
 }
@@ -90,19 +92,22 @@ export class SurfaceFactory {
     if (has('uv')) defines.HAS_UV = '';
     if (has('color')) defines.HAS_COLOR = '';
     if (has('aLayer')) defines.LAYERED = '';
+    if (has('aSqueeze')) defines.SPRING = '';
+    if (has('aSpan')) defines.CAP = '';
     if (s.map) defines.MAP = '';
     if (s.alpha) defines.ALPHA = '';
     if (s.twoSided) defines.TWO_SIDED = '';
     if (placement.kind === 'static') { defines.STATIC = ''; defines.MARKS_WORLD = ''; }
     if (placement.kind === 'instanced') { defines.INSTANCED = ''; if (placement.marks) defines.MARKS_BODY = ''; }
     if (placement.kind === 'slotted') { defines.INSTANCED = ''; defines.SLOTTED = ''; }
-    if (placement.kind === 'skinned') { defines.SKINNED = ''; if (s.morph) defines.MORPH = ''; }
+    if (placement.kind === 'skinned') { defines.SKINNED = ''; if (s.morph) defines.MORPH = ''; if (s.folds) defines.FOLDS = ''; }
     const vertexOnly = { ...defines };
     if (s.normalMap && has('uv')) defines.NORMALMAP = '';
     if (s.orm) { defines.ORM = ''; if (s.ormAo) defines.ORM_AO = ''; }
     if (s.lightMap && has('uv1')) defines.LIGHTMAP = '';
     if (s.procedural) defines.PROCEDURAL = '';
-    if (s.cut) { defines.CUT = ''; if (s.cutMap) defines.CUT_MAP = ''; }
+    if (s.cut) defines.CUT = '';
+    if (s.cutMap) defines.CUT_MAP = '';
     if (s.detail && has('uv')) defines.DETAIL = '';
     const person = placement.kind === 'skinned' ? placement.person : 0;
     if (placement.kind === 'skinned' && s.bloodTile && has('uv')) defines.BLOOD = '';
@@ -118,11 +123,12 @@ export class SurfaceFactory {
       uDetail: u(s.detail?.map ?? null), uDetailInfo: u(new THREE.Vector3(...(s.detail?.repeat ?? [1, 1]), s.detail?.strength ?? 0)),
       uBase: base, uPerson: u(person), uKind: u(placement.kind === 'instanced' || placement.kind === 'slotted' ? placement.object : 0),
       uIndex: u(placement.kind === 'static' ? placement.id ?? 0 : 0), uBlood: this.blood(person), uBloodTile: u(new THREE.Vector3(...(s.bloodTile ?? [0, 0, 1]))),
+      ...(s.folds ? { uFolds: u(s.folds.texture), uFoldRows: u(s.folds.rows), uFoldWeight: s.folds.weights } : {}),
       uMorph: u(s.morph?.texture ?? null), uMorphRows: u(s.morph?.rows ?? 0), uMorphWeight: s.morph?.weights ?? u([0, 0, 0, 0, 0, 0, 0, 0]),
       ...(s.cut ? { uCut: this.cutPlanes[s.cut] } : {}),
     };
     const uniforms = { ...this.shared, ...own };
-    const side = s.twoSided || s.cut ? THREE.DoubleSide : THREE.FrontSide;
+    const side = s.twoSided ? THREE.DoubleSide : THREE.FrontSide;
     const make = (name: string, fs: string, d: Record<string, string>, extra: Uniforms, sd: THREE.Side) => new THREE.RawShaderMaterial({
       name, glslVersion: THREE.GLSL3, defines: d, uniforms: { ...uniforms, ...extra }, side: sd, blending: THREE.NoBlending,
       vertexShader: glsl(surfaceVs), fragmentShader: fs,

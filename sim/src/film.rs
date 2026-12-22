@@ -3,6 +3,8 @@ use crate::math::*;
 use crate::person::*;
 use crate::world::World;
 
+pub mod art;
+
 pub struct Film { pub w: usize, pub h: usize, pub eye: V3, pub look: V3, pub fov: f64, buf: Vec<u8>, z: Vec<f32> }
 
 /// Convex hull faces by brute force, wound outward.

@@ -7,6 +7,7 @@ uniform vec4 uRes;           // internal width, height, 1/width, 1/height
 uniform vec4 uProjInfo;      // tan(fovY/2)*aspect, tan(fovY/2), near, far
 uniform vec3 uCam;
 uniform vec3 uCamFwd;
+uniform vec3 uRoom;          // inside width, height, depth
 uniform vec2 uJitter;        // clip-space offset
 uniform float uTime;
 uniform float uExposure;

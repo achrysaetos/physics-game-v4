@@ -31,6 +31,8 @@ pub struct Solid {
     pub quat: [f64; 4],
     #[serde(default)]
     pub points: Vec<[f64; 3]>,
+    #[serde(default)]
+    pub grain: Option<[f64; 3]>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -84,12 +86,18 @@ pub fn load(w: &mut World, room: &Room) -> Placed {
             assert!(s.size.len() == 3, "solid {} needs a size or points", s.id);
             SharedShape::cuboid(s.size[0] * 0.5, s.size[1] * 0.5, s.size[2] * 0.5)
         };
-        out.solids.push(w.add_collider(0, shape, Pose::from_parts(arr(s.pos), quat(s.quat)), m, L_WORLD, u32::MAX));
+        let c = w.add_collider(0, shape, Pose::from_parts(arr(s.pos), quat(s.quat)), m, L_WORLD, u32::MAX);
+        if let Some(g) = s.grain { w.colliders[c as usize].fibre = quat(s.quat).inverse() * arr(g); }
+        out.solids.push(c);
     }
-    for p in &room.panes {
+    let mut damage = std::mem::take(&mut w.damage);
+    for (i, p) in room.panes.iter().enumerate() {
         let m = w.mat(&p.mat);
-        out.panes.push(w.add_static_box(arr(p.size) * 0.5, arr(p.pos), quat(p.quat), m));
+        let c = w.add_static_box(arr(p.size) * 0.5, arr(p.pos), quat(p.quat), m);
+        damage.add_pane(w, i, c);
+        out.panes.push(c);
     }
+    w.damage = damage;
     for (i, p) in room.props.iter().enumerate() {
         let m = w.mat(&p.mat);
         let mut shapes = vec![];

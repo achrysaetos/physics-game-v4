@@ -176,6 +176,8 @@ pub struct Sums {
     /// Outside force on each segment as a share of body weight, mean when divided by `steps`.
     pub load: [F; SEGS],
     pub peak: [F; SEGS],
+    /// The part of `load` that the first plane, the floor, carries.
+    pub floor: [F; SEGS],
     /// Sliding speed of each segment's contact, weighted by its load share.
     pub slip: [F; SEGS],
     /// Squared share of available muscle torque in use, summed over joints, and power given out over weight.
@@ -211,7 +213,8 @@ pub struct Batch {
     pub c: [V; JOINTS], pub cdot: [V; JOINTS], pub tau: [V; JOINTS],
     /// Where the nervous system wants each joint, and the same after activation lag.
     pub want: [V; JOINTS], pub lag: [V; JOINTS],
-    pub brace: [F; 3], pub brace_lag: [F; 3],
+    /// Left leg, trunk, arms, right leg.
+    pub brace: [F; 4], pub brace_lag: [F; 4],
     pub cap: [F; JOINTS],
     pub tired_neg: [V; JOINTS], pub tired_pos: [V; JOINTS],
     pub tone: F, pub vigor: F, pub reflex_gain: f32,
@@ -224,7 +227,7 @@ pub struct Batch {
     pub sums: Sums,
 }
 
-const SUMS: Sums = Sums { steps: 0.0, load: [F::ZERO; SEGS], peak: [F::ZERO; SEGS], slip: [F::ZERO; SEGS], effort: F::ZERO, power: F::ZERO, push: V::ZERO };
+const SUMS: Sums = Sums { steps: 0.0, load: [F::ZERO; SEGS], peak: [F::ZERO; SEGS], floor: [F::ZERO; SEGS], slip: [F::ZERO; SEGS], effort: F::ZERO, power: F::ZERO, push: V::ZERO };
 
 impl Batch {
     pub fn new(rates: Rates) -> Box<Self> {
@@ -243,7 +246,7 @@ impl Batch {
             kp0: zj, kd0: zj, tneg0: zj, tpos0: zj, vmax: [F::ONE; JOINTS], dry: [F::ZERO; JOINTS], rod_a: [V::ZERO; SEGS], rod_b: [V::ZERO; SEGS], rod_r: [F::ZERO; SEGS], bound: [F::ZERO; SEGS], weight: F::ONE,
             mu: [F::ONE; SEGS], hz: [F::of(45.0); SEGS], plane_n, plane_d: [F::ZERO; PLANES], planes: 1,
             x: [V::ZERO; SEGS], q: [Q::ONE; SEGS], v: [V::ZERO; SEGS], w: [V::ZERO; SEGS], rot: [r1; SEGS], ii: [S::ZERO; SEGS], force: [V::ZERO; SEGS], torque: [V::ZERO; SEGS], pushed: false,
-            c: zj, cdot: zj, tau: zj, want: zj, lag: zj, brace: [F::ONE; 3], brace_lag: [F::ONE; 3], cap: [F::ONE; JOINTS], tired_neg: zj, tired_pos: zj, tone: F::ONE, vigor: F::ONE, reflex_gain: 0.03,
+            c: zj, cdot: zj, tau: zj, want: zj, lag: zj, brace: [F::ONE; 4], brace_lag: [F::ONE; 4], cap: [F::ONE; JOINTS], tired_neg: zj, tired_pos: zj, tone: F::ONE, vigor: F::ONE, reflex_gain: 0.03,
             target: zj, kp: zj, kd: zj, tneg: zj, tpos: zj, past: vec![zj; ring], past_i: 0, link: [LINK; JOINTS], patch: vec![EMPTY; SEGS * PLANES], active: vec![], touch, touching: vec![], stale: true, sums: SUMS,
         })
     }
@@ -331,7 +334,7 @@ impl Batch {
             p.lt = off.keep3(p.lt); p.d = off.keep3(p.d); p.ls = off.keep(p.ls); p.da = off.keep(p.da); p.touching = p.touching.and(off);
         }
         for t in self.touch.iter_mut() { t.ln = off.keep(t.ln); t.on = t.on.and(off); }
-        for x in self.sums.load.iter_mut().chain(self.sums.slip.iter_mut()).chain(self.sums.peak.iter_mut()) { *x = off.keep(*x); }
+        for x in self.sums.load.iter_mut().chain(self.sums.slip.iter_mut()).chain(self.sums.peak.iter_mut()).chain(self.sums.floor.iter_mut()) { *x = off.keep(*x); }
         self.sums.effort = off.keep(self.sums.effort);
         self.sums.power = off.keep(self.sums.power);
         self.sums.push = off.keep3(self.sums.push);
@@ -353,7 +356,7 @@ impl Batch {
 
     fn activate(&mut self, dt: f32) {
         let k_lag = F::of(dt / 0.040);
-        for i in 0..3 { self.brace_lag[i] = (self.brace[i] - self.brace_lag[i]).mla(k_lag, self.brace_lag[i]); }
+        for i in 0..4 { self.brace_lag[i] = (self.brace[i] - self.brace_lag[i]).mla(k_lag, self.brace_lag[i]); }
         let root = self.brace_lag.map(|b| b.sqrt());
         let live = self.tone * self.vigor;
         let rg = self.tone * self.reflex_gain;
@@ -361,7 +364,7 @@ impl Batch {
         let (one, zero) = (F::ONE, F::ZERO);
         for i in 0..JOINTS {
             let s = i + 1;
-            let g = if s >= 14 { 0 } else if s <= 5 { 1 } else { 2 };
+            let g = if s >= 18 { 3 } else if s >= 14 { 0 } else if s <= 5 { 1 } else { 2 };
             let (b, br) = (self.brace_lag[g], root[g]);
             let iv = self.vmax[i].inv();
             for k in 0..3 {
@@ -841,6 +844,7 @@ impl Batch {
         p.ls = on.keep(p.ls);
         let share = j * (1.0 / hs) / self.weight;
         self.sums.load[s] += share;
+        if pl == 0 { self.sums.floor[s] += share; }
         self.sums.peak[s] = self.sums.peak[s].max(share);
         self.sums.slip[s] += share.min(F::of(1.5)) * vt.len().min(F::of(3.0));
         let k = F::of(1.0 / hs) / self.weight;

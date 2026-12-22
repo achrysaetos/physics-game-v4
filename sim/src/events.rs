@@ -3,7 +3,14 @@ use crate::math::*;
 pub const IMPACT: u32 = 1;
 pub const SLIDE: u32 = 2;
 pub const ROLL: u32 = 3;
+pub const MUZZLE: u32 = 4;
+pub const GUN_PART: u32 = 5;
+pub const BULLET_HIT: u32 = 6;
+pub const CRAZE: u32 = 8;
+pub const SHATTER: u32 = 9;
+pub const WOUND: u32 = 10;
 pub const BREATH: u32 = 11;
+pub const CLOTH: u32 = 12;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Event {
