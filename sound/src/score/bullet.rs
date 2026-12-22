@@ -44,6 +44,10 @@ pub(super) struct Ring {
     pub share: f32,
 }
 
+/// Bits of fired clay, and splinters still held at one end.
+const CLINKER: Ring = Ring { f: (1100.0, 4200.0), t60: (0.02, 0.09), share: 0.4 };
+const FIBRE: Ring = Ring { f: (450.0, 3000.0), t60: (0.026, 0.12), share: 0.35 };
+
 impl Ring {
     pub fn knock(&self, t: f32, w: f32, p: f32, rng: &mut Rng) -> Knock {
         let (f, t60) = (rng.log_range(self.f.0, self.f.1), rng.log_range(self.t60.0, self.t60.1));
@@ -72,9 +76,14 @@ pub(super) struct Hit {
 impl Hit {
     /// How long the bullet pushes on what it goes into. Wood holds on to it for longer than a sheet
     /// does, and for longer still the more it has to give.
-    fn stays(&self, wood: bool, rng: &mut Rng) -> f32 {
-        // Grain and knots differ more from spot to spot than a rolled sheet does.
-        let deep = if wood { 0.045 * self.size.max(0.4) * rng.spread(0.45) } else { 0.035 * rng.spread(0.25) };
+    fn stays(&self, family: Family, rng: &mut Rng) -> f32 {
+        let deep = match family {
+            // Grain and knots differ more from spot to spot than a rolled sheet does.
+            Family::Wood => 0.045 * self.size.max(0.4) * rng.spread(0.45),
+            // Gypsum goes on crumbling round the hole, and the paper tears.
+            Family::Board | Family::Paper => 0.09 * rng.spread(0.3),
+            _ => 0.035 * rng.spread(0.25),
+        };
         (deep / self.v).clamp(60e-6, 1e-3)
     }
 }
@@ -89,7 +98,6 @@ impl Engine {
         if self.lost(h.at, p) {
             return;
         }
-        let k = p * self.loud(p) * self.push_of(PUSH);
         let mut list = Vec::with_capacity(f.chips + f.after + 4);
         let knock = |t: f32, w: f32, p: f32, rng: &mut Rng| match f.ring {
             Some(ring) => ring.knock(t, w, p, rng),
@@ -98,24 +106,29 @@ impl Engine {
         // Stone or paste, nail or knot: no two spots give way at the same pace.
         let s = h.pace * rng.spread(0.28);
         let lift = f.dig * s * rng.range(0.7, 1.2);
-        list.push(Knock { t: lift, w: f.w * s, p: k, ..Default::default() });
+        list.push(Knock { t: lift, w: f.w * s, p: 1.0, ..Default::default() });
         // The crater does not lift in one piece.
         for i in 1..4 {
             let g = rng.range(0.2, 0.55) / i as f32;
-            list.push(Knock { t: lift * rng.range(0.6, 3.0), w: f.w * s * rng.range(0.4, 1.3), p: k * g, ..Default::default() });
+            list.push(Knock { t: lift * rng.range(0.6, 3.0), w: f.w * s * rng.range(0.4, 1.3), p: g, ..Default::default() });
         }
         for _ in 0..f.chips {
             let w = rng.log_range(f.fine.0, f.fine.1);
             let g = f.share * (w / f.fine.1).powf(0.6) * rng.spread(0.5) * if rng.next() & 3 == 0 { -1.0 } else { 1.0 };
-            list.push(knock(lift * 1.6 * rng.uni(), w * s, k * g, rng));
+            list.push(knock(lift * 1.6 * rng.uni(), w * s, g, rng));
         }
+        // All of these together reach the peak; one that comes later is held against it alone.
+        let whole = summit(&list);
+        list.iter_mut().for_each(|x| (x.p, x.ring) = (x.p / whole, x.ring / whole));
         for _ in 0..f.after {
             // Most follow at once, a few much later.
             let u = rng.expo().powf(1.7);
             let w = rng.log_range(f.fine.0 * 1.5, f.fine.1 * 2.0);
             let g = f.late / (1.0 + u).powf(1.3) * rng.spread(0.7) * if rng.next() & 1 == 0 { -1.0 } else { 1.0 };
-            list.push(knock(lift + f.tail * s.sqrt() * u, w * s, k * g, rng));
+            list.push(knock(lift + f.tail * s.sqrt() * u, w * s, g, rng));
         }
+        let k = p * self.loud(p) * self.push_of(PUSH);
+        list.iter_mut().for_each(|x| (x.p, x.ring) = (x.p * k, x.ring * k));
         self.add_knocks(Knocks::new([h.e; 3], h.t, list));
     }
 
@@ -182,12 +195,12 @@ impl Engine {
             return;
         }
         if body > 0 && lost > 2.0 && m.family != Family::Soft {
-            let len = h.stays(m.family == Family::Wood, rng);
+            let len = h.stays(m.family, rng);
             self.knock_loose(t, body, &m, mat, 1.0, h.j, len, at, rng.uni(), rng);
         }
         let name = self.inside(body, mat);
         match (m.family, name.as_str()) {
-            (_, "powder") => self.fracture(&h, &Fracture { p: 16.0, w: 260e-6, dig: 250e-6, chips: 24, fine: (30e-6, 220e-6), share: 0.35, after: 90, tail: 14e-3, late: 0.16, ring: None }, rng),
+            (_, "powder") => self.fracture(&h, &Fracture { p: 24.0, w: 260e-6, dig: 250e-6, chips: 24, fine: (30e-6, 220e-6), share: 0.35, after: 90, tail: 14e-3, late: 0.16, ring: None }, rng),
             (_, "furniture") => self.wood(&h, mat, &m, body, rng),
             (_, "tile") => self.tile(&h, &m, rng),
             (Family::Stone, _) => self.masonry(&h, &name, mat, &m, body, rng),
@@ -195,7 +208,7 @@ impl Engine {
             (Family::Metal, _) => self.metal(&h, mat, &m, body, rng),
             (Family::Wood, _) => self.wood(&h, mat, &m, body, rng),
             (Family::Glass, _) => self.pane_hit(&h, mat, name == "glass_annealed", rng),
-            (Family::Plastic, _) => self.fracture(&h, &Fracture { p: 14.0, w: 70e-6, dig: 90e-6, chips: 24, fine: (6e-6, 40e-6), share: 0.35, after: 10, tail: 3e-3, late: 0.12, ring: None }, rng),
+            (Family::Plastic, _) => self.fracture(&h, &Fracture { p: 22.0, w: 70e-6, dig: 90e-6, chips: 24, fine: (6e-6, 40e-6), share: 0.35, after: 10, tail: 3e-3, late: 0.12, ring: None }, rng),
             (Family::Soft, _) => self.soft_hit(&h, &name, rng),
         }
         if skipped && vout > 60.0 {
@@ -221,9 +234,9 @@ impl Engine {
     fn masonry(&mut self, h: &Hit, name: &str, mat: usize, m: &Mat, body: i32, rng: &mut Rng) {
         let less = if h.skipped { 0.6 } else { 1.0 };
         let f = match name {
-            "plaster" => Fracture { p: 38.0, w: 100e-6, dig: 130e-6, chips: 40, fine: (18e-6, 110e-6), share: 0.32, after: 100, tail: 9e-3, late: 0.16, ring: None },
-            "brick" => Fracture { p: 68.0, w: 42e-6, dig: 75e-6, chips: 60, fine: (5e-6, 42e-6), share: 0.40, after: 100, tail: 6e-3, late: 0.15, ring: None },
-            _ => Fracture { p: 78.0, w: 30e-6, dig: 60e-6, chips: 70, fine: (2.5e-6, 28e-6), share: 0.5, after: 100, tail: 5e-3, late: 0.13, ring: None },
+            "plaster" => Fracture { p: 90.0, w: 140e-6, dig: 170e-6, chips: 40, fine: (30e-6, 180e-6), share: 0.32, after: 100, tail: 14e-3, late: 0.14, ring: None },
+            "brick" => Fracture { p: 130.0, w: 50e-6, dig: 75e-6, chips: 60, fine: (9e-6, 60e-6), share: 0.40, after: 90, tail: 8e-3, late: 0.12, ring: Some(CLINKER) },
+            _ => Fracture { p: 170.0, w: 35e-6, dig: 60e-6, chips: 70, fine: (3e-6, 28e-6), share: 0.5, after: 110, tail: 7e-3, late: 0.14, ring: None },
         };
         self.fracture(h, &Fracture { p: f.p * less, ..f }, rng);
         if body <= 0 && h.lost > 20.0 {
@@ -249,16 +262,16 @@ impl Engine {
     }
 
     fn tile(&mut self, h: &Hit, m: &Mat, rng: &mut Rng) {
-        let f = Fracture { p: 64.0, w: 19e-6, dig: 30e-6, chips: 60, fine: (3e-6, 22e-6), share: 0.4, after: 80, tail: 8e-3, late: 0.16, ring: Some(Ring { f: (1800.0, 12_000.0), t60: (0.02, 0.16), share: 0.4 }) };
+        let f = Fracture { p: 150.0, w: 19e-6, dig: 30e-6, chips: 60, fine: (3e-6, 22e-6), share: 0.4, after: 80, tail: 8e-3, late: 0.1, ring: Some(Ring { f: (2200.0, 11_000.0), t60: (0.03, 0.3), share: 0.7 }) };
         self.fracture(h, &f, rng);
         let r = 2.9e-3 * h.lost.cbrt();
-        let s = Spill { rho: m.rho, mass: m.rho * 3.14 * r * r * 0.005, most: 0.6 * r, speed: 26.0, open: (0.3, 1.35), touch: 36e-6, ring: (55.0, 0.012), clings: 0.2 };
+        let s = Spill { rho: m.rho, mass: m.rho * 3.14 * r * r * 0.005, most: 0.6 * r, speed: 26.0, open: (0.3, 1.35), touch: 36e-6, ring: (55.0, 0.005), clings: 0.2 };
         self.spill(h.t, h.at, h.n, &s, rng);
     }
 
     fn board(&mut self, h: &Hit, mat: usize, m: &Mat, body: i32, rng: &mut Rng) {
         // Paper tears and gypsum crumbles: longer, duller breaks, few of them sharp.
-        let f = Fracture { p: 20.0, w: 110e-6, dig: 90e-6, chips: 30, fine: (24e-6, 140e-6), share: 0.35, after: 60, tail: 7e-3, late: 0.13, ring: None };
+        let f = Fracture { p: 45.0, w: 180e-6, dig: 120e-6, chips: 30, fine: (30e-6, 260e-6), share: 0.35, after: 70, tail: 20e-3, late: 0.15, ring: None };
         self.fracture(h, &f, rng);
         if body <= 0 {
             let (id, d, place) = self.part_at(h, mat, m);
@@ -266,8 +279,8 @@ impl Engine {
             let bays = (d[1] / 0.4).round().max(1.0);
             let bay = place[1] * bays;
             let id = id * 8 + bay.min(7.0) as i32 + 2000;
-            let p = Plate { a: d[0].min(2.4), b: d[1] / bays, h: d[2], rho: m.rho, e: [2.6e9, 2.1e9], held: [true; 2], eta: 0.032, leak: 20.0, baffled: true };
-            self.sound_out(h, id, [place[0], bay.fract().clamp(0.05, 0.95)], &p, (60.0, 16_000.0), h.stays(false, rng));
+            let p = Plate { a: d[0].min(2.4), b: d[1] / bays, h: d[2], rho: m.rho, e: [2.6e9, 2.1e9], held: [true; 2], eta: 0.045, leak: 20.0, baffled: true };
+            self.sound_out(h, id, [place[0], bay.fract().clamp(0.05, 0.95)], &p, (60.0, 16_000.0), h.stays(m.family, rng));
         }
         let r = 0.0045 + 2.4e-3 * h.lost.cbrt();
         let s = Spill { rho: m.rho, mass: m.rho * 3.14 * r * r * 0.007, most: 0.5 * r, speed: 14.0, open: (0.0, 0.9), touch: 260e-6, ring: (0.0, 0.0), clings: 0.4 };
@@ -276,19 +289,19 @@ impl Engine {
 
     fn metal(&mut self, h: &Hit, mat: usize, m: &Mat, body: i32, rng: &mut Rng) {
         // Metal parts without shattering: one hard edge, then the ring.
-        let f = Fracture { p: 30.0, w: 26e-6, dig: 40e-6, chips: 26, fine: (7e-6, 34e-6), share: 0.35, after: 12, tail: 1.5e-3, late: 0.08, ring: None };
+        let f = Fracture { p: 80.0, w: 26e-6, dig: 40e-6, chips: 26, fine: (7e-6, 34e-6), share: 0.35, after: 12, tail: 1.5e-3, late: 0.08, ring: None };
         self.fracture(h, &f, rng);
         if body > 0 {
             return;
         }
         let (id, d, place) = self.part_at(h, mat, m);
         // The bullet is through sooner, but the dent around the hole goes on forming.
-        let len = ((0.042 + 2.0 * d[2].min(0.004)) / h.v).clamp(120e-6, 500e-6) * rng.spread(0.15);
+        let len = ((0.06 + 2.0 * d[2].min(0.004)) / h.v).clamp(120e-6, 500e-6) * rng.spread(0.15);
         let held = [true, true];
         if d[2] < 0.0035 && d[0] * d[1] > 0.3 {
             // A sheet that size built in is the skin of a door: two of them on a light core, which
             // stiffens the whole and soaks up part of what the skin does by itself.
-            let skin = Plate { a: d[0], b: d[1], h: d[2], rho: m.rho, e: [m.e; 2], held, eta: 0.002, leak: 7.0, baffled: true };
+            let skin = Plate { a: d[0], b: d[1], h: d[2], rho: m.rho, e: [m.e; 2], held, eta: 0.0014, leak: 5.5, baffled: true };
             self.sound_out(h, id, place, &skin, (330.0, 22_000.0), len);
             let door = Plate { h: 0.048, rho: 460.0, e: [1.0e10; 2], eta: 0.012, leak: 9.0, ..skin };
             self.sound_out(h, 700, place, &door, (40.0, 2500.0), 3.0 * len);
@@ -306,7 +319,7 @@ impl Engine {
     fn wood(&mut self, h: &Hit, mat: usize, m: &Mat, body: i32, rng: &mut Rng) {
         let ply = self.mats.name(mat) == "plywood";
         // Fibres are pushed aside and tear one bundle after another.
-        let f = Fracture { p: 44.0, w: 80e-6, dig: 170e-6, chips: 40, fine: (22e-6, 130e-6), share: 0.4, after: 50, tail: 7e-3, late: 0.16, ring: None };
+        let f = Fracture { p: 110.0, w: 90e-6, dig: 170e-6, chips: 40, fine: (28e-6, 150e-6), share: 0.4, after: 50, tail: 8e-3, late: 0.16, ring: Some(FIBRE) };
         self.fracture(h, &f, rng);
         if body <= 0 {
             let (id, d, place) = self.part_at(h, mat, m);
@@ -315,7 +328,7 @@ impl Engine {
             let place = [(place[0] * d[0] / long).fract().clamp(0.04, 0.96), place[1]];
             let e = if ply { [6.5e9, 4.0e9] } else { [10.5e9, 0.55e9] };
             let p = Plate { a: long, b: d[1].min(0.6), h: d[2], rho: m.rho, e, held: [true, d[1] > 0.5], eta: 0.014, leak: 20.0, baffled: d[1] > 0.5 };
-            self.sound_out(h, id, place, &p, (60.0, 16_000.0), h.stays(true, rng));
+            self.sound_out(h, id, place, &p, (60.0, 16_000.0), h.stays(m.family, rng));
         }
         let s = Spill { rho: m.rho, mass: 0.35e-3 * h.size.powi(2), most: 0.006 * h.size, speed: 9.0, open: (0.2, 1.2), touch: 190e-6, ring: (0.0, 0.0), clings: 0.15 };
         self.spill(h.t, h.at, h.n, &s, rng);
@@ -323,7 +336,7 @@ impl Engine {
 
     fn soft_hit(&mut self, h: &Hit, name: &str, rng: &mut Rng) {
         let armour = name == "kevlar";
-        let f = Fracture { p: if armour { 14.0 } else { 7.0 }, w: if armour { 260e-6 } else { 330e-6 }, dig: 300e-6, chips: 26, fine: (14e-6, 260e-6), share: 0.4, after: 30, tail: 7e-3, late: 0.14, ring: None };
+        let f = Fracture { p: if armour { 22.0 } else { 11.0 }, w: if armour { 260e-6 } else { 330e-6 }, dig: 300e-6, chips: 26, fine: (14e-6, 260e-6), share: 0.4, after: 30, tail: 7e-3, late: 0.14, ring: None };
         self.fracture(h, &f, rng);
     }
 
@@ -375,7 +388,7 @@ impl Engine {
     }
 
     fn pane_hit(&mut self, h: &Hit, mat: usize, annealed: bool, rng: &mut Rng) {
-        let f = Fracture { p: 55.0, w: 24e-6, dig: 35e-6, chips: 40, fine: (3e-6, 24e-6), share: 0.4, after: if annealed { 50 } else { 10 }, tail: 5e-3, late: 0.15, ring: Some(SHARDS) };
+        let f = Fracture { p: 90.0, w: 24e-6, dig: 35e-6, chips: 40, fine: (3e-6, 24e-6), share: 0.4, after: if annealed { 50 } else { 10 }, tail: 5e-3, late: 0.1, ring: Some(SHARDS) };
         self.fracture(h, &f, rng);
         if let Some((i, _)) = self.room.solid_at(h.at, mat).filter(|(i, _)| *i >= self.room.solids.len()) {
             self.shake_pane(h.t, (i - self.room.solids.len()) as i32, h.at, h.j, 0.03 / h.v, 0.0);

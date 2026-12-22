@@ -96,6 +96,23 @@ impl Live {
     }
 }
 
+/// Highest pressure that knocks at one place reach together.
+pub fn summit(list: &[Knock]) -> f32 {
+    let at = |t: f32| {
+        let sum = |k: &Knock| {
+            let (since, u) = (t - k.t, (t - k.t) / k.w);
+            if since <= 0.0 {
+                return 0.0;
+            }
+            let push = if u < 20.0 { k.p / TOP * u * (2.0 - u) * (-u).exp() } else { 0.0 };
+            push + if k.ring > 0.0 { k.ring * (-k.sigma * since).exp() * (2.0 * PI * k.f * since).sin() } else { 0.0 }
+        };
+        list.iter().map(sum).sum::<f32>().abs()
+    };
+    // Somewhere near the top of one of them.
+    list.iter().map(|k| at(k.t + 0.586 * k.w)).fold(0.0, f32::max)
+}
+
 impl Knocks {
     /// `list` need not be in order.
     pub fn new(e: [usize; 3], t0: f64, mut list: Vec<Knock>) -> Self {
