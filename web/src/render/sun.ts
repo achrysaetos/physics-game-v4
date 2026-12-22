@@ -10,6 +10,9 @@ export class SunShadow {
   readonly dir = new THREE.Vector3();   // toward the sun
   readonly map = depthTexture(SUN_MAP, SUN_MAP);
   private readonly rt = target(SUN_MAP, SUN_MAP, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }], this.map);
+  private readonly stillRt = target(SUN_MAP, SUN_MAP, [{ type: THREE.UnsignedByteType, format: THREE.RedFormat }], depthTexture(SUN_MAP, SUN_MAP));
+  private kept: Batch[] = [];
+  private holes = -1;
   readonly camera = new THREE.OrthographicCamera();
   private readonly scene = new THREE.Scene();
   readonly viewProj = new THREE.Matrix4();
@@ -23,6 +26,7 @@ export class SunShadow {
 
   fit(room: RoomSpec): void {
     const travel = new THREE.Vector3(...room.sun.dir).normalize();
+    this.holes = -1;
     this.dir.copy(travel).negate();
     const right = this.right.set(0, 1, 0).cross(this.dir).normalize(), up = this.up.copy(this.dir).cross(right);
     const lo = new THREE.Vector2(Infinity, Infinity), hi = new THREE.Vector2(-Infinity, -Infinity);
@@ -53,8 +57,18 @@ export class SunShadow {
     this.camera.projectionMatrixInverse.copy(this.viewProj).invert();
   }
 
-  render(r: THREE.WebGLRenderer, batches: readonly Batch[]): void {
-    draw(r, this.scene, this.camera, this.rt, batches, (b) => b.sun, true);
+  /** The fixed room is drawn once and kept until a hole is made in it; only what moves is drawn again. */
+  render(r: THREE.WebGLRenderer, batches: readonly Batch[], holes: number): void {
+    const still = batches.filter((b) => b.placement.kind === 'static'), sun = (b: Batch) => b.sun;
+    if (holes !== this.holes || still.length !== this.kept.length || still.some((b, i) => b !== this.kept[i])) {
+      draw(r, this.scene, this.camera, this.stillRt, still, sun, true);
+      this.kept = still; this.holes = holes;
+    }
+    const gl = r.getContext() as WebGL2RenderingContext, frame = (rt: THREE.WebGLRenderTarget) => (r.properties.get(rt) as { __webglFramebuffer: WebGLFramebuffer }).__webglFramebuffer;
+    r.setRenderTarget(this.rt);
+    r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, frame(this.stillRt)); r.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, frame(this.rt));
+    gl.blitFramebuffer(0, 0, SUN_MAP, SUN_MAP, 0, 0, SUN_MAP, SUN_MAP, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    draw(r, this.scene, this.camera, this.rt, batches.filter((b) => b.placement.kind !== 'static'), sun, false);
   }
 }
 

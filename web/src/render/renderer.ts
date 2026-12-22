@@ -318,7 +318,7 @@ class ShopRenderer implements Renderer {
     this.rafts.update(frame, this.view.camera.position);
     this.lens(options);
 
-    this.sun.render(r, this.batches);
+    this.sun.render(r, this.batches, this.marks.holes);
     this.glass.renderSun(r);
     if (this.flash.lit) { this.flash.renderShadow(r, this.batches); this.gi.solve(r, 'flash', 2); }
     if (this.giDirty) this.settle(r);
@@ -361,7 +361,7 @@ class ShopRenderer implements Renderer {
     this.marks.update(frame.marks, frame.scars); this.uploadPoses(frame); this.glass.update(frame, new THREE.Vector3());
     for (const c of Object.values(this.factory.cutPlanes)) c.value.set(0, 1, 0, 100);
     this.glass.own.uWestCut!.value = 100; this.lightU.uFlashOn!.value = 0; this.debug.value = 0;
-    this.sun.render(r, this.fixed); this.glass.renderSun(r);
+    this.sun.render(r, this.fixed, this.marks.holes); this.glass.renderSun(r);
     this.settle(r);
     this.mirrors.capture(r, this.view.uniforms.uExposure!.value as number, (camera, rt, face) => {
       this.view.borrow(camera, size);

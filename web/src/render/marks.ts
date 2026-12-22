@@ -17,9 +17,8 @@ export class MarkTable {
   private last = new Float32Array(0);
   private lastScars: readonly ScarView[] = [];
   private bodyRuns = new Map<number, number>();
-  /** Goes up whenever something that lets light through changes. */
-  holesVersion = 0;
-  private holes = -1;
+  /** Different whenever something that lets light through the room is different. */
+  holes = 0;
   readonly uniforms: Uniforms = {
     uMarks: u<THREE.Texture>(this.tex.texture), uMarkGrid: u<THREE.Texture>(this.gridTex),
     uMarkGridInfo: u(new THREE.Vector4(N[0], N[1], N[2], PER_METRE)), uMarkGridMin: u(new THREE.Vector3(...MIN)),
@@ -52,7 +51,7 @@ export class MarkTable {
     let holes = 0;
     for (let i = 0; i < count; i++) {
       const o = i * S, kind = marks[o]!, body = marks[o + 1]!;
-      if (kind === MARK.hole || kind === MARK.exitHole || kind === CUT) holes++;
+      if (kind === MARK.hole || kind === MARK.exitHole || kind === CUT) for (let k = 0; k < S; k++) holes = (Math.imul(holes, 31) + Math.round(marks[o + k]! * 1e5)) | 0;
       if (body >= PERSON_MARK_BASE) continue;
       if (body >= 0) { push(bodies, body, i); continue; }
       const size = marks[o + 11]!, reach = size * (kind === CUT ? 1 : kind === MARK.crater || kind === MARK.dent || kind === MARK.chip || kind === MARK.blood ? 1.6 : 4.5) + 0.004;
@@ -87,7 +86,7 @@ export class MarkTable {
     for (const [b, list] of bodies) this.bodyRuns.set(b, write(list, 63) * 64 + Math.min(list.length, 63));
     this.tex.upload();
     this.gridTex.needsUpdate = true;
-    if (holes !== this.holes) { this.holes = holes; this.holesVersion++; }
+    this.holes = holes;
   }
 }
 function push(m: Map<number, number[]>, k: number, v: number): void { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); }
