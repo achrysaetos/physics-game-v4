@@ -2,7 +2,7 @@ in vec2 vUv; layout(location = 0) out vec4 o;
 uniform sampler2D uSource, uBloom;
 uniform vec2 uOutSize;
 uniform float uGrain;
-uniform vec3 uWhite;       // white balance
+uniform mat3 uWhite;       // white balance
 uniform int uDebug;
 uniform float uSquashed, uLinear;
 // AgX (Troy Sobotka) worked in Rec. 2020 as Blender does, after Benjamin Wrensch's polynomial fit.
@@ -34,7 +34,7 @@ void main() {
     c = mix(c, textureLod(uBloom, vUv, 0.0).rgb * 0.5, 0.05);
     vec2 q = (vUv - 0.5) * vec2(uOutSize.x / uOutSize.y, 1.0);
     c *= 1.0 / sq(1.0 + 0.10 * dot(q, q));
-    c = srgb(agx(c * uWhite));
+    c = srgb(agx(max(uWhite * c, vec3(0.0))));
     // Sensor grain: strongest in the lower mid-tones, soft over about a pixel.
     ivec2 px = ivec2(gl_FragCoord.xy);
     float g = 0.0;
