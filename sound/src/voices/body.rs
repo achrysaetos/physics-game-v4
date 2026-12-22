@@ -69,6 +69,11 @@ struct Lane {
 }
 
 impl Lane {
+    /// What the modes show of the same push at every step. The air hears a surface speed up, not where it stands, so this has
+    /// to come off again: a mode much faster than the push stays silent.
+    fn still(&self, weight: &[f32]) -> f32 {
+        (0..weight.len()).map(|k| weight[k] * self.out[k] * self.pi[k] / ((1.0 - self.pr[k]).powi(2) + self.pi[k] * self.pi[k]).max(1e-12)).sum()
+    }
     #[inline(always)]
     fn turn(&mut self) -> f32 {
         let mut acc = 0.0;
@@ -491,12 +496,6 @@ impl Body {
         ((up - self.rub.up).abs() < 0.2 * self.rub.up).then_some((self.rub.up, self.rub.contact[0]))
     }
 
-    /// What the modes show of a steady push of one newton. The air hears a surface speed up, not where it stands,
-    /// so this has to come off again: a mode much faster than the push stays silent.
-    fn still(&self, weight: &[f32]) -> f32 {
-        weight.iter().enumerate().map(|(i, w)| w * self.lanes[i / 8].out[i % 8] / (2.0 * PI * self.modes[i].f)).sum()
-    }
-
     /// A push so short that nobody can hear into it: the modes get at once what they would have by its end.
     /// `out` begins at `t`, and the push is felt from its frame `at` on.
     fn tap(&mut self, p: &Push, t: f64, at: usize, out: &mut [f32]) {
@@ -609,19 +608,21 @@ impl Body {
         let mut lanes = self.lanes;
         let lanes = &mut lanes[..self.top];
         self.poles(h, choke, lanes);
-        let still: Vec<f32> = self.pushes.iter().map(|p| self.still(&p.weight)).collect();
-        // Impulse each push has given so far.
+        let still: Vec<f32> = self.pushes.iter().map(|p| lanes.iter().zip(p.weight.chunks(8)).map(|(l, w)| l.still(w)).sum()).collect();
+        // Impulse each push has given so far and in the last step.
         let sums: Vec<_> = self.pushes.iter().map(|p| p.pulse.sums()).collect();
         let mut given: Vec<f32> = self.pushes.iter().zip(&sums).map(|(p, s)| p.pulse.given(s, (t - p.t0) as f32)).collect();
+        let mut last = vec![0.0f32; self.pushes.len()];
         for (i, o) in out.iter_mut().enumerate() {
             let t1 = t + dt * i as f64;
             for s in 0..sub {
                 for l in lanes.iter_mut() {
                     l.turn();
                 }
-                for ((p, sums), given) in self.pushes.iter().zip(&sums).zip(&mut given) {
+                for (((p, sums), given), last) in self.pushes.iter().zip(&sums).zip(&mut given).zip(&mut last) {
                     let now = p.pulse.given(sums, (t1 + h * (s + 1) as f64 - p.t0) as f32);
                     let j = now - std::mem::replace(given, now);
+                    *last = j;
                     if j != 0.0 {
                         for (l, w) in lanes.iter_mut().zip(p.weight.chunks(8)) {
                             for (re, w) in l.re.iter_mut().zip(w) {
@@ -632,8 +633,7 @@ impl Body {
                     }
                 }
             }
-            let after = t1 + dt;
-            *o -= self.pushes.iter().zip(&still).map(|(p, q)| q * p.pulse.at((after - p.t0) as f32)).sum::<f32>();
+            *o -= last.iter().zip(&still).map(|(j, q)| q * j).sum::<f32>();
             if let Some((d, from)) = drive {
                 for (l, k) in lanes.iter_mut().zip(&d.kick) {
                     for (re, w) in l.re.iter_mut().zip(k) {
@@ -909,11 +909,9 @@ impl Body {
         for (i, w) in r.weight.iter().enumerate().take(8 * kick.count) {
             let f = self.modes[i].f;
             let digital: f32 = kl.iter().map(|k| 1.0 / (1.0 + ((1.0 - k) / k * 2.0 * (PI * f * dt).sin().abs()).powi(2)).sqrt()).product();
-            let (l, k, w) = (&self.lanes[i / 8], i % 8, w * (r.shows(f) / digital).min(1.0));
-            kick.lanes[i / 8][k] = w;
-            // Where a steady push would hold the mode.
-            kick.still += w * l.out[k] * l.pi[k] / ((1.0 - l.pr[k]).powi(2) + l.pi[k] * l.pi[k]).max(1e-12);
+            kick.lanes[i / 8][i % 8] = w * (r.shows(f) / digital).min(1.0);
         }
+        kick.still = self.lanes.iter().zip(&kick.lanes).map(|(l, k)| l.still(k)).sum();
         kick
     }
 }
