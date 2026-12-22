@@ -91,7 +91,7 @@ export class Game {
     const people = this.world.people.map((_, i): PersonView => {
       const mine: number[] = [];
       for (let k = 0; k < wounds.length; k += 9) if (wounds[k] === i) mine.push(...wounds.subarray(k + 1, k + 9));
-      return { bones: bones.subarray(i * 154, i * 154 + 154), fingers: fingers.subarray(i * 30, i * 30 + 30), face: face.subarray(i * 6, i * 6 + 6), wounds: new Float32Array(mine) };
+      return { bones: bones.subarray(i * 154, i * 154 + 154), fingers: fingers.subarray(i * 40, i * 40 + 40), face: face.subarray(i * 6, i * 6 + 6), wounds: new Float32Array(mine) };
     });
     // A magazine on the floor counts as a gun of which nothing else is there, so the list of guns grows with them.
     const held: Float32Array[] = [];

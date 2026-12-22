@@ -126,11 +126,16 @@ impl Hand {
 /// Hand poses on the things hands take, each in the axes of the thing, with the fingers closed on it.
 #[derive(Clone, Debug)]
 pub struct Grasps { pub gun: [(Pose, [Bend; 5]); 2], pub over: (Pose, [Bend; 5]), pub mag: (Pose, [Bend; 5]), pub slide: (Pose, [Bend; 5]), pub palm: (Pose, [Bend; 5]),
+    /// The trigger finger with the pad of the trigger pressed back by whole steps of `CLICK`.
+    press: [Bend; 5],
+    trigger: V3,
     /// Frame and slide as the fingers find them.
     solid: Vec<Solid> }
 
-const FLAT: [Bend; 5] = [[0.0, 0.05, 0.05], [0.08, 0.08, 0.05], [0.10, 0.08, 0.05], [0.12, 0.08, 0.05], [0.14, 0.10, 0.05]];
-pub(super) const OPEN: [Bend; 5] = [[0.0, 0.1, 0.1], [0.25, 0.25, 0.15], [0.3, 0.3, 0.15], [0.32, 0.3, 0.15], [0.35, 0.3, 0.15]];
+const CLICK: f64 = 0.0034;
+
+const FLAT: [Bend; 5] = [[0.0, 0.05, 0.05, 0.0], [0.08, 0.08, 0.05, 0.0], [0.10, 0.08, 0.05, 0.0], [0.12, 0.08, 0.05, 0.0], [0.14, 0.10, 0.05, 0.0]];
+pub(super) const OPEN: [Bend; 5] = [[0.0, 0.1, 0.1, 0.0], [0.25, 0.25, 0.15, 0.0], [0.3, 0.3, 0.15, 0.0], [0.32, 0.3, 0.15, 0.0], [0.35, 0.3, 0.15, 0.0]];
 /// Up along the well and forward across it, gun axes.
 const UP: V3 = V3::new(0.0, 0.95106, 0.30902);
 const FORE: V3 = V3::new(0.0, -0.30902, 0.95106);
@@ -149,26 +154,40 @@ impl Grasps {
         let mag = seat(l.facing(across, palm), UP * -0.106 + FORE * 0.012 - across * 0.010);
         let mut mb = LAX;
         for f in 2..5 { mb[f] = l.wrap(f, &mag, &[body]); }
-        mb[INDEX] = [0.12, 0.10, 0.05];
-        mb[THUMB] = [0.25, 0.2, 0.2];
+        mb[INDEX] = [0.12, 0.10, 0.05, 0.0];
+        mb[THUMB] = [0.25, 0.2, 0.2, 0.0];
         // Over the top from the left, thumb toward the shooter.
         let skew = 1.076;
         let slide = seat(l.facing(-V3::Z * cos(skew) - V3::X * sin(skew), -V3::Y), v3(0.004, -0.004, -0.040));
         let blocks: Vec<Solid> = shape.slide.iter().map(|b| Solid { at: b.at, half: b.half, round: 0.002 }).collect();
         let mut sb = LAX;
-        for f in 1..5 { sb[f] = l.wrap(f, &slide, &blocks); }
-        sb[THUMB] = [0.3, 0.35, 0.3];
+        for f in 0..5 { sb[f] = l.wrap(f, &slide, &blocks); }
         // Round the front of the gun from its left, fingers over the top, so that the grip stays free for the other hand.
         let over = seat(l.facing(-V3::Z, -V3::X), v3(0.004, -0.008, 0.092));
         let all: Vec<Solid> = shape.frame.iter().chain(&shape.slide).map(|b| Solid { at: b.at, half: b.half, round: 0.002 }).collect();
         let mut ob = LAX;
         for f in 1..5 { ob[f] = l.wrap(f, &over, &all); }
-        ob[THUMB] = [0.3, 0.35, 0.3];
+        // The thumb under the front of the frame, well clear of the trigger.
+        ob[THUMB] = l.lay(THUMB, &over, v3(-0.004, -0.0257 - l.flesh[THUMB][2].1, 0.068), &all);
         // Heel of the palm under the base plate.
         let base = UP * -0.1245 + FORE * 0.0125;
         let q = l.facing((V3::X * cos(0.139) + FORE * sin(0.139) + UP * 0.6).normalize(), UP);
         let palm = Pose::from_parts(base - UP * 0.018 - q * l.grip, q);
-        Grasps { gun: grip_pair(hands, shape), over: (over, ob), mag: (mag, mb), slide: (slide, sb), palm: (palm, FLAT), solid: all }
+        let gun = grip_pair(hands, shape);
+        let (r, trigger) = (&hands[1], arr(shape.grips.trigger_pad));
+        // Beside the trigger's middle, flesh against its face.
+        let to = trigger + v3(-0.002, 0.0, r.pad(INDEX) - r.flesh[INDEX][2].0.length());
+        let press = std::array::from_fn(|n| r.lay(INDEX, &gun[1].0, to - V3::Z * CLICK * n as f64, &all));
+        Grasps { gun, over: (over, ob), mag: (mag, mb), slide: (slide, sb), palm: (palm, FLAT), press, trigger, solid: all }
+    }
+}
+
+impl Grasps {
+    /// The index finger on the trigger, for where the trigger's pad is.
+    pub fn press(&self, pad: V3) -> Bend {
+        let s = ((self.trigger.z - pad.z) / CLICK).clamp(0.0, 3.999);
+        let (n, t) = (s as usize, s % 1.0);
+        std::array::from_fn(|k| self.press[n][k] + (self.press[n + 1][k] - self.press[n][k]) * t)
     }
 }
 
@@ -282,7 +301,7 @@ impl Shooter {
 
     /// Fingers of hand `i` closed on the gun from `seat`, the thumb across from them.
     pub(super) fn close_on(&self, i: usize, seat: &Pose) -> [Bend; 5] {
-        let mut b = [[0.3, 0.35, 0.3]; 5];
+        let mut b = [[0.3, 0.35, 0.3, 0.0]; 5];
         for f in 1..5 { b[f] = self.shape[i].wrap(f, seat, &self.grasps.solid); }
         b
     }
@@ -305,7 +324,7 @@ impl Shooter {
             let can = p.tone * p.vigor * left[i] * whole(&p.muscles[j]).min(whole(&p.muscles[j - 1]).max(0.2)) * if self.hands[i].on == On::Gun { self.order.firm } else { 1.0 };
             let h = &mut self.hands[i];
             h.squeeze += (h.grip * can - h.squeeze) * (dt / 0.045).min(1.0);
-            for f in 0..5 { for k in 0..3 { let e = h.to[f][k] - h.bend[f][k]; h.bend[f][k] += e.clamp(-14.0 * dt, 14.0 * dt); } }
+            for f in 0..5 { for k in 0..4 { let e = h.to[f][k] - h.bend[f][k]; h.bend[f][k] += e.clamp(-14.0 * dt, 14.0 * dt); } }
             let s = h.squeeze;
             let Some(t) = h.hold else { continue };
             let seat = h.seat;
@@ -313,12 +332,13 @@ impl Shooter {
             let (hand, com) = (p.seg[HANDS[i]] as usize, w.bodies[body as usize].com);
             let hc = w.bodies[hand].com;
             let t = &mut w.holds[t as usize];
-            let (k, c, ka, ca, f, m) = match (h.on, i) { (On::Mag(_), _) => (2.0e4, 90.0, 60.0, 0.4, 140.0, 6.0), (_, 1) => (3.0e4, 140.0, 42.0, 0.75, 380.0, 15.0), _ => (1.7e4, 90.0, 24.0, 0.45, 260.0, 9.0) };
-            let soft = s.max(0.0).powf(1.5);
-            t.k = k * (0.03 + 0.97 * soft);
-            t.c = c * (0.05 + 0.95 * soft);
-            t.ka = ka * (0.02 + 0.98 * soft);
-            t.ca = ca * (0.03 + 0.97 * soft);
+            let (k, c, ka, ca, f, m) = match (h.on, i) { (On::Mag(_), _) => (2.0e4, 90.0, 60.0, 0.4, 140.0, 6.0), (_, 1) => (7.5e4, 230.0, 105.0, 1.2, 570.0, 24.0), _ => (4.2e4, 145.0, 60.0, 0.72, 390.0, 14.0) };
+            // Flesh and tendons are the stiffer the harder they are pressed.
+            let soft = s.max(0.0).powi(2);
+            t.k = k * (0.01 + 0.99 * soft);
+            t.c = c * (0.03 + 0.97 * soft);
+            t.ka = ka * (0.01 + 0.99 * soft);
+            t.ca = ca * (0.02 + 0.98 * soft);
             t.f_max = f * s;
             t.t_max = m * s;
             // A grip that has shifted is worked back to where it belongs.

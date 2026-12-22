@@ -177,9 +177,6 @@ impl Shooter {
         let speed = if goal > f.want { if self.order.trigger { 0.24 } else { 0.10 } } else { 0.30 };
         f.want += (goal - f.want).clamp(-speed * dt, speed * dt);
         // The index finger lies along the frame until it goes to the trigger, then rides on the pad.
-        if self.hands[1].on == On::Gun { self.hands[1].to[INDEX] = if f.on {
-            let pad = gun.mech.trigger_pad().0 + v3(-0.002, 0.0, PAD[INDEX][2]);
-            self.shape[1].point_at(INDEX, self.hands[1].bend[INDEX], self.grasps.gun[1].0.inverse_transform_point(pad))
-        } else { [0.10, 0.10, 0.06] }; }
+        if self.hands[1].on == On::Gun { self.hands[1].to[INDEX] = if f.on { self.grasps.press(gun.mech.trigger_pad().0) } else { self.grasps.gun[1].1[INDEX] }; }
     }
 }
