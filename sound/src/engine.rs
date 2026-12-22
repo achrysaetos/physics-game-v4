@@ -65,6 +65,8 @@ pub struct Engine {
     /// Physical output in pascal at the ears: no loudness law, no ear, no room tone.
     pub raw: bool,
     pub tone_on: bool,
+    /// False leaves the overloaded ear out, so that peaks go past full scale.
+    pub ear_on: bool,
     panes_stamp: u32,
     turn: usize,
     offset: f64,
@@ -130,6 +132,7 @@ impl Engine {
             gun_sounds: BTreeMap::new(),
             raw: false,
             tone_on: true,
+            ear_on: true,
             panes_stamp: 0,
             turn: 0,
             offset: 0.0,
@@ -190,10 +193,6 @@ impl Engine {
     pub fn set_volume(&mut self, v: f32) {
         self.volume = v.clamp(0.0, 2.0);
     }
-    pub fn ear_shift(&self) -> f32 {
-        self.ear.shift()
-    }
-
     /// Queues events polled over simulated `[t0, t1]`. The engine keeps its own clock behind
     /// the simulation by the smallest lag that recent polls have needed.
     pub fn push(&mut self, events: &[f32], t0: f64, t1: f64) {
@@ -395,7 +394,7 @@ impl Engine {
                 r[i] *= m;
             }
         }
-        self.ear.bypass = self.raw;
+        self.ear.bypass = self.raw || !self.ear_on;
         self.ear.run(l, r, self.scale, self.volume_now);
         self.now = end;
         self.map.w += n as u64;
