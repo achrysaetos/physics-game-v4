@@ -40,17 +40,30 @@ fn at(i: usize) -> f64 {
     m::TAU * i as f64 / N as f64
 }
 
-/// Grey bullet wipe round a hole edge.
-pub(super) fn wipe(edge: &[DVec3], amount: f64, reach: f64, out: &mut Mesh) {
+/// Face drawn down from flat at `outer` to `depth` at `inner`, level where it meets the wall.
+pub(super) fn dimple(outer: &[DVec3], inner: &[DVec3], depth: f64, out: &mut Mesh) {
+    let ring = |k: f64, out: &mut Mesh| {
+        let r: Vec<DVec3> = (0..N).map(|i| inner[i].truncate().lerp(outer[i].truncate(), k).extend(-depth * (1.0 - k) * (1.0 - k))).collect();
+        out.ring(&r, Layer::Face, 1.0)
+    };
+    let mut prev = ring(1.0, out);
+    for k in [0.8, 0.6, 0.4, 0.2, 0.0] {
+        let id = ring(k, out);
+        out.band(prev, id, N as u32);
+        prev = id;
+    }
+}
+
+/// Grey bullet wipe on the sloping band between two rings of a surface, darkest at the inner one.
+pub(super) fn wipe(outer: &[DVec3], edge: &[DVec3], amount: f64, reach: f64, out: &mut Mesh) {
     if amount <= 0.0 {
         return;
     }
-    let grow = |k: f64| -> Vec<DVec3> { edge.iter().map(|p| (p.truncate() * k).extend(p.z * (1.0 - (k - 1.0) / (reach - 1.0)).max(0.0) + 5e-5)).collect() };
-    let (a, b, c) = (
-        out.ring(&grow(reach), Layer::LeadSmear, 0.0),
-        out.ring(&grow(1.0 + 0.4 * (reach - 1.0)), Layer::LeadSmear, amount * 0.6),
-        out.ring(&grow(1.0), Layer::LeadSmear, amount),
-    );
+    let ring = |k: f64, a: f64, out: &mut Mesh| {
+        let r: Vec<DVec3> = (0..N).map(|i| edge[i].lerp(outer[i], k * reach) + DVec3::Z * 6e-5).collect();
+        out.ring(&r, Layer::LeadSmear, a * amount)
+    };
+    let (a, b, c) = (ring(1.0, 0.0, out), ring(0.45, 0.55, out), ring(0.0, 1.0, out));
     out.band(a, b, N as u32);
     out.band(b, c, N as u32);
 }
@@ -67,12 +80,12 @@ impl Punched {
         }
         let base = |i: usize| hole.map_or(ang(i) * self.radius, |h| h[i].truncate());
         let edge: Vec<DVec3> = (0..N)
-            .map(|i| (base(i) * (1.05 + 0.05 * nz.at(at(i)) + tear[i])).extend(-self.dimple * (1.0 - 0.6 * tear[i].min(1.0))))
+            .map(|i| (base(i) * (1.04 + 0.06 * nz.at(at(i)) + 0.05 * rng.f() + tear[i])).extend(-self.dimple * (1.0 - 0.6 * tear[i].min(1.0))))
             .collect();
-        let dish: Vec<DVec3> = (0..N).map(|i| (edge[i].truncate() + ang(i) * self.radius * 0.45).extend(-self.dimple * 0.35)).collect();
-        let cut: Vec<DVec3> = (0..N).map(|i| (edge[i].truncate() + ang(i) * self.radius * 1.3).extend(0.0)).collect();
-        let (a, b, c) = (out.ring(&cut, Layer::Face, 1.0), out.ring(&dish, Layer::Face, 1.0), out.ring(&edge, Layer::Face, 1.0));
-        out.band(a, b, N as u32);
+        let dish: Vec<DVec3> = (0..N).map(|i| (base(i) * 1.12 + (edge[i].truncate() - base(i)).max_element().max(0.0) * 0.4 * ang(i) + ang(i) * self.radius * 0.45).extend(-self.dimple * 0.35)).collect();
+        let cut: Vec<DVec3> = (0..N).map(|i| (base(i) + ang(i) * self.radius * 1.7).extend(0.0)).collect();
+        dimple(&cut, &dish, self.dimple * 0.35, out);
+        let (b, c) = (out.ring(&dish, Layer::Face, 1.0), out.ring(&edge, Layer::Face, 1.0));
         out.band(b, c, N as u32);
         let frayed: Vec<DVec3> = (0..N).map(|i| (base(i) * (0.93 + 0.10 * rng.f() + tear[i] * 0.8)).extend(-self.dimple - 0.35e-3)).collect();
         let (d, e) = (out.ring(&edge, Layer::PaperTorn, 1.0), out.ring(&frayed, Layer::PaperTorn, 1.0));
@@ -91,7 +104,7 @@ impl Punched {
                 out.cap(g, N as u32, c);
             }
         }
-        wipe(&edge, self.wipe, 1.5, out);
+        wipe(&dish, &edge, self.wipe, 0.9, out);
         cut.iter().map(|p| p.truncate()).collect()
     }
 }
@@ -216,7 +229,7 @@ impl Blown {
                 }
                 let (a, b) = (cut[i0], cut[i1]);
                 let mid = (a + b) * 0.5;
-                let reach = rng.range(0.45, 0.95);
+                let reach = rng.range(0.55, 1.05);
                 let tip = mid * (1.0 - reach) + (a - b) * rng.range(-0.3, 0.3);
                 let flap = Flap {
                     a,
@@ -272,7 +285,7 @@ impl Job<'_, '_> {
             radius: r,
             dimple: r * self.rng.range(0.12, 0.35),
             tears: self.rng.int(2, 7) as u8,
-            tear: self.rng.range(0.35, 1.3),
+            tear: self.rng.range(0.15, 0.6),
             depth,
             wipe: self.rng.range(0.25, 0.6),
         };
@@ -295,9 +308,9 @@ impl Job<'_, '_> {
             radius: wide,
             depth: t * self.rng.range(0.45, 0.72),
             flaps: self.rng.int(4, 7) as u8,
-            lost: self.rng.range(0.1, 0.45),
+            lost: self.rng.range(0.1, 0.4),
             curl: if near_out { DVec2::new(0.1, 0.5) } else { DVec2::new(self.rng.range(0.3, 0.9), self.rng.range(1.3, 2.7)) },
-            crumble: 0.7e-3,
+            crumble: 1.0e-3,
         };
         self.back(Face::Blown(blown), wide * 2.0);
         if let Some(fan) = self.exit_fan(0.11 * speed + 3.0, wide * 0.6, (0.0, 0.5)) {

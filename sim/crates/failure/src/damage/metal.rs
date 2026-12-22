@@ -28,12 +28,22 @@ pub struct Dish {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Petals {
     pub radius: f64,
-    /// How far the sheet is pushed out round the hole.
+    /// How far the sheet is pushed out, over what radius, round what contact.
     pub bulge: f64,
+    pub reach: f64,
+    pub contact: f64,
     /// 0 leaves a plain burr.
     pub count: u8,
     pub length: f64,
     pub thick: f64,
+}
+
+/// How far a plate follows the nose at distance `r`, 1 under it to 0 at `radius`. Both faces of a
+/// thin sheet use it, so they stay one thickness apart.
+fn pull(r: f64, radius: f64, contact: f64) -> f64 {
+    let x = (r - 0.55 * contact).max(0.0) / (0.36 * radius);
+    let fade = 1.0 - m::smooth(0.35 * radius, radius, r);
+    fade / m::pow(1.0 + x * x, 1.4)
 }
 
 impl Dish {
@@ -47,16 +57,22 @@ impl Dish {
         p + a * (x * s * if x > 0.0 { 1.3 } else { 0.4 })
     }
     fn height(&self, r: f64) -> f64 {
-        let w = self.radius;
-        let x = (r - 0.55 * self.contact).max(0.0) / (0.42 * w);
-        let edge = (1.0 - m::smooth(0.8 * w, w, r)).max(0.0);
         let l = (r - 1.25 * self.contact) / (0.28 * self.contact);
-        (-self.depth / m::pow(1.0 + x * x, 1.6) + self.lip * m::exp(-l * l)) * edge
+        -self.depth * pull(r, self.radius, self.contact) + self.lip * m::exp(-l * l) * (1.0 - m::smooth(0.7 * self.radius, self.radius, r))
     }
     pub(super) fn build(&self, _seed: u32, rng: &mut Rng, hole: Option<&[DVec3]>, out: &mut Mesh) -> Vec<DVec2> {
         let flakes = RimNoise::new(rng, 1.0);
         let start = hole.map_or(0.0, |h| h.iter().map(|p| p.truncate().length()).fold(0.0, f64::max));
-        let flake = |i: usize| (self.flake * (1.0 + 0.30 * flakes.at(m::TAU * i as f64 / N as f64))).min(self.radius * 0.97).max(start * 1.05);
+        let mut chip = [0.0f64; N];
+        let mut run = 0.0;
+        for c in chip.iter_mut() {
+            // Paint lets go in chips a few millimetres long, so the edge runs in steps.
+            if rng.chance(0.42) {
+                run = rng.range(-0.20, 0.24);
+            }
+            *c = run;
+        }
+        let flake = |i: usize| (self.flake * (1.0 + 0.10 * flakes.at(m::TAU * i as f64 / N as f64) + chip[i])).min(self.radius * 0.97).max(start * 1.05);
         let point = |i: usize, r: f64| self.draw(ang(i) * r).extend(self.height(r));
         let circle = |k: f64| -> Vec<DVec3> { (0..N).map(|i| point(i, k)).collect() };
         let mut prev = out.ring(&circle(self.radius), Layer::Face, 1.0);
@@ -97,9 +113,13 @@ impl Dish {
 
     /// Lead thrown out in fine rays over a copper-coloured ring from the jacket.
     fn splash(&self, rng: &mut Rng, open: bool, out: &mut Mesh) {
+        let skid = self.stretch.length();
+        let ahead = self.stretch.normalize_or_zero();
         let mut rays = [0.0f64; N];
-        for r in rays.iter_mut() {
-            *r = 0.30 + 0.70 * m::pow(rng.f(), 2.2);
+        for (i, r) in rays.iter_mut().enumerate() {
+            // A skidding bullet throws its lead forward in a narrow fan.
+            let fan = if skid > 0.3 { m::smooth(0.55, 1.0, ang(i).dot(ahead)).max(0.12) } else { 1.0 };
+            *r = (0.22 + 0.78 * m::pow(rng.f(), 3.0)) * fan;
         }
         let from = self.contact * if open { 1.1 } else { 0.85 };
         let lead = |i: usize, f: f64| {
@@ -107,7 +127,7 @@ impl Dish {
             self.draw(ang(i) * r).extend(self.height(r).max(self.height(r * 1.04)) + 6e-5)
         };
         let mut prev = None;
-        for (f, a) in [(1.0, 0.0), (0.72, 0.35), (0.4, 0.62), (0.15, 0.8), (0.0, 0.85)] {
+        for (f, a) in [(1.0, 0.0), (0.72, 0.16), (0.4, 0.38), (0.15, 0.62), (0.0, 0.75)] {
             let r: Vec<DVec3> = (0..N).map(|i| lead(i, f)).collect();
             let id = out.ring(&r, Layer::LeadSmear, a);
             if let Some(p) = prev {
@@ -125,7 +145,7 @@ impl Dish {
                 .collect();
             out.ring(&r, Layer::CopperSmear, a)
         };
-        let (a, b, c) = (copper(1.18, 0.0, out), copper(1.0, 0.9, out), copper(if open { 0.98 } else { 0.62 }, 0.25, out));
+        let (a, b, c) = (copper(1.10, 0.0, out), copper(1.0, 0.85, out), copper(if open { 0.98 } else { 0.80 }, 0.15, out));
         out.band(a, b, N as u32);
         out.band(b, c, N as u32);
         if !open {
@@ -140,7 +160,7 @@ impl Dish {
 impl Petals {
     pub(super) fn build(&self, rng: &mut Rng, hole: Option<&[DVec3]>, out: &mut Mesh) -> Vec<DVec2> {
         let nz = RimNoise::new(rng, 0.8);
-        let wide = self.radius * 3.0;
+        let wide = self.reach;
         let base = |i: usize| hole.map_or(ang(i) * self.radius, |h| h[i].truncate());
         let burr = if self.count == 0 { self.length } else { 0.0 };
         let ring = |k: f64| -> Vec<DVec3> {
@@ -148,14 +168,14 @@ impl Petals {
                 .map(|i| {
                     let p = (base(i) * 1.04).lerp(ang(i) * wide, k);
                     let jag = 1.0 + 0.4 * nz.at(m::TAU * i as f64 / N as f64);
-                    p.extend(self.bulge * (1.0 - k) * (1.0 - k) + burr * jag * m::smooth(0.16, 0.0, k))
+                    p.extend(self.bulge * pull(p.length(), self.reach, self.contact) + burr * jag * m::smooth(0.16, 0.0, k))
                 })
                 .collect()
         };
         let mut prev = out.ring(&ring(1.0), Layer::Face, 1.0);
-        for k in [0.7, 0.45, 0.25, 0.12, 0.05, 0.0] {
+        for k in [0.8, 0.6, 0.42, 0.27, 0.15, 0.07, 0.0] {
             let r = ring(k);
-            let id = out.ring(&r, if k < 0.2 { Layer::BareMetal } else { Layer::Face }, 1.0);
+            let id = out.ring(&r, if k < 0.05 { Layer::BareMetal } else { Layer::Face }, 1.0);
             out.band(prev, id, N as u32);
             prev = id;
         }
@@ -182,7 +202,7 @@ impl Petals {
                 thick: self.thick * 0.7,
                 outside: Layer::Face,
                 inside: Layer::BareMetal,
-                z: self.bulge,
+                z: self.bulge * pull(mid.length(), self.reach, self.contact),
             }
             .build(rng, out);
         }
@@ -210,7 +230,8 @@ impl Job<'_, '_> {
         let radius = m::mix(1.7 * cal, 3.4 * cal, thin) * if depth < 0.4e-3 { 0.8 } else { 1.0 };
         let radius = self.made.scar.bore.map_or(radius, |b| radius.max(1.7 * b.entry.max_element()));
         let hard_nose = self.cx.before.kind == Kind::FiveFiveSix;
-        let contact = if through { r * 1.05 } else { r * if hard_nose { 1.2 } else { 1.45 } };
+        let slim = if self.cx.skipped { 0.62 } else { 1.0 };
+        let contact = slim * if through { r * 1.05 } else { r * if hard_nose { 1.2 } else { 1.45 } };
         let s = if self.cx.skipped || self.cx.sin < 0.6 { self.stretch() - 1.0 } else { 0.0 };
         let dish = Dish {
             radius,
@@ -229,7 +250,7 @@ impl Job<'_, '_> {
         self.dust(self.back_fan(9.0, contact, (0.3, 1.3)), Material::Lead, 0.02e-3, 8, 0.010, 0.35);
         if !through {
             if t < 0.9 * cal && depth > 0.3e-3 {
-                let bump = Dish { depth: -depth * 0.95, lip: 0.0, contact: contact * 1.1, smear: 0.0, flake: radius * 0.18, radius: radius * 1.05, stretch: DVec2::ZERO };
+                let bump = Dish { depth: -dish.depth, lip: 0.0, smear: 0.0, flake: radius * 0.22 * m::smooth(0.15, 0.6, share), ..dish };
                 self.back(Face::Dish(bump), radius);
             }
             return;
@@ -241,12 +262,14 @@ impl Job<'_, '_> {
         let sheet = t < 0.45 * cal;
         let petals = Petals {
             radius: r,
-            bulge: if sheet { depth * 0.8 } else { 0.25 * depth },
+            bulge: if sheet { depth } else { 0.25 * depth },
+            reach: radius,
+            contact,
             count: if sheet { self.rng.int(3, 6) as u8 } else { 0 },
             length: if sheet { cal * self.rng.range(0.55, 0.9) } else { cal * self.rng.range(0.10, 0.2) },
             thick: t.min(1.5e-3),
         };
-        self.back(Face::Petals(petals), r * 4.0);
+        self.back(Face::Petals(petals), radius);
         if !sheet {
             // Thick plate gives up a plug.
             let k = r * 0.92;

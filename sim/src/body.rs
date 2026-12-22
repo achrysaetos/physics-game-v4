@@ -69,6 +69,11 @@ pub struct Collider {
     pub mask: u32,
     pub round: Option<Round>,
     pub half: Option<V3>,
+    /// Vertices of a convex hull, for exact contact with flat faces.
+    pub verts: Option<std::sync::Arc<Vec<V3>>>,
+    /// Bounding box in the shape's own axes: centre and half size.
+    pub bc: V3,
+    pub bh: V3,
     pub alive: bool,
 }
 

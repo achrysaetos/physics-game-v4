@@ -41,7 +41,7 @@ impl Tuck {
             .map(|i| {
                 let e = ang(i);
                 let r = 1.0 / ((e / self.half).length());
-                (e * r * (1.0 + 0.10 * nz.at(m::TAU * i as f64 / N as f64))).extend(-0.45 * self.depth)
+                (e * r * (1.0 + 0.10 * nz.at(m::TAU * i as f64 / N as f64) + 0.10 * e.x.abs() * rng.range(-1.0, 1.0))).extend(-0.12 * self.depth)
             })
             .collect();
         let cut: Vec<DVec3> = (0..N)
@@ -52,7 +52,7 @@ impl Tuck {
                     i if i == N / 2 => self.split.y,
                     _ => 0.0,
                 };
-                (edge[i].truncate() + e * (self.half.y * 0.55 + split)).extend(0.0)
+                (edge[i].truncate() + e * (self.half.y * 0.22 + split)).extend(0.0)
             })
             .collect();
         let (a, b) = (out.ring(&cut, Layer::Face, 1.0), out.ring(&edge, Layer::Face, 1.0));
@@ -77,7 +77,7 @@ impl Tuck {
             let p = DVec3::new(x, y, -0.3 * self.depth) + rot * DVec3::new(-end * len * 0.42, 0.0, 0.0);
             out.add_convex(&s, p, rot, Layer::SplitWood);
         }
-        wipe(&edge, self.wipe, 1.35, out);
+        wipe(&cut, &edge, self.wipe, 0.5, out);
         cut.iter().map(|p| p.truncate()).collect()
     }
 }
@@ -218,11 +218,25 @@ impl Job<'_, '_> {
         let tuck = Tuck {
             half: DVec2::new(r * long * 0.88 * skid, r * self.rng.range(0.62, 0.86)),
             depth: if self.through() || !self.cx.skipped { (0.8 * r).min(self.cx.thick * 0.3) } else { 0.6 * r },
-            split: DVec2::new(self.rng.f(), self.rng.f()) * r * if end_grain { 0.6 } else { 2.6 },
-            fibres: self.rng.int(8, 18) as u8,
+            split: DVec2::new(self.rng.f(), self.rng.f()) * r * if end_grain { 0.4 } else { 1.5 },
+            fibres: self.rng.int(16, 30) as u8,
             wipe: 0.45,
         };
-        self.front(Face::Tuck(tuck), r * (4.0 + skid));
+        if self.cx.skipped {
+            // It ploughs a groove and tears the strips on ahead of it.
+            let ahead = if self.tangent.x >= 0.0 { 1.0 } else { 0.0 };
+            let long = r * self.rng.range(3.0, 5.0) * skid;
+            let groove = Splintered {
+                reach: DVec2::new(m::mix(0.3, 1.0, ahead), m::mix(1.0, 0.3, ahead)) * long,
+                wide: r * self.rng.range(0.8, 1.2),
+                depth: r * self.rng.range(0.4, 0.8),
+                hanging: 0.5,
+                radius: r,
+            };
+            self.front(Face::Splintered(groove), long);
+        } else {
+            self.front(Face::Tuck(tuck), r * 5.0);
+        }
 
         // Close to an edge or into end grain the board splits along the fibres.
         let near = 1.0 - m::smooth(2.5 * r, 9.0 * r, across);
@@ -233,7 +247,7 @@ impl Job<'_, '_> {
                 let path = wander(DVec2::new(sign * tuck.half.x, 0.0), DVec2::new(sign, 0.0), len, 0.03, self.rng);
                 let width = self.rng.range(0.5e-3, 1.8e-3) * hurt;
                 self.made.scar.reach = self.made.scar.reach.max(len);
-                self.made.scar.cracks.push(Crack { path, width });
+                self.made.scar.cracks.push(Crack { path, width, fade: 1.0 });
             }
         }
         let grain_axis = DVec3::Z;
@@ -256,9 +270,9 @@ impl Job<'_, '_> {
         let push = m::cbrt(e.min(400.0) / 60.0).clamp(0.6, 1.7);
         let torn = Splintered {
             reach: DVec2::new(self.rng.range(2.5, 6.5), self.rng.range(2.5, 6.5)) * r * grow * push * if end_grain { 0.3 } else if ply { 0.75 } else { 1.0 },
-            wide: r * self.rng.range(1.15, 1.9) * grow.min(1.5),
+            wide: r * self.rng.range(1.5, 2.5) * grow.clamp(0.8, 1.4),
             depth: (r * self.rng.range(0.8, 1.6)).min(self.cx.thick * 0.35),
-            hanging: self.rng.range(0.35, 0.65),
+            hanging: self.rng.range(0.45, 0.75),
             radius: r,
         };
         self.back(Face::Splintered(torn), torn.reach.max_element());

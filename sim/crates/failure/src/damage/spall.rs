@@ -86,7 +86,7 @@ impl Bed {
     }
 }
 
-const STEPS: [f64; 11] = [1.0, 0.965, 0.9, 0.81, 0.71, 0.61, 0.5, 0.39, 0.28, 0.18, 0.09];
+const STEPS: [f64; 14] = [1.0, 0.97, 0.92, 0.85, 0.77, 0.69, 0.61, 0.53, 0.45, 0.37, 0.29, 0.21, 0.14, 0.07];
 
 impl Spall {
     pub(super) fn build(&self, seed: u32, rng: &mut Rng, hole: Option<&[DVec3]>, out: &mut Mesh) -> Vec<DVec2> {
@@ -167,7 +167,7 @@ impl Spall {
             let ring = |k: f64, a: f64, out: &mut Mesh| {
                 let r: Vec<DVec3> = (0..N)
                     .map(|i| {
-                        let p = ang(i) * self.pit.x * k * (1.0 + 0.35 * blot.at(m::TAU * i as f64 / N as f64)).max(0.2);
+                        let p = ang(i) * self.pit.x * k * (1.0 + 0.55 * blot.at(m::TAU * i as f64 / N as f64)).clamp(0.25, 1.6);
                         p.extend(height(p, 0.3) + 1.2e-4)
                     })
                     .collect();
@@ -280,6 +280,11 @@ impl TileBreak {
                 }
             }
             for j in 1..w.len() {
+                // No wall is left standing between two wedges that both fell.
+                let beside = if j == 1 { Some((i + k - 1) % k) } else if j + 1 == w.len() { Some((i + 1) % k) } else { None };
+                if beside.is_some_and(|b| self.gone & (1 << b) != 0) {
+                    continue;
+                }
                 let (p, q) = (w[j], w[(j + 1) % w.len()]);
                 let v = [p.extend(0.0), q.extend(0.0), q.extend(bed), p.extend(bed)].map(|x| out.vert(x, Layer::Broken, 1.0));
                 out.tri.push([v[0], v[2], v[1]]);
@@ -334,9 +339,9 @@ impl Job<'_, '_> {
         let mat = self.cx.hit.material;
         // Crater radius per cube root of joule, crater depth to radius, grit height.
         let (reach, deep, bumps, chips) = match mat {
-            Material::Concrete => (2.55e-3, 0.36, 0.8e-3, 9),
-            Material::Brick => (3.1e-3, 0.42, 0.55e-3, 9),
-            _ => (3.3e-3, 0.30, 0.30e-3, 7),
+            Material::Concrete => (2.55e-3, 0.36, 1.15e-3, 9),
+            Material::Brick => (3.1e-3, 0.42, 0.8e-3, 9),
+            _ => (3.3e-3, 0.30, 0.45e-3, 7),
         };
         let s = self.stretch();
         let e = self.cx.lost * if self.cx.skipped { 0.6 } else { 1.0 };
@@ -357,7 +362,7 @@ impl Job<'_, '_> {
             bumps,
             skim,
             under: Layer::Behind,
-            smear: if self.through() { 0.0 } else { self.rng.range(0.35, 0.8) },
+            smear: if self.through() || self.cx.skipped { 0.0 } else { self.rng.range(0.15, 0.4) },
         };
         let outer = skim.map_or(radius, |s| s.x);
         if mat == Material::Plaster || (mat == Material::Brick && self.cx.lost > 700.0) {
@@ -365,9 +370,9 @@ impl Job<'_, '_> {
             for _ in 0..count {
                 let a = self.rng.unit2();
                 let len = outer * self.rng.range(1.0, 3.2);
-                let path = wander(a * outer * 0.8, a, len, 0.22, self.rng);
+                let path = wander(a * outer * 0.5, a, len, 0.22, self.rng);
                 let width = self.rng.range(0.25e-3, 0.7e-3);
-                self.made.scar.cracks.push(Crack { path, width });
+                self.made.scar.cracks.push(Crack { path, width, fade: 1.0 });
             }
         }
         let volume = spall.volume();
@@ -427,7 +432,7 @@ impl Job<'_, '_> {
         }
         let e = self.cx.lost * if self.cx.skipped { 0.5 } else { 1.0 };
         let cal = self.cx.before.calibre;
-        let radius = (2.0e-3 * m::cbrt(e) * self.rng.spread(0.18)).max(cal * 0.8);
+        let radius = (2.9e-3 * m::cbrt(e) * self.rng.spread(0.22)).max(cal * 0.9);
         let depth = self.cx.thick * if self.through() { 0.45 } else { self.rng.range(0.55, 0.95) };
         let spall = Spall {
             radius,
@@ -453,7 +458,7 @@ impl Job<'_, '_> {
             let area = poly_area(&w);
             let span = (tile.cracks[(i + 1) % count] - tile.cracks[i]).rem_euclid(m::TAU);
             // Small wedges hold on to little adhesive.
-            let p = (0.10 + 0.5 * force) * (1.0 - m::smooth(0.10, 0.45, area / (cell.size.x * cell.size.y)) * 0.75);
+            let p = (0.12 + 0.62 * force) * (1.0 - m::smooth(0.12, 0.5, area / (cell.size.x * cell.size.y)) * 0.7);
             if span < 2.6 && area > 1e-4 && self.rng.chance(p) {
                 tile.gone |= 1 << i;
                 let c = w.iter().copied().sum::<DVec2>() / w.len() as f64;
@@ -491,7 +496,7 @@ impl Job<'_, '_> {
             let open = tile.gone & (1 << i | 1 << prev) != 0;
             if !open {
                 let width = self.rng.range(0.25e-3, 0.55e-3);
-                self.made.scar.cracks.push(Crack { path, width });
+                self.made.scar.cracks.push(Crack { path, width, fade: 0.25 });
             }
         }
         let volume = spall.volume();

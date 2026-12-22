@@ -16,7 +16,8 @@ use sense::*;
 use std::sync::Arc;
 
 pub const JOINTS: usize = SEGS - 1;
-const REFLEX_MS: usize = 35;
+/// Latency of the spinal stretch reflex.
+const REFLEX_S: f64 = 0.035;
 
 /// Muscles acting across one joint.
 #[derive(Clone, Debug)]
@@ -129,13 +130,13 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
         });
         for k in 0..3 { if sp.act[k] { act.push((s - 1, k)); } }
     }
-    let (rest_c, scale) = posture(&act);
+    let (rest_c, scale) = nominal(&act);
     let leg = def.joint(14).y;
     let mut p = Person {
         id, seg, joint, muscles, rest_c, scale, act, weight: def.mass * G, leg, def,
         cmd: Command { vel: [0.0; 2], heading: yaw, crouch: 0.0, anchor: [pos.x, pos.z] },
         tone: 1.0, vigor: 1.0, brace: [1.0; 3], brace_lag: [1.0; 3], delay: 3, history: vec![], load: [0.0; SEGS], load_acc: [0.0; SEGS], load_n: 0,
-        action: vec![], policy: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; REFLEX_MS], past_i: 0, external: false,
+        action: vec![], policy: None, reflex_gain: 0.03, past: vec![[V3::ZERO; JOINTS]; ((REFLEX_S / (w.rates.h * w.rates.muscles as f64)).round() as usize).max(1)], past_i: 0, external: false,
     };
     p.action = vec![0.0; p.act.len() + 3];
     p.pose(w, pos, yaw);
@@ -145,7 +146,7 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
 }
 
 /// Upright relaxed posture and how far one unit of policy output moves each coordinate.
-fn posture(act: &[(usize, usize)]) -> (Vec<f64>, Vec<f64>) {
+pub fn nominal(act: &[(usize, usize)]) -> (Vec<f64>, Vec<f64>) {
     let d = PI / 180.0;
     let mut c = vec![];
     let mut s = vec![];
@@ -229,7 +230,7 @@ impl Person {
 
     pub fn update(&mut self, w: &mut World) {
         let h = w.rates.h;
-        let ms = ((0.001 / h).round() as u64).max(1);
+        let ms = w.rates.muscles;
         if w.tick % w.rates.collide == 0 { self.feel(w); }
         let brain = ((0.02 / h).round() as u64).max(1);
         if !self.external && (w.tick + (self.id as u64 * 7 % 10) * (brain / 10)) % brain == 0 {

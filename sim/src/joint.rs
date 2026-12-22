@@ -223,13 +223,8 @@ impl Joint {
         let w = b.w - a.w;
         self.cdot = v3(self.rows[0].dot(w), self.rows[1].dot(w), self.rows[2].dot(w));
         self.tau = self.lm / h;
-    }
-
-    /// Coordinates drift linearly between Jacobian refreshes.
-    #[inline]
-    pub fn advance(&mut self, a: &Kin, b: &Kin, h: f64) {
-        let w = b.w - a.w;
-        self.c += v3(self.rows[0].dot(w), self.rows[1].dot(w), self.rows[2].dot(w)) * h;
+        // Between Jacobian refreshes the coordinates follow their rates.
+        self.c += self.cdot * h;
     }
 }
 

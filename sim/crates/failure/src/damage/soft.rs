@@ -1,5 +1,5 @@
 //! Things that stretch, part or close up again: polymer, rubber, cloth, aramid, skin, mineral wool.
-use super::{ang, paper::wipe, Face, GrainKind, Job, N};
+use super::{ang, paper::{dimple, wipe}, Face, GrainKind, Job, N};
 use crate::geom::{Layer, Mesh};
 use crate::m;
 use crate::material::Material;
@@ -100,18 +100,14 @@ impl Threads {
         let pucker = 0.35 * self.radius + self.dent;
         let ring = |k: f64, z: f64| -> Vec<DVec3> { (0..N).map(|i| (ang(i) * (r(i) + (k - 1.0) * self.radius)).extend(z)).collect() };
         let cut = ring(3.4, 0.0);
-        let mut prev = out.ring(&cut, Layer::Face, 1.0);
-        for (k, z) in [(2.4, -0.18), (1.7, -0.5), (1.25, -0.85), (1.0, -1.0)] {
-            let id = out.ring(&ring(k, z * pucker), Layer::Face, 1.0);
-            out.band(prev, id, N as u32);
-            prev = id;
-        }
         let edge = ring(1.0, -pucker);
+        dimple(&cut, &edge, pucker, out);
+        let prev = out.ring(&edge, Layer::Face, 1.0);
         match hole {
             Some(h) => {
                 let (a, b) = (out.ring(&edge, Layer::Thread, 1.0), out.ring(h, Layer::Thread, 1.0));
                 out.band(a, b, N as u32);
-                wipe(&edge, 0.45, 1.4, out);
+                wipe(&ring(1.35, -0.73 * pucker), &edge, 0.55, 1.0, out);
             }
             None => {
                 let id = out.ring(&ring(0.7, -pucker - 0.3 * self.radius), Layer::Broken, 1.0);
@@ -192,7 +188,7 @@ impl Job<'_, '_> {
             radius: r,
             count: self.rng.int(14, 26) as u8 + if caught { 14 } else { 0 },
             length: long * self.rng.range(0.7, 1.2),
-            dent: if caught { r * 1.2 } else { 0.0 },
+            dent: if caught { r * 0.7 } else { 0.0 },
             woven: mat != Material::Leather,
         };
         self.front(Face::Threads(threads), r * 5.0);

@@ -5,4 +5,6 @@ pub mod grid;
 pub mod joint;
 pub mod math;
 pub mod person;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod train;
 pub mod world;

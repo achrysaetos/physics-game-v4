@@ -96,17 +96,20 @@ impl Works<'_> {
         let ch = &self.s.chamber;
         let ck = &self.s.cartridge;
         let reach = c.at(c.len(ck), 0.0);
-        if (reach - self.barrel).dot(self.bore) < ch.ramp_z0 - 0.004 {
+        if (reach - self.barrel).dot(self.bore) < ch.ramp_z0 - 0.003 {
             return;
         }
         let (ax, up) = (self.bore, self.bore.perp());
         let local = |p: DVec2| p2((p - self.barrel).dot(ax), (p - self.barrel).dot(up));
         let world = |p: DVec2| self.barrel + ax * p.x + up * p.y;
+        // The walls run on past the ledge so a mouth pressed into it still meets them.
+        let past = 0.0015;
         let floor = [
+            (p2(ch.ramp_z0, ch.ramp_y0 - 0.012), p2(ch.ramp_z0, ch.ramp_y0)),
             (p2(ch.ramp_z0, ch.ramp_y0), p2(ch.ramp_z1, ch.ramp_y1)),
-            (p2(ch.ramp_z1, ch.ramp_y1), p2(ch.depth_z, -ch.r_front)),
+            (p2(ch.ramp_z1, ch.ramp_y1), p2(ch.depth_z + past, -ch.r_front)),
         ];
-        let roof = [(p2(ch.depth_z, ch.r_front), p2(-0.0005, ch.r_mouth))];
+        let roof = [(p2(ch.depth_z + past, ch.r_front), p2(-0.0005, ch.r_mouth))];
         let mut presses: [(DVec2, DVec2, f64); 12] = [(DVec2::ZERO, DVec2::X, 0.0); 12];
         let mut n = 0;
         let mut add = |p: DVec2, nl: DVec2, pen: f64| {
@@ -136,17 +139,17 @@ impl Works<'_> {
                 let pen = r - (p - *a).dot(nl);
                 add(p - nl * r, nl, pen);
             }
-            if r > 0.0 {
-                let k = floor[0].1;
+            for (k, next) in [(floor[0].1, floor[1].1 - floor[0].1), (floor[1].1, floor[2].1 - floor[1].1)] {
+                let before = if k == floor[0].1 { DVec2::Y } else { floor[1].1 - floor[0].1 };
                 let d = p - k;
                 let dist = d.length();
-                if d.y > 0.0 && dist > 1.0e-6 && dist < r {
+                if dist < r && dist > 1.0e-6 && d.dot(before) > 0.0 && d.dot(next) < 0.0 {
                     add(k, d / dist, r - dist);
                 }
             }
         }
         // Edges of the chamber against the side of the case.
-        for (k, sign) in [(floor[0].1, -1.0), (roof[0].1, 1.0)] {
+        for (k, sign) in [(floor[1].1, -1.0), (roof[0].1, 1.0)] {
             let w = world(k);
             let rel = w - c.head();
             let t = rel.dot(c.a);
@@ -192,7 +195,7 @@ impl Works<'_> {
         let pos = DVec3::new(-claw_x, y, self.slide + e.hook_z);
         if c.hook == Hook::Free {
             let need = (ck.rim_r * ck.rim_r - dy * dy).max(0.0).sqrt() - claw_x;
-            if near < 6.0e-4 {
+            if near < e.hook_z - ck.rim_t + 5.0e-5 {
                 c.hook = Hook::Under;
             } else if need > 0.0 && dy.abs() < ck.rim_r {
                 // The rim is ahead: the bevel rides up over it as the slide closes.

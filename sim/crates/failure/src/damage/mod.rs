@@ -7,7 +7,7 @@ mod soft;
 mod spall;
 mod timber;
 
-use crate::geom::{Convex, Frame, Layer, Mesh};
+use crate::geom::{poly_contains, Convex, Frame, Layer, Mesh};
 use crate::hit::{Cell, Context};
 use crate::m;
 use crate::material::{Family, Material};
@@ -84,6 +84,8 @@ impl Grain {
 pub struct Crack {
     pub path: Vec<DVec2>,
     pub width: f64,
+    /// 1 dies out at the end, 0 runs on into an edge.
+    pub fade: f64,
 }
 
 /// One face of the scar. Every variant can stand alone or open into a bore.
@@ -242,7 +244,11 @@ impl Scar {
             g.open = first.iter().map(|p| p.truncate()).collect();
         }
         for c in &self.cracks {
-            crack_ribbon(c, &mut g.mesh);
+            // It starts at the lip of the crater, wherever that came out.
+            let from = c.path.iter().rposition(|p| poly_contains(&g.cut_front, *p)).unwrap_or(0);
+            if from + 2 <= c.path.len() {
+                crack_ribbon(&c.path[from..], c.width, c.fade, &mut g.mesh);
+            }
         }
         g.mesh = g.mesh.finish();
         g
@@ -250,16 +256,16 @@ impl Scar {
 }
 
 /// Cracks lie a hair above the face so they draw over it.
-fn crack_ribbon(c: &Crack, out: &mut Mesh) {
-    let n = c.path.len();
+fn crack_ribbon(path: &[DVec2], width: f64, fade: f64, out: &mut Mesh) {
+    let n = path.len();
     let (mut l, mut r) = (Vec::with_capacity(n), Vec::with_capacity(n));
     for i in 0..n {
-        let d = c.path[(i + 1).min(n - 1)] - c.path[i.saturating_sub(1)];
+        let d = path[(i + 1).min(n - 1)] - path[i.saturating_sub(1)];
         let side = d.perp().normalize_or_zero();
-        let t = 1.0 - i as f64 / (n - 1).max(1) as f64;
-        let w = side * (0.5 * c.width * m::sqrt(t));
-        l.push(out.vert((c.path[i] + w).extend(4e-5), Layer::Crack, 0.3 + 0.7 * t));
-        r.push(out.vert((c.path[i] - w).extend(4e-5), Layer::Crack, 0.3 + 0.7 * t));
+        let t = 1.0 - fade * i as f64 / (n - 1).max(1) as f64;
+        let w = side * (0.5 * width * m::sqrt(t));
+        l.push(out.vert((path[i] + w).extend(4e-5), Layer::Crack, 0.3 + 0.7 * t));
+        r.push(out.vert((path[i] - w).extend(4e-5), Layer::Crack, 0.3 + 0.7 * t));
     }
     out.ribbon(&l, &r);
 }

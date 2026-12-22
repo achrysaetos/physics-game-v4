@@ -20,11 +20,13 @@ pub struct Rates {
     pub collide: u64,
     /// Base steps between joint Jacobian refreshes.
     pub joints: u64,
+    /// Base steps between updates of muscle activation and reflexes.
+    pub muscles: u64,
 }
 
 impl Rates {
     pub fn at(hz: f64) -> Self {
-        Rates { h: 1.0 / hz, collide: (hz / 600.0).round().max(1.0) as u64, joints: (hz / 1500.0).round().max(1.0) as u64 }
+        Rates { h: 1.0 / hz, collide: (hz / 600.0).round().max(1.0) as u64, joints: (hz / 1500.0).round().max(2.0) as u64, muscles: (hz / 1000.0).round().max(1.0) as u64 }
     }
 }
 
@@ -103,7 +105,9 @@ impl World {
         let com = self.bodies[body as usize].com;
         let half = shape.as_cuboid().map(|c| c.half_extents);
         let local = Pose::from_parts(local.translation - com, local.rotation);
-        self.colliders.push(Collider { body, shape, local, mat, layer, mask, round: None, half, alive: true });
+        let verts = shape.as_convex_polyhedron().map(|c| Arc::new(c.points().to_vec()));
+        let bb = shape.compute_local_aabb();
+        self.colliders.push(Collider { body, shape, local, mat, layer, mask, round: None, half, verts, bc: bb.center(), bh: bb.half_extents(), alive: true });
         let id = (self.colliders.len() - 1) as u32;
         self.bodies[body as usize].colliders.push(id);
         if body == 0 { self.grid_dirty = true } else { self.sleep_dirty = true }
@@ -256,7 +260,10 @@ impl World {
             for &c in &self.bodies[b as usize].colliders {
                 let col = &self.colliders[c as usize];
                 if !col.alive { continue; }
-                let mut bb = col.shape.compute_aabb(&(body_pose(k) * col.local));
+                let r = k.rot * M3::from_quat(col.local.rotation);
+                let c0 = k.x + k.rot * col.local.translation + r * col.bc;
+                let e = r.x_axis.abs() * col.bh.x + r.y_axis.abs() * col.bh.y + r.z_axis.abs() * col.bh.z;
+                let mut bb = Aabb::new(c0 - e, c0 + e);
                 let m = MARGIN + k.w.length() * span * 0.05;
                 bb.mins += v.min(V3::ZERO) - V3::splat(m);
                 bb.maxs += v.max(V3::ZERO) + V3::splat(m);
@@ -343,47 +350,35 @@ impl World {
         let kin = &mut self.kin;
         for &j in &self.awake_joints {
             let j = &mut self.joints[j as usize];
-            let (mut a, mut b) = (kin[j.a as usize], kin[j.b as usize]);
-            if fresh { j.prepare(&a, &b, &jr); }
-            j.warm(&mut a, &mut b);
-            put(kin, j.a, &a);
-            put(kin, j.b, &b);
+            let (a, b) = two(kin, j.a, j.b);
+            if fresh { j.prepare(a, b, &jr); }
+            j.warm(a, b);
         }
         for t in self.holds.iter_mut().filter(|t| t.alive) {
-            let (mut a, mut b) = (kin[t.a as usize], kin[t.b as usize]);
-            t.warm(&mut a, &mut b);
-            put(kin, t.a, &a);
-            put(kin, t.b, &b);
+            let (a, b) = two(kin, t.a, t.b);
+            t.warm(a, b);
         }
         for &i in &self.active {
             let p = &mut self.pairs[i as usize];
-            let (mut a, mut b) = (kin[p.a as usize], kin[p.b as usize]);
-            p.warm(&mut a, &mut b, &self.colliders[p.ca as usize], &self.colliders[p.cb as usize]);
-            put(kin, p.a, &a);
-            put(kin, p.b, &b);
+            let (a, b) = two(kin, p.a, p.b);
+            p.warm(a, b, &self.colliders[p.ca as usize], &self.colliders[p.cb as usize]);
         }
         for t in self.holds.iter_mut().filter(|t| t.alive) {
-            let (mut a, mut b) = (kin[t.a as usize], kin[t.b as usize]);
-            t.solve(&mut a, &mut b, h);
-            put(kin, t.a, &a);
-            put(kin, t.b, &b);
+            let (a, b) = two(kin, t.a, t.b);
+            t.solve(a, b, h);
         }
         let n = self.awake_joints.len();
         for i in 0..n {
             // Alternate sweep direction so error does not pile up at one end of a chain.
             let i = if self.tick & 1 == 0 { n - 1 - i } else { i };
             let j = &mut self.joints[self.awake_joints[i] as usize];
-            let (mut a, mut b) = (kin[j.a as usize], kin[j.b as usize]);
-            j.solve(&mut a, &mut b, &jr);
-            put(kin, j.a, &a);
-            put(kin, j.b, &b);
+            let (a, b) = two(kin, j.a, j.b);
+            j.solve(a, b, &jr);
         }
         for &i in &self.active {
             let p = &mut self.pairs[i as usize];
-            let (mut a, mut b) = (kin[p.a as usize], kin[p.b as usize]);
-            p.solve(&mut a, &mut b, h);
-            put(kin, p.a, &a);
-            put(kin, p.b, &b);
+            let (a, b) = two(kin, p.a, p.b);
+            p.solve(a, b, h);
         }
         let mut waking: Vec<u32> = vec![];
         for &i in &self.active {
@@ -421,7 +416,6 @@ impl World {
             let j = &mut self.joints[j as usize];
             let (a, b) = (&self.kin[j.a as usize], &self.kin[j.b as usize]);
             j.finish(a, b, h);
-            j.advance(a, b, h);
         }
         for b in waking { self.wake(b); }
     }
@@ -543,8 +537,7 @@ fn kin_speed(kin: &[Kin], b: u32) -> f64 {
 }
 
 #[inline]
-fn put(kin: &mut [Kin], i: u32, k: &Kin) {
-    let d = &mut kin[i as usize];
-    d.v = k.v;
-    d.w = k.w;
+fn two(kin: &mut [Kin], a: u32, b: u32) -> (&mut Kin, &mut Kin) {
+    let [x, y] = kin.get_disjoint_mut([a as usize, b as usize]).expect("a constraint needs two different bodies");
+    (x, y)
 }

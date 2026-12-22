@@ -123,6 +123,30 @@ impl Pair {
                 }
             }
         }
+        let face = match (&a.verts, a.half, &b.verts, b.half) {
+            (Some(v), _, _, Some(h)) => hull_on_face(v, &pa, h, &pb, margin).map(|f| (f, false)),
+            (_, Some(h), Some(v), _) => hull_on_face(v, &pb, h, &pa, margin).map(|f| (f, true)),
+            _ => None,
+        };
+        if let Some(((nf, off, list), box_is_a)) = face {
+            let (hk, hc, ho) = if box_is_a { (kb, b, &pb) } else { (ka, a, &pa) };
+            let bk = if box_is_a { ka } else { kb };
+            self.set_normal(if box_is_a { nf } else { -nf });
+            let old = std::mem::take(&mut self.pts);
+            let verts = hc.verts.as_ref().unwrap();
+            for (i, sep) in list {
+                let q = ho.transform_point(verts[i]);
+                let on = q - nf * (q.dot(nf) - off);
+                let hl = hc.local.transform_point(verts[i]);
+                let bl = bk.rot.transpose() * (on - bk.x);
+                let prev = old.iter().find(|p| p.fid == i as u64);
+                let (ra_l, rb_l) = if box_is_a { (bl, hl) } else { (hl, bl) };
+                let _ = hk;
+                self.pts.push(Point { fid: i as u64, ra_l, rb_l, ra: ka.rot * ra_l, rb: kb.rot * rb_l, sep, ln: prev.map_or(0.0, |p| p.ln), kn: 1.0, touching: prev.map_or(false, |p| p.touching) });
+            }
+            self.masses(ka, kb);
+            return;
+        }
         let p12 = pa.inv_mul(&pb);
         let _ = DefaultQueryDispatcher.contact_manifolds(&p12, &*a.shape, &*b.shape, margin, &mut self.man, &mut None);
         let old = std::mem::take(&mut self.pts);
@@ -133,14 +157,8 @@ impl Pair {
             }
         }
         let Some((mi, _)) = deepest else { return };
+        self.set_normal((pa.rotation * self.man[mi].local_n1).normalize());
         let m = &self.man[mi];
-        let n = (pa.rotation * m.local_n1).normalize();
-        self.n = n;
-        self.lt -= n * self.lt.dot(n);
-        self.d -= n * self.d.dot(n);
-        let (t1, t2) = tangents(self.n);
-        self.t1 = t1;
-        self.t2 = t2;
         for p in m.points.iter() {
             if p.dist > margin || self.pts.is_full() { continue; }
             if self.pts.iter().any(|q| (q.ra_l - a.local.transform_point(p.local_p1)).length_squared() < 1e-7) { continue; }
@@ -157,6 +175,15 @@ impl Pair {
             self.pts.push(Point { fid, ra_l, rb_l, ra, rb, sep: p.dist, ln, kn: 1.0, touching });
         }
         self.masses(ka, kb);
+    }
+
+    fn set_normal(&mut self, n: V3) {
+        self.n = n;
+        self.lt -= n * self.lt.dot(n);
+        self.d -= n * self.d.dot(n);
+        let (t1, t2) = tangents(n);
+        self.t1 = t1;
+        self.t2 = t2;
     }
 
     fn masses(&mut self, a: &Kin, b: &Kin) {
@@ -386,6 +413,38 @@ impl Pair {
 
 #[inline]
 pub fn body_pose(k: &Kin) -> Pose { Pose::from_parts(k.x, k.q) }
+
+/// Hull resting against the inside of a large flat face: the face normal, its offset and up to 8 low vertices.
+fn hull_on_face(verts: &[V3], hp: &Pose, half: V3, bp: &Pose, margin: f64) -> Option<(V3, f64, ArrayVec<(usize, f64), 8>)> {
+    let l = bp.inv_mul(hp);
+    let r = M3::from_quat(l.rotation);
+    let (mut lo, mut hi) = (V3::INFINITY, V3::NEG_INFINITY);
+    let mut p: ArrayVec<V3, 48> = ArrayVec::new();
+    if verts.len() > 48 { return None; }
+    for v in verts { let q = r * *v + l.translation; lo = lo.min(q); hi = hi.max(q); p.push(q); }
+    for i in 0..3 {
+        let (j, k) = ((i + 1) % 3, (i + 2) % 3);
+        if lo[j] < -half[j] || hi[j] > half[j] || lo[k] < -half[k] || hi[k] > half[k] { continue; }
+        for s in [1.0, -1.0] {
+            let low = if s > 0.0 { lo[i] } else { -hi[i] };
+            let mid = if s > 0.0 { hi[i] } else { -lo[i] };
+            // The body must be mostly outside this face, or another face is the right one.
+            if mid < half[i] || low < -half[i] { continue; }
+            let mut out: ArrayVec<(usize, f64), 8> = ArrayVec::new();
+            for (n, q) in p.iter().enumerate() {
+                let d = s * q[i] - half[i];
+                if d < margin {
+                    if !out.is_full() { out.push((n, d)); continue; }
+                    let (w, far) = out.iter().enumerate().max_by(|x, y| x.1 .1.total_cmp(&y.1 .1)).map(|(w, x)| (w, x.1)).unwrap();
+                    if d < far { out[w] = (n, d); }
+                }
+            }
+            let nf = bp.rotation * ([V3::X, V3::Y, V3::Z][i] * s);
+            return Some((nf, bp.translation.dot(nf) + half[i], out));
+        }
+    }
+    None
+}
 
 fn find_flat(r: &Round, rp: &Pose, half: V3, bp: &Pose, box_is_a: bool, margin: f64) -> Option<Flat> {
     let l = bp.inv_mul(rp);
