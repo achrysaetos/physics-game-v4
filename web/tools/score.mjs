@@ -3,6 +3,7 @@
 // node tools/score.mjs takes/shoulder.mjs out/name [key=value ...]
 //   speed=1       how fast time runs in the recording, 0.01 for 1/100. The take's own steps set it otherwise.
 //   ear=x,y,z,fx,fy,fz   where the ears are and which way they face, in place of the take's camera
+// A take with `areas` is played with those places open; its ears keep to the air round `by`, a point or someone, or else round what the camera looks at.
 //   from= to= seed= raw=1 (pascal at the ears, nothing done to it) keep=1 (only the score); other keys go to the take
 //
 // Writes out/name.json, which sound/render_wav reads, and out/name.wav.
@@ -20,13 +21,13 @@ const made = (await import(pathToFileURL(path.resolve(file)))).default, take = t
 for (const k of ['from', 'to']) if (own[k]) take[k] = Number(own[k]);
 
 const vite = await createServer({ root: web, logLevel: 'error', cacheDir: `/tmp/vite-score-${process.pid}`, server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } });
-const [{ Engine }, { Crane }, { earPosition }, { DO }] = await Promise.all(['sim/engine', 'app/camera', 'audio/ears', 'sim/protocol'].map((m) => vite.ssrLoadModule(`/src/${m}.ts`)));
+const [{ Engine }, { Crane }, { earPosition }, { DO }, { airOf }, { join }] = await Promise.all(['sim/engine', 'app/camera', 'audio/ears', 'sim/protocol', 'audio/areas', 'world/area'].map((m) => vite.ssrLoadModule(`/src/${m}.ts`)));
 const asset = (p) => `data:application/octet-stream;base64,${fs.readFileSync(path.join(web, 'public/assets', p)).toString('base64')}`;
-const room = JSON.parse(read('spec/room.json')), { shooter, people } = room.spawns;
+const room = JSON.parse(read('spec/room.json')), places = (take.areas ?? []).map((id) => `web/areas/${id}/area.json`), areas = places.map((p) => JSON.parse(read(p))), air = airOf(areas), { shooter, people } = areas.findLast((a) => a.spawns)?.spawns ?? room.spawns;
 const spots = take.people ?? [{ id: 'shooter', at: shooter.pos, yaw: shooter.yaw, armed: 15 }, ...people.slice(0, 4).map((s, i) => ({ id: `p0${i + 1}`, at: s.pos, yaw: s.yaw }))];
 const defs = spots.map((p) => read(`spec/people/${p.id}.json`)), builds = defs.map((d) => JSON.parse(d));
 const engine = await Engine.load({
-  wasm: asset('sim.wasm'), brain: asset('brain.bin'), soft: null, materials: read('spec/materials.json'), room: read('spec/room.json'), settle: take.settle ?? 1.2,
+  wasm: asset('sim.wasm'), brain: asset('brain.bin'), soft: null, materials: read('spec/materials.json'), room: areas.length ? JSON.stringify(join(room, areas)) : read('spec/room.json'), settle: take.settle ?? 1.2,
   people: spots.map(({ id, at = [0, 0, 0], yaw = 0, limp, armed, untaught }, i) => ({ id, def: defs[i], x: at[0], y: at[1], z: at[2], yaw, limp, armed, untaught })),
 });
 const { step } = engine, begun = engine.tick, props = engine.props();
@@ -57,7 +58,7 @@ const listen = (t) => {
     crane.set({ at: pa.map((x, j) => mix(x, pb[j])), yaw: mix(a.yaw, b.yaw), tilt: mix(a.tilt, b.tilt), tall: Math.exp(mix(Math.log(a.tall), Math.log(b.tall))) });
     view = crane.state();
   }
-  return [...earPosition(view, room.size), ...[0, 1, 2].map((j) => view.target[j] - view.position[j])];
+  return [...earPosition(view, room.size, air, take.by && place(take.by)), ...[0, 1, 2].map((j) => view.target[j] - view.position[j])];
 };
 const { from, to } = take, pace = speed ? [[0, +speed]] : null, FRAME = 1 / 60, scale = [], track = [];
 const every = (t) => (typeof take.every === 'number' ? take.every : take.every.findLast((e) => e[0] <= t + 1e-9)[1]) * 60;
@@ -76,7 +77,7 @@ fs.rmSync(`/tmp/vite-score-${process.pid}`, { recursive: true, force: true });
 
 const sounds = new Map(['pistol', 'carbine', 'shotgun'].filter((g) => fs.existsSync(path.join(repo, `spec/${g}.json`))).flatMap((g) => JSON.parse(read(`spec/${g}.json`)).sounds).map((s) => [s.id, s.name]));
 const doc = {
-  room: path.join(repo, 'spec/room.json'), listener: track, people: builds.map((b, id) => ({ id, height: b.height, mass: b.mass, female: b.sex === 'f' })), props,
+  room: path.join(repo, 'spec/room.json'), ...(places.length ? { areas: places.map((p) => path.join(repo, p)) } : {}), listener: track, people: builds.map((b, id) => ({ id, height: b.height, mass: b.mass, female: b.sex === 'f' })), props,
   gun_sounds: Array.from({ length: Math.max(...sounds.keys()) + 1 }, (_, i) => sounds.get(i) ?? ''), seed: +seed, scale, duration: heard, ...(raw ? { raw: true } : {}),
   events: events.filter((e) => e[1] >= from).map((e) => [e[0], e[1] - from, ...e.slice(2)]),
 };
