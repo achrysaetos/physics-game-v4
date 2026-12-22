@@ -34,7 +34,7 @@ fn main() {
         let work = r.f() < 0.2;
         let end = (if work { r.range(0.7, 2.2) } else { r.range(0.6, 0.9) } * 6000.0) as usize;
         for k in 0..end {
-            if work && k == 2400 { let mut s = w.people[id].shooter.take().unwrap(); s.ask(&w, Act::Reload); w.people[id].shooter = Some(s); }
+            if work && k == 2400 { let mut s = w.people[id].shooter.take().unwrap(); s.ask(&w.people[id], &w, Act::Reload); w.people[id].shooter = Some(s); }
             w.step();
         }
         let p = &w.people[id];
