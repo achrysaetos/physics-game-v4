@@ -352,7 +352,7 @@ impl Person {
         if t % think != 0 { return; }
         self.drives.vel = self.cmd.vel;
         self.drives.heading = self.cmd.heading;
-        self.drives.crouch = self.cmd.crouch;
+        self.drives.crouch = if (snap.o[0].y - snap.floor) / self.leg < mind::DOWN { 2.0 } else { self.cmd.crouch };
         self.drives.wall = self.wall(w);
         let mut o = [0f32; mind::OBS];
         self.mind.observe(&build, &snap, &self.drives, &|j| (self.muscles[j].cap_neg + self.muscles[j].cap_pos).element_sum() / 6.0, self.vigor, self.tone, &|j, k| self.muscles[j].lag[k], &mut o);

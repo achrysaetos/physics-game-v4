@@ -8,6 +8,9 @@ pub const THINK_HZ: f64 = 30.0;
 /// Sensing delay in samples: 67 ms from touch or tilt to a decision.
 pub const DELAY: usize = 4;
 
+/// Pelvis height over leg length below which a person is down rather than standing.
+pub const DOWN: f64 = 0.45;
+
 /// Coordinates the nervous system drives.
 pub const ACT: usize = 47;
 /// Joint targets, then stiffness of left leg, right leg, trunk and arms.
@@ -56,6 +59,7 @@ pub struct Drives {
     /// Velocity over the ground in world x, z, and where to face.
     pub vel: [f64; 2],
     pub heading: f64,
+    /// 0 standing tall, 1 a deep crouch, 2 staying down on the floor.
     pub crouch: f64,
     /// Nearest wall within reach: direction towards it in world x, z, and distance. Zero direction for none.
     pub wall: [f64; 3],
