@@ -150,12 +150,14 @@ enum Asker {
     Player,
 }
 
-/// How far the practice goes, for players and for scripts: always further than the game.
-pub const REACH: [Reach; 2] = [Reach { gain: 3.5, turn: 3.3, lead: 0.7, ahead: 1.6, aside: 1.1, low: 0.85, sink: 2.0 }, Reach { gain: 4.0, turn: 3.5, lead: 0.8, ahead: 3.6, aside: 1.2, low: 1.0, sink: 2.5 }];
+/// How far the practice goes, for players with a gun, for players with free arms and for scripts: always further than the game.
+const LADEN: Reach = Reach { gain: 3.5, turn: 3.3, lead: 0.7, ahead: 1.6, aside: 1.1, low: 0.85, sink: 2.0 };
+const REACH: [Reach; 3] = [LADEN, Reach { ahead: 3.2, ..LADEN }, Reach { gain: 4.0, turn: 3.5, lead: 0.8, ahead: 3.6, aside: 1.2, low: 1.0, sink: 2.5 }];
+pub fn reach(player: bool, busy: bool) -> &'static Reach { &REACH[if player { !busy as usize } else { 2 }] }
 
 /// What a player at the keys does next, after `examples/player.rs`. Keys go by where the player looks or by the room.
 pub fn fidget(r: &mut Rng, to: &mut Way) {
-    let pace = |r: &mut Rng| if r.f() < 0.7 { r.range(1.2, 2.0) } else { r.range(0.3, 1.2) };
+    let pace = |r: &mut Rng| match r.f() { x if x < 0.6 => r.range(1.2, 1.8), x if x < 0.8 => r.range(0.3, 1.2), _ => r.range(1.8, 3.2) };
     let key = |r: &mut Rng, face: f64| { let (a, v) = (face + (r.next() % 8) as f64 * PI / 4.0, pace(r)); [sin(a) * v, cos(a) * v] };
     match r.next() % 12 {
         0..=3 => to.0 = key(r, to.1),
@@ -653,7 +655,7 @@ impl Lane {
     fn ease(&mut self) {
         let d = (self.head + RING - self.delay) % RING;
         let a = &mut self.ask;
-        (a.vel, a.heading, a.crouch) = track::ease(&REACH[(self.asker != Asker::Player) as usize], (a.vel, a.heading, a.crouch), a.to, self.yaw[d]);
+        (a.vel, a.heading, a.crouch) = track::ease(reach(self.asker == Asker::Player, self.busy != Busy::No), (a.vel, a.heading, a.crouch), a.to, self.yaw[d]);
         if a.vel != [0.0; 2] { a.anchor = track::halt(self.root[d], a.vel); }
     }
 

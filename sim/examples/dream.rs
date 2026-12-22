@@ -90,14 +90,14 @@ mod run {
         task(&mut g, lvl);
         if low { g.drop(128); }
         let blocks = batch / 16 / threads;
-        let guide = Guide::new(&g, &cl, |n| pick(&PLAIN, n));
+        let guide = Guide::new(&g, &cl, |n| if n == "Neutral_FR" { 1.0 } else { pick(&PLAIN, n) });
         println!("{} moments to follow", guide.len());
         let mut judge = Judge::new(&g, |n| pick(&PLAIN, n), &mut rng);
         for _ in 0..6 { let x = judge.people(&cl, 64, &mut rng); judge.net.norm.learn(&x); }
         let mut desks: Vec<Worker> = (0..threads).map(|i| Worker::new(i as u64 + 100 * it as u64 + 3, blocks, span, envs / 16 / threads, &world, &mind, &judge)).collect();
         let mut elders: Vec<Worker> = elder.iter().flat_map(|e| (0..threads).map(|i| Worker::new(i as u64 + 50, 2, 1, envs / 16 / threads, &world, e, &judge)).collect::<Vec<_>>()).collect();
         let (mut said, mut apart, mut copies) = (vec![0f32; envs * OUT], 0.0, 0);
-        let mut past = Past::new(48, envs);
+        let mut past = Past::new(128, envs);
         let will = mind.kind.obeys();
         let style: f32 = a.get("--style", 0.5);
         let (mut obs, mut pri, mut rew, mut done, mut last, mut info, mut act) = (vec![0f32; envs * OBS], vec![0f32; envs * PRI], vec![0f32; envs], vec![0u8; envs], vec![0f32; envs * PRI], vec![0f32; envs * INFO], vec![0f32; envs * OUT]);
@@ -198,7 +198,7 @@ mod run {
                     if will { ASKED.iter() } else { PARTS.iter() }.map(|p| p.0).chain(["tell", "style"]).enumerate().map(|(i, p)| format!("{p} {:.3}", sum[1 + i] / q)).collect::<Vec<_>>().join(" "));
                 let line = if copies > 0 { format!("{line} | apart {:.3}", apart / copies as f64) } else { line };
                 (apart, copies) = (0.0, 0);
-                let line = if will { let u = unrest(&past); format!("{line} | unrest {:.2} {:.2}", u[0], u[1]) } else { line };
+                let line = if will { let u = unrest(&past); format!("{line} | unrest {:.2} {:.2} | trips/min {:.3}", u[0], u[1], std::mem::take(&mut past.tripped) as f64 / (seen as f64 * 0.02 / 60.0)) } else { line };
                 println!("{line}");
                 writeln!(log, "{line}").unwrap();
                 falls = 0; aim_falls = 0; seen = 0; ends.clear(); mark = [0.0; 2]; spent = [0.0; 3]; err = 0.0; sum.fill(0.0); size = 0.0; lost = 0; n = 0; m = 0; tick = Instant::now();
