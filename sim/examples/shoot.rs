@@ -9,24 +9,26 @@ use std::sync::Arc;
 
 fn env(k: &str, d: f64) -> f64 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
 
-struct Drill { end: f64, raise: fn(f64) -> f64, target: fn(f64) -> V3, trigger: fn(f64) -> bool, act: Option<(f64, Act)>, rounds: usize, firm: fn(f64) -> f64 }
+struct Drill { end: f64, raise: fn(f64) -> f64, target: fn(f64) -> V3, trigger: fn(f64) -> bool, acts: &'static [(f64, Act)], rounds: usize, firm: fn(f64) -> f64 }
 
 const AHEAD: V3 = V3::new(0.0, 1.45, 7.0);
 
 fn drill(name: &str) -> Drill {
     match name {
-        "hold" => Drill { end: 6.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |_| false, act: None, rounds: 16, firm: |_| 1.0 },
-        "raise" => Drill { end: 3.0, raise: |t| if t > 1.0 { 1.0 } else { 0.0 }, target: |_| AHEAD, trigger: |_| false, act: None, rounds: 16, firm: |_| 1.0 },
-        "single" => Drill { end: 3.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| t > 1.5 && t < 1.65, act: None, rounds: 16, firm: |_| 1.0 },
-        "pairs" => Drill { end: 5.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| [1.5, 1.7, 3.0, 3.2].iter().any(|a| t >= *a && t < *a + 0.1), act: None, rounds: 16, firm: |_| 1.0 },
-        "magazine" => Drill { end: 6.5, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| t > 1.5 && (t - 1.5) % 0.21 < 0.1, act: None, rounds: 16, firm: |_| 1.0 },
-        "sweep" => Drill { end: 5.0, raise: |_| 1.0, target: |t| if (t % 2.0) < 1.0 { v3(-2.0, 1.45, 6.5) } else { v3(2.0, 1.3, 6.5) }, trigger: |_| false, act: None, rounds: 16, firm: |_| 1.0 },
-        "reload" => Drill { end: 6.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| (1.0..1.1).contains(&t) || (1.25..1.35).contains(&t) || (4.6..4.7).contains(&t), act: Some((1.6, Act::Reload)), rounds: 1, firm: |_| 1.0 },
-        "rack" => Drill { end: 3.5, raise: |_| 1.0, target: |_| AHEAD, trigger: |_| false, act: Some((1.0, Act::Rack)), rounds: 16, firm: |_| 1.0 },
+        "hold" => Drill { end: 6.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |_| false, acts: &[], rounds: 16, firm: |_| 1.0 },
+        "raise" => Drill { end: 3.0, raise: |t| if t > 1.0 { 1.0 } else { 0.0 }, target: |_| AHEAD, trigger: |_| false, acts: &[], rounds: 16, firm: |_| 1.0 },
+        "single" => Drill { end: 3.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| t > 1.5 && t < 1.65, acts: &[], rounds: 16, firm: |_| 1.0 },
+        "pairs" => Drill { end: 5.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| [1.5, 1.7, 3.0, 3.2].iter().any(|a| t >= *a && t < *a + 0.1), acts: &[], rounds: 16, firm: |_| 1.0 },
+        "magazine" => Drill { end: 6.5, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| t > 1.5 && (t - 1.5) % 0.21 < 0.1, acts: &[], rounds: 16, firm: |_| 1.0 },
+        "sweep" => Drill { end: 5.0, raise: |_| 1.0, target: |t| if (t % 2.0) < 1.0 { v3(-2.0, 1.45, 6.5) } else { v3(2.0, 1.3, 6.5) }, trigger: |_| false, acts: &[], rounds: 16, firm: |_| 1.0 },
+        "reload" => Drill { end: 6.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| (1.0..1.1).contains(&t) || (1.25..1.35).contains(&t) || (4.6..4.7).contains(&t), acts: &[(1.6, Act::Reload)], rounds: 1, firm: |_| 1.0 },
+        "rack" => Drill { end: 3.5, raise: |_| 1.0, target: |_| AHEAD, trigger: |_| false, acts: &[(1.0, Act::Rack)], rounds: 16, firm: |_| 1.0 },
         // Two shots with slack hands, then the hands take hold and clear what that did.
-        "jam" => Drill { end: 6.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| (1.5..1.6).contains(&t) || (1.71..1.81).contains(&t) || (5.0..5.1).contains(&t), act: Some((2.4, Act::Clear)), rounds: 16, firm: |t| if t < 2.0 { 0.15 } else { 1.0 } },
-        "check" => Drill { end: 4.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| (3.5..3.6).contains(&t), act: Some((1.0, Act::PressCheck)), rounds: 16, firm: |_| 1.0 },
-        "drop" => Drill { end: 3.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |_| false, act: Some((1.0, Act::Drop)), rounds: 16, firm: |_| 1.0 },
+        "jam" => Drill { end: 6.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| (1.5..1.6).contains(&t) || (1.71..1.81).contains(&t) || (5.0..5.1).contains(&t), acts: &[(2.4, Act::Clear)], rounds: 16, firm: |t| if t < 2.0 { 0.15 } else { 1.0 } },
+        "check" => Drill { end: 4.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| (3.5..3.6).contains(&t), acts: &[(1.0, Act::PressCheck)], rounds: 16, firm: |_| 1.0 },
+        "drop" => Drill { end: 3.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |_| false, acts: &[(1.0, Act::Drop)], rounds: 16, firm: |_| 1.0 },
+        // Lets it fall, then fetches it from wherever it came to lie. GX, GZ, GY and GS lay it down elsewhere, turned, on its left side (-1) or right (1).
+        "fetch" => Drill { end: 9.0, raise: |_| 1.0, target: |_| AHEAD, trigger: |t| (8.0..8.1).contains(&t), acts: &[(1.0, Act::Drop), (2.2, Act::Fetch(0))], rounds: 16, firm: |_| 1.0 },
         n => panic!("no drill {n}"),
     }
 }
@@ -46,7 +48,7 @@ fn main() {
     let g = sim::gun::add(&mut w, mech, v3(0.0, 1.5, 0.5), Q::IDENTITY);
     let mut d = drill(&a[1]);
     d.end = env("END", d.end);
-    if let Some(a) = d.act.as_mut() { a.0 = env("AT", a.0); }
+    let acts: Vec<(f64, Act)> = d.acts.iter().map(|a| (if d.acts.len() == 1 { env("AT", a.0) } else { a.0 }, a.1)).collect();
     let aside = v3(env("TX", 0.0), env("TY", 0.0), env("TZ", 0.0));
     let mags: Vec<usize> = (0..2).map(|n| { sim::gun::add_magazine(&mut w, s.clone(), gunmech::Magazine::loaded(&s, 16, 5 + n), v3(1.0 + n as f64, 0.5, 0.0), Q::IDENTITY); n as usize }).collect();
     shooter::arm(&mut w, id, g, &mags, Order::at((d.target)(0.0), (d.raise)(0.0)));
@@ -71,7 +73,7 @@ fn main() {
     let mut step = None;
     for i in 0..(d.end * hz) as u64 {
         let t = i as f64 / hz;
-        if let Some(mut sh) = w.people[id].shooter.take() { sh.order = Order { target: (d.target)(t) + aside, raise: (d.raise)(t), trigger: (d.trigger)(t), firm: env("FIRM", 1.0) * (d.firm)(t) }; if let Some((at, what)) = d.act { if (t - at).abs() < 0.5 / hz { sh.ask(&w, what); } } w.people[id].shooter = Some(sh); }
+        if let Some(mut sh) = w.people[id].shooter.take() { sh.order = Order { target: (d.target)(t) + aside, raise: (d.raise)(t), trigger: (d.trigger)(t), firm: env("FIRM", 1.0) * (d.firm)(t) }; for &(at, what) in &acts { if (t - at).abs() < 0.5 / hz { sh.ask(&w.people[id], &w, what); } } w.people[id].shooter = Some(sh); }
         if film && t >= from && t < to && i % every == 0 {
             let p = w.people[id].clone();
             let ch_ = w.origin(p.seg[CHEST]);
@@ -82,6 +84,7 @@ fn main() {
                 "hands" => (gun + v3(0.55, 0.15, 0.12), gun + v3(0.0, -0.03, 0.0), 0.5),
                 "right" => (gun + v3(-0.6, 0.12, 0.05), gun + v3(0.0, -0.03, -0.02), 0.5),
                 "over" => (ch_ + v3(-0.35, 0.45, -0.7), ch_ + v3(0.0, 0.2, 1.0), 0.8),
+                "low" => (v3(2.4, 0.9, 1.2), v3(0.0, 0.7, 0.3), 0.8),
                 "upper" => (v3(1.5, 1.6, 0.6), v3(0.0, 1.35, 0.3), 0.62),
                 _ => (v3(2.6, 1.3, 0.5), v3(0.0, 0.95, 0.2), 0.75),
             };
@@ -91,6 +94,14 @@ fn main() {
             f.body(&w, &p, art, &[]);
             f.arms(&w, art);
             out.as_mut().unwrap().stdin.as_mut().unwrap().write_all(f.frame()).unwrap();
+        }
+        if a[1] == "fetch" && std::env::var("GX").is_ok() && (t - 1.6).abs() < 0.5 / hz {
+            let b = w.guns[g].body;
+            let q = rot_y(env("GY", 0.0)) * qexp(V3::Z * (0.5 * PI * env("GS", 1.0)));
+            let com = w.bodies[b as usize].com;
+            w.wake(b);
+            let k = &mut w.kin[b as usize];
+            (k.q, k.rot, k.x, k.v, k.w) = (q, M3::from_quat(q), v3(env("GX", 0.0), env("HIGH", 0.0) + 0.03, env("GZ", 0.0)) + q * com, V3::ZERO, V3::ZERO);
         }
         w.step();
         if env("FALL", 0.0) > 0.0 && t > env("FALL", 0.0) { let k = &w.kin[w.guns[g].body as usize]; let m = &w.guns[g].mech; println!("{t:.5} y {:.4} v {:.2?} w {:.1?} slide {:.2} trig {:.3} hammer {:.3}", k.x.y, k.v.to_array(), k.w.to_array(), m.slide().0 * 1e3, m.trigger_angle(), m.hammer().0); }

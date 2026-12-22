@@ -47,7 +47,7 @@ impl Range {
 
     fn ask(&mut self, a: Act) {
         let mut s = self.w.people[self.me].shooter.take().unwrap();
-        s.ask(&self.w, a);
+        s.ask(&self.w.people[self.me], &self.w, a);
         self.w.people[self.me].shooter = Some(s);
     }
 

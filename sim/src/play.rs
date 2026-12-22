@@ -26,6 +26,8 @@ pub mod input {
     pub const RELOAD: u32 = 4;
     /// person.
     pub const DROP: u32 = 5;
+    /// person, body of a gun, or 0 for the nearest.
+    pub const FETCH: u32 = 10;
     /// body, point, strength in newtons.
     pub const GRAB: u32 = 6;
     /// point.
@@ -126,9 +128,10 @@ fn apply(w: &mut World, i: Input) {
             let Some(s) = w.people.get_mut(a[0] as usize).and_then(|p| p.shooter.as_mut()) else { return };
             if i.kind == input::AIM { s.order.target = p; s.order.raise = a[4]; } else { s.order.trigger = a[1] > 0.5; }
         }
-        input::RELOAD | input::DROP => {
+        input::RELOAD | input::DROP | input::FETCH => {
             let Some(mut s) = w.people.get_mut(a[0] as usize).and_then(|p| p.shooter.take()) else { return };
-            s.ask(w, if i.kind == input::RELOAD { person::shooter::Act::Ready } else { person::shooter::Act::Drop });
+            use person::shooter::Act;
+            s.ask(&w.people[a[0] as usize], w, match i.kind { input::RELOAD => Act::Ready, input::DROP => Act::Drop, _ => Act::Fetch(a[1] as u32) });
             w.people[a[0] as usize].shooter = Some(s);
         }
         input::GRAB => {

@@ -1,5 +1,6 @@
 //! Aiming: where the bore should point now, how the gun is held out toward the target, what the eyes correct, and the
 //! small errors a living body never loses.
+use super::handle::On;
 use super::hands::*;
 use super::shooter::*;
 use super::*;
@@ -130,7 +131,7 @@ impl Shooter {
         let near = self.hips + (near - self.hips).clamp(-0.8, 0.8);
         a.yaw.to(near, a.chase.0, 14.0, 0.9, 30.0, dt);
         a.pitch.to(goal.1.clamp(-1.35, 1.1), a.chase.1, 14.0, 0.9, 30.0, dt);
-        a.up.to(self.order.raise, 0.0, 13.0, 0.9, 45.0, dt);
+        a.up.to(if self.gun.is_some() { self.order.raise } else { 0.0 }, 0.0, 13.0, 0.9, 45.0, dt);
         a.up.x = a.up.x.clamp(0.0, 1.0);
         a.work.to(work, 0.0, 8.0, 0.95, 22.0, dt);
         a.work.x = a.work.x.clamp(0.0, 1.0);
@@ -170,9 +171,9 @@ impl Shooter {
         let speed = if goal > f.want { if self.order.trigger { 0.24 } else { 0.10 } } else { 0.30 };
         f.want += (goal - f.want).clamp(-speed * dt, speed * dt);
         // The index finger lies along the frame until it goes to the trigger, then rides on the pad.
-        self.hands[1].to[INDEX] = if f.on {
+        if self.hands[1].on == On::Gun { self.hands[1].to[INDEX] = if f.on {
             let pad = gun.mech.trigger_pad().0 + v3(-0.002, 0.0, PAD[INDEX][2]);
             self.shape[1].point_at(INDEX, self.hands[1].bend[INDEX], self.grasps.gun[1].0.inverse_transform_point(pad))
-        } else { [0.10, 0.10, 0.06] };
+        } else { [0.10, 0.10, 0.06] }; }
     }
 }

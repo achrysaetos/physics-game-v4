@@ -10,9 +10,11 @@ pub mod mind;
 pub mod hands;
 pub mod harm;
 pub mod limb;
+pub mod pickup;
 pub mod policy;
 pub mod sense;
 pub mod shooter;
+pub mod stoop;
 pub mod track;
 
 use crate::body::*;
