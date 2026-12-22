@@ -23,4 +23,11 @@ lto = true
 codegen-units = 1
 debug = false
 
+# For trying things out: a build takes seconds instead of a minute, and runs about as fast.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 8
+incremental = true
+
 [workspace]
