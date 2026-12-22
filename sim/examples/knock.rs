@@ -1,6 +1,7 @@
 //! knock OUTDIR [CASE ...]: things happen at the workbench and the east wall of the real room, one case a sheet of pictures and a line of numbers.
 //! Cases: sweep (an arm takes the box of screws off the front edge), nudge (the same, barely over it), tug (someone hangs on the bench edge),
 //! ram (hips against the bench), drop (a limp man onto the bench), slide (a limp man down the wall), sit (the same from half sitting).
+//! knock settle count=N writes to assets/room/screws.json how N screws poured into the box come to rest, then the ones that lie loose on the bench.
 //! at=x,y,z tall=METRES yaw= tilt= secs= size=WxH n=PICTURES seed=
 use sim::body::Tag;
 use sim::film::{faces, Film};
@@ -18,6 +19,7 @@ const FRONT: f64 = 3.6;
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
+    if a[0] == "settle" { return settle(a.iter().find_map(|x| x.strip_prefix("count=")).map_or(120, |n| n.parse().unwrap())); }
     let out = a[0].clone();
     std::fs::create_dir_all(&out).unwrap();
     let all = [
@@ -36,6 +38,53 @@ fn main() {
     });
 }
 
+fn place() -> (World, Room) {
+    let read = |f: &str| std::fs::read(format!("{}/../spec/{f}.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    (World::new(serde_json::from_slice(&read("materials")).unwrap()), serde_json::from_slice(&read("room")).unwrap())
+}
+
+fn settle(count: usize) {
+    let (mut w, mut room) = place();
+    let (screws, mut rest): (Vec<_>, Vec<_>) = room.props.into_iter().partition(|p| p.id.starts_with("screw_") && p.id != "screw_box");
+    let loose = &screws[screws.len() - 14..];
+    let tray = rest.iter().find(|p| p.id == "screw_box").unwrap().clone();
+    let (at, turn) = (arr(tray.pos), Q::from_array(tray.quat));
+    let mut rng = Rng::new(11);
+    let mut r = |a: f64, b: f64| rng.range(a, b);
+    let first = rest.len();
+    for i in 0..count + loose.len() {
+        let mut p = loose[if i < count { 0 } else { i - count }].clone();
+        if i < count {
+            let x = at + turn * v3(r(-0.036, 0.036), 0.03 + 0.010 * i as f64, r(-0.018, 0.018));
+            let q = turn * Q::from_rotation_y(r(0.0, 2.0 * PI)) * Q::from_rotation_z(PI / 2.0 + r(-0.3, 0.3));
+            p.pos = x.to_array();
+            p.quat = q.to_array();
+        }
+        rest.push(p);
+    }
+    room.props = rest;
+    let placed = scene::load(&mut w, &room);
+    let m = w.mat("cardboard");
+    for (half, x) in [(v3(0.004, 1.0, 0.06), v3(0.0765, 1.08, 0.0)), (v3(0.08, 1.0, 0.004), v3(0.0, 1.08, 0.054))] {
+        for s in [1.0, -1.0] { w.add_static_box(half, at + turn * (x * v3(s, 1.0, s)), turn, m); }
+    }
+    let hz = (1.0 / w.rates.h).round() as u64;
+    for _ in 0..hz * 6 { w.step(); }
+    let b = placed.props[room.props.iter().position(|p| p.id == "screw_box").unwrap()];
+    let (o, q) = (w.origin(b), w.kin[b as usize].q);
+    let back = turn * q.inverse();
+    let mut rows = vec![];
+    let (mut high, mut awake, mut out) = (0.0f64, 0, 0);
+    for (i, &b) in placed.props[first..].iter().enumerate() {
+        let (mut x, mut q) = (w.origin(b), w.kin[b as usize].q);
+        if w.bodies[b as usize].awake { awake += 1; }
+        if i < count { x = at + back * (x - o); q = back * q; high = high.max(x.y - at.y); if x.y < 0.9 { out += 1; } }
+        rows.push(format!("[[{:.6}, {:.6}, {:.6}], [{:.6}, {:.6}, {:.6}, {:.6}]]", x.x, x.y, x.z, q.x, q.y, q.z, q.w));
+    }
+    std::fs::write(format!("{}/../assets/room/screws.json", env!("CARGO_MANIFEST_DIR")), format!("[{}]", rows.join(", "))).unwrap();
+    println!("{count} in the box up to {:.0} mm, {out} beside it, {awake} still awake, box moved {:.1} mm", high * 1e3, (o - at).length() * 1e3);
+}
+
 fn shapes(w: &World) -> Vec<(Vec<V3>, Vec<[usize; 3]>)> {
     w.colliders.iter().map(|c| {
         let pts: Vec<V3> = if let Some(h) = c.half { (0..8).map(|i| v3(if i & 1 > 0 { h.x } else { -h.x }, if i & 2 > 0 { h.y } else { -h.y }, if i & 4 > 0 { h.z } else { -h.z })).collect() }
@@ -49,8 +98,7 @@ fn shapes(w: &World) -> Vec<(Vec<V3>, Vec<[usize; 3]>)> {
 fn run(c: &Case, a: &[String], out: &str) -> String {
     let get = |k: &str| a.iter().find_map(|x| x.strip_prefix(&format!("{k}=")).map(str::to_string));
     let num = |k: &str, d: f64| get(k).map_or(d, |v| v.parse().unwrap());
-    let mut w = World::new(serde_json::from_str(include_str!("../../spec/materials.json")).unwrap());
-    let room: Room = serde_json::from_str(include_str!("../../spec/room.json")).unwrap();
+    let (mut w, room) = place();
     let placed = scene::load(&mut w, &room);
     let body = |id: &str| placed.props[room.props.iter().position(|p| p.id == id).unwrap()];
     let (bench, tray) = (body("bench"), body("screw_box"));
@@ -102,6 +150,7 @@ fn run(c: &Case, a: &[String], out: &str) -> String {
     let mut stamp = String::new();
     let (mut deep, mut worst, mut last, mut events) = (0.0f64, 0.0f64, vec![0.0; screws.len()], [0usize; 4]);
     let mut spent = 0.0;
+    let mut worst_pair = String::new();
     for ms in 0..=(secs * 1000.0) as u64 {
         let t = ms as f64 * 1e-3;
         while acts.first().map_or(false, |x| x.0 <= t) { let x = acts.remove(0).1; p.input(x); }
@@ -123,6 +172,9 @@ fn run(c: &Case, a: &[String], out: &str) -> String {
             if a.iter().any(|x| x == "log") {
                 let h = w.kin[tray as usize];
                 stamp += &format!("\n  {t:.2} s  box at ({:.3} {:.3} {:.3}) up {:.2}  bench moved {:.0} mm  awake {} screws of {}", h.x.x, h.x.y, h.x.z, (h.q * V3::Y).y, (w.kin[bench as usize].x - start).length() * 1e3, screws.len() - asleep(w), screws.len());
+                let mut v: Vec<(f64, f64, usize)> = screws.iter().enumerate().map(|(i, &b)| { let k = &w.kin[b as usize]; (k.v.length() * 1e3, k.w.length(), i) }).collect();
+                v.sort_by(|a, b| b.0.total_cmp(&a.0));
+                stamp += &format!("; mm/s {:?}; box {:.1} mm/s {:.2} rad/s", v[..4].iter().map(|x| ((x.0 * 10.0).round() / 10.0, (x.1 * 100.0).round() / 100.0, x.2)).collect::<Vec<_>>(), h.v.length() * 1e3, h.w.length());
             }
         }
         let t0 = std::time::Instant::now();
@@ -132,11 +184,18 @@ fn run(c: &Case, a: &[String], out: &str) -> String {
         worst = worst.max(took);
         let w = &mut p.world;
         for e in w.events.drain(..) { if (1..=3).contains(&e.kind) { events[e.kind as usize] += 1; } }
-        for q in &w.pairs { if screws.contains(&q.a) || screws.contains(&q.b) { for x in &q.pts { deep = deep.max(-x.sep); } } }
+        for q in &w.pairs { if screws.contains(&q.a) || screws.contains(&q.b) { for x in &q.pts { if -x.sep > deep { deep = -x.sep; let who = |b: u32| if screws.contains(&b) { "screw" } else if b == tray { "box" } else if b == bench { "bench" } else if b == 0 { "room" } else { "other" }; worst_pair = format!("{} on {} at {t:.2} s", who(q.a), who(q.b)); } } } }
         for (l, &b) in last.iter_mut().zip(&screws) { let k = &w.kin[b as usize]; if k.v.length() > 0.01 { *l = t; } }
     }
     let w = &p.world;
     let _ = begun;
+    // Screws that ended up stuck through a wall of the box.
+    let through = w.pairs.iter().filter(|q| (q.a == tray && screws.contains(&q.b)) || (q.b == tray && screws.contains(&q.a))).filter(|q| {
+        let (c, d) = if q.a == tray { (q.ca, q.cb) } else { (q.cb, q.ca) };
+        let (c, d) = (&w.colliders[c as usize], &w.colliders[d as usize]);
+        let (l, h) = (w.collider_pose(c).inv_mul(&w.collider_pose(d)), c.half.unwrap());
+        (-20..=20).any(|k| (l.translation + l.rotation * v3(0.0, k as f64 * 0.001, 0.0)).abs().cmple(h).all())
+    }).count();
     let floor: Vec<V3> = screws.iter().map(|&b| w.kin[b as usize].x).filter(|x| x.y < 0.1).collect();
     let mid = floor.iter().fold(V3::ZERO, |a, x| a + *x) / floor.len().max(1) as f64;
     let mut far: Vec<f64> = floor.iter().map(|x| (*x - mid).length()).collect();
@@ -146,7 +205,7 @@ fn run(c: &Case, a: &[String], out: &str) -> String {
     let mut child = std::process::Command::new("ffmpeg").args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{}x{}", cw * cols, ch * rows), "-i", "-", "-q:v", "3", &format!("{out}/{}.jpg", c.name)]).stdin(std::process::Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(&sheet).unwrap();
     child.wait().unwrap();
-    format!("{}: {calm} of {} screws asleep before; {} on the floor, spread half {:.2} most {:.2} all {:.2} m; at rest half {:.2} most {:.2} all {:.2} s, {} still awake; deepest {:.2} mm; bench moved {:.0} mm; impacts {} slides {} rolls {}; cost {:.0} ms a second before, {:.0} during, worst ms {:.2}{stamp}",
+    format!("{}: {calm} of {} screws asleep before; {} on the floor, spread half {:.2} most {:.2} all {:.2} m; at rest half {:.2} most {:.2} all {:.2} s, {} still awake; deepest {:.2} mm {worst_pair}, {through} through the box; bench moved {:.0} mm; impacts {} slides {} rolls {}; cost {:.0} ms a second before, {:.0} during, worst ms {:.2}{stamp}",
         c.name, screws.len(), floor.len(), q(&far, 0.5), q(&far, 0.9), q(&far, 1.0), q(&last, 0.5), q(&last, 0.9), q(&last, 1.0), screws.len() - asleep(w), deep * 1e3,
         (w.kin[bench as usize].x - start).length() * 1e3, events[1], events[2], events[3], before * 1e3, spent / secs, worst)
 }

@@ -254,6 +254,7 @@ impl World {
     pub fn impulse_at(&mut self, b: u32, p: V3, j: V3) {
         if b == 0 { return; }
         self.wake(b);
+        self.hurry(b);
         let k = &mut self.kin[b as usize];
         k.v += j * k.im;
         k.w += k.ii * (p - k.x).cross(j);
@@ -262,6 +263,7 @@ impl World {
     pub fn twist(&mut self, b: u32, j: V3) {
         if b == 0 { return; }
         self.wake(b);
+        self.hurry(b);
         let k = &mut self.kin[b as usize];
         k.w += k.ii * j;
     }
@@ -298,6 +300,7 @@ impl World {
         self.next_group += 1;
         for &i in list {
             let b = &mut self.bodies[i as usize];
+            b.easy = false;
             b.awake = false;
             b.group = g;
             let k = &mut self.kin[i as usize];
@@ -432,11 +435,7 @@ impl World {
         self.active.clear();
         let mut lanes = std::mem::take(&mut self.lanes);
         for l in &mut lanes { l.bodies.clear(); l.pairs.clear(); }
-        for &b in &self.awake { self.bodies[b as usize].easy = false; }
-        if self.stride() > 1 {
-            for &b in &self.awake { let bd = &mut self.bodies[b as usize]; bd.easy = matches!(bd.tag, Tag::Prop(_)) && bd.m < SMALL; }
-            for t in self.holds.iter().filter(|t| t.alive) { for b in [t.a, t.b] { self.bodies[b as usize].easy = false; } }
-        }
+        self.mark_easy();
         for &b in &self.awake { lanes[self.bodies[b as usize].easy as usize].bodies.push(b); }
         for (i, p) in self.pairs.iter_mut().enumerate() {
             let (a, b) = (&self.bodies[p.a as usize], &self.bodies[p.b as usize]);
@@ -447,6 +446,44 @@ impl World {
             lanes[easy as usize].pairs.push(i as u32);
         }
         self.lanes = lanes;
+    }
+
+    /// Small loose things are moved in longer steps for as long as they touch only each other and what stands still.
+    /// A person, a gun, a hold or anything heavy that comes near takes them, and all that they touch, back to full rate at once.
+    fn mark_easy(&mut self) {
+        let start = self.tick % self.stride() == 0;
+        let (long, early) = (self.stride() > 1, self.early());
+        let was: Vec<u32> = self.awake.iter().copied().filter(|&b| self.bodies[b as usize].easy).collect();
+        for &b in &self.awake {
+            let bd = &mut self.bodies[b as usize];
+            bd.easy = long && (start || bd.easy) && matches!(bd.tag, Tag::Prop(_)) && bd.m < SMALL;
+        }
+        let near: Vec<(u32, u32)> = self.pairs.iter().filter(|p| !p.pts.is_empty() && self.bodies[p.a as usize].awake && self.bodies[p.b as usize].awake).map(|p| (p.a, p.b)).collect();
+        for t in self.holds.iter().filter(|t| t.alive) { for b in [t.a, t.b] { self.bodies[b as usize].easy = false; } }
+        let mut spread = true;
+        while std::mem::take(&mut spread) {
+            for &(a, b) in &near {
+                let (x, y) = (self.bodies[a as usize].easy, self.bodies[b as usize].easy);
+                if x != y { self.bodies[if x { a } else { b } as usize].easy = false; spread = true; }
+            }
+        }
+        for b in was { if !self.bodies[b as usize].easy { self.turn_back(b, early); } }
+    }
+
+    /// Puts a small loose thing that has been moved ahead back to where it is now.
+    fn turn_back(&mut self, b: u32, early: f64) {
+        self.bodies[b as usize].easy = true;
+        self.kin[b as usize] = self.kin_at(b, early);
+        self.bodies[b as usize].easy = false;
+        self.kin[b as usize].v -= self.gravity * (early * self.rates.h);
+    }
+
+    /// Something struck it: full rate from this step on.
+    fn hurry(&mut self, b: u32) {
+        if !self.bodies[b as usize].easy { return; }
+        let early = self.early();
+        self.turn_back(b, early);
+        self.sleep_dirty = true;
     }
 
     fn stride(&self) -> u64 { if self.rates.collide % STRIDE == 0 { STRIDE } else { 1 } }
@@ -663,6 +700,8 @@ impl World {
         // A case caught in clothing may tremble for ever; it does not get to keep the body awake.
         let mut heavy = vec![false; n];
         for &b in &self.awake { if self.bodies[b as usize].m > 0.05 { let r = find(&mut root, b) as usize; heavy[r] = true; } }
+        let mut borne = vec![false; n];
+        for &i in &self.active { let p = &self.pairs[i as usize]; if p.touching { borne[p.a as usize] = true; borne[p.b as usize] = true; } }
         let mut least = vec![f64::INFINITY; n];
         for &b in &self.awake {
             let k = &self.kin[b as usize];
@@ -674,6 +713,11 @@ impl World {
             if quiet { bd.still += dt } else { bd.slow = bd.still >= 0.5; bd.still = 0.0; bd.was = (k.x, k.q); }
             // Slack flesh swallows a small tremble instead of handing it on from joint to joint.
             if let Tag::Segment { .. } = bd.tag { let d = if quiet && bd.still > 0.1 { 8.0 } else { 0.0 }; bd.lin_damp = d; bd.ang_damp = d; }
+            // So do screws in a heap, each of which leans on several others.
+            if let (Tag::Prop(_), true) = (bd.tag, bd.m < SMALL) {
+                let d = if borne[b as usize] && k.v.length() < 0.03 && k.w.length() < 4.0 { 15.0 } else { 0.0 };
+                bd.lin_damp = d; bd.ang_damp = d;
+            }
             let r = find(&mut root, b) as usize;
             if !heavy[r] || bd.m > 0.05 { least[r] = least[r].min(bd.still + if bd.slow { 0.5 } else { 0.0 }); }
         }

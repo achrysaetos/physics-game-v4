@@ -2,6 +2,7 @@
 //! ten times as much and jumps between points, which keeps a heap of screws from coming to rest.
 //! A rod is its axis with a radius that changes evenly from one end to the other; its ends are rounded.
 use crate::body::Round;
+use crate::contact::THIN;
 use crate::math::*;
 use arrayvec::ArrayVec;
 
@@ -50,8 +51,8 @@ pub fn rod_rod(ra: &Round, pa: &Pose, rb: &Round, pb: &Pose, margin: f64) -> Opt
     Some(Touch { n, at })
 }
 
-/// The box is the first thing, the rod the second.
-pub fn rod_box(half: V3, bp: &Pose, r: &Round, rp: &Pose, margin: f64) -> Option<Touch> {
+/// The box is the first thing, the rod the second. `was` is the normal of the last look, seen from the box.
+pub fn rod_box(half: V3, bp: &Pose, r: &Round, rp: &Pose, was: Option<V3>, margin: f64) -> Option<Touch> {
     let a = Axis::new(r, &bp.inv_mul(rp));
     let gap = |s: f64| {
         let p = a.at(s);
@@ -74,10 +75,27 @@ pub fn rod_box(half: V3, bp: &Pose, r: &Round, rp: &Pose, margin: f64) -> Option
     let out = d.max(V3::ZERO);
     let mut touch = Touch { n: V3::Y, at: ArrayVec::new() };
     let flat = (0..3).filter(|&k| out[k] > 0.0).count() <= 1;
-    if flat {
-        let i = if d.x >= d.y && d.x >= d.z { 0 } else if d.y >= d.z { 1 } else { 2 };
+    // A thin wall pushes back to the side that the rod came from, however deep it is pressed in.
+    let held = was.and_then(|n| (0..3).find(|&i| n[i].abs() > 0.9 && half[i] < THIN).map(|i| (i, n[i].signum())))
+        .filter(|&(i, s)| (a.at(-a.h)[i] * s).max(a.at(a.h)[i] * s) > -half[i] && (0..3).all(|j| j == i || out[j] == 0.0));
+    if let Some((i, up)) = held {
+        // Unless it is much nearer to slip off over the rim.
+        let deep = (0..=1).map(|k| a.at(if k == 0 { -a.h } else { a.h })[i] * up).fold(f64::INFINITY, f64::min);
+        let j = (0..3).filter(|&j| j != i).max_by(|&j, &k| d[j].total_cmp(&d[k])).unwrap();
+        if half[i] - deep > a.mid - 2.0 * d[j] {
+            let mut n = V3::ZERO;
+            n[j] = sign[j];
+            let mut on = p;
+            on[j] = half[j] * sign[j];
+            touch.n = bp.rotation * n;
+            touch.at.push((3, bp.transform_point(on), bp.transform_point(p - n * a.r(s)), d[j] - a.r(s)));
+            return Some(touch);
+        }
+    }
+    if flat || held.is_some() {
+        let (i, up) = held.unwrap_or_else(|| { let i = if d.x >= d.y && d.x >= d.z { 0 } else if d.y >= d.z { 1 } else { 2 }; (i, sign[i]) });
         let mut n = V3::ZERO;
-        n[i] = sign[i];
+        n[i] = up;
         // The stretch of the rod that lies over this face.
         let (mut lo, mut hi) = (-a.h, a.h);
         for j in (0..3).filter(|&j| j != i) {
@@ -90,10 +108,10 @@ pub fn rod_box(half: V3, bp: &Pose, r: &Round, rp: &Pose, margin: f64) -> Option
         touch.n = bp.rotation * n;
         for (k, u) in [(1, lo), (2, hi)] {
             let q = a.at(u) - n * a.r(u);
-            let sep = q[i] * sign[i] - half[i];
+            let sep = q[i] * up - half[i];
             if sep < margin && (k == 1 || hi - lo > 0.002) {
                 let mut on = q;
-                on[i] = half[i] * sign[i];
+                on[i] = half[i] * up;
                 touch.at.push((k, bp.transform_point(on), bp.transform_point(q), sep));
             }
         }

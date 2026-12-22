@@ -42,6 +42,8 @@ pub struct Pair {
     /// The same for the head and the mouth of a round whose ends are not alike.
     pub ends: Option<[f64; 2]>,
     pub hz: f64,
+    /// Overlap is undone no faster than this, m/s.
+    pub push: f64,
     /// Rolling resistance length in metres; 0 for things that do not roll.
     pub crr: f64,
     pub round: bool,
@@ -106,7 +108,7 @@ impl Pair {
         Pair {
             key, ca, cb, a: a.body, b: b.body, ma: a.mat, mb: b.mat,
             mu: (ma.mu * mb.mu).sqrt(), cling: 1.0,
-            rest, ends,
+            rest, ends, push: if a.rod || b.rod { 0.4 } else { 3.0 },
             hz: (ma.hz * a.firm).min(mb.hz * b.firm),
             crr: match (round, ma.hz.min(mb.hz) < 60.0) { (true, true) => 0.002, (true, false) => 0.00011 + 0.8 / ma.hz.min(mb.hz).powi(2) + crimp, (false, true) => 0.004, _ => 0.0 } + a.drag + b.drag,
             round, n: V3::Y, t1: V3::X, t2: V3::Z, pts: ArrayVec::new(), flat: None, lt: V3::ZERO, d: V3::ZERO, ls: 0.0, da: 0.0, ca_r: V3::ZERO, cb_r: V3::ZERO, kt: 1.0, ks: 1.0, patch: 0.0, lr: V3::ZERO, kr: 0.0,
@@ -143,10 +145,12 @@ impl Pair {
         let pa = body_pose(ka) * a.local;
         let pb = body_pose(kb) * b.local;
         self.flat = None;
+        let n = self.n;
+        let was = |bp: &Pose, box_is_a: bool| (!self.pts.is_empty()).then(|| bp.rotation.inverse() * if box_is_a { n } else { -n });
         if a.round.is_some() != b.round.is_some() {
             let (rc, rp, bc, bp, box_is_a) = if b.round.is_some() { (b, &pb, a, &pa, true) } else { (a, &pa, b, &pb, false) };
             if let (Some(r), Some(half)) = (rc.round, bc.half) {
-                if let Some(f) = find_flat(&r, rp, half, bp, box_is_a, margin) {
+                if let Some(f) = find_flat(&r, rp, half, bp, box_is_a, was(bp, box_is_a), margin) {
                     self.flat = Some(f);
                     let old = std::mem::take(&mut self.pts);
                     for i in 0..4 {
@@ -165,8 +169,8 @@ impl Pair {
             let flip = |t: Touch| Touch { n: -t.n, at: t.at.into_iter().map(|(k, p, q, s)| (k, q, p, s)).collect() };
             let found = match (a.round.filter(|_| a.rod), b.round.filter(|_| b.rod), a.half, b.half) {
                 (Some(r), Some(s), _, _) => Some(rod_rod(&r, &pa, &s, &pb, margin)),
-                (Some(r), _, _, Some(h)) => Some(rod_box(h, &pb, &r, &pa, margin).map(flip)),
-                (_, Some(r), Some(h), _) => Some(rod_box(h, &pa, &r, &pb, margin)),
+                (Some(r), _, _, Some(h)) => Some(rod_box(h, &pb, &r, &pa, was(&pb, false), margin).map(flip)),
+                (_, Some(r), Some(h), _) => Some(rod_box(h, &pa, &r, &pb, was(&pa, true), margin)),
                 _ => None,
             };
             if let Some(touch) = found {
@@ -366,7 +370,7 @@ impl Pair {
             let vn = speed(p);
             let meets = hits && vn < -0.06 && vn * (0.5 / self.hz) < -p.sep;
             if meets { self.hit_v = self.hit_v.max(-vn); }
-            *to = if meets { -p.rest * vn } else if p.sep > 0.0 { -p.sep / h } else { (-s.beta * p.sep).min(3.0) };
+            *to = if meets { -p.rest * vn } else if p.sep > 0.0 { -p.sep / h } else { (-s.beta * p.sep).min(self.push) };
         }
         for _ in 0..12 {
             for (p, to) in self.pts.iter_mut().zip(goal) {
@@ -402,7 +406,7 @@ impl Pair {
                 if x > 0.0 && old == 0.0 { self.hit_v = self.hit_v.max(-vn); }
             } else {
                 let s = soft(p.kn, self.hz, 1.0, h);
-                let bias = (s.beta * p.sep).max(-3.0);
+                let bias = (s.beta * p.sep).max(-self.push);
                 if !p.touching && vn < -0.06 {
                     self.hit_v = self.hit_v.max(-vn);
                     if p.rest > 0.08 {
@@ -548,21 +552,31 @@ fn hull_on_face(verts: &[V3], hp: &Pose, half: V3, bp: &Pose, margin: f64) -> Op
     None
 }
 
-fn find_flat(r: &Round, rp: &Pose, half: V3, bp: &Pose, box_is_a: bool, margin: f64) -> Option<Flat> {
+/// Half the thickness below which a wall can be pressed right through in a hard knock.
+pub const THIN: f64 = 0.004;
+
+fn find_flat(r: &Round, rp: &Pose, half: V3, bp: &Pose, box_is_a: bool, was: Option<V3>, margin: f64) -> Option<Flat> {
     let l = bp.inv_mul(rp);
     let ax = l.rotation * V3::Y;
     let c0 = l.translation - ax * r.h;
     let c1 = l.translation + ax * r.h;
+    let above = |i: usize, s: f64| {
+        let rr = (1.0 - ax[i] * ax[i]).max(0.0).sqrt();
+        (s * c0[i] - rr * r.r0).min(s * c1[i] - rr * r.r1) - half[i]
+    };
     let mut best = (-1e9, 0, 1.0);
     for i in 0..3 {
         for s in [-1.0, 1.0] {
-            let c = ax[i];
-            let rr = (1.0 - c * c).max(0.0).sqrt();
-            let d = (s * c0[i] - rr * r.r0).min(s * c1[i] - rr * r.r1) - half[i];
+            let d = above(i, s);
             if d > best.0 { best = (d, i, s); }
         }
     }
     if best.0 > margin { return None; }
+    // A thin wall pushes back to the side that a thing came from, however deep it is pressed in.
+    if let Some(n) = was {
+        let (_, i, s) = best;
+        if n[i] * s < -0.9 && half[i] < THIN && (-s * c0[i]).max(-s * c1[i]) > -half[i] { best = (0.0, i, -s); }
+    }
     // Only when the whole part is over the face; at edges the general routine takes over.
     let over = |c: V3, rad: f64| (0..3).all(|j| j == best.1 || c[j].abs() + rad * 0.5 <= half[j]);
     if best.0 > -r.r0 && over(c0, r.r0) && over(c1, r.r1) { Some(Flat { box_is_a, axis: best.1, sign: best.2 }) } else { None }
