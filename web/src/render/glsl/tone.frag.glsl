@@ -2,6 +2,8 @@ in vec2 vUv; layout(location = 0) out vec4 o;
 uniform sampler2D uSource, uBloom;
 uniform sampler2D uAround;   // log2 of the light and of the things' own lightness around each point, at a sixteenth of the size
 uniform sampler2D gAlbedo;
+uniform sampler2D uSeen, uNear, uTiles;   // blur circles: this pixel's in alpha, the widest in front of it, the farthest anything here moves
+uniform vec2 uBlurs;                      // whether the last two were made for this picture
 uniform vec2 uOutSize;
 uniform float uGrain;
 uniform mat3 uWhite;       // white balance
@@ -32,18 +34,30 @@ vec3 agx(vec3 v) {
   return max(mat3(1.6605, -0.1246, -0.0182, -0.5876, 1.1329, -0.1006, -0.0728, -0.0083, 1.1187) * v, vec3(0.0));
 }
 float held(float c) {
-  float y = log2(max(c, 1e-4)), own = 0.0, lo = 1e3, hi = -1e3;
+  float y = log2(max(c, 1e-4)), own = 0.0, lo = 1e3, hi = -1e3, soft = 0.0;
   for (int i = 0; i < 5; i++) {
     vec2 d = i == 0 ? vec2(0.0) : i < 3 ? vec2(float(i * 2 - 3), 0.0) : vec2(0.0, float(i * 2 - 7));
     float a = log2(paper(textureLod(gAlbedo, vUv + d * uRes.zw, 0.0).rgb));
     if (i == 0) own = a;
     lo = min(lo, y - a); hi = max(hi, y - a);
   }
+  // Where the lens or a movement blurs the picture, the things' own lightness is blurred with it.
+  float wide = 0.5 * max(abs(texelFetch(uSeen, ivec2(gl_FragCoord.xy), 0).a), max(uBlurs.x * textureLod(uNear, vUv, 0.0).r, uBlurs.y * length(textureLod(uTiles, vUv, 0.0).xy * uOutSize)));
+  if (wide > 0.75) {
+    float mean = 0.0, all = 0.0;
+    for (int i = 0; i < 16; i++) {
+      // Hardly any weight at the rim, or each tap that crosses an edge would draw a line.
+      vec2 d = vogel(i, 16, 0.0); float g = sq(1.0 - 0.95 * dot(d, d));
+      mean += paper(textureLod(gAlbedo, vUv + d * 1.4 * wide / uOutSize, 0.0).rgb) * g; all += g;
+    }
+    float a = log2(mean / all); soft = smoothstep(0.75, 2.5, wide);
+    own = mix(own, a, soft); lo = mix(lo, y - a - 0.5, soft); hi = mix(hi, y - a + 0.5, soft);
+  }
   vec2 size = vec2(textureSize(uAround, 0)), at = vUv * size - 0.5, f = smoothstep(0.0, 1.0, fract(at)); ivec2 b = ivec2(floor(at)), last = ivec2(size) - 1;
   vec2 sum = vec2(y - own, own) * 0.004; float w = 0.004;
   for (int i = 0; i < 4; i++) {
     ivec2 o = ivec2(i & 1, i >> 1); vec2 a = texelFetch(uAround, clamp(b + o, ivec2(0), last), 0).rg, g = mix(1.0 - f, f, vec2(o));
-    float k = g.x * g.y * exp(-sq((a.x - clamp(a.x, lo, hi)) / 1.1)); sum += a * k; w += k;
+    float k = g.x * g.y * exp(-sq((a.x - clamp(a.x, lo, hi)) / mix(1.1, 2.0, soft))); sum += a * k; w += k;
   }
   sum /= w;
   float much = over(sum.x);

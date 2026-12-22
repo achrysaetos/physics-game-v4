@@ -179,7 +179,9 @@ impl Debris {
         let mut add = |r: V3, n: V3, d: f64, body: u32, mu: f64, c: &Chip| {
             if pts.is_full() { return; }
             let a = r.cross(n);
-            pts.push(Point { r, n, d, body, mu, k: 1.0 / (c.im + a.dot(ii * a)), jn: 0.0, vn0: 0.0 });
+            // A large piece can weigh more than the foot it lies against, so what it touches gives way too.
+            let other = if body != 0 && w.bodies[body as usize].awake { let k = &w.kin[body as usize]; let a = (c.x + r - k.x).cross(n); k.im + a.dot(k.ii * a) } else { 0.0 };
+            pts.push(Point { r, n, d, body, mu, k: 1.0 / (c.im + a.dot(ii * a) + other), jn: 0.0, vn0: 0.0 });
         };
         for &k in &c.near {
             let col = &w.colliders[k as usize];

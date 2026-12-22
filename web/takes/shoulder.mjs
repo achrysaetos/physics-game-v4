@@ -1,9 +1,10 @@
 /**
  * The moment every body and hand is judged by (docs/briefs/shoulder.md): a man backs away from the gun between the bench and
  * the wall and is hit in the left shoulder. `t` shifts the shot against his step, `dx dy dz` shift the point aimed at (metres, room axes),
+ * `dy` starts below the joint because the shooter's first shot lands high at this range: check that notes and picture show a wound.
  * `back` is how fast he backs off, `side=1` watches along the bench instead of across it. `at=2.1,2.6` draws clean single pictures.
  */
-export default ({ id = 'p01', x = 4.15, z = 0.62, back = 0.7, slant = 0.12, start = 0.6, t = 1.9, on = 6, dx = 0, dy = 0.0, dz = 0, shots = 1, gap = 0.22, side = 0, view, tilt = 0.2, tall = 2.5, seg = 1, before = 0.4, after = 6, slow = 1, fps = 30, at, overlay = 0 } = {}) => {
+export default ({ id = 'p01', x = 4.15, z = 0.62, back = 0.7, slant = 0.12, start = 0.6, t = 1.9, on = 6, dx = 0, dy = -0.15, dz = 0, shots = 1, gap = 0.22, side = 0, view, tilt = 0.2, tall = 2.5, seg = 1, before = 0.4, after = 6, slow = 1, fps = 30, at, overlay = 0 } = {}) => {
   const face = -Math.PI / 2, pose = { at: { who: 1, seg: +seg, off: [0.25, -0.15, 0.15] }, yaw: face + +(view ?? (+side ? -0.1 : -0.5)), tilt: +tilt, tall: +tall };
   const fire = +t, end = fire + +after;
   return {
