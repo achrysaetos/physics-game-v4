@@ -200,36 +200,45 @@ impl Person {
             self.muscles[j].want[k] = c;
             self.muscles[j].lag[k] = c;
         }
+        let lag: Vec<V3> = self.muscles.iter().map(|m| m.lag).collect();
         let r = rot_y(yaw);
-        let mut o = [V3::ZERO; SEGS];
-        let mut q = [r; SEGS];
-        o[0] = pos + r * self.def.joint(0);
-        for s in 1..SEGS {
-            let p = PARENT[s];
-            let f = w.joints[self.joint[s - 1] as usize].fa;
-            q[s] = (q[p] * f * from_swing_twist(self.muscles[s - 1].lag) * f.conjugate()).normalize();
-            o[s] = o[p] + q[p] * (self.def.joint(s) - self.def.joint(p));
-        }
-        let mut low = f64::INFINITY;
-        for s in [FOOT_L, TOES_L, FOOT_R, TOES_R] {
-            for h in &self.def.hulls[NAMES[s]] { low = low.min((o[s] + q[s] * (arr(*h) - self.def.joint(s))).y); }
-        }
-        for s in 0..SEGS {
-            let b = self.seg[s] as usize;
-            let com = w.bodies[b].com;
-            let k = &mut w.kin[b];
-            k.q = q[s];
-            k.rot = M3::from_quat(q[s]);
-            k.x = o[s] + v3(0.0, pos.y - low, 0.0) + q[s] * com;
-            k.v = V3::ZERO;
-            k.w = V3::ZERO;
-        }
-        for &j in &self.joint { w.joints[j as usize].clear_impulses(); }
+        self.place(w, pos + r * self.def.joint(0), r, |j| lag[j]);
+        let low = self.lowest(w);
+        for &b in &self.seg { w.kin[b as usize].x.y += pos.y - low; }
         self.history.clear();
         self.balance.rng = Rng::new(self.id as u64 * 7919 + 17);
         self.balance.reset();
         self.balance.floor = pos.y;
         for p in self.past.iter_mut() { *p = [V3::ZERO; JOINTS]; }
+    }
+
+    /// Put every segment where the given pelvis origin, pelvis rotation and joint coordinates say, at rest.
+    pub fn place(&mut self, w: &mut World, at: V3, rot: Q, c: impl Fn(usize) -> V3) {
+        let mut o = [at; SEGS];
+        let mut q = [rot; SEGS];
+        for s in 0..SEGS {
+            if s > 0 {
+                let p = PARENT[s];
+                let f = w.joints[self.joint[s - 1] as usize].fa;
+                q[s] = (q[p] * f * from_swing_twist(c(s - 1)) * f.conjugate()).normalize();
+                o[s] = o[p] + q[p] * (self.def.joint(s) - self.def.joint(p));
+            }
+            let b = self.seg[s] as usize;
+            let com = w.bodies[b].com;
+            let k = &mut w.kin[b];
+            k.q = q[s];
+            k.rot = M3::from_quat(q[s]);
+            k.x = o[s] + q[s] * com;
+            k.v = V3::ZERO;
+            k.w = V3::ZERO;
+        }
+        for &j in &self.joint { w.joints[j as usize].clear_impulses(); }
+    }
+
+    /// Height of the lowest point of the feet.
+    fn lowest(&self, w: &World) -> f64 {
+        [FOOT_L, TOES_L, FOOT_R, TOES_R].iter().flat_map(|&s| self.def.hulls[NAMES[s]].iter().map(move |h| (s, h)))
+            .map(|(s, h)| (w.origin(self.seg[s]) + w.kin[self.seg[s] as usize].q * (arr(*h) - self.def.joint(s))).y).fold(f64::INFINITY, f64::min)
     }
 
     pub fn joint_pos(&self, w: &World, s: usize) -> V3 { w.origin(self.seg[s]) }
