@@ -170,14 +170,14 @@ def s_asphalt():
     tar(np.where(np.abs(e) < .2, e, 9), .024, 60); d = r - 3.25; tar(d, .019, 64, .5); cr = np.exp(-((d + .009 * S.n((.8, 9), 64, 2.6, 4)) / .0022) ** 2); shade(S, cr, .6); S.hgt -= .002 * cr
     # hair cracks along the tracks, and three that were sealed
     R = np.random.default_rng(70); hair = S.draw(lambda p: [p.line(wander((x0, y0), (x0 + R.normal(0, .16), y0 + l), .05, 65, R), .0022, R.uniform(120, 255)) for x0, y0, l in ((ROAD_X + R.choice((.95, 2.55, 3.95, 5.55)) + R.normal(0, .25), R.uniform(0, 6.5), R.uniform(.4, 1.5)) for _ in range(15))]); S.hgt -= .0025 * hair; shade(S, hair, .65)
-    S.lay((.17, .158, .138), .95, mask=(smooth(.6, 2.2, S.n(.9, 11) + .7 * w) * .16)); S.save('s_asphalt', (78, 76, 64))
+    S.lay((.17, .158, .138), .95, mask=(smooth(.6, 2.2, S.n(.9, 11) + .7 * w) * .16)); S.nor *= .72; S.hgt *= .72; S.save('s_asphalt', (78, 78, 64))
 
 
 @job
 def s_patch():
     S = Wrap(2.4, 2.4, 1024 / 2.4, 113); c, n, r = S.hexed('clean_asphalt', 2.1, 1); g = S.n(.006, 2, .4, 2); S.lay(tone(c, (.052, .0505, .049), .4, 2.6) * (1 + .13 * g + .06 * S.n(.3, 3))[..., None], .87, n * 1.8); S.hgt += .0006 * g
     i, q, R, k = stones(S, 10, 5200, 10, (.0022, .0050)); m = smooth(-.0006, .0010, q); S.hgt += .0009 * m * R.random(k).astype(f32)[i]; S.col *= (1 + m * per(i, R.normal(.05, .22, k)))[..., None]; S.lay(np.array(PALE, f32)[R.integers(0, 6, k)][i] * .75, .78, mask=m * (R.random(k)[i] < .10)); ln = R.normal(0, .12, (k, 2)).astype(f32); S.nor += np.stack([ln[i, 0], ln[i, 1]], -1) * m[..., None]
-    shade(S, smooth(.5, 2, S.n(.16, 5)), .15); S.save('s_patch', (76, 76, 64))
+    shade(S, smooth(.5, 2, S.n(.16, 5)), .15); S.nor *= .75; S.hgt *= .75; S.save('s_patch', (76, 76, 64))
 
 
 @job
@@ -305,13 +305,13 @@ def s_slates():
     S.lay((.30, .30, .26), .95, mask=stain(S, spots(S, 90, .018, 6), .018, 6, .5) * .55); S.lay((.34, .22, .05), .95, mask=stain(S, spots(S, 26, .012, 9), .012, 9, .5) * .6); m = smooth(1.0, 1.6, S.n(.5, 12) + .4 * S.n(.03, 13, 1.0)) * smooth(.012, .0, ed + .006 * S.n(.015, 14, 1.0)); S.lay((.055, .062, .024), .98, None, .003, mask=m * .9); S.lay((.17, .165, .15), .9, mask=smooth(.2, 2, S.n((.8, .15), 15)) * .25); S.level(.40, .7); S.save('s_slates', (80, 82, 70))
 
 
-def gloss(S, seed, paint, under, wood, chips=0.0, dirt=(.10, .092, .078), drag=1.0, rough=.30, metal=False, film=.26):
+def gloss(S, seed, paint, under, wood, chips, dirt=(.10, .092, .078), drag=1.0, rough=.30, film=.26):
     """Old oil paint, coat on coat, the brush drawn along u. Where it has broken away the coat below shows, and within that the wood, grey with weather."""
     br = S.n((.0022, .16), seed + 1, .7, 3); lap = S.n((.05, .7), seed + 2, 1.6); w = S.wear('SurfaceImperfections003', .8, seed + 3, kind='opacity'); w2 = S.wear('concrete_floor_02', 1.3, seed + 4); peel = S.n(.018, seed + 5, 1.3, 4)
     S.lay(np.array(paint, f32) * (1 + .030 * drag * br + .035 * lap + .04 * w2)[..., None], rough + .05 * np.tanh(w) + .018 * drag * br); S.hgt += .00011 * drag * br + .00030 * lap + .00010 * peel
-    # a skin this thick cracks along the grain, and curls off from there
-    src = S.hexed('rusty_metal_04' if metal else 'wood_peeling_paint_weathered', 1.4 if metal else .762, seed + 6, spin=metal, kinds=('diff',))[0]; q = unit((src[..., 0] - src[..., 2]) / (lum(src) + .02)); gr = S.n((.0035, .12), seed + 7, .8, 3); z = q + chips + .38 * S.n((.30, .4), seed + 8) + .2 * gr
-    a, b = smooth(1.62, 1.78, z), smooth(2.02, 2.22, z); k = rarest(gr + .35 * S.n((.2, .4), seed + 9), .008, .4) * (1 - a); lip = (blur(a, .0016 * S.ppm) - a).clip(0, 1); shade(S, lip, .45); shade(S, k, .35); S.hgt -= .00022 * k
+    # it comes away in flakes a finger wide and longer along the grain, a few together, and the ragged edge is the scan's
+    src = S.hexed('wood_peeling_paint_weathered', .762, seed + 6, spin=False, kinds=('diff',))[0]; q = unit((src[..., 0] - src[..., 2]) / (lum(src) + .02)); gr = S.n((.0035, .12), seed + 7, .8, 3); z = S.n((.009, .026), seed + 10, 1.5) + .8 * S.n((.10, .22), seed + 8, 1.2) + .22 * q + .12 * gr
+    a, b = rarest(z, chips, .16), rarest(z, chips * .3, .16); k = rarest(gr + .35 * S.n((.2, .4), seed + 9), .008, .4) * (1 - a); lip = (blur(a, .0016 * S.ppm) - a).clip(0, 1); shade(S, lip, .45); shade(S, k, .35); S.hgt -= .00022 * k
     S.lay(np.array(under, f32) * (1 + .05 * peel)[..., None], .70, None, -.00030, mask=a); S.lay(np.array(wood, f32) * (1 + .22 * gr + .1 * peel)[..., None], .88, None, -.00022, mask=b); S.hgt += .00009 * gr * b
     # what weather and hands add: a film that thins the shine, specks, and dust along the brush marks
     S.lay(dirt, .72, mask=(smooth(.0, 2.2, w + .4 * w2 - .3 * br) * film * (1 - .4 * a)).clip(0, .5)); return a, b, w, br
@@ -325,7 +325,7 @@ def sags(S, seed, n, up=.0005):
 @job
 def s_enamel():
     """The street's dark shop-front paint in neutral grey, .25 bright, so that a colour may be put over it and its undercoat still come out paler."""
-    S = Wrap(2.4, 1.2, 2048 / 2.4, 126); a, b, w, br = gloss(S, 1, (.250, .250, .250), (.60, .585, .55), (.36, .29, .22), -.72); sags(S, 2, 26)
+    S = Wrap(2.4, 1.2, 2048 / 2.4, 126); a, b, w, br = gloss(S, 1, (.250, .250, .250), (.43, .42, .395), (.30, .245, .185), .0045); sags(S, 2, 26)
     R = np.random.default_rng(3); d = S.draw(lambda p: [p.line(wander((x, y), (x + l * math.cos(t), y + l * math.sin(t)), .002, 9, R), R.uniform(.0004, .0011), R.uniform(70, 230)) for x, y, l, t in ((R.uniform(0, 2.4), R.uniform(0, 1.2), R.gamma(2, .018), R.normal(0, .9)) for _ in range(150))]); S.lay((.46, .45, .42), .6, None, -.00012, mask=d * .6)
     S.lay((.33, .32, .30), .82, mask=smooth(.5, 2.4, S.n(.30, 4, 1.4) + .6 * w) * .22); S.save('s_enamel', (84, 92, 78))
 
@@ -333,14 +333,14 @@ def s_enamel():
 @job
 def s_gloss():
     """White lead and later: the paint of sashes and pale boards, .62 bright. What is under it is darker."""
-    S = Wrap(2.4, 1.2, 2048 / 2.4, 127); a, b, w, br = gloss(S, 11, (.620, .600, .540), (.47, .435, .36), (.24, .20, .155), -.95, dirt=(.24, .22, .18), rough=.36, film=.13); sags(S, 12, 18); S.lay((.15, .14, .12), .85, mask=smooth(1.3, 2.5, S.n(.03, 14, 1.2) + .6 * w) * .18); S.save('s_gloss', (84, 92, 78))
+    S = Wrap(2.4, 1.2, 2048 / 2.4, 127); a, b, w, br = gloss(S, 11, (.620, .600, .540), (.47, .435, .36), (.24, .20, .155), .003, dirt=(.24, .22, .18), rough=.36, film=.13); sags(S, 12, 18); S.lay((.15, .14, .12), .85, mask=smooth(1.3, 2.5, S.n(.03, 14, 1.2) + .6 * w) * .18); S.save('s_gloss', (84, 92, 78))
 
 
 @job
 def s_iron():
     """Black paint over cast iron and tube, .05 bright, blistered by rust that runs."""
-    S = Wrap(1.2, 1.2, 1024 / 1.2, 128); w = S.wear('SurfaceImperfections003', .7, 1, kind='opacity'); p = S.n(.007, 2, 1.0, 4); S.lay(np.array((.050, .050, .050), f32) * (1 + .08 * S.n(.2, 3) + .05 * p)[..., None], .40 + .06 * np.tanh(w)); S.hgt += .00022 * p + .0004 * S.n(.05, 4, 1.8)
-    q = S.wear('rusty_metal_04', 1.1, 5) + .7 * S.n(.16, 6) + .35 * S.n(.008, 7, 1.0); bl = smooth(1.3, 2.1, q); a, b = smooth(2.15, 2.35, q), smooth(2.5, 2.9, q); S.hgt += .0005 * bl * (1 - a); rn = S.run(a * .9, .05, 8, .006); S.lay((.120, .050, .020), .85, mask=(rn * (1 - a) * .55 * smooth(-1, .8, S.n(.04, 9))).clip(0, .6)); g = S.n(.004, 10, .6, 2)
+    S = Wrap(1.2, 1.2, 1024 / 1.2, 128); w = S.wear('SurfaceImperfections003', .7, 1, kind='opacity'); p = S.n(.007, 2, 1.0, 4); S.lay(np.array((.050, .050, .050), f32) * (1 + .08 * S.n(.2, 3) + .05 * p)[..., None], .40 + .06 * np.tanh(w)); S.hgt += .00006 * p + .00018 * S.n(.05, 4, 1.8)
+    q = S.wear('rusty_metal_04', 1.1, 5) + .7 * S.n(.16, 6) + .35 * S.n(.008, 7, 1.0); bl = smooth(1.5, 2.3, q); a, b = smooth(2.35, 2.55, q), smooth(2.7, 3.1, q); S.hgt += .0005 * bl * (1 - a); rn = S.run(a * .9, .05, 8, .006); S.lay((.120, .050, .020), .85, mask=(rn * (1 - a) * .55 * smooth(-1, .8, S.n(.04, 9))).clip(0, .6)); g = S.n(.004, 10, .6, 2)
     S.lay(np.array((.150, .058, .022), f32) * (1 + .25 * g + .2 * p)[..., None], .92, None, -.0002, mask=a); S.lay(np.array((.075, .036, .022), f32) * (1 + .3 * g)[..., None], .95, None, -.0004, mask=b); S.hgt += .00025 * g * a; S.lay((.13, .122, .108), .85, mask=smooth(.2, 2.4, w + .5 * S.n(.3, 11)) * .32); S.save('s_iron', (82, 88, 76))
 
 
@@ -402,9 +402,9 @@ def s_boards():
 
 
 @job
-def s_soft():
+def s_plain():
     """Quiet dusty plaster, .6 bright, for whatever is small, or dim, or seen through a dirty window."""
-    S = Wrap(1.2, 1.2, 512 / 1.2, 134); c, n, r = S.hexed('white_plaster_02', .8, 1); w = S.wear('plaster_grey_04', 1.1, 2); S.lay(tone(c, (.600, .590, .565), .4, 1.2) * (1 + .05 * w + .03 * S.n(.2, 3))[..., None], .90, n * .8); S.hgt += .0003 * S.n(.03, 4, 1.4); S.lay((.36, .335, .29), .95, mask=smooth(.3, 2.2, S.n(.12, 5, 1.3) + .6 * w) * .30); S.save('s_soft', (82, 88, 74))
+    S = Wrap(1.2, 1.2, 512 / 1.2, 134); c, n, r = S.hexed('white_plaster_02', .8, 1); w = S.wear('plaster_grey_04', 1.1, 2); S.lay(tone(c, (.600, .590, .565), .4, 1.2) * (1 + .05 * w + .03 * S.n(.2, 3))[..., None], .90, n * .8); S.hgt += .0003 * S.n(.03, 4, 1.4); S.lay((.36, .335, .29), .95, mask=smooth(.3, 2.2, S.n(.12, 5, 1.3) + .6 * w) * .30); S.save('s_plain', (82, 88, 74))
 
 
 @job
