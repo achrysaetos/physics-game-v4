@@ -37,6 +37,7 @@ A view is `eye/target/width`, or a name from `look.py` or `views.py`.
 - Hooks, notches and stops have to meet where the mechanism holds them. Look at a posed picture of the parts by themselves.
 - Give booleans 0.05 mm to bite on. Two faces in one plane fail without a word, or leave slivers.
 - A triangle thinner than a few micrometres shows as a row of odd bright pixels, and a gap that narrow as a row of dark ones at the closest zoom. `kit.comb` takes such triangles out and closes the gap after the edges are rounded. `finish` calls it for every body.
+- A patch in the paint of another surface, with sharp borders and on a flat side, is two levels of one chart laid on each other. `build.Sheet` keeps a chart from growing over itself.
 - In Blender, joining two corners of one face that are not neighbours deletes the face without a word. Cut faces into triangles before `remove_doubles`, and look at the baked gun for holes.
 - An outline that crosses itself makes a hole in `sdf.polygon`. Draw it before you use it.
 - A prism with rounded corners and holes in its sides needs `s.field = sdf.Extruded(outline), np.zeros(3)`. Otherwise the light shows the triangles between the holes.
