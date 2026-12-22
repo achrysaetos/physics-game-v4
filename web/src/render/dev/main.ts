@@ -49,6 +49,7 @@ async function setup(q: URLSearchParams): Promise<RenderOptions> {
     fixture.glass = new Float32Array(defs.flatMap((d, i) => [first + i, ...d.pose]));
   }
   model.pose = q.get('pose');
+  model.face = q.get('face')?.split(',').map(Number) ?? null;
   model.at = (q.get('at') ?? '4.8,0.1,-90').split(',').map(Number) as [number, number, number];
   fixture.gun = q.has('gun') ? await gunMoment(q.get('gun')!) : null;
   // `tier` holds one level of quality; it counts for `warm` frames only, because a capture is always at its finest.

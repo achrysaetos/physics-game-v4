@@ -69,7 +69,7 @@ class Glb:
         self.materials.append(m)
         return len(self.materials) - 1
 
-    def mesh(self, name, material, v, n, uv, t, joints, weights, tangent=None, morph=None, fold=None, drive=None):
+    def mesh(self, name, material, v, n, uv, t, joints, weights, tangent=None, morph=None, crease=None, fold=None, drive=None):
         f = lambda a: np.asarray(a, np.float32)
         at = dict(POSITION=self.accessor(f(v), "VEC3", bounds=True), NORMAL=self.accessor(f(n), "VEC3"), TEXCOORD_0=self.accessor(f(uv), "VEC2"),
                   JOINTS_0=self.accessor(joints.astype(np.uint8), "VEC4"),
@@ -80,16 +80,23 @@ class Glb:
         pr = dict(attributes=at, indices=self.accessor(ix, "SCALAR", 34963), material=material)
         m = dict(name=name, primitives=[pr])
         if morph:
-            pr["targets"] = [dict(POSITION=self.accessor(f(d), "VEC3", bounds=True)) for d in morph.values()]
+            pr["targets"] = self.targets(morph.values(), FACE_REACH)
             m["weights"] = [0.0] * len(morph)
-            m["extras"] = dict(targetNames=list(morph))
+            m["extras"] = dict(targetNames=list(morph), reach_m=FACE_REACH)
+        if crease is not None:
+            q = np.round(np.pad(crease, ((0, 0), (0, -crease.shape[1] % 4))) * 255).astype(np.uint8)
+            at |= {f"_CREASE{k // 4}": self.accessor(q[:, k:k + 4], "VEC4", norm=True) for k in range(0, q.shape[1], 4)}
         if fold:
-            pr["targets"] = [dict(POSITION=self.accessor(packed(p / FOLD_REACH, np.int16), "VEC3", norm=True, bounds=True), NORMAL=self.accessor(packed(q / 2, np.int8), "VEC3", norm=True))
-                             for p, q in fold.values()]
+            pr["targets"] = self.targets(fold.values(), FOLD_REACH)
             m["weights"] = [0.0] * len(fold)
             m["extras"] = dict(targetNames=[f"fold_{k}" for k in fold], drive=drive | dict(reach_m=FOLD_REACH))
         self.meshes.append(m)
         self.nodes.append(dict(name=name, mesh=len(self.meshes) - 1, skin=0))
+
+    def targets(self, moves, reach):
+        """Blend targets from (offsets, normal offsets), as shares of `reach` and of 2."""
+        return [dict(POSITION=self.accessor(packed(p / reach, np.int16), "VEC3", norm=True, bounds=True), NORMAL=self.accessor(packed(q / 2, np.int8), "VEC3", norm=True))
+                for p, q in moves]
 
     def save(self, path, joint_names, rest, parent):
         base = len(self.nodes)
@@ -122,7 +129,7 @@ class Glb:
         open(path, "wb").write(struct.pack("<III", 0x46546C67, 2, 12 + len(body)) + body)
 
 
-FOLD_REACH = 0.25
+FOLD_REACH, FACE_REACH = 0.25, 0.06
 
 
 def packed(a, kind):
