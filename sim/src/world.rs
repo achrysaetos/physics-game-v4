@@ -667,12 +667,15 @@ impl World {
                 let v = p.slide_v / p.slide_n;
                 let at = &p.pts[0];
                 let pos = self.kin[p.a as usize].x + at.ra;
+                // Of a hundred screws that shift in a heap, the few that really scrape are heard.
+                let crumb = |b: u32| b != 0 && self.bodies[b as usize].m < 0.01 && matches!(self.bodies[b as usize].tag, Tag::Prop(_));
+                let faint = if crumb(p.a) || crumb(p.b) { 0.02 } else { 0.0 };
                 if v > 0.03 && f > 0.01 {
-                    self.events.push(Event::new(SLIDE, self.tick, p.a, p.b, p.ma, p.mb, pos, p.n, [f, v, 1e-4 * p.pts.len() as f64, win]));
+                    if f * v >= faint { self.events.push(Event::new(SLIDE, self.tick, p.a, p.b, p.ma, p.mb, pos, p.n, [f, v, 1e-4 * p.pts.len() as f64, win])); }
                 } else if p.crr > 0.0 && p.flat.is_some() {
                     let w = (self.kin[p.b as usize].w - self.kin[p.a as usize].w).length();
                     let r = self.colliders[p.ca as usize].round.or(self.colliders[p.cb as usize].round).map_or(0.005, |r| r.r0);
-                    if w * r > 0.01 { self.events.push(Event::new(ROLL, self.tick, p.a, p.b, p.ma, p.mb, pos, p.n, [f, w * r, r, win])); }
+                    if w * r > 0.01 && f * w * r >= faint * 0.05 { self.events.push(Event::new(ROLL, self.tick, p.a, p.b, p.ma, p.mb, pos, p.n, [f, w * r, r, win])); }
                 }
             }
             p.slide_n = 0.0;

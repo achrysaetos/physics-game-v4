@@ -112,7 +112,7 @@ Each segment's joint connects it to its parent at the segment's proximal joint c
 | 10 | wound | segment index, energy J, depth m, 1 if it left the body |
 | 11 | breath | flow L/s signed (+ out), effort 0..1, pain 0..1, wetness 0..1 |
 | 12 | cloth | rubbing speed m/s, area m², tension 0..1, 0 sleeves and shirt or 1 trousers |
-| 13 | crack | stress energy J, length m, 0, 0 (wood, plaster, tile giving way; not sent yet) |
+| 13 | crack | stress energy J, length m, 0, 0 (sent by the box of screws, once for each fold that gives; wood, plaster and tile giving way: not sent yet) |
 
 `matA`, `matB` index `spec/materials.json`.
 

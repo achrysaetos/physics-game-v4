@@ -84,12 +84,13 @@ bool applyMarks(uint run, inout Surf s, vec3 p) {
       bool pressed = int(m.seed) >= 4;
       float chance = fract(m.seed), streak = pressed ? fbm(vec3(way * 38.0, chance * 9.0)) : streaks(way);
       float rim = 1.0 - length(q.xy / vec2(m.size * 1.35, m.size)) + 0.5 * (fbm(vec3(way / m.size * 1.3, chance * 5.0)) - 0.5) + 0.22 * (streak - 0.5);
-      float full = smoothstep(0.0, 0.3, rim) * smoothstep(0.62 - 0.62 * m.depth, 0.95 - 0.35 * m.depth, streak);
+      // A light touch takes a little off everywhere; it does not draw a few black lines.
+      float full = smoothstep(0.0, 0.45, rim) * mix(0.35, 1.0, m.depth) * (0.4 * m.depth + (1.0 - 0.4 * m.depth) * smoothstep(0.45 - 0.45 * m.depth, 1.05 - 0.3 * m.depth, streak));
       float ridge = pressed ? 0.0 : smoothstep(-0.2, -0.05, rim) * (1.0 - smoothstep(-0.05, 0.12, rim)) * m.depth;
       if (full > rub.x) {
         rub.x = full;
         // What is left of the dust stands up between the streaks and catches light that skims the face.
-        lie = pressed ? vec3(0.0) : side * (0.0035 * (streak - streaks(way + vec2(0.0, 0.002))) / 0.002);
+        lie = pressed ? vec3(0.0) : side * (0.0016 * (streak - streaks(way + vec2(0.0, 0.002))) / 0.002);
       }
       if (ridge > rub.y) { rub.y = ridge; heap = fromLocal(m, vec3(q.xy / max(r, 1e-6), 0.0)) * 0.9 * smoothstep(0.0, 0.10, abs(rim + 0.05)) * (rim > -0.05 ? -0.22 : 0.22); }
       rubbed = int(m.seed) & 3; face0 = m.n;

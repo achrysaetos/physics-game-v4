@@ -2,6 +2,7 @@
 //! height or less; its flaps turn about their creases when pressed and stay as they were bent. It is still one body: what changes is
 //! where its panels sit. Numbers are in docs/room-evidence.md under "The cardboard box".
 use crate::body::Tag;
+use crate::events::{Event, CRACK};
 use crate::math::*;
 use crate::scene;
 use crate::world::World;
@@ -13,6 +14,9 @@ const CREASE: f64 = 0.15;
 const FOLD: (f64, f64) = (-1.55, 3.05);
 /// How far from its crease a flap's panel begins, m.
 const HINGE: f64 = 0.0005;
+/// Board folds in jerks, small ones often and big ones seldom, each after this much work or more, J. This share of it is let go at once.
+const JERK: f64 = 0.08;
+const SNAP: f64 = 0.02;
 
 #[derive(Clone, Debug)]
 struct Panel { c: u32, pos: V3, half: V3 }
@@ -29,6 +33,10 @@ pub struct Carton {
     /// What is left of its width, height and depth, and the least that ever was.
     pub left: V3,
     least: V3,
+    /// Work put into its folds since it last snapped, and how much the next snap takes, J.
+    work: f64,
+    next: f64,
+    rng: Rng,
 }
 
 impl Carton {
@@ -46,7 +54,7 @@ impl Carton {
             let rest = libm::atan2(up.dot(out), up.y);
             Flap { c: ids[i], crease, out, half: h, rest, now: rest, torque: 0.0, pace: 40.0 }
         }).collect();
-        Carton { body, size, walls, flaps, left: V3::ONE, least: V3::ONE }
+        Carton { body, size, walls, flaps, left: V3::ONE, least: V3::ONE, work: 0.0, next: JERK, rng: Rng::new(body as u64) }
     }
 
     /// What is left of it in each direction, then how far every flap has been bent from where it was, for drawing it.
@@ -103,6 +111,7 @@ impl Carton {
                 if press[i] > holds && self.left[i] > least[i] {
                     let rate = ((press[i] - holds) / 150.0).min(if i == 1 { 5.0 } else { 1.5 });
                     self.left[i] = (self.left[i] - rate * dt / self.size[i]).max(least[i]);
+                    self.work += holds * (before[i] - self.left[i]) * self.size[i];
                     self.least[i] = self.least[i].min(self.left[i]);
                 }
             }
@@ -123,9 +132,22 @@ impl Carton {
             f.pace = f.pace.abs().clamp(0.05, 40.0) * t.signum();
             let to = (f.now + ((t.abs() - holds) / 0.01).min(f.pace.abs()) * t.signum() * dt).clamp(FOLD.0, FOLD.1);
             bent |= to != f.now;
+            self.work += holds * (to - f.now).abs();
             f.now = to;
         }
         if bent || self.left != before { self.place(w); }
+        if self.work > self.next { self.snap(w); }
+    }
+
+    /// One of its folds gives, somewhere along its walls.
+    fn snap(&mut self, w: &mut World) {
+        let (e, turn) = (self.work * SNAP, 2.0 * PI * self.rng.f());
+        self.work = 0.0;
+        self.next = JERK * pow(self.rng.f().max(0.004), -0.7);
+        let side = v3(cos(turn), 0.0, sin(turn));
+        let at = w.origin(self.body) + w.kin[self.body as usize].q * (v3(0.5 * side.x, 0.5, 0.5 * side.z) * self.size * self.left);
+        let mat = w.colliders[self.walls[0].c as usize].mat;
+        if w.record_events { w.events.push(Event::new(CRACK, w.tick, self.body, 0, mat, mat, at, side, [e, 0.3 * self.size.x * self.rng.f(), 0.0, 0.0])); }
     }
 
     fn place(&self, w: &mut World) {
