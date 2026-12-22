@@ -43,6 +43,7 @@ import { Scars } from './scars';
 import { Shards } from './shards';
 import { Occluders } from './occluders';
 import { foldWeights, Skeletons } from './people';
+import { Drapery } from './soft/hang';
 import { PoseTable } from './poses';
 import { TexturePress } from './press';
 import { SunShadow, draw } from './sun';
@@ -154,6 +155,7 @@ class ShopRenderer implements Renderer {
   private readonly pickRt = target(2, 1, [{ type: THREE.FloatType, filter: THREE.NearestFilter }]);
   private readonly pickPass: Pass;
   private readonly skeletons = new Skeletons();
+  private readonly drapery = new Drapery();
   private readonly blood = new Blood(this.skeletons.uniform);
   private faces: THREE.IUniform<number[]>[] = [];
   private folds: Awaited<ReturnType<typeof loadWorld>>['folds'] = [];
@@ -192,7 +194,7 @@ class ShopRenderer implements Renderer {
     this.press = new TexturePress(r, compress);
     this.scene.matrixWorldAutoUpdate = this.overlay.matrixWorldAutoUpdate = false;
 
-    this.shared = { ...this.view.uniforms, ...this.marks.uniforms, uSunDir: u(this.sun.dir), uPoses: this.poses.uniform, uBones: this.skeletons.uniform };
+    this.shared = { ...this.view.uniforms, ...this.marks.uniforms, uSunDir: u(this.sun.dir), uPoses: this.poses.uniform, uBones: this.skeletons.uniform, ...this.drapery.uniforms };
     this.lightU = {
       ...this.shared,
       uSunDepth: u(this.sun.map), uSunGlass: u<THREE.Texture | null>(null), uSunMatrix: u(this.sun.matrix), uSunScale: u(this.sun.scale), uSunRight: u(this.sun.right), uSunUp: u(this.sun.up), uSunE: u(new THREE.Vector3()), uSkyE: u(new THREE.Vector3()),
@@ -302,7 +304,7 @@ class ShopRenderer implements Renderer {
     (this.view.uniforms.uEffort!.value as THREE.Vector4).set(...tier.effort);
   }
 
-  resetHistory(): void { this.reset = true; this.frame = 0; this.view.reset(); this.prev = null; this.skeletons.forget(); }
+  resetHistory(): void { this.reset = true; this.frame = 0; this.view.reset(); this.prev = null; this.skeletons.forget(); this.drapery.forget(); }
 
   private inner: THREE.Box3 | null = null;
   private setWorld(world: WorldDefs): void {
@@ -331,7 +333,7 @@ class ShopRenderer implements Renderer {
     this.giDirty = true;
     this.haze.setRoom(room);
     this.glass.setRoom(room);
-    this.pending = Promise.all([loadWorld(world, this.assetsBase, this.factory, this.poses), this.glass.loadFilm(this.assetsBase, this.press)]).then(async ([loaded]) => {
+    this.pending = Promise.all([loadWorld(world, this.assetsBase, this.factory, this.poses, this.drapery), this.glass.loadFilm(this.assetsBase, this.press)]).then(async ([loaded]) => {
       if (this.world !== world) return;
       this.gi.setBaked(loaded.grid);
       this.fixed = loaded.batches; this.scars.clear(); this.batches = [...loaded.batches, ...this.shards.batches()]; this.faces = loaded.faces; this.folds = loaded.folds;
@@ -439,6 +441,7 @@ class ShopRenderer implements Renderer {
     this.marks.update(frame.marks, frame.scars);
     this.uploadPoses(frame);
     this.skeletons.update(frame.people, paused);
+    this.drapery.update(r, frame.people, paused);
     for (const b of this.fixed) if (b.placement.kind === 'skinned') b.bounds = this.skeletons.around(b.placement.person);
     this.simplify(options.detail ?? 1);
     this.occluders.update(frame);

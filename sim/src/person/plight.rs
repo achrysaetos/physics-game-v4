@@ -106,6 +106,13 @@ fn curled_up(at: &Place, back: f64, left: f64, tight: f64, heel: (usize, f64)) -
         return b.0;
     }
     b.leg(heel.0, 14.0 * heel.1, 30.0 * heel.1, 6.0 * heel.1);
+    // On the back the soles stay on the floor: the knee bends twice as far as the hip.
+    let flat = ((back - 0.15) / 0.4).clamp(0.0, 1.0);
+    for j in [13, 17] {
+        let hip = b.0[j].x.min(1.05);
+        b.0[j].x += (hip - b.0[j].x) * flat;
+        b.0[j + 1].x += ((2.0 * hip).min(2.15) - b.0[j + 1].x).max(0.0) * flat;
+    }
     b.0
 }
 
