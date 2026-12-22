@@ -2,7 +2,7 @@
 //! the live world, saved clones of it, and buffers the caller may read until the next call that fills them.
 use crate::joint::Hold;
 use crate::math::*;
-use crate::person::{self, Brain, PersonDef, SEGS};
+use crate::person::{self, Brain, PersonDef};
 use crate::scene;
 use crate::world::*;
 use crate::body::Tag;
@@ -185,12 +185,12 @@ pub unsafe extern "C" fn sim_view(h: *mut Host) {
     let w = &h.world;
     h.bodies.clear();
     for i in 1..w.bodies.len() {
-        if let (Tag::Prop(d), true) = (w.bodies[i].tag, w.bodies[i].alive) { h.bodies.push(d as f32); pose(&mut h.bodies, w.origin(i as u32), w.kin[i].q); }
+        if let (Tag::Prop(d), true) = (w.bodies[i].tag, w.bodies[i].alive) { h.bodies.push(d as f32); let (x, q) = w.shown(i as u32); pose(&mut h.bodies, x, q); }
     }
     h.bones.clear();
     h.joints.clear();
     for p in &w.people {
-        for s in 0..SEGS { pose(&mut h.bones, w.origin(p.seg[s]), w.kin[p.seg[s] as usize].q); }
+        for b in p.seg { let (x, q) = w.shown(b); pose(&mut h.bones, x, q); }
         let (c, v) = p.com(w);
         h.joints.extend([c.x as f32, c.y as f32, c.z as f32, v.x as f32, v.y as f32, v.z as f32]);
         for &j in &p.joint { let j = &w.joints[j as usize]; let t = w.kin[j.a as usize].rot * (M3::from_quat(j.fa) * j.tau); h.joints.extend([t.x as f32, t.y as f32, t.z as f32]); }
@@ -199,7 +199,7 @@ pub unsafe extern "C" fn sim_view(h: *mut Host) {
     for &i in &w.active {
         let p = &w.pairs[i as usize];
         if !p.touching { continue; }
-        let f = (p.n * p.load() + p.lt) / w.rates.h;
+        let f = (p.n * p.load() + p.drag()) / w.rates.h;
         let at = w.kin[p.a as usize].x + p.ca_r;
         for v in [at.x, at.y, at.z, f.x, f.y, f.z, p.a as f64, p.b as f64] { h.touches.push(v as f32); }
     }

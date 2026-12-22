@@ -64,8 +64,8 @@ def drops():
 def step(t, x, rng, pace=1.0):
     """Heel, then ball of the foot, a roll across the sole, then the toe leaves."""
     j = rng.uniform(0.85, 1.15) * pace
-    out = [ev(1, t, 50, 0, "sole", "concrete", (x, 0, 0.2), p=(3.4 * j, 0.55 * j, 1.2, 0.005)),
-           ev(1, t + 0.07, 51, 0, "sole", "concrete", (x + 0.14, 0, 0.2), p=(1.5 * j, 0.5 * j, 0.5, 0.005))]
+    out = [ev(1, t, 50, 0, "sole", "concrete", (x, 0, 0.2), p=(3.4 * j, 0.55 * j, 1.2, 0.0)),
+           ev(1, t + 0.07, 51, 0, "sole", "concrete", (x + 0.14, 0, 0.2), p=(1.5 * j, 0.5 * j, 0.5, 0.0))]
     out += [ev(2, t + 0.10 + k / 240, 50, 0, "sole", "concrete", (x, 0, 0.2), p=(500, 0.05 + 0.04 * rng.random(), 0.01, 1 / 240)) for k in range(20)]
     return out + [ev(2, t + 0.55 + k / 240, 51, 0, "sole", "concrete", (x + 0.14, 0, 0.2), p=(260, 0.25 * rng.random(), 0.004, 1 / 240)) for k in range(16)]
 

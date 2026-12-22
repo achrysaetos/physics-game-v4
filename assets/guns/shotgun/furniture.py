@@ -55,7 +55,7 @@ def stock():
         wood = sdf.meet(side, a - half, np.minimum(edge, half - 1.0))
         return sdf.meet(sdf.meet(sdf.meet(wood, fit, 1.5), z - FACE + 0.05, 0.35), WOOD - z, 0.3)
 
-    s = g.solid([(cut, half, 0, 0)], slack=0.03)
+    s = g.solid([(cut, half, 0, 0)], slack=0.06)
     # Hollow for the bolt that holds it, seen only when the pad is off.
     return (s - rod("z", (0, -78), 8.0, WOOD - 1, -330, n=40)).paint("walnut")
 
@@ -71,13 +71,13 @@ def pad():
     # The face that goes to the shoulder is a little hollow.
     face = d.BUTT + 2.6 * (1 - ((y - d.grips["butt"][1]) / 62) ** 2) - z
     body = lambda a: sdf.meet(sdf.meet(sdf.meet(side, a - half, 9.0), face, 2.6), z - WOOD + 2.4, 0.15)
-    s = g.solid([(body, half, 0, 0)], slack=0.014)
+    s = g.solid([(body, half, 0, 0)], slack=0.03)
     windows = []
     for i in range(9):
         y0 = -58.0 - 9.6 * i
         windows.append(prism("x", outline([(WOOD - 9.6, y0 - 2.9, 1.8), (WOOD - 4.6, y0 - 2.9, 1.8), (WOOD - 4.6, y0 + 2.9, 1.8), (WOOD - 9.6, y0 + 2.9, 1.8)], 5), -30, 30))
     grid = [prism("x", [(d.BUTT - 3, y - 0.5), (d.BUTT + 3.3 - 2.6 * ((y + 98) / 62) ** 2, y), (d.BUTT - 3, y + 0.5)], -9.5, 9.5) for y in np.arange(-146, -50, 3.0)]
-    plate = g.solid([(lambda a: sdf.meet(sdf.meet(sdf.meet(side, a - half, 9.0), z - WOOD + 0.05, 0.1), WOOD - 2.3 - z, 0.1), half, 0, 0)], slack=0.014)
+    plate = g.solid([(lambda a: sdf.meet(sdf.meet(sdf.meet(side, a - half, 9.0), z - WOOD + 0.05, 0.1), WOOD - 2.3 - z, 0.1), half, 0, 0)], slack=0.03)
     return (s - windows - grid).paint("rubber"), plate.paint("spacer")
 
 
@@ -94,13 +94,13 @@ def fore_end():
         a = start + i * PITCH
         # A round groove with soft shoulders between two bands.
         p += [(a + 1.9, R), (a + 2.6, R - 0.28)]
-        p += [(a + PITCH / 2 + 2.6 * math.sin(t), R - 0.45 - 1.75 * math.cos(t)) for t in np.linspace(-1.35, 1.35, 9)]
+        p += [(a + PITCH / 2 + 2.6 * math.sin(t), R - 0.45 - 1.75 * math.cos(t)) for t in np.linspace(-1.35, 1.35, 7)]
         p += [(a + PITCH - 2.6, R - 0.28), (a + PITCH - 1.9, R)]
     p += [(F1 - 16, R), (F1 - 8, 21.2), (F1 - 3, 19.4), (F1 - 0.8, 17.9), (F1, 16.6)]
-    s = lathe("z", p, (0, d.tube.y), 128)
+    s = lathe("z", p, (0, d.tube.y), 96)
     # Flattened below and at the sides, as a hand likes it.
     cuts = [rod("z", (0, d.tube.y), 14.55, F0 - 1, F1 + 1, n=96), rod("z", (0, 0), 15.2, F0 - 1, F1 + 1, n=120)]
     cuts.append(box(-30, 30, -13.2, 20, F0 - 1, F1 + 1))
     for x in (1, -1):
-        cuts.append(box(*sorted((x * 12.2, x * 14.9)), d.BAR_LOW - 0.4, -10, F0 - 1, F0 + 60))
+        cuts.append(box(*sorted((x * 12.2, x * 14.9)), d.BAR_LOW - 0.4, d.BAR_HIGH + 0.4, F0 - 1, F0 + 60))
     return (s - cuts).paint("walnut")
