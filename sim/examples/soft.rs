@@ -1,6 +1,6 @@
 //! soft OUT.jpg FROM TO [key=value ...]: clothes in motion, drawn plainly and fast, a sheet of n pictures (default 12).
-//! people=x,z,yaw,id[,limp[,height]];...  armed  shots=t;...  shoves=t,person,seg,jx,jy,jz;...  walk=t,person,vx,vz,heading,crouch;...  brain=FILE
-//! on=person,segment (what the camera follows)  far=METRES  yaw=  tilt=  tall=METRES of the picture  cols=  size=WxH  hard (without the cloth)
+//! people=x,z,yaw,id[,limp[,height]];...  armed (the first)  aim=METRES above its chest (or target=x,y,z: the pistol comes up at 0 s, like in a take)  shots=t;...  shoves=t,person,seg,jx,jy,jz;...  walk=t,person,vx,vz,heading,crouch;...  brain=FILE
+//! on=person,segment (what the camera follows)  far=METRES  yaw=  tilt=  tall=METRES of the picture  cols=  size=WxH  hard (without the cloth)  cull (only faces turned to the camera, like the game)
 //! Needs the people unpacked: assets/people/build/unpack.mjs into /tmp/people/soft/<id>.
 use sim::film::Film;
 use sim::math::*;
@@ -18,7 +18,10 @@ fn floats(p: &str) -> Vec<f32> { std::fs::read(p).unwrap_or_default().chunks_exa
 
 type Person = (Vec<Mesh>, Cage);
 
-fn load(root: &str, id: &str) -> (Vec<Mesh>, Vec<u8>) {
+/// Sleeves go with the forearm, not with the hand: WRIST in assets/people/build/soft.py.
+fn wrist(b: u32) -> u32 { match b as usize { HAND_L | 22..=36 => 8, HAND_R | 37..=51 => 12, _ => b } }
+
+fn load(root: &str, id: &str) -> (Vec<Mesh>, Vec<u8>, Vec<u8>) {
     let d = format!("/tmp/people/soft/{id}");
     let hang = std::fs::read(format!("{root}web/public/assets/people/soft/{id}.hang")).unwrap();
     let n = u32::from_le_bytes(hang[4..8].try_into().unwrap()) as usize;
@@ -36,9 +39,22 @@ fn load(root: &str, id: &str) -> (Vec<Mesh>, Vec<u8>) {
         let sheet = head["sheets"].as_array().unwrap().iter().position(|s| s["mesh"] == name).map(|k| (k,
             raw(&format!("{k}.node"), 2).chunks_exact(16).map(|c| std::array::from_fn(|i| u16::from_le_bytes([c[2 * i], c[2 * i + 1]]))).collect(),
             raw(&format!("{k}.weight"), 1).chunks_exact(8).map(|c| c.try_into().unwrap()).collect()));
-        out.push(Mesh { name: name.into(), t, bone: four("j").iter().map(|j| j.map(|x| x as u32)).collect(), weight: four("w"), v, folds, sheet, col });
+        out.push(Mesh { name: name.into(), t, bone: four("j").iter().map(|j| j.map(|x| if cloth { wrist(x as u32) } else { x as u32 })).collect(), weight: four("w"), v, folds, sheet, col });
     }
-    (out, std::fs::read(format!("{root}web/public/assets/people/soft/{id}.cage")).unwrap())
+    // Skin hangs on the nodes after those of the clothes: the bytes are laid out like a page reads them.
+    let flesh = std::fs::read(format!("{root}web/public/assets/people/soft/{id}.flesh")).unwrap();
+    let n = u32::from_le_bytes(flesh[4..8].try_into().unwrap()) as usize;
+    let of: serde_json::Value = serde_json::from_slice(&flesh[8..8 + n]).unwrap();
+    let raw = |k: &str, size: usize| { let p = &of["places"][k]; let (a, l) = (p[0].as_u64().unwrap() as usize, p[1].as_u64().unwrap() as usize); &flesh[8 + n + a..8 + n + a + l * size] };
+    if let Some(skin) = out.iter_mut().find(|m| m.name == "skin") {
+        let (mut node, mut weight) = (vec![[0u16; 8]; skin.v.len()], vec![[0u8; 8]; skin.v.len()]);
+        for ((at, on), share) in raw("skin.at", 2).chunks_exact(2).zip(raw("skin.node", 2).chunks_exact(8)).zip(raw("skin.share", 1).chunks_exact(4)) {
+            let v = u16::from_le_bytes([at[0], at[1]]) as usize;
+            for k in 0..4 { node[v][k] = u16::from_le_bytes([on[2 * k], on[2 * k + 1]]); weight[v][k] = share[k]; }
+        }
+        skin.sheet = Some((usize::MAX, node, weight));
+    }
+    (out, std::fs::read(format!("{root}web/public/assets/people/soft/{id}.cage")).unwrap(), flesh)
 }
 
 fn main() {
@@ -59,20 +75,24 @@ fn main() {
         let i = person::spawn(&mut w, Arc::new(d), v3(f(&r[0]), r.get(5).map_or(0.0, f), f(&r[1])), f(&r[2]));
         w.people[i].set_brain(brain.clone());
         if r.get(4).map_or(false, |l| l == "1") { let mut b = w.people[i].clone(); b.set_tone(&mut w, 0.0); w.people[i] = b; }
-        let (m, cage) = load(root, &r[3]);
-        assert!(flag("hard") || sim::soft::dress(&mut w, i, &cage), "cage");
+        let (m, cage, flesh) = load(root, &r[3]);
+        assert!(flag("hard") || sim::soft::dress(&mut w, i, &cage) && sim::soft::dress(&mut w, i, &flesh), "cage");
         meshes.push((m, Cage::read(&cage).unwrap()));
     }
     let h = w.rates.h;
     if flag("armed") {
         use sim::gun::{self, gunmech::AnyGun};
+        w.know(0, &std::fs::read(format!("{root}web/public/assets/guns/pistol.field")).unwrap());
+        if !rows("target").is_empty() { sim::play::arm(&mut w, 0, 15, 0); }
+        else {
         let c = w.people[0].seg[CHEST] as usize;
         let at = w.origin(c as u32) + w.kin[c].q * V3::Z * 0.5;
         let q = w.kin[c].q;
         let g = gun::add(&mut w, AnyGun::loaded(0, 15, 1), at, q);
-        let ahead = at + q * v3(0.0, 0.05, 6.0);
+        let ahead = at + q * v3(0.0, num("aim", 0.05), 6.0);
         let spares = [1, 2].map(|n| { gun::add_magazine(&mut w, gun::gunmech::AnyMagazine::loaded(0, 15, n), at, Q::IDENTITY); w.mags.len() - 1 });
         person::shooter::arm(&mut w, 0, g, &spares, person::shooter::Order::at(ahead, 1.0));
+        }
     }
     let t0 = std::time::Instant::now();
     for _ in 0..(num("settle", 1.2) / h) as u64 { w.step(); }
@@ -81,6 +101,7 @@ fn main() {
     for r in rows("shots") { let t = f(&r[0]); acts.push((t, Input { kind: 3, a: [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] })); acts.push((t + 0.12, Input { kind: 3, a: [0.0; 8] })); }
     for r in rows("shoves") { let v: Vec<f64> = r.iter().map(f).collect(); let b = w.people[v[1] as usize].seg[v[2] as usize]; let x = w.kin[b as usize].x; acts.push((v[0], Input { kind: 9, a: [b as f64, x.x, x.y, x.z, v[3], v[4], v[5], 0.0] })); }
     for r in rows("walk") { let v: Vec<f64> = r.iter().map(f).collect(); acts.push((v[0], Input { kind: 1, a: [v[1], v[2], v[3], v[4], v[5], 0.0, 0.0, 0.0] })); }
+    if let Some(r) = rows("target").first() { acts.push((0.0, Input { kind: 2, a: [0.0, f(&r[0]), f(&r[1]), f(&r[2]), 1.0, 0.0, 0.0, 0.0] })); }
     acts.sort_by(|a, b| a.0.total_cmp(&b.0));
     let (from, to) = (f(&a[2]), f(&a[3]));
     let n = num("n", 12.0) as usize;
@@ -96,6 +117,7 @@ fn main() {
     let mut sheet = vec![0u8; cw * cols * ch * n.div_ceil(cols) * 3];
     let (mut cost, mut ticks) = (0.0, 0u64);
     let mut look: Option<V3> = None;
+    let mut art = None;
     for k in 0..n {
         let t = from + (to - from) * k as f64 / (n - 1).max(1) as f64;
         let goal = begun + (t / h).round() as u64;
@@ -110,19 +132,21 @@ fn main() {
         let q = &w.people[on[0]];
         let mid = w.origin(q.seg[on[1]]);
         let c = if flag("fixed") { *look.get_or_insert(mid) } else { mid } + v3(num("dx", 0.0), num("dy", 0.0), num("dz", 0.0));
-        let mut film = Film::new(cw, ch, c + v3(sin(yaw) * cos(tilt), sin(tilt), cos(yaw) * cos(tilt)) * far, c, fov);
+        let eye = c + v3(sin(yaw) * cos(tilt), sin(tilt), cos(yaw) * cos(tilt)) * far;
+        let mut film = Film::new(cw, ch, eye, c, fov);
         film.begin();
         let l = v3(num("lx", 0.55), num("ly", 0.55), num("lz", 0.6)).normalize();
         for (q, (meshes, cage)) in w.people.iter().zip(&meshes) {
             let bones = Skeleton::of(q, w, true);
             let mut view = vec![];
-            if let Some(s) = &q.soft { s.show(q, w, &mut view); }
+            sim::soft::show(q, w, &mut view);
             let nodes: Vec<[f32; 8]> = view.get(1..).unwrap_or(&[]).chunks_exact(4).map(|c| { let mut o = [0.0; 8]; for i in 0..4 { let b = c[i].to_bits(); o[2 * i] = (b as u16 as i16) as f32 / 32767.0; o[2 * i + 1] = ((b >> 16) as u16 as i16) as f32 / 32767.0; } o }).collect();
             let mut base = 0;
             let mut starts = vec![];
             if let Some(s) = &q.soft { for l in &s.cage.sheets { starts.push(base); base += l.rest.len(); } }
+            let flesh = base..nodes.len();
             for m in meshes {
-                let folds = m.sheet.as_ref().and_then(|k| cage.sheets[k.0].drive.as_ref()).map(|d| fold_weights(d, &bones.turns)).unwrap_or_default();
+                let folds = m.sheet.as_ref().and_then(|k| cage.sheets.get(k.0)?.drive.as_ref()).map(|d| fold_weights(d, &bones.turns)).unwrap_or_default();
                 let mut top = 0.0f32;
                 let at: Vec<V3> = (0..m.v.len()).map(|i| {
                     let mut x = m.v[i];
@@ -130,7 +154,8 @@ fn main() {
                     for (k, f) in m.folds.iter().enumerate() { if f.is_empty() { continue; } let w = folds[1][k] + (folds[0][k] - folds[1][k]) * left; x += f[i] * w; }
                     if let (Some((k, node, weight)), false) = (&m.sheet, nodes.is_empty()) {
                         let mut d = F3::ZERO;
-                        for j in 0..8 { let o = nodes[starts[*k] + node[i][j] as usize]; d += F3::new(o[0], o[1], o[2]) * (sim::soft::REACH * weight[i][j] as f32 / 255.0); }
+                        let from = starts.get(*k).copied().unwrap_or(flesh.start);
+                        if weight[i][0] > 0 && (from < flesh.start || !flesh.is_empty()) { for j in 0..8 { let o = nodes[from + node[i][j] as usize]; d += F3::new(o[0], o[1], o[2]) * (sim::soft::REACH * weight[i][j] as f32 / 255.0); } }
                         top = top.max(d.len());
                         x += d;
                     }
@@ -141,6 +166,7 @@ fn main() {
                 for t in &m.t {
                     let n: V3 = t.iter().map(|&i| nrm[i as usize]).sum::<V3>().normalize_or_zero();
                     let v = t.map(|i| at[i as usize]);
+                    if flag("cull") && (v[1] - v[0]).cross(v[2] - v[0]).dot(eye - v[0]) < 0.0 { continue; }
                     let s = 0.22 + 0.85 * n.dot(l).max(0.0) + 0.12 * n.dot(v3(-0.8, 0.2, 0.2)).max(0.0);
                     film.tri(v, m.col.map(|c| c * s), false, 0.0);
                 }
@@ -148,6 +174,7 @@ fn main() {
             }
             if let (Some(s), true) = (&q.soft, flag("tell")) { println!("{t:.3} s {}", s.tell()); }
         }
+        for g in &w.guns { film.gun(w, g, art.get_or_insert_with(|| sim::film::art::Art::load(&format!("{root}web/public/assets"), &[]))); }
         let px = film.frame();
         for y in 0..ch { let d = ((k / cols * ch + y) * cw * cols + k % cols * cw) * 3; sheet[d..d + cw * 3].copy_from_slice(&px[y * cw * 3..(y + 1) * cw * 3]); }
     }

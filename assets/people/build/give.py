@@ -61,6 +61,23 @@ def depth(pid, P, v, dom):
     return np.maximum(T, .0015), c
 
 
+def load(path):
+    b = open(path, "rb").read()
+    n = int.from_bytes(b[4:8], "little")
+    head = json.loads(b[8:8 + n])
+    return head, lambda name, kind: np.frombuffer(b, kind, head["places"][name][1], 8 + n + head["places"][name][0])
+
+
+def worn(pid):
+    """The points of the clothes, sleeves pushed up as soft.py has them."""
+    (cage, get), (hang, on) = load(f"{S.OUT}/{pid}.cage"), load(f"{S.OUT}/{pid}.hang")
+    for k, q in enumerate(hang["sheets"]):
+        v = S.mesh(pid, q["mesh"])["v"]
+        slip = get(f"{k}.slip", "<f4").reshape(-1, 3)
+        node, share = on(f"{k}.node", "<u2").reshape(len(v), -1), on(f"{k}.weight", "u1").reshape(len(v), -1) / 255
+        yield v + (slip[np.minimum(node, len(slip) - 1)] * share[..., None]).sum(1)
+
+
 def person(pid):
     P, m = json.load(open(f"{SPEC}/{pid}.json")), S.mesh(pid, "skin")
     u, first, inv = np.unique(np.round(m["v"] / 1e-6).astype(np.int64), axis=0, return_index=True, return_inverse=True)
@@ -74,17 +91,24 @@ def person(pid):
     dom = J[np.arange(len(J)), W.argmax(1)]
     T, c = depth(pid, P, v, dom)
     names = np.array(Wt.JOINTS)[dom]
+    thick = T.copy()
+    # the skin on the back of a hand and around the wrist lies loose on what is under it
+    loose = np.array([q[:4] in ("hand", "farm", "twis") and q[-2:] in ("_l", "_r") for q in names])
+    T = np.where(loose, np.maximum(T, .0085), T)
     head = np.isin(names, ["head", "neck"])
+    # skin under clothes stays under them
+    wear = np.vstack(list(worn(pid)))
+    free = np.where(np.isin(names, ["head", "neck"]), 1, S.smooth(cKDTree(wear).query(v)[0], .008, .028))
     # nodes about `h` apart along the skin wherever there is something to shake
     h = np.where(head, .021, .014 if pid in HOLDS else .024) * P["height"] / 1.8
-    deep = T > np.where(head, .0055, .007)
+    deep = (T > np.where(head, .0055, .007)) & (free > .05)
     nodes, near = [], np.where(deep, np.inf, 0)
     while near.max() > .9:
         i = int(np.argmax(np.where(np.isinf(near), T * 1e3 + 10, near)))
         nodes.append(i)
         d = dijkstra(g, indices=i, limit=.05)
         near = np.where(deep, np.minimum(near, d / h), 0)
-    nodes = np.array(sorted(nodes, key=lambda i: (not head[i], names[i][-1] if not head[i] else "", v[i, 1])))
+    nodes = np.array(sorted(nodes, key=lambda i: (not head[i], not head[i] and v[i, 0] < 0, v[i, 1])))       # head, left arm, right arm
     far = dijkstra(g, indices=nodes, limit=.06)
     at = {n: k for k, n in enumerate(nodes)}
     a, b = np.nonzero(far[:, nodes] < 1.75 * np.minimum(h[nodes][:, None], h[nodes][None]))
@@ -100,7 +124,7 @@ def person(pid):
     d = np.take_along_axis(kin, o, 1)
     w = np.maximum(1 - (d / (1.9 * h[:, None])) ** 2, 0) ** 2
     whole = w.sum(1, keepdims=True)
-    share = w / np.maximum(whole, 1e-9) * np.minimum(whole / .25, 1) * S.smooth(T, .002, .006)[:, None]
+    share = w / np.maximum(whole, 1e-9) * np.minimum(whole / .25, 1) * (S.smooth(T, .002, .006) * free)[:, None]
     n, arrays = len(nodes), {}
     hand = np.zeros(len(v), bool)
     if pid in HOLDS:
@@ -114,7 +138,7 @@ def person(pid):
     ht = new[t[(new[t] >= 0).all(1)]]
     byte = lambda x: np.floor(x * 255 + .5).astype(np.uint8)
     arrays |= {"rest": v[nodes], "bone": J[nodes], "weight": W[nodes], "pull": way ** 2, "loss": 2 * .26 * way, "most": .4 * T[nodes], "pair": pair, "stiff": pull,
-               "hide.rest": v[hide], "hide.bone": J[hide].astype(np.uint8), "hide.weight": byte(W[hide]), "hide.node": o[hide].astype(np.uint16), "hide.share": byte(share[hide]), "hide.tri": ht.astype(np.uint16)}
+               "hide.rest": v[hide], "hide.bone": J[hide].astype(np.uint8), "hide.weight": byte(W[hide]), "hide.node": o[hide].astype(np.uint16), "hide.share": byte(share[hide]), "hide.deep": np.minimum(thick[hide] * free[hide] / 1e-4, 255).astype(np.uint8), "hide.tri": ht.astype(np.uint16)}
     # for the renderer: which drawn vertices go with nodes, and those; a hand's own skin has a node to itself
     N, H = o[inv], byte(share[inv])
     mine = new[inv] >= 0

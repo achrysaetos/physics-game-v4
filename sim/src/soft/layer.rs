@@ -44,6 +44,8 @@ pub struct Solid {
     pub half: [f32; 3],
     pub vel: F3,
     pub spin: F3,
+    /// Bones, as bits, whose cloth it keeps down when it is worn over that.
+    pub on: u64,
 }
 /// How far beside a worn thing the cloth is still held down by it, m.
 const HEM: f32 = 0.02;
@@ -193,7 +195,7 @@ impl Layer {
         self.node.clear();
         for i in 0..s.held {
             let rest = draped(s, i, folds);
-            let aim = s.threads[i].frame(bones).point(rest);
+            let aim = s.threads[i].frame(bones).point(rest + s.slip[i]);
             let off = if i < s.free { Frame::blend(bones, &s.bone[i], &s.weight[i]).point(rest + self.still[i]) - aim } else { F3::ZERO };
             self.node.push(Node { off, aim, ..Node::default() });
         }
@@ -216,7 +218,7 @@ impl Layer {
         if self.folded.is_empty() || self.folds != folds {
             self.folds = folds;
             self.folded.clear();
-            self.folded.extend((0..held).map(|i| draped(s, i, &folds[0])));
+            self.folded.extend((0..held).map(|i| worn(s, i, &folds[0])));
             self.folded.extend(s.dressed.iter().map(|&i| underlaid(s, i as usize, &folds[1])));
         }
         let (lo, hi) = carry(&self.folded, &mut self.node, s, m, desk);
@@ -318,11 +320,12 @@ fn settle(node: &mut [Node], s: &Sheet, m: &Moment, solids: &[&Solid], desk: &De
         for b in m.worn {
             let near = (here - Flock::all(b.frame.o)).square().less(all(0.04)).bits();
             if near == 0 { continue; }
-            let (p, out) = (here.each(), d.out.each());
+            let (p, out, back) = (here.each(), d.out.each(), r.array());
             let mut roomy = room.array();
             for l in 0..4 {
-                if near >> l & 1 == 0 { continue; }
-                let Some(far) = b.over(p[l], out[l]) else { continue };
+                if near >> l & 1 == 0 || b.on >> s.bone[own[l]][0] & 1 == 0 { continue; }
+                // What is behind the body from here is not over it here.
+                let Some(far) = b.over(p[l], out[l]).filter(|f| *f > -back[l]) else { continue };
                 if under[l].map_or(true, |(f, _)| far < f) { under[l] = Some((far, b)); roomy[l] = 0.0; }
             }
             room = Four::of(roomy);
@@ -350,6 +353,8 @@ fn settle(node: &mut [Node], s: &Sheet, m: &Moment, solids: &[&Solid], desk: &De
                     if q[k] > 0.05 || q[(k + 1) % 3] > 0.0 || q[(k + 2) % 3] > 0.0 { continue; }
                     bound(&mut v, b.vel + b.spin.cross(here[l] - b.frame.o), b.frame.m[k] * p[k].signum(), q[k] - 0.0015, rate, m.haste);
                 }
+                // Between a thing and the body cloth stays on the skin, where its patch is its own.
+                if turned[l] < 0.0 { bound(&mut v, with[l], way[l], turned[l], rate, m.haste.max(HASTE)); }
                 each[l] = v - with[l];
             }
             u = Flock::of(each);

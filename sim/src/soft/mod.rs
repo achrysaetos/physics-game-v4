@@ -7,7 +7,7 @@ pub mod layer;
 
 use crate::body::Tag;
 use crate::math::*;
-use crate::person::{Person, CHEST, PELVIS, SEGS};
+use crate::person::{Person, CHEST, HAND_L, HAND_R, PELVIS, SEGS};
 use crate::world::World;
 use bones::{fold_weights, Skeleton};
 use cage::{draped, facing, Cage, Sheet};
@@ -91,10 +91,29 @@ fn solids(p: &Person, w: &World) -> (Vec<Solid>, Vec<Solid>) {
         let col = &w.colliders[c as usize];
         let Some(h) = col.half.filter(|h| col.alive && h.min_element() > 0.008) else { continue };
         let (at, k) = (w.collider_pose(col), &w.kin[col.body as usize]);
-        let solid = Solid { frame: Frame::new(at.rotation, at.translation), half: [h.x as f32, h.y as f32, h.z as f32], vel: (k.v + k.w.cross(at.translation - k.x)).into(), spin: k.w.into() };
+        let solid = Solid { frame: Frame::new(at.rotation, at.translation), half: [h.x as f32, h.y as f32, h.z as f32], vel: (k.v + k.w.cross(at.translation - k.x)).into(), spin: k.w.into(), on: u64::MAX };
         if worn.contains(&col.body) { on.push(solid) } else { free.push(solid) }
     }
+    // Each hand is over the other's sleeve when they hold one thing.
+    let hands = [HAND_L, HAND_R].map(|h| w.origin(p.seg[h]));
+    if (hands[0] - hands[1]).length() < 0.25 { for side in 0..2 { on.push(palm(p, w, side, ARM[1 - side])); } }
     (free, on)
+}
+
+/// Bones of a forearm and hand: left, right.
+const ARM: [u64; 2] = [1 << 8 | 1 << 9 | 1 << 55, 1 << 12 | 1 << 13 | 1 << 59];
+
+/// The flat of a hand as a box, for cloth on the bones in `on`.
+fn palm(p: &Person, w: &World, side: usize, on: u64) -> Solid {
+    let (h, body) = (p.def.hand(side), p.seg[[HAND_L, HAND_R][side]]);
+    let (k, q, o) = (&w.kin[body as usize], w.kin[body as usize].q, w.origin(body));
+    let far = (h.fingers[2][0] + h.fingers[3][0]) * 0.5;
+    let long = far.length();
+    let (along, flat) = (far / long, h.palm);
+    // The ball of the thumb makes it thicker towards the palm.
+    let mid = far * 0.42 + flat * (0.04 * long);
+    let half = [0.45, 0.23, 0.39].map(|x| x * long as f32);
+    Solid { frame: Frame { m: [q * along, q * flat, q * along.cross(flat)].map(F3::from), o: (o + q * mid).into() }, half, vel: (k.v + k.w.cross(o + q * mid - k.x)).into(), spin: k.w.into(), on }
 }
 
 pub fn step(w: &mut World) {
@@ -179,7 +198,7 @@ impl Soft {
             let off: Vec<F3> = (0..s.held).map(|i| {
                 let (f, rest, n) = (s.threads[i].frame(&bones.frames), draped(s, i, &folds), &l.node[i]);
                 let d = n.off + n.u * late;
-                place[i] = f.point(rest) + d;
+                place[i] = f.point(rest + s.slip[i]) + d;
                 if i >= s.free { return F3::ZERO; }
                 if s.apart[i] { let f = Frame::blend(&bones.frames, &s.bone[i], &s.weight[i]); f.undo(place[i] - f.point(rest)) } else { f.undo(d) }
             }).collect();

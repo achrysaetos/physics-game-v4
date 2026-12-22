@@ -42,11 +42,12 @@ async function open<H>(url: string) {
   return { head, halves: (name: string) => new Uint16Array(...place(name)), bytes: (name: string) => new Uint8Array(...place(name)) };
 }
 
-/** Side of the tile assets/people/build/crease.py makes, m. */
+/** Side of the tile assets/people/build/crease.py makes, m, and of the same where it stands for the finer folds of skin. */
 const TILE = 0.3;
+export const SKIN_TILE = 0.036;
 
 /** How many tiles of creases one unit of `uv` spans both ways, from the triangles in the middle of the range. */
-export function tiles(g: THREE.BufferGeometry): readonly [number, number] {
+export function tiles(g: THREE.BufferGeometry, side = TILE): readonly [number, number] {
   const p = g.getAttribute('position'), t = g.getAttribute('uv'), index = g.index!, found: [number, number][] = [];
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   for (let i = 0; i + 2 < index.count; i += 3 * 17) {
@@ -56,8 +57,8 @@ export function tiles(g: THREE.BufferGeometry): readonly [number, number] {
     if (Math.abs(det) < 1e-9) continue;
     found.push([a.copy(b).multiplyScalar(v2).addScaledVector(c, -v1).length() / Math.abs(det), a.copy(c).multiplyScalar(u1).addScaledVector(b, -u2).length() / Math.abs(det)]);
   }
-  const middle = (k: 0 | 1) => found.map((f) => f[k]).sort((q, r) => q - r)[found.length >> 1] ?? TILE;
-  return [middle(0) / TILE, middle(1) / TILE];
+  const middle = (k: 0 | 1) => found.map((f) => f[k]).sort((q, r) => q - r)[found.length >> 1] ?? side;
+  return [middle(0) / side, middle(1) / side];
 }
 
 /** Turns the nodes the simulation moves into an offset and a turn for every drawn vertex, now and in the last picture. */

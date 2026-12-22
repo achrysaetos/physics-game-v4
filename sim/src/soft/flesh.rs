@@ -1,6 +1,6 @@
 //! Skin that gives: flesh that shakes on the bones after a knock, and hands whose skin yields to what they close on. See README.md.
 use super::bones::Skeleton;
-use super::cage::smooth;
+use super::cage::{along, smooth};
 use super::lanes::*;
 use super::REACH;
 use crate::gun::field::{Field, Metal};
@@ -19,8 +19,14 @@ const ROUSE: [f32; 3] = [9.0, 20.0, 20.0];
 const STILL: (f32, f32, f32) = (1.0e-4, 0.02, 0.05);
 /// Share of the flesh pressed away by something hard that wells up beside it.
 const SWELL: f32 = 0.55;
+/// Share of its thickness that flesh gains or loses at most where its skin is pushed together or drawn out, and how far skin shortens before it creases.
+const HEAVE: (f32, f32, f32) = (0.36, 0.10, 0.10);
 /// Skin is taken to be on a hard thing when it is this near, m.
 const FILM: f32 = 2.0e-4;
+/// Metal this near a node drags the flesh along, m, and how fast, 1/s.
+const CLING: (f32, f32) = (0.008, 1500.0);
+/// Base steps between looks at what touches a node.
+const LOOK: u64 = 24;
 
 /// The immutable part, read from the file `assets/people/build/give.py` writes.
 pub struct Give {
@@ -48,8 +54,12 @@ pub struct Hide {
     node: Vec<[u16; 4]>,
     share: Vec<[f32; 4]>,
     tri: Vec<[u16; 3]>,
+    /// For every triangle at rest what turns its two edges into the ways along it and across, by four, and its area.
+    weave: Vec<([f32; 4], f32)>,
     facing: Vec<F3>,
     area: Vec<f32>,
+    /// How thick the flesh is under each, m.
+    deep: Vec<f32>,
     left: usize,
     /// Fingers as round rods, fifteen a hand: the bone, both ends at rest and the radius.
     rods: Vec<(usize, F3, F3, f32)>,
@@ -68,6 +78,8 @@ struct Dot { off: F3, u: F3, aim: F3, with: F3 }
 pub struct Flesh {
     pub give: Arc<Give>,
     dots: Arc<Vec<Dot>>,
+    /// The body that touches each node, and how firmly, 0 to 1.
+    held: Arc<Vec<(u32, f32)>>,
     last: u64,
     /// For the head and the arms: awake or not, how long it has been still, and the speed it was last seen at.
     awake: [bool; 3],
@@ -106,7 +118,7 @@ impl Give {
         let hide = if c.hide == 0 { None } else {
             let share = |v: [u8; 4]| v.map(|x| x as f32 / 255.0);
             Some(Hide::new(points("hide.rest")?, bytes("hide.bone")?.into_iter().map(|b| b.map(|x| x as u32)).collect(), bytes("hide.weight")?.into_iter().map(share).collect(),
-                fours(halves("hide.node")?), bytes("hide.share")?.into_iter().map(share).collect(), halves("hide.tri")?.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect(), c.left))
+                fours(halves("hide.node")?), bytes("hide.share")?.into_iter().map(share).collect(), raw("hide.deep", 1)?.iter().map(|d| *d as f32 * 1e-4).collect(), halves("hide.tri")?.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect(), c.left))
         };
         Some(Give { person: head.person, rest, bone: fours(words("bone")?), weight: fours(floats("weight")?), pull: floats("pull")?, loss: floats("loss")?, most: floats("most")?, pair, parts, hide })
     }
@@ -119,9 +131,19 @@ impl Give {
 const DIGIT: [usize; 2] = [22, 37];
 
 impl Hide {
-    fn new(rest: Vec<F3>, bone: Vec<[u32; 4]>, weight: Vec<[f32; 4]>, node: Vec<[u16; 4]>, share: Vec<[f32; 4]>, tri: Vec<[u16; 3]>, left: usize) -> Hide {
-        let mut h = Hide { over: vec![255; rest.len()], rods: vec![], knobs: vec![], facing: vec![], area: vec![0.0; rest.len()], rest, bone, weight, node, share, tri, left };
-        for t in &h.tri { let [a, b, c] = t.map(|i| i as usize); let s = (h.rest[b] - h.rest[a]).cross(h.rest[c] - h.rest[a]).len() / 6.0; for i in [a, b, c] { h.area[i] += s; } }
+    fn new(rest: Vec<F3>, bone: Vec<[u32; 4]>, weight: Vec<[f32; 4]>, node: Vec<[u16; 4]>, share: Vec<[f32; 4]>, deep: Vec<f32>, tri: Vec<[u16; 3]>, left: usize) -> Hide {
+        let mut h = Hide { over: vec![255; rest.len()], rods: vec![], knobs: vec![], facing: vec![], area: vec![0.0; rest.len()], weave: vec![], deep, rest, bone, weight, node, share, tri, left };
+        for t in &h.tri {
+            let [a, b, c] = t.map(|i| i as usize);
+            let (e, f) = (h.rest[b] - h.rest[a], h.rest[c] - h.rest[a]);
+            let (n, s) = (e.cross(f), e.cross(f).len());
+            let up = along(n.unit());
+            let side = n.unit().cross(up);
+            let (p, q, r, t) = (e.dot(up), e.dot(side), f.dot(up), f.dot(side));
+            let k = 1.0 / (p * t - q * r).max(1e-12);
+            h.weave.push(([t * k, -q * k, -r * k, p * k], s * 0.5));
+            for i in [a, b, c] { h.area[i] += s / 6.0; }
+        }
         h.facing = h.normals(|i| h.rest[i]);
         h
     }
@@ -166,15 +188,36 @@ impl Hide {
         sum
     }
 
+    /// At every point: how much the skin is pushed together, times cosine and sine of twice the way it is, and how much of its area is left.
+    fn strain(&self, at: &[F3]) -> Vec<[f32; 3]> {
+        let n = at.len();
+        let mut sum = vec![[0.0f32; 4]; n];
+        for (t, ([p, q, r, s], area)) in self.tri.iter().zip(&self.weave) {
+            let [a, b, c] = t.map(|i| i as usize);
+            let (e, f) = (at[b] - at[a], at[c] - at[a]);
+            let (u, v) = (e * *p + f * *q, e * *r + f * *s);
+            let (uu, vv, uv) = (u.square(), v.square(), u.dot(v));
+            let (mid, half) = ((uu + vv) * 0.5, (uu - vv) * 0.5);
+            let wide = (half * half + uv * uv).sqrt();
+            let short = (1.0 - HEAVE.2 - (mid - wide).max(0.0).sqrt()).max(0.0) / wide.max(1e-6);
+            let add = [-half * short * area, -uv * short * area, (uu * vv - uv * uv).max(0.0).sqrt() * area, *area];
+            for i in [a, b, c] { for k in 0..4 { sum[i][k] += add[k]; } }
+        }
+        let mean: Vec<[f32; 3]> = sum.iter().map(|s| { let k = 1.0 / s[3].max(1e-12); [s[0] * k, s[1] * k, if s[3] > 0.0 { s[2] * k } else { 1.0 }] }).collect();
+        // Once more over the neighbours, or thin triangles show.
+        let mut soft: Vec<([f32; 3], f32)> = mean.iter().map(|m| (*m, 1.0)).collect();
+        for t in &self.tri { let [a, b, c] = t.map(|i| i as usize); let s: [f32; 3] = std::array::from_fn(|k| mean[a][k] + mean[b][k] + mean[c][k]); for i in [a, b, c] { for k in 0..3 { soft[i].0[k] += s[k]; } soft[i].1 += 3.0; } }
+        soft.into_iter().map(|(s, k)| s.map(|x| x / k)).collect()
+    }
+
     /// Where every point is, in the room: what its bones and shaking flesh make of it, then the bones under it, then the hard things it is
-    /// pressed on, then the flesh those pushed aside. Also how deep each is pressed, m.
-    fn lay(&self, bones: &[Frame], soft: &[F3], metal: &[Metal], nodes: usize) -> (Vec<F3>, Vec<F3>, Vec<f32>) {
+    /// pressed on, then the flesh those pushed aside. Also where the bones alone would have it, and its creases.
+    fn lay(&self, bones: &[Frame], soft: &[F3], metal: &[(u32, Metal)], nodes: usize) -> (Vec<F3>, Vec<F3>, Vec<[f32; 3]>) {
         let n = self.rest.len();
         let (mut base, mut at, mut out, mut deep) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), vec![0.0f32; n]);
         let knobs: Vec<(F3, f32, f32)> = self.knobs.iter().map(|k| {
             let bend = (bones[k.on].m[0].dot(bones[k.next].m[0]) + bones[k.on].m[1].dot(bones[k.next].m[1]) + bones[k.on].m[2].dot(bones[k.next].m[2]) - 1.0) * 0.5;
             let w = smooth(bend.clamp(-1.0, 1.0).acos(), 0.25, 1.1);
-            if std::env::var("DBG").is_ok() { eprintln!("knob {} bend {:.2} flat {:.4} bent {:.4} w {:.2}", k.next, bend.clamp(-1.0,1.0).acos(), k.flat, k.bent, w); }
             (bones[k.on].point(k.at), k.flat + (k.bent - k.flat) * w, w)
         }).collect();
         for i in 0..n {
@@ -193,6 +236,9 @@ impl Hide {
             }
             at.push(x);
         }
+        // Flesh keeps its volume: where its skin has less room it rises.
+        let creases = self.strain(&at);
+        for i in 0..n { at[i] += out[i] * (self.deep[i] * (0.7 * (1.0 / creases[i][2].max(0.2) - 1.0)).clamp(-HEAVE.1, HEAVE.0)); }
         // Rods of the right hand under the skin of the left.
         let rods: Vec<(F3, F3, f32)> = self.rods[self.rods.len() / 2..].iter().map(|(b, p, q, r)| (bones[*b].point(*p), bones[*b].point(*q), *r)).collect();
         let (lo, hi) = rods.iter().fold((F3::new(9e9, 9e9, 9e9), F3::new(-9e9, -9e9, -9e9)), |(lo, hi), (p, q, _)| (lo.min(*p).min(*q), hi.max(*p).max(*q)));
@@ -207,7 +253,7 @@ impl Hide {
                     if l < *r { let way = (d * (1.0 / l.max(1e-4)) - out[i] * 0.8).unit(); let far = (r - l).min(0.006); *x += way * far; done += far; }
                 }
             }
-            for m in metal { if let Some((d, way)) = m.gap(*x) { if d < FILM { *x += way * (FILM - d); done += FILM - d; } } }
+            for (_, m) in metal { if let Some((d, way)) = m.gap(*x) { if d < FILM { *x += way * (FILM - d); done += FILM - d; } } }
             done
         };
         // What is pressed away gathers at the nodes around it and wells up from there.
@@ -222,7 +268,7 @@ impl Hide {
             at[i] += out[i] * ((rise * SWELL).min(0.004) * (1.0 - (deep[i] / 0.001).min(1.0)));
             if deep[i] < 0.001 { press(i, &mut at[i]); }
         }
-        (base, at, deep)
+        (base, at, creases)
     }
 }
 
@@ -230,22 +276,22 @@ impl Hide {
 #[inline(always)]
 fn away(x: F3, a: F3, b: F3) -> F3 { let (d, r) = (b - a, x - a); r - d * (r.dot(d) / d.square().max(1e-12)).clamp(0.0, 1.0) }
 
-/// What the hands of a person may be on: every gun and loose magazine near them.
-fn held<'a>(p: &Person, w: &World, fields: &'a [Option<Arc<Field>>]) -> Vec<Metal<'a>> {
+/// What the hands of a person may be on: every gun and loose magazine near them, with its body.
+fn held<'a>(p: &Person, w: &World, fields: &'a [Option<Arc<Field>>]) -> Vec<(u32, Metal<'a>)> {
     let hands = [HAND_L, HAND_R].map(|h| w.kin[p.seg[h] as usize].x);
     let near = |b: u32| hands.iter().any(|h| (w.kin[b as usize].x - *h).length() < 0.3);
     let field = |kind: usize| fields.get(kind).and_then(|f| f.as_deref());
-    let guns = w.guns.iter().filter(|g| near(g.body)).filter_map(|g| Some(g.metal(w, field(g.mech.kind())?)));
+    let guns = w.guns.iter().filter(|g| near(g.body)).filter_map(|g| Some((g.body, g.metal(w, field(g.mech.kind())?))));
     let mags = w.mags.iter().filter(|m| w.bodies[m.body as usize].alive && near(m.body)).filter_map(|m| {
         let f = field(m.mag.kind())?;
         let k = f.solids.iter().position(|s| s.part == Some(gunmech::Part::Magazine))?;
-        Some(Metal { field: f, at: vec![(k, Frame::new(w.kin[m.body as usize].q, w.origin(m.body)))] })
+        Some((m.body, Metal { field: f, at: vec![(k, Frame::new(w.kin[m.body as usize].q, w.origin(m.body)))] }))
     });
     guns.chain(mags).collect()
 }
 
 impl Flesh {
-    pub fn new(give: Arc<Give>) -> Flesh { Flesh { dots: Arc::new(vec![Dot::default(); give.rest.len()]), give, last: 0, awake: [false; 3], calm: [0.0; 3], before: [F3::ZERO; 3] } }
+    pub fn new(give: Arc<Give>) -> Flesh { Flesh { dots: Arc::new(vec![Dot::default(); give.rest.len()]), held: Arc::new(vec![(0, 0.0); give.rest.len()]), give, last: 0, awake: [false; 3], calm: [0.0; 3], before: [F3::ZERO; 3] } }
 
     pub fn asleep(&self) -> bool { self.awake == [false; 3] }
 
@@ -263,7 +309,9 @@ impl Flesh {
         self.last = w.tick;
         let bones = Skeleton::of(p, w, self.give.hide.is_some());
         let g = self.give.clone();
+        if fresh != [false; 3] || w.tick % LOOK == 0 { self.feel(p, w, &bones); }
         let dots = Arc::make_mut(&mut self.dots);
+        let sweep = |b: u32, at: F3| { let k = &w.kin[b as usize]; F3::from(k.v) + F3::from(k.w).cross(at - F3::from(k.x)) };
         for k in 0..3 {
             if !self.awake[k] { continue; }
             let part = &g.parts[k];
@@ -281,6 +329,8 @@ impl Flesh {
                 let with = if fresh[k] { F3::from(w.kin[p.seg[[HEAD, HAND_L, HAND_R][k]] as usize].v) } else { (aim - d.aim) * (1.0 / dt) };
                 if !fresh[k] && d.with.square() > 0.0 { d.u -= with - d.with; }
                 (d.aim, d.with) = (aim, if fresh[k] { F3::ZERO } else { with });
+                let (body, firm) = self.held[i];
+                if firm > 0.0 && !fresh[k] { d.u += (sweep(body, aim) - with - d.u) * (firm * CLING.1 * dt); }
                 // The farther it is out, the harder it is held.
                 let pull = g.pull[i] * (1.0 + 2.0 * d.off.square() / (g.most[i] * g.most[i]));
                 d.u = (d.u - d.off * (pull * dt)) * (1.0 / (1.0 + g.loss[i] * dt + pull * dt * dt));
@@ -294,10 +344,24 @@ impl Flesh {
         }
     }
 
+    /// Finds which nodes of the hands are against something held.
+    fn feel(&mut self, p: &Person, w: &World, bones: &Skeleton) {
+        let metal = held(p, w, &w.fields);
+        let on = Arc::make_mut(&mut self.held);
+        let arms = self.give.parts[1].nodes.start..self.give.rest.len();
+        for i in arms {
+            let bone = self.give.bone[i][0] as usize;
+            on[i] = (0, 0.0);
+            if metal.is_empty() || !(bone == HAND_L || bone == HAND_R || bone >= DIGIT[0] && bone < DIGIT[0] + 30) { continue; }
+            let x = Frame::blend(&bones.frames, &self.give.bone[i], &self.give.weight[i]).point(self.give.rest[i]);
+            for (body, m) in &metal { if let Some((d, _)) = m.gap(x) { let firm = ((CLING.0 - d) / CLING.0).clamp(0.0, 1.0); if firm > on[i].1 { on[i] = (*body, firm); } } }
+        }
+    }
+
     /// Whether the view needs every point of the hands: for someone who has ever held a gun, whose hands are seen from near.
     fn close(&self, p: &Person) -> bool { self.give.hide.is_some() && p.shooter.is_some() }
 
-    /// Four words a node, as for cloth; the first crease says how hard skin is pressed. Adds how many nodes it wrote.
+    /// Four words a node, as for cloth. Returns how many nodes it wrote.
     pub fn show(&self, p: &Person, w: &World, o: &mut Vec<f32>) -> usize {
         let close = self.close(p);
         let (all, few) = self.give.nodes();
@@ -311,22 +375,22 @@ impl Flesh {
         }
         if !close { return few; }
         let h = self.give.hide.as_ref().unwrap();
-        let (off, now, deep) = self.hands(p, w, &bones, &soft);
+        let (off, now, crease) = self.hands(p, w, &bones, &soft);
         for i in 0..h.rest.len() {
             let (a, b) = (h.facing[i], now[i]);
             let turn = a.cross(b) * (1.0 / (2.0 * (1.0 + a.dot(b)).max(0.02)).sqrt());
-            o.extend((off[i] * (1.0 / REACH)).packed((deep[i] / 0.005).min(1.0), turn, 0.0));
+            o.extend((off[i] * (1.0 / REACH)).packed(crease[i][0], turn, crease[i][1]));
         }
         all
     }
 
-    /// Offset in rest space, normal there and depth of pressing for every point of the hands.
-    fn hands(&self, p: &Person, w: &World, bones: &Skeleton, soft: &[F3]) -> (Vec<F3>, Vec<F3>, Vec<f32>) {
+    /// Offset in rest space, normal there and creases for every point of the hands.
+    fn hands(&self, p: &Person, w: &World, bones: &Skeleton, soft: &[F3]) -> (Vec<F3>, Vec<F3>, Vec<[f32; 3]>) {
         let h = self.give.hide.as_ref().unwrap();
-        let (base, at, deep) = h.lay(&bones.frames, soft, &held(p, w, &w.fields), self.give.rest.len());
+        let (base, at, creases) = h.lay(&bones.frames, soft, &held(p, w, &w.fields), self.give.rest.len());
         let off: Vec<F3> = (0..h.rest.len()).map(|i| { let d = at[i] - base[i]; if d.square() < 1e-12 { F3::ZERO } else { Frame::blend(&bones.frames, &h.bone[i], &h.weight[i]).undo(d) } }).collect();
         let now = h.normals(|i| h.rest[i] + off[i]);
-        (off, now, deep)
+        (off, now, creases)
     }
 
     pub fn eat(&self, mut f: impl FnMut(f64)) { if !self.asleep() { for d in self.dots.iter() { for v in [d.off, d.u] { for k in 0..3 { f(v.array()[k] as f64); } } } } }

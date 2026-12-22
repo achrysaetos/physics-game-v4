@@ -60,7 +60,7 @@ uniform sampler2D uSoft, uSoftTurn, uSoftWas;    // where the simulated cloth or
 uniform int uSoftRow;
 uniform float uSoftOn;
 #ifndef SHADOW
-out vec2 vCrease;            // how much the cloth is pushed together, times cosine and sine of twice the way it is; for skin, how hard it is pressed
+out vec2 vCrease;            // how much the cloth is pushed together, times cosine and sine of twice the way it is
 #endif
 // The direction in a surface that creases are counted from, the same rule as `along` in sim/src/soft/cage.rs.
 vec3 along(vec3 n) { return normalize(vec3(0.0, 1.0, 0.0) - n * n.y + vec3(1e-5)); }
@@ -161,11 +161,7 @@ void main() {
     before += texelFetch(uSoftWas, at, 0).xyz;
     vec4 q = vec4(turn, sqrt(max(1.0 - dot(turn, turn), 0.0)));
     n = qrot(q, n);
-  #if !defined(SHADOW) && !defined(CREASED)
-    vCrease = vec2(soft.w, 0.0);
-  } else {
-    vCrease = vec2(0.0);
-  #elif !defined(SHADOW)
+  #ifndef SHADOW
     // The way is told against the cloth as it lay and has to be told against it as it lies.
     float way = 0.5 * atan(turning.w, soft.w + 1e-9);
     lay = normalize(lay);
