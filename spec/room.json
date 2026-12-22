@@ -732,6 +732,7 @@
   {"id":"deck_213","mat":"pine","shape":"box","size":[3.199,0.022,0.0984],"pos":[0.3995,3.4185,3.718],"quat":[0.0,0.0,0.0,1.0],"points":[],"cut":"ceiling","grain":[1,0,0],"look":"deck_boards","core":"core_endgrain"},
   {"id":"deck_214","mat":"pine","shape":"box","size":[3.599,0.022,0.0984],"pos":[3.7995,3.4185,3.718],"quat":[0.0,0.0,0.0,1.0],"points":[],"cut":"ceiling","grain":[1,0,0],"look":"deck_boards","core":"core_endgrain"},
   {"id":"deck_215","mat":"pine","shape":"box","size":[0.399,0.022,0.0984],"pos":[5.7995,3.4185,3.718],"quat":[0.0,0.0,0.0,1.0],"points":[],"cut":"ceiling","grain":[1,0,0],"look":"deck_boards","core":"core_endgrain"},
+  {"id":"ceiling_subfloor","mat":"plywood","shape":"box","size":[12.563,0.018,7.966],"pos":[-0.0485,3.4385,0.0],"quat":[0.0,0.0,0.0,1.0],"points":[],"thick":0.018,"cut":"ceiling","look":"plywood","core":"core_plywood"},
   {"id":"ceiling_sheet_0","mat":"drywall","shape":"box","size":[2.397,0.0125,1.2],"pos":[2.8,3.20625,-3.148],"quat":[0.0,0.0,0.0,1.0],"points":[],"thick":0.0125,"cut":"ceiling","look":"drywall_ceiling","core":"core_gypsum"},
   {"id":"ceiling_sheet_1","mat":"drywall","shape":"box","size":[1.995,0.0125,1.2],"pos":[4.999,3.20625,-3.148],"quat":[0.0,0.0,0.0,1.0],"points":[],"thick":0.0125,"cut":"ceiling","look":"drywall_ceiling","core":"core_gypsum"},
   {"id":"ceiling_sheet_2","mat":"drywall","shape":"box","size":[2.397,0.0125,1.2],"pos":[3.6,3.20625,-1.945],"quat":[0.0,0.0,0.0,1.0],"points":[],"thick":0.0125,"cut":"ceiling","look":"drywall_ceiling","core":"core_gypsum"},

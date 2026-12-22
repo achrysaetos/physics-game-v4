@@ -348,6 +348,7 @@ def structure(R):
             R.box(f'deck_{k:03d}', 'pine', (x, jt, z + .0008), (xn - .001, TOP, z1 - .0008), look='deck_boards', grain='x', **C); k += 1
             x = xn; cutp += .4 * rng.integers(7, 12)
         z = z1
+    R.box('ceiling_subfloor', 'plywood', (WX0, TOP, ZN - PL - BR), (XE + PL + BR, TOP + .018, ZS + PL + BR), look='plywood', thick=.018, **C)
     # plasterboard lining started over the back north corner: sheets 1.2 x 2.4 across the joists
     for i, (x0, x1, z0, z1) in enumerate(((1.6, 4.0, -3.748, -2.548), (4.0, 5.998, -3.748, -2.548), (2.4, 4.8, -2.545, -1.345), (4.8, 5.998, -2.545, -1.345))):
         R.box(f'ceiling_sheet_{i}', 'drywall', (x0 + .0015, H, z0), (x1 - .0015, H + SHEET, z1), look='drywall_ceiling', thick=SHEET, **C)

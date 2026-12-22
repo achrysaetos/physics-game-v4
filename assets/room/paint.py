@@ -585,7 +585,7 @@ def cloth_dirt():
 @job
 def grime():
     """Near-white handling dirt for small painted and plastic parts whose colour comes from the vertices."""
-    S = Surf(.4, .4, 512 / .4, 44); a, b = S.wear('SurfaceImperfections003', .5, 1, kind='opacity'), S.wear('concrete_floor_02', .6, 2); S.lay((.96, .95, .93), .55 + .10 * np.tanh(a)); S.col *= (1 - .10 * smooth(.3, 2, a) - .08 * smooth(.2, 1.8, b))[..., None]; S.lay((.42, .39, .33), .9, mask=smooth(1.2, 2.4, b + .5 * a) * .35); S.hgt += .00002 * S.n(.004, 3, 1, 3); S.save('grime', 82); S.met[:] = 1 - .8 * smooth(1.2, 2.4, b + .5 * a) * .35; S.save('bare_metal', 82)
+    S = Surf(.4, .4, 512 / .4, 44); a, b = S.wear('SurfaceImperfections003', .5, 1, kind='opacity'), S.wear('concrete_floor_02', .6, 2); S.lay((.96, .95, .93), .55 + .10 * np.tanh(a)); S.col *= (1 - .10 * smooth(.3, 2, a) - .08 * smooth(.2, 1.8, b))[..., None]; S.hgt += .00002 * S.n(.004, 3, 1, 3); S.met[:] = 1; S.save('bare_metal', 82); S.met[:] = 0; S.lay((.42, .39, .33), .9, mask=smooth(1.2, 2.4, b + .5 * a) * .35); S.save('grime', 82)
 
 
 @job
@@ -601,9 +601,9 @@ def pavement(): S = Surf(3.6, 3.6, 1024 / 3.6, 40); c, n, r_ = S.grid('large_squ
 def asphalt(): S = Surf(4.0, 4.0, 256, 41); c, n, r_ = S.grid('asphalt_04', 4.04); S.lay(tone(c, (.115, .112, .108), .4, 1.3), .85, n); S.save('asphalt', 80)
 
 
-def pane_dirt(S, X, Y, seed, edges, amount=1.0):
+def pane_dirt(S, X, Y, seed, edges, amount=1.0, smear=1.0):
     """Coverage of dust and film on old glass, 0 clean to 1 opaque."""
-    w = S.wear('SurfaceImperfections003', .9, seed, kind='opacity'); w2 = S.wear('SurfaceImperfections013', 1.4, seed + 1, kind='opacity'); d = .075 + .020 * w + .022 * w2 + .02 * S.n(1.2, seed + 2)
+    w = S.wear('SurfaceImperfections003', .9, seed, kind='opacity'); w2 = S.wear('SurfaceImperfections013', 1.4, seed + 1, kind='opacity'); d = .075 + smear * (.020 * w + .022 * w2) + .02 * S.n(1.2, seed + 2)
     rain = np.asarray(Image.fromarray(noise(max(8, S.h // 60), S.w, 4, .3, seed + 3, 3)).resize((S.w, S.h), Image.BICUBIC), f32); d += .020 * rain * smooth(-.5, 1.0, S.n(.9, seed + 4))
     for e in edges: d += .20 * np.exp(-e.clip(0) / .022) + .08 * np.exp(-e.clip(0) / .09)
     # a hand wiped it once
@@ -636,7 +636,7 @@ def glass_w():
 
 @job
 def glass_p():
-    S, Z, Y = plane('glass_p', 1536 / 2.45, 43); e = np.minimum(np.minimum(Z - 1.73, 3.73 - Z), np.minimum(Y - .015, 2.415 - Y)); d = pane_dirt(S, Z, Y, 50, (np.where(e > -.05, e, 9),), .28); f = S.decal(scan('Fingerprints002', 'opacity', 1024), .35, 1.25, .5, .5)[0]; d = d + .10 * f
+    S, Z, Y = plane('glass_p', 1536 / 2.45, 43); e = np.minimum(np.minimum(Z - 1.73, 3.73 - Z), np.minimum(Y - .015, 2.415 - Y)); d = pane_dirt(S, Z, Y, 50, (np.where(e > -.05, e, 9),), .30, .35); f = S.decal(scan('Fingerprints002', 'opacity', 1024), .35, 1.25, .5, .5)[0]; d = d + .10 * f
     def lab(dr, k): dr.rectangle([(2.90 - 1.70) * k, (2.45 - 2.12) * k, (3.02 - 1.70) * k, (2.45 - 2.04) * k], fill=255)
     m = S.draw(lab); col = mix(np.broadcast_to(np.array([.56, .53, .465], f32), S.col.shape), np.broadcast_to(np.array([.80, .79, .75], f32), S.col.shape), m); d = np.maximum(d, m * .97)
     st = S.draw(lambda dr, k: dr.text(((3.55 - 1.70) * k, (2.45 - .10) * k), 'TOUGHENED EN 12150', font=font(int(.012 * k), False), fill=255)); d = np.maximum(d, st * .35); glass_out('glass_p', S, col, d, .03 + .45 * smooth(.03, .4, d))

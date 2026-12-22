@@ -50,7 +50,7 @@ class Prop(Art):
 def scan(name):
     d = np.load(f'{CACHE}/{name}.npz'); p = Prop()
     for k in d['keys']:
-        LOOKS[f'p_{k}'] = L(f'p_{k}', SCAN_MAT.get(name, 'steel'), 'core_steel', alpha=str(k) in ALPHA); P = d[f'{k}/P']; p.b.add(None, f'p_{k}', P, d[f'{k}/N'], d[f'{k}/UV'], d[f'{k}/T'], P[:, [0, 2]], 0)
+        LOOKS[f'p_{k}'] = L(f'p_{k}', SCAN_MAT.get(name, 'steel'), 'core_steel', alpha=str(k) in ALPHA); P = d[f'{k}/P']; p.b.add(None, f'p_{k}', P, d[f'{k}/N'], d[f'{k}/UV'], d[f'{k}/T'], P[:, [0, 2]], 0, (.62, .72, .74) if name == 'cement_bag' else 1.0)
     return p.b
 
 

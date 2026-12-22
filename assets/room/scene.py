@@ -12,7 +12,7 @@ from looks import LOOKS, detail_repeat
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(LY.REPO, 'web', 'public', 'assets', 'room'); TEX = os.path.join(OUT, 'tex')
 HDRI = '/tmp/dl/room/hdri/urban_street_04.hdr'
 SKY_KLUX = 9.0                      # horizontal illuminance of the street sky with the sun taken out
-TOP_KLUX = 6.0
+TOP_KLUX = 2.5                          # what the bake gives the tops of the walls
 HDR_SKY, HDR_SUN_AZ = .8174, 35.95  # measured on the file: horizontal irradiance without the sun, sun azimuth from centre
 B = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
 
@@ -72,7 +72,7 @@ def mesh(name, d, mat, uv1=None):
     for nm, u in (('UV0', UV), ('UV1', uv1)):
         if u is None: continue
         l = me.uv_layers.new(name=nm); w = u[T.ravel()].astype(np.float32).copy(); w[:, 1] = 1 - w[:, 1]; l.data.foreach_set('uv', w.ravel())
-    top = (P[:, 1] > LY.H - .001) & (N_[:, 1] > .9); me.attributes.new('Top', 'FLOAT', 'POINT').data.foreach_set('value', top.astype(np.float32))
+    top = P[:, 1] > LY.H - .001 if not name.startswith('ceiling') else np.zeros(len(P)); me.attributes.new('Top', 'FLOAT', 'POINT').data.foreach_set('value', top.astype(np.float32))
     c = me.color_attributes.new('Col', 'FLOAT_COLOR', 'POINT'); c.data.foreach_set('color', C.astype(np.float32).ravel()); me.polygons.foreach_set('use_smooth', np.ones(len(T), bool)); n = np.stack([N_[:, 0], -N_[:, 2], N_[:, 1]], 1); me.normals_split_custom_set_from_vertices(n.astype(np.float32)); me.materials.append(mat); me.validate(); o = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(o); return o
 
 

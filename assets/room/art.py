@@ -177,6 +177,8 @@ def column(a):
 def masonry(a):
     zs1 = ZS + PL + BR; xe1 = XE + PL + BR
     a.take('south_brick'); a.box('south', 'ext_brick', (12.563, TOP, BR), ((WX0 + xe1) / 2, TOP / 2, ZS + PL + BR / 2), bevel=0, faces={(1, 1): 'core_brick', (1, -1): None}, weight=.35)
+    yv = (H + .0128 + TOP) / 2; hv = TOP - H - .0128      # brick in the ceiling void, seen when the ceiling is lifted off
+    a.box('south', 'ext_brick', (12.52, hv, .002), (0, yv, ZS + PL - .0008), bevel=0, skip=[f for f in FACES if f != (2, -1)], weight=.4); a.box('east', 'ext_brick', (.002, hv, 7.52), (XE + PL - .0008, yv, 0), bevel=0, skip=[f for f in FACES if f != (0, -1)], weight=.4); a.box('north', 'ext_brick', (12.52, hv, .002), (0, yv, ZN - PL + .0008), bevel=0, skip=[f for f in FACES if f != (2, 1)], weight=.4)
     pl = a.like('south_plaster_')
     for i, s in enumerate(pl): a.solid(s, 'plaster_s', bevel=.0012, faces={(0, 1): 'plaster_edge', (0, -1): 'plaster_edge', (1, 1): 'plaster_edge', (2, 1): None, (1, -1): None})
     for s in a.like('east_brick_'): a.solid(s, 'ext_brick', bevel=0, faces={(1, 1): 'core_brick', (1, -1): None if s['pos'][1] - s['size'][1] / 2 < .1 else 'plaster_edge', (2, 1): 'plaster_edge', (2, -1): 'plaster_edge'}, weight=.35)
@@ -213,6 +215,7 @@ def ceiling(a):
     for sx in (-1, 1):      # root fillets so the section does not read as three boxes
         for yy, sg in ((3.2078, 1), (3.3954, -1)): a.sweep('ceiling', 'beam', [(XW, yy + sg * .004, zb + sx * .0065), (XE, yy + sg * .004, zb + sx * .0065)], .0055, n=8, weight=.2, caps=False)
     for s in a.like('ledger_') + a.like('joist_'): a.wood(s, OLDPINE, .12, .004, weight=.55)
+    a.solid(*a.take('ceiling_subfloor'), look='plywood', bevel=0, weight=.03)
     for s in a.like('deck_'): r = np.random.default_rng(hash_(s['id'])); a.solid(s, 'deck_boards', bevel=.0015, grain=0, seed=hash_(s['id']), tint=np.clip(1 + r.normal(0, .14), .6, 1.4), faces={(2, 1): None, (2, -1): None}, weight=.4)
     for s in a.like('ceiling_sheet_'): a.solid(s, 'board', bevel=.0008, faces={(0, 1): 'gypsum', (0, -1): 'gypsum', (2, 1): 'gypsum', (2, -1): 'gypsum'}, weight=.6)
     r = np.random.default_rng(3)

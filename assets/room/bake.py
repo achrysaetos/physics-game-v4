@@ -3,7 +3,7 @@
 Everything holds skylight plus all bounced light, the sun's bounces included. The sun's own direct light is left out of the map and the grid.
 Loose props are left out as well, because they move.
 """
-import json, math, os, sys
+import json, math, os, sys, time
 import bpy
 import numpy as np
 import layout as LY, scene as SC
@@ -52,13 +52,13 @@ def one_mesh(name, groups, uv1, mats):
     """All static geometry as one object, so one bake call fills the atlas."""
     ks = list(groups); o = np.cumsum([0] + [len(groups[k]['P']) for k in ks]); cat = lambda f: np.concatenate([groups[k][f] for k in ks]); looks = sorted({k[1] for k in ks}); d = dict(P=cat('P'), N=cat('N'), UV=cat('UV'), C=cat('C'), T=np.concatenate([groups[k]['T'] + a for k, a in zip(ks, o)])); ob = SC.mesh(name, d, mats[looks[0]], np.concatenate([uv1[k] for k in ks])); me = ob.data
     for l in looks[1:]: me.materials.append(mats[l])
-    me.polygons.foreach_set('material_index', np.concatenate([np.full(len(groups[k]['T']), looks.index(k[1]), np.int32) for k in ks])); me.update(); return ob
+    me.polygons.foreach_set('material_index', np.concatenate([np.full(len(groups[k]['T']), looks.index(k[1]), np.int32) for k in ks])); me.uv_layers.active = me.uv_layers['UV1']; me.uv_layers['UV1'].active_render = True; me.update(); return ob
 
 
 def bake(ob, img, direct, spp):
     """Irradiance in kilolux: skylight alone when direct, all bounces of sun and sky otherwise."""
-    s = bpy.context.scene; SC.settings(max(4, int(spp * Q)), 2, 10); s.cycles.use_denoising = False; s.cycles.use_adaptive_sampling = False; s.cycles.sample_clamp_indirect = 60; SC.sun(not direct); bpy.ops.object.select_all(action='DESELECT'); ob.select_set(True); bpy.context.view_layer.objects.active = ob
-    bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT'} if direct else {'INDIRECT'}, margin=0, use_clear=True); return read(img) * math.pi
+    s = bpy.context.scene; print(time.strftime('%H:%M:%S'), flush=True); SC.settings(max(4, int(spp * Q)), 2, 10); s.cycles.use_denoising = False; s.cycles.use_adaptive_sampling = False; s.cycles.sample_clamp_indirect = 60; SC.sun(not direct); bpy.ops.object.select_all(action='DESELECT'); ob.select_set(True); bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT'} if direct else {'INDIRECT'}, margin=0, use_clear=True); print(ob.name, 'sky' if direct else 'bounce', time.strftime('%H:%M:%S'), flush=True); return read(img) * math.pi
 
 
 def static_scene():
@@ -70,13 +70,13 @@ def static_scene():
 
 def light_map(st):
     groups, uv1, density, img, ob, mats = st; import lightmap
-    a = bake(ob, img, True, 96); b = bake(ob, img, False, 192); np.savez_compressed(f'{TMP}/map.npz', sky=a.astype(np.float16), bounce=b.astype(np.float16)); e = a + b
-    # Tops of walls only show with the ceiling lifted off, so they get the light they would have then.
+    a = bake(ob, img, True, 48); b = bake(ob, img, False, 128); np.savez_compressed(f'{TMP}/map.npz', sky=a.astype(np.float16), bounce=b.astype(np.float16)); e = a + b
+    # Tops of walls only show with the ceiling lifted off, so they get the light they would have then, dimmed to suit the exposure indoors.
     top = {}
     for k, g in groups.items():
-        m = ((g['P'][:, 1] > LY.H - .001) & (g['N'][:, 1] > .9))[g['T']].all(1)
+        m = (g['P'][:, 1] > LY.H - .001)[g['T']].all(1)
         if m.any() and k[0] != 'ceiling': top[k] = {**g, 'T': g['T'][m]}
-    rest = {k: g for k, g in groups.items() if k[0] != 'ceiling'}; bpy.data.objects.remove(ob); low = one_mesh('low', rest, uv1, mats); t = one_mesh('top', top, uv1, mats); f = bake(t, img, True, 48) + bake(t, img, False, 48); m = f.sum(-1) > 0; e[m] = f[m]; bpy.data.objects.remove(t); bpy.data.objects.remove(low)
+    rest = {k: g for k, g in groups.items() if k[0] != 'ceiling'}; bpy.data.objects.remove(ob); low = one_mesh('low', rest, uv1, mats); t = one_mesh('top', top, uv1, mats); f = bake(t, img, True, 48) + bake(t, img, False, 48); m = f.sum(-1) > 0; up = f[m]; e[m] = up * SC.TOP_KLUX / up.mean(); bpy.data.objects.remove(t); bpy.data.objects.remove(low)
     ok = e.sum(-1) > 3e-3; print('texels lit', ok.mean()); e, ok2 = spread(e, ok, 6); e = denoise(np.where(ok2[..., None], e, np.median(e[ok], 0))); write(f'{OUT}/lightmap.exr', e); return dict(file='lightmap.exr', size=lightmap.SIZE, texelsPerMetre=round(density, 1))
 
 
@@ -84,8 +84,8 @@ def inside(P):
     """Which points lie in a solid."""
     hit = np.zeros(len(P), bool)
     for s in LY.spec(LY.build())['solids']:
-        if s['shape'] != 'box': continue
-        q = (P - s['pos']) @ LY.qmat(s.get('quat') or (0, 0, 0, 1)); hit |= (np.abs(q) < np.array(s['size']) / 2 + .015).all(1)
+        if s['shape'] == 'box': q = (P - s['pos']) @ LY.qmat(s.get('quat') or (0, 0, 0, 1)); hit |= (np.abs(q) < np.array(s['size']) / 2 + .015).all(1)
+        elif s['id'] == 'column': c = np.array(s['points']); hit |= ((P > c.min(0) - .015) & (P < c.max(0) + .015)).all(1)
     return hit
 
 
@@ -98,7 +98,7 @@ def probe_grid(st):
     img = image('pg', W, Hh); m = bpy.data.materials.new('probe'); Nn = SC.Nodes(m); Nn('ShaderNodeOutputMaterial', Nn('ShaderNodeBsdfDiffuse', (.5, .5, .5, 1)), out=None); q = Nn('ShaderNodeTexImage', Nn('ShaderNodeUVMap', uv_map='UV1'), image=img, out=None); m.node_tree.nodes.active = q
     o = SC.mesh('probes', dict(P=V_, N=N_, UV=uv, C=np.ones((len(V_), 4)), T=np.arange(3 * n).reshape(-1, 3)), m, uv)
     for v in ('diffuse', 'glossy', 'transmission', 'volume_scatter', 'shadow', 'camera'): setattr(o, 'visible_' + v, False)
-    e = (bake(o, img, True, 384) + bake(o, img, False, 768)).reshape(-1, 3)[:n].reshape(len(P), K, 3); B9 = basis(D); C = np.einsum('ck,pkr->pcr', np.linalg.pinv(B9), e); print('fit error', np.abs(np.einsum('kc,pcr->pkr', B9, C) - e).mean() / e.mean())
+    e = (bake(o, img, True, 256) + bake(o, img, False, 640)).reshape(-1, 3)[:n].reshape(len(P), K, 3); B9 = basis(D); C = np.einsum('ck,pkr->pcr', np.linalg.pinv(B9), e); print('fit error', np.abs(np.einsum('kc,pcr->pkr', B9, C) - e).mean() / e.mean())
     ok = ~bad & (e.mean((1, 2)) > .002); print('probes in solids', int(bad.sum()), 'dark', int((~ok).sum())); G = C.reshape(nx, ny, nz, 27); okg = ok.reshape(nx, ny, nz)
     while not okg.all():
         s, w = np.zeros_like(G), np.zeros(okg.shape)
@@ -128,6 +128,6 @@ if __name__ == '__main__':
     if 'map' in todo or 'grid' in todo:
         st = static_scene()
         if 'grid' in todo: j['grid'] = probe_grid(st)
-        if 'map' in todo: j['map'] = light_map(st)
+        if 'map' in todo: j['map'] = light_map(st)        # last, it swaps the scene's meshes
     if 'reflect' in todo: j['reflect'] = reflections()
     os.makedirs(OUT, exist_ok=True); json.dump(j, open(p, 'w'), indent=1); print('done')
