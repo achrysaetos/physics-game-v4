@@ -51,7 +51,7 @@ export async function measure(canvas: HTMLCanvasElement, base: string, query: UR
   const about = gl.getExtension('WEBGL_debug_renderer_info'), refresh = await idle();
   let loaded = false;
   try {
-    for (const scene of SCENES) {
+    for (const scene of query.has('only') ? [SCENES[Number(query.get('only'))]!] : SCENES) {
       const game = await Game.start(base, scene.people, 1.2, learned), crane = new Crane();
       crane.set(scene.view);
       const view = crane.state(), kept: FrameInput[] = [];

@@ -140,6 +140,14 @@ export class Drapery {
     this.seen = true;
   }
 
+  /** Builds the program without drawing. */
+  async compile(renderer: THREE.WebGLRenderer, people: number): Promise<void> {
+    if (!this.rows.length) return;
+    if (!this.pass) this.build(people);
+    await this.pass!.compile(renderer);
+    for (const rt of [this.now!, this.was!]) this.pass!.run(renderer, rt);
+  }
+
   forget(): void { this.seen = false; }
 }
 

@@ -50,7 +50,6 @@ async function play(): Promise<void> {
 
   // `?world=street` opens a place beside the shop, where this build has it.
   const areas = await openAreas(query.get('world')?.split(',') ?? []);
-  let steady = true;
   for (;;) {
     const game = await Game.start(base, null, 1.2, await brain(base), areas);
     if (sound) introduce(sound, game);
@@ -63,7 +62,7 @@ async function play(): Promise<void> {
     const reins = new Reins(game.step, LONGEST), grip = new Grip(game.room);
     /** What is under the pointer, the last thing there that is not himself, and what was zoomed in on. */
     const under = new Mark(), aim = new Mark(), close = new Mark();
-    let now: Moment = await game.ask({ run: 0 }, [[DO.steady, ME, +steady]]), drawn = now, view = crane.state();
+    let now: Moment = await game.ask({ run: 0 }), drawn = now, view = crane.state();
     let overlay = false, firing = false, away = false, met = false, resting = false, clock = performance.now();
     let asked = 0, answered = 0;
 
@@ -98,7 +97,6 @@ async function play(): Promise<void> {
         else if (key === 'KeyN') reset = true;
         else if (key === 'KeyO') overlay = !overlay;
         else if (reins.press(key) || winding) continue;
-        else if (key === 'KeyB') { steady = !steady; acts.push([DO.steady, ME, +steady]); }
         else if (key === 'KeyR') acts.push([DO.reload, ME]);
         else if (key === 'KeyG') acts.push([DO.drop, ME]);
         else if (key === 'Fire' && !tool) { firing = true; acts.push([DO.trigger, ME, 1]); }
@@ -115,7 +113,7 @@ async function play(): Promise<void> {
       if (past && takes) reins.act();
       const move = reins.move(dt, now, down, held), deeds: Deed[] = [];
       if ('look' in move) { if (grip.busy) grip.release(); away = true; } else if (!past || takes) {
-        if (away) { deeds.push([DO.steady, ME, +steady], [DO.trigger, ME, 0]); if (!grip.busy) deeds.push([DO.release]); away = false; }
+        if (away) { deeds.push([DO.trigger, ME, 0]); if (!grip.busy) deeds.push([DO.release]); away = false; }
         if (move.run) {
           const a = crane.ahead, crouch = +down.has('KeyC'), v = (down.has('ShiftLeft') && !grip.busy ? HURRY : WALK) * (1 - 0.45 * crouch);
           const face = goal && Math.hypot(goal[0] - chest[0], goal[2] - chest[2]) > 0.35 ? Math.atan2(goal[0] - chest[0], goal[2] - chest[2]) : heading(now, ME);

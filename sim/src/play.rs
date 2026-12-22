@@ -32,8 +32,6 @@ pub mod input {
     pub const DROP: u32 = 5;
     /// person, body of a gun, or 0 for the nearest.
     pub const FETCH: u32 = 10;
-    /// person, 1 to help him keep his balance a little, 0 to leave him to himself.
-    pub const STEADY: u32 = 11;
     /// body, or 0 for the loose thing at the point; point; strength in newtons.
     pub const GRAB: u32 = 6;
     /// point to pull it to.
@@ -169,7 +167,6 @@ fn apply(w: &mut World, i: Input) {
             s.ask(&w.people[a[0] as usize], w, match i.kind { input::RELOAD => Act::Ready, input::DROP if s.gun.is_some() => Act::Drop, input::DROP => Act::Fetch(0), _ => Act::Fetch(a[1] as u32) });
             w.people[a[0] as usize].shooter = Some(s);
         }
-        input::STEADY => if let Some(q) = w.people.get_mut(a[0] as usize) { q.steady = (a[1] > 0.5).then(Default::default); },
         input::GRAB => hand::grab(w, a[0] as u32, p, a[4]),
         input::HAUL => hand::haul(w, v3(a[0], a[1], a[2])),
         input::PUSH => hand::push(w, a[0] as u32, p, v3(a[4], 0.0, a[5]), a[6]),
