@@ -68,10 +68,10 @@ pub struct Shooter {
     pub grasps: Grasps,
     pub(super) chain: [Chain; 2],
     neck: Chain,
-    pub(super) arm: [Plan; 2],
+    pub arm: [Plan; 2],
     head: Plan,
     /// The left arm's posture at the end of its way, and what that was worked out for.
-    ends: ([V3; MAX], Pose),
+    pub ends: ([V3; MAX], Pose),
     /// How far short of its planned place each hand must stay, the arm being as long as it is.
     pub miss: [f64; 2],
     /// How far the arms are taken over from the balance sense.
@@ -94,6 +94,8 @@ pub struct Shooter {
 
 const ARM_REST: [V3; MAX] = [V3::new(0.15, 0.10, 0.0), V3::new(1.15, -0.25, -0.1), V3::new(0.55, 0.0, 0.2), V3::new(0.0, 0.0, 0.0)];
 /// How much each joint of the arm minds being away from there.
+/// The same for a hand at the belt: elbow out behind it, forearm across.
+const BELT_REST: [V3; MAX] = [V3::new(0.35, -0.05, 0.0), V3::new(0.2, -0.3, -1.1), V3::new(1.45, 0.0, -0.5), V3::new(0.2, -0.5, 0.0)];
 const ARM_EASE: [f64; MAX] = [4.0, 0.3, 0.4, 2.5];
 /// Stiffening of collar bone, shoulder, elbow and wrist in a full grip.
 const BRACED: [f64; MAX] = [2.3, 2.55, 2.95, 1.65];
@@ -297,11 +299,12 @@ impl Shooter {
                 // The arm heads for the posture it will end in, so it does not wind itself up on the way.
                 let (mut e, was) = self.ends;
                 let new = (was.translation - h.goal.translation).length() > 0.05 || (was.rotation * h.goal.rotation.conjugate()).w.abs() < 0.97;
-                if new { e = ARM_REST; }
+                let easy = if self.jobs.front() == Some(&Step::Fetch) { BELT_REST } else { ARM_REST };
+                if new { e = easy; }
                 let mut end = hand_goal(i, &h.goal, goal, 14.0, tight);
-                for _ in 0..if new { 12 } else { 1 } {
+                for _ in 0..if new { 60 } else { 1 } {
                     (end.clear, end.short) = trunk.clear(&self.chain[i].lay(chest, &e), i, tight);
-                    self.chain[i].reach(chest, &mut e, &ARM_REST, &ease, &end, 1);
+                    self.chain[i].reach(chest, &mut e, &easy, &ease, &end, 1);
                 }
                 self.ends = (e, h.goal);
                 rest = e;
@@ -309,9 +312,9 @@ impl Shooter {
             }
             let l = self.chain[i].reach(chest, &mut c, &rest, &ease, &to, 2);
             self.arm[i] = self.arm[i].next(&c, ends, dt);
-            drive(p, w, &self.chain[i], &self.arm[i], &l, &share, Drive { eager: 0.25 * eager, lead: 0.5 + 0.5 * eager, taken: self.taken[i] });
+            drive(p, w, &self.chain[i], &self.arm[i], &l, &share, Drive { eager: if h.on == On::Gun { 0.25 } else { 0.65 } * eager, lead: 0.5 + 0.5 * eager, taken: self.taken[i] });
             self.miss[i] = (l.o[3] - sent.translation).length();
-            let firm = h.squeeze.max(if busy { 0.6 } else { 0.0 });
+            let firm = h.squeeze.max(if busy { 1.2 } else { 0.0 });
             for (n, k) in BRACED.iter().enumerate() {
                 let m = &mut p.muscles[self.chain[i].joints[n]];
                 let hard = 1.0 + (k - 1.0) * firm * (1.0 + 1.5 * self.aim.work.x);

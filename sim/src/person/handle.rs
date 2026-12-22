@@ -148,7 +148,7 @@ impl Grasps {
         let tilt = rot_x(atan2(UP.z, UP.y));
         let body = Solid { at: Pose::from_parts(UP * -0.062 + FORE * 0.0125, tilt), half: v3(0.0112, 0.0622, 0.0165), round: 0.004 };
         // Turns of the hand about the well and up along it that keep the wrist easy from belt to gun.
-        let (a, b) = (-0.591, 0.445);
+        let (a, b) = (-0.514, 0.510);
         let across = V3::X * cos(a) - FORE * sin(a);
         let palm = -(FORE * cos(a) + V3::X * sin(a)) * cos(b) + UP * sin(b);
         let mag = seat(l.facing(across, palm), UP * -0.106 + FORE * 0.012 - across * 0.010);
@@ -249,7 +249,7 @@ impl Shooter {
         let top = p.def.hulls[NAMES[0]].iter().map(|h| h[1]).fold(f64::MIN, f64::max) - p.def.joint(0).y;
         let at = body_pose(w, pel);
         for (n, &mag) in mags.iter().enumerate() {
-            let round = 0.62 + 0.36 * n as f64;
+            let round = 0.75 + 0.36 * n as f64;
             let dir = rot_y(round) * V3::Z;
             let from = v3(0.0, top - 0.07, 0.0) + dir * 0.5;
             let skin = hull.cast_local_ray(&Ray::new(from, -dir), 0.5, true).map_or(0.14, |t| 0.5 - t);
@@ -441,7 +441,7 @@ impl Shooter {
                 let (deep, aside, tilt) = w.guns[g].line_up(w, b);
                 // Come at it from below, not through the side of the grip.
                 let plan = (self.hands[0].goal.translation - self.hands[0].at.translation).length();
-                let near = if t < 0.02 || plan > 0.05 { mouth + 0.09 } else { mouth + 0.025 };
+                let near = if t < 0.02 || plan > 0.10 { mouth + 0.09 } else { mouth + 0.025 };
                 self.deep = if t < 0.02 { near } else { self.deep + (near - self.deep).clamp(-0.8 * dt, 2.0 * dt) };
                 let wait = self.deep;
                 self.hands[0].goal = calm * in_well(wait) * self.grasps.mag.0;
@@ -456,11 +456,12 @@ impl Shooter {
                         let b = w.mags[i].body;
                         let (is, aside, tilt) = w.guns[g].line_up(w, b);
                         // Wait at the mouth until it will go in, and back off when it catches on the lip.
-                        let stop = if is > mouth - 0.008 && (aside > 0.0045 || tilt > 0.13) { mouth + 0.006 } else { is - 0.05 };
+                        let stop = if is > mouth - 0.008 && (aside > 0.007 || tilt > 0.2) { mouth + 0.006 } else { is - 0.05 };
                         self.deep = (self.deep - 0.8 * dt).max(stop);
                         let deep = self.deep;
                         self.hands[0].goal = calm * in_well(deep) * self.grasps.mag.0;
-                        self.hands[0].steer(&(gun * in_well(w.guns[g].line_up(w, b).0)), &body_pose(w, b), 0.09, 6.0, dt);
+                        // Too deep while still off line it presses on the lip and stays there, so it is taken back.
+                        self.hands[0].steer(&(gun * in_well(if stop > mouth { is.max(deep) } else { is })), &body_pose(w, b), 0.09, 6.0, dt);
                         if t > 1.0 || aside > 0.03 { self.instead(&[Step::Bring, Step::Seat, Step::Latch, Step::Regrip]); }
                     }
                     On::Base => { self.jobs.pop_front(); self.job_t = 0.0; }
@@ -551,7 +552,7 @@ impl Shooter {
                         // The hand meets the gun on its way out, where it is upright again, and does not climb over it.
                         let out = self.aim.work.x;
                         let at = if out > 0.02 {
-                            self.stance(p, chest, self.aim.yaw.x, self.aim.pitch.x, self.aim.up.x, out * ((0.6 - out) / 0.4).clamp(0.0, 1.0)) * self.gap
+                            self.stance(p, chest, self.aim.yaw.x, self.aim.pitch.x, self.aim.up.x, out * ((0.6 - out) / 0.4).clamp(0.0, 1.0))
                         } else { calm } * self.grasps.gun[0].0;
                         self.hands[0].goal = at;
                         self.hands[0].to = OPEN;
@@ -617,6 +618,8 @@ impl Shooter {
 
     /// Every base step: thumbs, trigger finger, and a hand on the slide or under the magazine press on the mechanism.
     pub(super) fn press(&mut self, p: &Person, w: &mut World, h: f64) {
+        let k = &mut w.kin[p.seg[HAND_R] as usize];
+        (k.f, k.t) = (V3::ZERO, V3::ZERO);
         let Some(g) = self.gun else { return };
         if self.jobs.front() == Some(&Step::Seat) {
             if let On::Mag(i) = self.hands[0].on {
@@ -626,6 +629,7 @@ impl Shooter {
                 if went { self.hands[0].hold = None; self.hands[0].on = On::Base; }
             }
         }
+        let at = self.gun_pose(w);
         let gun: &mut Gun = &mut w.guns[g];
         gun.touch = Touch::default();
         let strong = self.hands[1].squeeze;
@@ -641,6 +645,20 @@ impl Shooter {
         for k in 0..2 { self.pressed[k] += (self.thumb[k] * strong - self.pressed[k]) * (h / 0.03); }
         if self.pressed[0] > 0.5 { gun.touch.mag_catch = self.pressed[0]; }
         if self.pressed[1] > 0.5 { gun.touch.slide_stop = self.pressed[1]; }
+        // What the fingers press with, the same hand feels in return: a grip does not push itself along.
+        let grips = &gun.shape.grips;
+        let (catch, stop) = (arr(grips.mag_catch_thumb), arr(grips.slide_stop_thumb));
+        let down = if gun.mech.kind() == 0 { V3::Y } else { V3::X };
+        let pushes = [
+            (gun.mech.trigger_pad().0, V3::Z * gun.touch.finger),
+            (catch, V3::X * (gun.touch.mag_catch * catch.x.signum())),
+            (stop, down * gun.touch.slide_stop),
+        ];
+        let k = &mut w.kin[p.seg[HAND_R] as usize];
+        (k.f, k.t) = pushes.iter().fold((V3::ZERO, V3::ZERO), |(f, t), &(x, push)| {
+            let push = at.rotation * push;
+            (f + push, t + (at.transform_point(x) - k.x).cross(push))
+        });
 
         let hb = p.seg[HAND_L] as usize;
         if !matches!(self.hands[0].on, On::Slide | On::Base) {
