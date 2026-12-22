@@ -105,6 +105,30 @@ impl Engine {
         End { body: Some(i), what, along, face, direct: 0.0, gun }
     }
 
+    /// True when `pa` at one metre is lost among the things that already sound: 50 dB below them all. A heap of screws that
+    /// slides sends thousands of touches a second that nobody hears for the few that they do.
+    fn drowned(&self, pa: f32) -> bool {
+        !self.raw && self.loud(pa) * pa < 0.003 * self.din
+    }
+
+    /// How long a light touch lasts, s, remembered for steps of a quarter in each thing it depends on.
+    fn touch_time(&mut self, mats: (usize, usize), faces: [Face; 2], mass: f32, v: f32) -> f32 {
+        let step = |x: f32| (4.0 * x.max(1e-9).ln()).round();
+        let of = [faces[0].round, faces[1].round, mass, v].map(step);
+        let key = (mats, of.map(|x| x as i16));
+        if let Some(x) = self.touches.get(&key) {
+            return *x;
+        }
+        let [ra, rb, mass, v] = of.map(|x| (x / 4.0).exp());
+        let [a, b] = faces;
+        let len = blow(Face { round: ra, drain: 0.0, ..a }, Face { round: rb, drain: 0.0, ..b }, 1.0 / mass, v).iter().map(Pulse::length).fold(1e-5, f32::max);
+        if self.touches.len() > 4096 {
+            self.touches.clear();
+        }
+        self.touches.insert(key, len);
+        len
+    }
+
     fn solid(&mut self, at: V3, mat: usize) -> (i32, V3) {
         const CELL: f32 = 0.03;
         let cell = at.map(|x| (x / CELL).round() as i32);
@@ -133,8 +157,8 @@ impl Engine {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn meet(&mut self, t: f64, ends: [End; 2], felt: f32, j: f32, v: f32, light: (f32, V3), rng: &mut Rng) {
         let (mass, at) = light;
-        let guess: f32 = ends.iter().map(|e| e.what.as_ref().map_or(0.0, |w| w.loudness() * j)).sum::<f32>() + ends[0].direct.max(ends[1].direct) * j / 5e-5;
-        if self.lost(at, guess) {
+        let guess: f32 = ends.iter().map(|e| e.what.as_ref().map_or(0.0, |w| w.loudness * j)).sum::<f32>() + ends[0].direct.max(ends[1].direct) * j / 5e-5;
+        if self.lost(at, guess) || self.drowned(guess) {
             return;
         }
         let mut taken = Vec::with_capacity(2);
@@ -300,9 +324,19 @@ impl Engine {
             let len;
             (up, len) = ends.iter().find_map(|e| self.bodies[e.body?].knocked(up)).unwrap_or_else(|| {
                 let face = |k: usize| Face { round: if radius > 0.0 && ends[k].direct == 0.0 { radius } else { ends[k].face.round }, ..ends[k].face };
-                (up, blow(face(0), face(1), 1.0 / mass, up).iter().map(Pulse::length).fold(1e-5, f32::max))
+                (up, self.touch_time(mats, [face(0), face(1)], mass, up))
             });
             s.len = [len; 2];
+        }
+        // What each side makes of it, if nothing but the load it lies under took the ring out of it.
+        let guess = |e: &End| {
+            let w = e.what.as_ref()?;
+            let dies = 2.0 * w.rest * (force / (9.81 * w.ring.mass)).max(1.0);
+            Some(w.loudness * s.j * (s.rate / dies).max(1.0).sqrt() + w.joint * w.loudness)
+        };
+        let pa: f32 = ends.iter().filter_map(guess).sum();
+        if self.lost(at, pa) || self.drowned(pa) {
+            return;
         }
         // Stone has no voice of its own: what rubs on it speaks for it.
         let mute: f32 = ends.iter().filter(|e| e.body.is_none()).map(|e| e.direct).sum();

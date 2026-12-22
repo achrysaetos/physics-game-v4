@@ -333,8 +333,8 @@ impl Body {
         }
         self.live = self.top;
     }
-    fn poles(&self, dt: f64, more: f32, lanes: &mut [Lane; LANES]) {
-        for i in 0..self.modes.len() {
+    fn poles(&self, dt: f64, more: f32, lanes: &mut [Lane]) {
+        for i in 0..self.modes.len().min(8 * lanes.len()) {
             let r = (-(self.sigma(i) + more) * dt as f32).exp();
             let turns = self.heard(i) as f64 * dt;
             let (s, c) = (2.0 * PI * (turns - turns.floor()) as f32).sin_cos();
@@ -361,10 +361,30 @@ impl Body {
         self.lanes = lanes;
     }
 
+    /// Another load holds the thing. Only how fast it dies changes, so the poles need not be found again, unless they are
+    /// too close to nothing or to one for the change to be exact.
+    fn lean(&mut self, hold: f32) {
+        let dt = self.dt as f32;
+        let (was, more) = (self.held, hold - self.held);
+        self.held = hold;
+        self.rub_goal = 0.0;
+        if was * dt > 12.0 || dt < 5e-6 {
+            self.catch_up();
+            self.tune();
+            return;
+        }
+        let r = (-more * dt).exp();
+        for (l, s) in self.lanes.iter_mut().zip(&mut self.slowest) {
+            l.pr.iter_mut().chain(&mut l.pi).for_each(|x| *x *= r);
+            *s += more;
+        }
+        self.kick = None;
+    }
+
     /// Pressure at one metre per newton second of a short tap.
     pub fn mode_sum(&self) -> f32 {
         match &self.what {
-            Some(w) => w.loudness(),
+            Some(w) => w.loudness,
             None => self.modes.iter().map(|m| m.gain * m.gain).sum::<f32>().sqrt(),
         }
     }
@@ -531,60 +551,73 @@ impl Body {
     }
 
     fn free(&mut self, out: &mut [f32], drive: Option<(&Drive, usize)>) {
-        let mut sum = [[0.0f32; 8]; MAX_BLOCK];
-        let sum = &mut sum[..out.len()];
-        for (n, l) in self.lanes[..self.live].iter_mut().enumerate() {
-            let (mut re, mut im) = (l.re, l.im);
-            let kick = drive.map_or([0.0; 8], |d| d.0.kick[n]);
-            for (i, o) in sum.iter_mut().enumerate() {
-                let x = drive.map_or(0.0, |d| d.0.hits[d.1 + i]);
-                for k in 0..8 {
-                    let a = re[k] * l.pr[k] - im[k] * l.pi[k];
-                    im[k] = re[k] * l.pi[k] + im[k] * l.pr[k];
-                    re[k] = a + x * kick[k];
-                    o[k] += im[k] * l.out[k];
+        const RUN: usize = 32;
+        for (r, out) in out.chunks_mut(RUN).enumerate() {
+            let mut sum = [[0.0f32; 8]; RUN];
+            let sum = &mut sum[..out.len()];
+            for (n, l) in self.lanes[..self.live].iter_mut().enumerate() {
+                let (mut re, mut im) = (l.re, l.im);
+                match drive {
+                    Some((d, from)) => {
+                        let kick = &d.kick[n];
+                        for (o, x) in sum.iter_mut().zip(&d.hits[from + r * RUN..]) {
+                            for k in 0..8 {
+                                let a = re[k] * l.pr[k] - im[k] * l.pi[k];
+                                im[k] = re[k] * l.pi[k] + im[k] * l.pr[k];
+                                re[k] = a + x * kick[k];
+                                o[k] += im[k] * l.out[k];
+                            }
+                        }
+                    }
+                    None => {
+                        for o in sum.iter_mut() {
+                            for k in 0..8 {
+                                let a = re[k] * l.pr[k] - im[k] * l.pi[k];
+                                im[k] = re[k] * l.pi[k] + im[k] * l.pr[k];
+                                re[k] = a;
+                                o[k] += im[k] * l.out[k];
+                            }
+                        }
+                    }
                 }
+                (l.re, l.im) = (re, im);
             }
-            (l.re, l.im) = (re, im);
-        }
-        for (o, s) in out.iter_mut().zip(sum.iter()) {
-            *o += s.iter().sum::<f32>();
+            for (o, s) in out.iter_mut().zip(sum.iter()) {
+                *o += s.iter().sum::<f32>();
+            }
         }
         for x in &mut self.behind[self.live..] {
             *x += self.dt * out.len() as f64;
         }
     }
 
-    /// The stretch of a block in which something presses on the thing. Every mode moves, heard or
-    /// not, in steps no longer than those of the finest pulse.
+    /// The stretch of a block in which something presses on the thing. The modes one can hear move in one or two steps a
+    /// frame, each with all of the force that fell into it; the air round a thing thrown back goes as fine as the force.
+    /// What is too high to hear does not stir from a push this long.
     fn driven(&mut self, t: f64, out: &mut [f32], drive: Option<(&Drive, usize)>) {
         self.catch_up();
         let dt = self.dt;
         let end = t + dt * out.len() as f64;
         let finest = self.pushes.iter().filter(|p| p.t0 < end).map(|p| p.pulse.step).fold(f32::MAX, f32::min) as f64;
-        let sub = ((dt / finest).ceil() as usize).clamp(1, 24);
+        let sub = ((dt / finest).ceil() as usize).clamp(1, 2);
         let h = dt / sub as f64;
         let choke = self.pushes.iter().filter(|p| p.t0 < end).map(|p| -p.spares.max(0.05).ln() / p.lasts() as f32).fold(0.0, f32::max);
         let mut lanes = self.lanes;
-        self.poles(h, choke, &mut lanes);
-        let x = h as f32 / self.settles.max(1e-9);
-        let turn = ((-x).exp() * x.cos(), (-x).exp() * x.sin());
-        let count = self.modes.len().div_ceil(8);
-        let lanes = &mut lanes[..count];
+        let lanes = &mut lanes[..self.top];
+        self.poles(h, choke, lanes);
         let still: Vec<f32> = self.pushes.iter().map(|p| self.still(&p.weight)).collect();
+        // Impulse each push has given so far.
+        let sums: Vec<_> = self.pushes.iter().map(|p| p.pulse.sums()).collect();
+        let mut given: Vec<f32> = self.pushes.iter().zip(&sums).map(|(p, s)| p.pulse.given(s, (t - p.t0) as f32)).collect();
         for (i, o) in out.iter_mut().enumerate() {
             let t1 = t + dt * i as f64;
             for s in 0..sub {
-                let mid = t1 + h * (s as f64 + 0.5);
                 for l in lanes.iter_mut() {
                     l.turn();
                 }
-                if self.settles > 0.0 {
-                    let [a, b] = self.slip;
-                    self.slip = [a * turn.0 - b * turn.1, a * turn.1 + b * turn.0];
-                }
-                for p in &self.pushes {
-                    let j = p.pulse.at((mid - p.t0) as f32) * h as f32;
+                for ((p, sums), given) in self.pushes.iter().zip(&sums).zip(&mut given) {
+                    let now = p.pulse.given(sums, (t1 + h * (s + 1) as f64 - p.t0) as f32);
+                    let j = now - std::mem::replace(given, now);
                     if j != 0.0 {
                         for (l, w) in lanes.iter_mut().zip(p.weight.chunks(8)) {
                             for (re, w) in l.re.iter_mut().zip(w) {
@@ -592,13 +625,8 @@ impl Body {
                             }
                         }
                         *o += p.direct * j / dt as f32;
-                        // The slope of the force through a ball's two poles at 1 / tau.
-                        let kick = 2.0 * j * p.thrown.gain / (self.settles * self.settles).max(1e-14);
-                        self.slip[0] -= kick;
-                        self.slip[1] += kick;
                     }
                 }
-                *o += self.slip[1] / sub as f32;
             }
             let after = t1 + dt;
             *o -= self.pushes.iter().zip(&still).map(|(p, q)| q * p.pulse.at((after - p.t0) as f32)).sum::<f32>();
@@ -617,7 +645,33 @@ impl Body {
             l.re = m.re;
             l.im = m.im;
         }
-        self.awake();
+        for x in &mut self.behind[self.top..] {
+            *x += dt * out.len() as f64;
+        }
+        self.live = self.top;
+        if self.settles > 0.0 {
+            self.air(t, out, finest);
+        }
+    }
+
+    /// The slope of the force through a ball's two poles at 1 / tau: the air round a thing that is thrown back.
+    fn air(&mut self, t: f64, out: &mut [f32], finest: f64) {
+        let sub = ((self.dt / finest.max(0.25 * self.settles as f64)).ceil() as usize).clamp(1, 24);
+        let h = self.dt / sub as f64;
+        let x = h as f32 / self.settles;
+        let turn = ((-x).exp() * x.cos(), (-x).exp() * x.sin());
+        for (i, o) in out.iter_mut().enumerate() {
+            for s in 0..sub {
+                let mid = t + self.dt * i as f64 + h * (s as f64 + 0.5);
+                let [a, b] = self.slip;
+                self.slip = [a * turn.0 - b * turn.1, a * turn.1 + b * turn.0];
+                let push: f32 = self.pushes.iter().map(|p| p.pulse.at((mid - p.t0) as f32) * p.thrown.gain).sum();
+                let kick = 2.0 * push * h as f32 / (self.settles * self.settles).max(1e-14);
+                self.slip = [self.slip[0] - kick, self.slip[1] + kick];
+                // Half of a kick is still to come in the middle of its step; without that the slow part would not cancel.
+                *o += (self.slip[1] - 0.5 * kick) / sub as f32;
+            }
+        }
     }
 
     pub fn render(&mut self, b: &Block, out: &mut [f32]) -> bool {
@@ -630,12 +684,14 @@ impl Body {
         } else {
             0.0
         };
-        if (hold - self.held).abs() > 0.3 * self.held.min(hold) || (b.dt - self.dt).abs() > b.dt * 1e-6 {
+        if (b.dt - self.dt).abs() > b.dt * 1e-6 {
             self.catch_up();
             self.held = hold;
             self.dt = b.dt;
             self.rub_goal = 0.0;
             self.tune();
+        } else if (hold - self.held).abs() > 0.3 * self.held.min(hold) {
+            self.lean(hold);
         }
         let n = b.n;
         let drive = if on || self.rub_env > 1e-4 {

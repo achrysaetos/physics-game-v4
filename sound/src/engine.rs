@@ -88,6 +88,10 @@ pub struct Engine {
     /// False leaves the overloaded ear out, so that peaks go past full scale.
     pub ear_on: bool,
     panes_stamp: u32,
+    /// How long two materials touch, for touches of about the same size, weight and speed.
+    pub(crate) touches: std::collections::HashMap<((usize, usize), [i16; 4]), f32>,
+    /// Loudness of everything solid that rings.
+    pub(crate) din: f32,
     /// What lies where, once asked: the solid and its size by material and place, for contacts that go on and on.
     pub(crate) found: std::collections::HashMap<(u32, usize, [i32; 3]), (i32, V3)>,
     turn: usize,
@@ -173,6 +177,8 @@ impl Engine {
             ear_on: true,
             panes_stamp: 0,
             found: Default::default(),
+            touches: Default::default(),
+            din: 0.0,
             turn: 0,
             offset: 0.0,
             synced: false,
@@ -527,6 +533,7 @@ impl Engine {
         self.crackles.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut slot(em, v.e)[..n]));
         self.grounds.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
         self.bodies.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
+        self.din = self.bodies.iter().map(|v| v.level * v.level).sum::<f32>().sqrt();
         self.whines.retain_mut(|v| b.end() < v.t0 || v.render(b, &mut em[v.e].inp[..n]));
         self.people.presses.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
         self.people.breaths.retain_mut(|v| v.render(b, &mut em[v.e].inp[..n]));
