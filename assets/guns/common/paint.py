@@ -22,15 +22,22 @@ def bleed(ok):
 def slopes(h, pos, nrm, bev, ok, part):
     """x and y over z of the tangent normal, in the axes the renderer builds from the uv: heights plus
     the rounded normal `bev` that stands in for the surface's own `nrm`."""
-    step, good = [], ok.copy()
+    step, rise, good = [], [], ok.copy()
     for axis in (1, 0):
-        f, b = np.roll(ok, -1, axis), np.roll(ok, 1, axis)
-        dp = np.roll(pos, -1, axis) - np.roll(pos, 1, axis)
-        size = np.linalg.norm(dp, axis=2)
-        same = ok & f & b & (np.roll(part, -1, axis) == np.roll(part, 1, axis))
-        texel = np.median(size[same])
-        good &= same & (size > 1e-6) & (size < 6 * texel)
-        step.append(dp * 0.5)
+        # To the neighbour on either side, or to one of them at the border of an island.
+        dp, dh, count = np.zeros_like(pos), np.zeros_like(h), np.zeros(h.shape, np.int8)
+        for way in (-1, 1):
+            d = np.roll(pos, way, axis) - pos
+            size = np.linalg.norm(d, axis=2)
+            same = ok & np.roll(ok, way, axis) & (np.roll(part, way, axis) == part)
+            near = same & (size > 1e-6) & (size < 3 * np.median(size[same]))
+            dp[near] -= way * d[near]
+            dh[near] -= way * (np.roll(h, way, axis) - h)[near]
+            count += near
+        good &= count > 0
+        count = np.maximum(count, 1)
+        step.append(dp / count[..., None])
+        rise.append(dh / count)
     out = np.zeros(h.shape + (2,), np.float32)
     n = nrm[good]
     n = n / np.maximum(np.linalg.norm(n, axis=1), 1e-6)[:, None]
@@ -43,9 +50,8 @@ def slopes(h, pos, nrm, bev, ok, part):
     up = np.maximum((t * n).sum(1), 0.25)
     det = np.abs((np.cross(pu, pv) * n).sum(1))
     scale = m / np.maximum(det, 1e-9)
-    for i, (axis, along) in enumerate(((1, pu), (0, pv))):
-        dh = (np.roll(h, -1, axis) - np.roll(h, 1, axis))[good] * 0.5
-        out[..., i][good] = np.clip(scale * ((t * along).sum(1) / up - dh), -3, 3)
+    for i, along in enumerate((pu, pv)):
+        out[..., i][good] = np.clip(scale * ((t * along).sum(1) / up - rise[i][good]), -3, 3)
     return out, good
 
 

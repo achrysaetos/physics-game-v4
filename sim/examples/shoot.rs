@@ -1,5 +1,6 @@
 //! shoot DRILL OUT [slow]: a person runs a drill with the pistol. Writes OUT.mp4 when OUT is not "-", and OUT.csv with a trace.
 //! Env: FPS (film frames a second of film time), FROM and TO (seconds filmed), VIEW side|front|back|hands|over, W, H.
+use sim::gun::gunmech::Mechanism;
 use sim::film::{art::Art, Film};
 use sim::math::*;
 use sim::person::{self, shooter::{Act, Order}, *};
@@ -31,6 +32,12 @@ fn drill(name: &str) -> Drill {
     }
 }
 
+/// How far the finger has the trigger back, m.
+fn pull(g: &gunmech::AnyGun) -> f64 {
+    let t = g.trigger();
+    t.pivot.z + t.pad_r * sin(t.pad_phase) - g.trigger_pad().0.z
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let slow: f64 = a.get(3).and_then(|v| v.parse().ok()).unwrap_or(1.0);
@@ -48,7 +55,7 @@ fn main() {
     d.end = env("END", d.end);
     if let Some(a) = d.act.as_mut() { a.0 = env("AT", a.0); }
     let aside = v3(env("TX", 0.0), env("TY", 0.0), env("TZ", 0.0));
-    let mags: Vec<usize> = (0..2).map(|n| { sim::gun::add_magazine(&mut w, s.clone(), gunmech::Magazine::loaded(&s, 16, 5 + n), v3(1.0 + n as f64, 0.5, 0.0), Q::IDENTITY); n as usize }).collect();
+    let mags: Vec<usize> = (0..2).map(|n| { sim::gun::add_magazine(&mut w, gunmech::AnyMagazine::loaded(0, 16, 5 + n), v3(1.0 + n as f64, 0.5, 0.0), Q::IDENTITY); n as usize }).collect();
     shooter::arm(&mut w, id, g, &mags, Order::at((d.target)(0.0), (d.raise)(0.0)));
     let hz = 1.0 / w.rates.h;
     let film = a[2] != "-";
@@ -93,8 +100,8 @@ fn main() {
             out.as_mut().unwrap().stdin.as_mut().unwrap().write_all(f.frame()).unwrap();
         }
         w.step();
-        if env("FALL", 0.0) > 0.0 && t > env("FALL", 0.0) { let k = &w.kin[w.guns[g].body as usize]; let m = &w.guns[g].mech; println!("{t:.5} y {:.4} v {:.2?} w {:.1?} slide {:.2} trig {:.3} hammer {:.3}", k.x.y, k.v.to_array(), k.w.to_array(), m.slide().0 * 1e3, m.trigger_angle(), m.hammer().0); }
-        if let Some(sh) = w.people[id].shooter.as_ref() { let now = sh.jobs.front().copied(); if now != step { println!("{t:.3} {now:?}, left hand {:?}, slide {:.1} mm, magazine {:?}, chamber {}", sh.hands[0].on, w.guns[g].mech.slide().0 * 1e3, w.guns[g].mech.magazine_travel().map(|m| (m.0 * 1e3, m.2)), match w.guns[g].mech.chambered() { None => "empty", Some(r) if !r.spent => "live", _ => "fired" }); step = now; } }
+        if env("FALL", 0.0) > 0.0 && t > env("FALL", 0.0) { let k = &w.kin[w.guns[g].body as usize]; let m = &w.guns[g].mech; println!("{t:.5} y {:.4} v {:.2?} w {:.1?} slide {:.2} trig {:.3} hammer {:.3}", k.x.y, k.v.to_array(), k.w.to_array(), m.worked().0 * 1e3, pull(m), m.hammer().0); }
+        if let Some(sh) = w.people[id].shooter.as_ref() { let now = sh.jobs.front().copied(); if now != step { println!("{t:.3} {now:?}, left hand {:?}, slide {:.1} mm, magazine {:?}, chamber {}", sh.hands[0].on, w.guns[g].mech.worked().0 * 1e3, w.guns[g].mech.magazine_travel().map(|m| (m.0 * 1e3, m.2)), match w.guns[g].mech.chambered() { None => "empty", Some(r) if !r.spent => "live", _ => "fired" }); step = now; } }
         if w.guns[g].fired > shots { shots = w.guns[g].fired; println!("shot {shots} at {t:.4}, {:.4} after the last; muzzle {:.2} deg up before it, {:5.2} up {:5.2} left at the shot", t - last_shot, peak, aim[0], aim[1]); last_shot = t; peak = 0.0; }
         // TOUCH=1 lists what the left arm and what it carries are pressed against.
         if touch && i % 120 == 0 {
@@ -124,12 +131,12 @@ fn main() {
             let slip = sh.hands[1].hold.map_or(0.0, |h| w.holds[h as usize].slip);
             let chest = w.kin[p.seg[CHEST] as usize].q * V3::Y;
             let com = p.com(&w).0;
-            writeln!(csv, "{t:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.4},{:.1},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.2},{:.3},{:.3},{:.3},{:.3},{:.4},{:.2},{:.2},{:.3},{:.1},{:.1},{:.1},{:.2},{:.2}", y - ty, q - tq, gy - ty, gq - tq, sh.aim.trim.0 * deg, sh.aim.trim.1 * deg, w.guns[g].mech.slide().0, sh.finger.force, gp.x, gp.y, gp.z, sh.goal.translation.x, sh.goal.translation.y, sh.goal.translation.z, slip, atan2(chest.z, chest.y) * deg, com.x, com.z, w.joints[p.joint[12] as usize].c.y * deg, w.guns[g].mech.hammer().0, w.guns[g].mech.trigger_angle() * 0.0215, yaw_of(w.kin[p.seg[CHEST] as usize].q) * deg, yaw_of(w.kin[p.seg[0] as usize].q) * deg, com.y, yaw_of(w.kin[p.seg[FOOT_L] as usize].q) * deg, yaw_of(w.kin[p.seg[FOOT_R] as usize].q) * deg, p.cmd.heading * deg, p.load[FOOT_L] + p.load[TOES_L], p.load[FOOT_R] + p.load[TOES_R]).unwrap();
+            writeln!(csv, "{t:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.4},{:.1},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.2},{:.3},{:.3},{:.3},{:.3},{:.4},{:.2},{:.2},{:.3},{:.1},{:.1},{:.1},{:.2},{:.2}", y - ty, q - tq, gy - ty, gq - tq, sh.aim.trim.0 * deg, sh.aim.trim.1 * deg, w.guns[g].mech.worked().0, sh.finger.force, gp.x, gp.y, gp.z, sh.goal.translation.x, sh.goal.translation.y, sh.goal.translation.z, slip, atan2(chest.z, chest.y) * deg, com.x, com.z, w.joints[p.joint[12] as usize].c.y * deg, w.guns[g].mech.hammer().0, pull(&w.guns[g].mech), yaw_of(w.kin[p.seg[CHEST] as usize].q) * deg, yaw_of(w.kin[p.seg[0] as usize].q) * deg, com.y, yaw_of(w.kin[p.seg[FOOT_L] as usize].q) * deg, yaw_of(w.kin[p.seg[FOOT_R] as usize].q) * deg, p.cmd.heading * deg, p.load[FOOT_L] + p.load[TOES_L], p.load[FOOT_R] + p.load[TOES_R]).unwrap();
         }
     }
     for (n, m) in mean.iter().enumerate().take(13) {
         if joints { let m = m.map(|v| v / count as f64); println!("{:8} at {:6.3} asked {:6.3} | torque {:6.1} pushed {:6.1}, uneven by {:5.1}", NAMES[n + 1], m[0], m[1], m[2], m[3], (m[4] - m[3] * m[3]).max(V3::ZERO).powf(0.5)); }
     }
-    println!("{:.1} us a step; {} shots; slide locked {}", start.elapsed().as_secs_f64() * 1e6 / (d.end * hz), shots, w.guns[g].mech.slide_locked());
+    println!("{:.1} us a step; {} shots; slide locked {}", start.elapsed().as_secs_f64() * 1e6 / (d.end * hz), shots, w.guns[g].mech.locked_open());
     if let Some(mut o) = out { drop(o.stdin.take()); o.wait().unwrap(); }
 }
