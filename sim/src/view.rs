@@ -6,7 +6,7 @@ use crate::math::*;
 use crate::person::SEGS;
 use crate::world::*;
 
-pub const COUNT: usize = 19;
+pub const COUNT: usize = 20;
 /// Index of each array in `Views::of`.
 pub mod id {
     pub const BODIES: usize = 0;
@@ -36,6 +36,8 @@ pub mod id {
     pub const GLOW: usize = 17;
     /// For every person how many nodes follow, then four words each. See `soft::Soft::show`.
     pub const SOFT: usize = 18;
+    /// Cardboard boxes that have given, 8 each: which prop, what is left of width, height and depth, how far each flap is bent.
+    pub const FOLDS: usize = 19;
 }
 
 /// While the crack front runs the pane is drawn as one sheet; after that every shard is drawn on its own.
@@ -136,6 +138,11 @@ impl Views {
             let (x, q) = c.pose(w, w.debris.lag(w, i as u32));
             of[id::SHARDS].push(c.def as f32);
             pose(&mut of[id::SHARDS], x, q);
+        }
+        for c in &w.cartons {
+            let (Tag::Prop(d), Some(f)) = (w.bodies[c.body as usize].tag, c.shown()) else { continue };
+            of[id::FOLDS].push(d as f32);
+            put(&mut of[id::FOLDS], &f);
         }
         for m in &w.damage.marks {
             of[id::MARKS].push(m.kind as f32);

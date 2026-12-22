@@ -1,7 +1,8 @@
 //! knock OUTDIR [CASE ...]: things happen at the workbench and the east wall of the real room, one case a sheet of pictures and a line of numbers.
 //! Cases: sweep (an arm takes the box of screws off the front edge), nudge (the same, barely over it), tug (someone hangs on the bench edge),
-//! ram (hips against the bench), drop (a limp man onto the bench), slide (a limp man down the wall), sit (the same from half sitting).
+//! hip (a limp man meets its long edge sideways at speed= m/s), catch (a hand holds on to the edge with force= N for 0.3 s), ram (one push), drop (a limp man onto the bench), slide (a limp man down the wall), sit (the same from half sitting).
 //! knock settle count=N writes to assets/room/screws.json how N screws poured into the box come to rest, then the ones that lie loose on the bench.
+//! press (60 kg of flesh comes down on the box, on the floor, from drop= m), flop (a limp man does). empty: no screws in it. push: who presses on the bench.
 //! at=x,y,z tall=METRES yaw= tilt= secs= size=WxH n=PICTURES seed=
 use sim::body::Tag;
 use sim::film::{faces, Film};
@@ -26,6 +27,10 @@ fn main() {
         Case { name: "sweep", who: None, secs: 4.0, at: v3(4.76, 0.45, 0.95), tall: 1.5, yaw: -2.4, tilt: 0.5 },
         Case { name: "nudge", who: None, secs: 4.0, at: v3(4.76, 0.45, 0.95), tall: 1.5, yaw: -2.4, tilt: 0.5 },
         Case { name: "tug", who: None, secs: 3.0, at: v3(5.0, 0.5, 1.4), tall: 2.0, yaw: -2.4, tilt: 0.4 },
+        Case { name: "catch", who: None, secs: 2.0, at: v3(5.0, 0.5, 1.4), tall: 2.0, yaw: -2.4, tilt: 0.4 },
+        Case { name: "hip", who: Some(("p01", v3(4.95, 0.0, 0.76), PI / 2.0)), secs: 3.0, at: v3(5.0, 0.6, 1.2), tall: 2.4, yaw: -2.4, tilt: 0.35 },
+        Case { name: "press", who: None, secs: 2.0, at: v3(4.6, 0.15, 0.4), tall: 0.8, yaw: -2.4, tilt: 0.35 },
+        Case { name: "flop", who: Some(("p01", v3(4.62, 0.0, 0.05), 0.0)), secs: 2.5, at: v3(4.6, 0.45, 0.45), tall: 1.7, yaw: -2.0, tilt: 0.3 },
         Case { name: "ram", who: None, secs: 3.0, at: v3(5.0, 0.5, 1.4), tall: 2.0, yaw: -2.4, tilt: 0.4 },
         Case { name: "drop", who: Some(("p01", v3(4.75, 0.0, 0.62), 0.0)), secs: 5.0, at: v3(4.8, 0.6, 0.9), tall: 2.4, yaw: -2.2, tilt: 0.45 },
         Case { name: "slide", who: Some(("p01", v3(5.78, 0.0, 0.25), -FRONT.min(PI / 2.0))), secs: 6.0, at: v3(5.7, 0.7, 0.35), tall: 2.2, yaw: -1.1, tilt: 0.3 },
@@ -108,9 +113,18 @@ fn run(c: &Case, a: &[String], out: &str) -> String {
         let def: PersonDef = serde_json::from_slice(&std::fs::read(format!("{root}/../spec/people/{id}.json")).unwrap()).unwrap();
         person::spawn(&mut w, Arc::new(def), *at, *yaw);
     }
+    if ["press", "flop"].contains(&c.name) {
+        let by = v3(4.62, 0.0003, 0.55) - w.origin(tray);
+        for (i, &b) in screws.iter().chain([&tray]).enumerate() {
+            if i < screws.len() && a.iter().any(|x| x == "empty") { w.remove_body(b); continue; }
+            if i < 120 || b == tray { w.kin[b as usize].x += by; }
+        }
+        if c.name == "press" { let (h, m) = (v3(0.17, 0.10, 0.20), w.mat("skin")); w.add_prop(&[(parry3d_f64::shape::SharedShape::cuboid(h.x, h.y, h.z), Pose::IDENTITY)], 60.0, m, v3(4.62, 0.2 + num("drop", 0.4), 0.55), Q::IDENTITY, Tag::Static); }
+        w.sleep_now_dirty();
+    }
     let hz = (1.0 / w.rates.h).round() as u64;
     let settled = std::time::Instant::now();
-    for _ in 0..hz * 6 / 5 { w.step(); }
+    for _ in 0..if c.name == "press" { 0 } else { hz * 6 / 5 } { w.step(); }
     let before = settled.elapsed().as_secs_f64() / 1.2;
     let start = w.kin[bench as usize].x;
     let asleep = |w: &World| screws.iter().filter(|&&b| !w.bodies[b as usize].awake).count();
@@ -127,13 +141,18 @@ fn run(c: &Case, a: &[String], out: &str) -> String {
         "sweep" => haul(tray, boxed + v3(0.0, 0.0, 0.05), boxed + v3(0.12, -0.02, -0.40), 0.1, 0.1 + num("over", 0.30), 60.0),
         "nudge" => haul(tray, boxed + v3(0.0, 0.0, 0.05), boxed + v3(0.02, 0.0, -0.105), 0.1, 0.6, 30.0),
         "tug" => haul(bench, v3(4.3, 0.9, 1.15), v3(4.3, 0.75, 0.75), 0.1, 0.6, num("force", 500.0)),
+        "catch" => haul(bench, v3(4.6, 0.9, 1.15), v3(4.6, 0.6, 0.35), 0.1, 0.4, num("force", 250.0)),
         "ram" => acts.push((0.1, Input { kind: input::SHOVE, a: [bench as f64, 4.6, 0.86, 1.15, 0.0, 0.0, num("push", 60.0), 0.0] })),
         _ => {}
     }
     if c.who.is_some() {
         let mut p = w.people[0].clone(); p.set_tone(&mut w, 0.0); w.people[0] = p;
+        let mass: Vec<f64> = w.people[0].seg.iter().map(|&b| w.bodies[b as usize].m).collect();
         let mut hit = |s: usize, j: V3| { let b = w.people[0].seg[s]; let x = w.kin[b as usize].x; w.impulse_at(b, x, j); };
-        match c.name { "drop" => { hit(CHEST, v3(6.0, 0.0, 95.0)); hit(PELVIS, v3(0.0, 0.0, 60.0)); } "slide" => hit(CHEST, v3(30.0, 0.0, 8.0)), _ => { hit(CHEST, v3(60.0, 0.0, 10.0)); hit(PELVIS, v3(20.0, 0.0, 0.0)); } }
+        match c.name {
+            "hip" => { let v = v3(0.0, 0.0, num("speed", 1.5)); for i in 0..SEGS { hit(i, v * mass[i]); } }
+            "flop" => { hit(CHEST, v3(0.0, 0.0, 25.0)); hit(PELVIS, v3(0.0, 0.0, -10.0)); }
+            "drop" => { hit(CHEST, v3(6.0, 0.0, 95.0)); hit(PELVIS, v3(0.0, 0.0, 60.0)); } "slide" => hit(CHEST, v3(30.0, 0.0, 8.0)), _ => { hit(CHEST, v3(60.0, 0.0, 10.0)); hit(PELVIS, v3(20.0, 0.0, 0.0)); } }
     }
     let (cw, ch) = get("size").map_or((480, 400), |v| { let p: Vec<usize> = v.split('x').map(|x| x.parse().unwrap()).collect(); (p[0], p[1]) });
     let (n, cols) = (num("n", 16.0) as usize, 8usize);
@@ -150,6 +169,11 @@ fn run(c: &Case, a: &[String], out: &str) -> String {
     let mut stamp = String::new();
     let (mut deep, mut worst, mut last, mut events) = (0.0f64, 0.0f64, vec![0.0; screws.len()], [0usize; 4]);
     let mut spent = 0.0;
+    let things: Vec<(String, u32, V3)> = room.props.iter().zip(&placed.props).filter(|(q, &b)| !q.id.starts_with("screw_") && b != bench && (p.world.kin[b as usize].x - start).length() < 1.1).map(|(q, &b)| (q.id.clone(), b, p.world.kin[b as usize].x)).collect();
+    let feet = [v3(-0.8, 0.0, -0.28), v3(0.8, 0.0, -0.28), v3(-0.8, 0.0, 0.28), v3(0.8, 0.0, 0.28)];
+    let foot = |w: &World, k: usize| w.origin(bench) + w.kin[bench as usize].q * feet[k];
+    let stood: Vec<V3> = (0..4).map(|k| foot(&p.world, k)).collect();
+    let (mut rise, mut peak, mut press) = ([0.0f64; 4], 0.0f64, 0.0);
     let mut worst_pair = String::new();
     for ms in 0..=(secs * 1000.0) as u64 {
         let t = ms as f64 * 1e-3;
@@ -174,21 +198,38 @@ fn run(c: &Case, a: &[String], out: &str) -> String {
                 stamp += &format!("\n  {t:.2} s  box at ({:.3} {:.3} {:.3}) up {:.2}  bench moved {:.0} mm  awake {} screws of {}", h.x.x, h.x.y, h.x.z, (h.q * V3::Y).y, (w.kin[bench as usize].x - start).length() * 1e3, screws.len() - asleep(w), screws.len());
                 let mut v: Vec<(f64, f64, usize)> = screws.iter().enumerate().map(|(i, &b)| { let k = &w.kin[b as usize]; (k.v.length() * 1e3, k.w.length(), i) }).collect();
                 v.sort_by(|a, b| b.0.total_cmp(&a.0));
+                if c.name == "press" { let b = w.kin.len() - 1; stamp += &format!("  weight {:.0} mm up, box counts as {:.2} kg", (w.kin[b].x.y - 0.1) * 1e3, 1.0 / w.kin[tray as usize].im); }
+                if let Some(f) = w.cartons[0].shown() { stamp += &format!("  left {:.2?} flaps {:.2?}", &f[..3], &f[3..]); }
                 stamp += &format!("; mm/s {:?}; box {:.1} mm/s {:.2} rad/s", v[..4].iter().map(|x| ((x.0 * 10.0).round() / 10.0, (x.1 * 100.0).round() / 100.0, x.2)).collect::<Vec<_>>(), h.v.length() * 1e3, h.w.length());
             }
         }
         let t0 = std::time::Instant::now();
-        p.run(hz / 1000);
+        if a.iter().any(|x| x == "push") {
+            let mut by = std::collections::BTreeMap::new();
+            for _ in 0..hz / 1000 {
+                p.run(1);
+                let w = &p.world;
+                for q in &w.pairs { let s = if q.a == bench { q.b } else if q.b == bench { q.a } else { continue }; if let Tag::Segment { seg, .. } = w.bodies[s as usize].tag { if q.load() > 0.0 { let e = by.entry(NAMES[seg as usize]).or_insert((0.0, 0.0f64, 0.0f64)); e.0 += q.load(); e.1 = e.1.max(q.load() / w.rates.h); e.2 = e.2.max(q.pts.iter().map(|x| -x.sep).fold(0.0, f64::max)); } } }
+            }
+            if !by.is_empty() { stamp += &format!("\n  {ms} ms"); for (n, (j, f, d)) in by { stamp += &format!("  {n} {:.0} N (one step {f:.0}, {:.1} mm deep)", j * 1000.0, d * 1e3); } }
+        } else { p.run(hz / 1000); }
         let took = t0.elapsed().as_secs_f64() * 1e3;
         spent += took;
         worst = worst.max(took);
         let w = &mut p.world;
         for e in w.events.drain(..) { if (1..=3).contains(&e.kind) { events[e.kind as usize] += 1; } }
         for q in &w.pairs { if screws.contains(&q.a) || screws.contains(&q.b) { for x in &q.pts { if -x.sep > deep { deep = -x.sep; let who = |b: u32| if screws.contains(&b) { "screw" } else if b == tray { "box" } else if b == bench { "bench" } else if b == 0 { "room" } else { "other" }; worst_pair = format!("{} on {} at {t:.2} s", who(q.a), who(q.b)); } } } }
+        for k in 0..4 { rise[k] = rise[k].max((foot(w, k) - stood[k]).y); }
+        let f: f64 = w.pairs.iter().filter(|q| (q.a == bench && matches!(w.bodies[q.b as usize].tag, Tag::Segment { .. })) || (q.b == bench && matches!(w.bodies[q.a as usize].tag, Tag::Segment { .. }))).map(|q| q.load() / w.rates.h).sum();
+        peak = peak.max(f); press += f * 1e-3;
         for (l, &b) in last.iter_mut().zip(&screws) { let k = &w.kin[b as usize]; if k.v.length() > 0.01 { *l = t; } }
     }
     let w = &p.world;
     let _ = begun;
+    if ["ram", "hip", "tug", "catch", "drop"].contains(&c.name) {
+        stamp += &format!("\n  feet up at most {:?} mm, ended {:?} mm away; peak push {peak:.0} N, {press:.0} N s", rise.map(|x| (x * 1e3).round()), (0..4).map(|k| { let d = foot(w, k) - stood[k]; ((d.x * 1e3).round(), (d.z * 1e3).round()) }).collect::<Vec<_>>());
+        for (id, b, x) in &things { let k = &w.kin[*b as usize]; stamp += &format!("\n    {id} {:.0} mm{}{}", (k.x - *x).length() * 1e3, if (k.q * V3::Y).y < 0.7 { " over" } else { "" }, if k.x.y < 0.6 && x.y > 0.8 { " on the floor" } else { "" }); }
+    }
     // Screws that ended up stuck through a wall of the box.
     let through = w.pairs.iter().filter(|q| (q.a == tray && screws.contains(&q.b)) || (q.b == tray && screws.contains(&q.a))).filter(|q| {
         let (c, d) = if q.a == tray { (q.ca, q.cb) } else { (q.cb, q.ca) };

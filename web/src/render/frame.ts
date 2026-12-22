@@ -14,7 +14,7 @@ export type Segment = (typeof SEGMENTS)[number];
 
 export const STRIDE = {
   bodies: 8, bones: 7, pose: 7, rounds: 9, bullets: 8, shards: 8,
-  marks: 14, grains: 8, light: 9, events: 16, panes: 8, wounds: 12, clouds: 11, glow: 11,
+  marks: 14, grains: 8, light: 9, events: 16, panes: 8, wounds: 12, clouds: 11, glow: 11, folds: 8,
 } as const;
 
 /** Broken material is geometry (`scars`); only what lies on a surface is a mark. */
@@ -87,6 +87,8 @@ export interface FrameInput {
   shards: Float32Array;
   /** `size` is a radius and `depth` how deep it goes, both in metres. For blood `depth` is the thickness of the film. Only ever grows, except on a rewind. */
   marks: Float32Array;
+  /** Cardboard boxes that have given: index into `world.bodyMeshes`, what is left of width, height and depth, how far each of four flaps is bent. */
+  folds?: Float32Array;
   /**
    * Real holes, craters and dents, oldest first. Each entry is compared by identity, so keep the same
    * object for the same scar; dropping entries off the end (a rewind) is cheap.
@@ -175,7 +177,7 @@ export interface RoomSpec {
     points?: readonly Vec3[]; thick?: number; cut?: CutGroup | null; grain?: Vec3;
   }[];
   panes: readonly { id: string; mat: string; pos: Vec3; quat: Quat; size: Vec3; cut?: CutGroup | null }[];
-  props: readonly { id: string; mesh: string; mat: string; mass: number; pos: Vec3; quat: Quat; shapes?: readonly PropShape[] }[];
+  props: readonly { id: string; mesh: string; mat: string; mass: number; pos: Vec3; quat: Quat; shapes?: readonly PropShape[]; carton?: boolean }[];
 }
 
 export interface CameraState {

@@ -401,7 +401,8 @@ impl Pair {
             if p.sep > 0.0 {
                 // Not touching yet. Arrive exactly at the surface, or bounce off it if the pair is hard.
                 let reach = p.sep / h;
-                let x = if vn < -reach && vn < -0.06 && p.rest > 0.08 { -(vn + p.rest * vn) / p.kn } else { -(vn + reach) / p.kn };
+                // Flesh and cloth have no surface to arrive at: they give from the first touch on.
+                let x = if self.hz < 85.0 { -old } else if vn < -reach && vn < -0.06 && p.rest > 0.08 { -(vn + p.rest * vn) / p.kn } else { -(vn + reach) / p.kn };
                 p.ln = (old + x).max(0.0);
                 if x > 0.0 && old == 0.0 { self.hit_v = self.hit_v.max(-vn); }
             } else {

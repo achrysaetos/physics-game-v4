@@ -86,6 +86,8 @@ pub struct World {
     /// Contacts that ended their first few milliseconds during this step.
     pub knocks: Vec<Knock>,
     pub rub: crate::rub::Rub,
+    pub cartons: Vec<crate::carton::Carton>,
+    pub pinched: Vec<crate::pinch::Pinch>,
 }
 
 #[derive(Clone, Default)]
@@ -119,7 +121,7 @@ impl World {
             bangs: vec![], events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], lanes: Default::default(), awake_joints: vec![],
             statics: Arc::new(Grid::default()), sleepers: Arc::new(Grid::default()), movers: Arc::new(Grid::default()), tracking: false,
             grid_dirty: true, sleep_dirty: true, next_group: 1,
-            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), gas: Gas::default(), air: Air::default(), knocks: vec![], rub: Default::default(), hand: None,
+            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), gas: Gas::default(), air: Air::default(), knocks: vec![], rub: Default::default(), cartons: vec![], pinched: vec![], hand: None,
         };
         w.add_body(0.0, V3::ZERO, M3::ZERO, V3::ZERO, Q::IDENTITY, Tag::Static);
         w
@@ -404,25 +406,23 @@ impl World {
 
         let old = std::mem::take(&mut self.pairs);
         let mut out: Vec<Pair> = Vec::with_capacity(keys.len() + 16);
-        let mut oi = old.into_iter().peekable();
+        // A pair is a kilobyte. It is copied once, straight to its place, and only as many points as it has.
+        let mut old = old.iter().peekable();
         let resting = |w: &World, p: &Pair| !w.bodies[p.a as usize].awake && !w.bodies[p.b as usize].awake;
         for (key, lo, hi) in keys {
-            while oi.peek().map_or(false, |p| p.key < key) {
-                let p = oi.next().unwrap();
-                if resting(self, &p) { out.push(p); }
-            }
+            while let Some(p) = old.next_if(|p| p.key < key) { if resting(self, p) { out.push(p.clone()); } }
             let (ca, cb) = (&self.colliders[lo as usize], &self.colliders[hi as usize]);
-            let mut p = if oi.peek().map_or(false, |p| p.key == key) { oi.next().unwrap() } else { {
+            if let Some(p) = old.next_if(|p| p.key == key) { out.push(p.clone()); } else {
                 let mut p = Pair::new(key, lo, hi, ca, cb, &self.mats);
                 if let (Tag::Segment { person: x, seg: s }, Tag::Segment { person: y, seg: t }) = (self.bodies[ca.body as usize].tag, self.bodies[cb.body as usize].tag) { if x == y { p.give = crate::person::flesh_give(s, t); } }
-                p
-            } };
+                out.push(p);
+            }
+            let p = out.last_mut().unwrap();
             let (ka, kb) = (self.kin_at(p.a, early), self.kin_at(p.b, early));
             let m = MARGIN + (kb.v - ka.v).length() * span * 1.5;
             p.collide(ca, cb, &ka, &kb, m);
-            out.push(p);
         }
-        for p in oi { if resting(self, &p) { out.push(p); } }
+        for p in old { if resting(self, p) { out.push(p.clone()); } }
         if changed {
             let (parked, live) = out.into_iter().partition(|p| resting(self, p));
             self.parked = parked;
@@ -520,6 +520,7 @@ impl World {
         for p in people.iter_mut() { p.update(self); }
         self.people = people;
         gun::step(self);
+        if self.tick % self.rates.collide == 0 { crate::pinch::step(self); crate::carton::step(self); }
         if self.tick % self.rates.collide == 0 || self.sleep_dirty || self.grid_dirty { self.collide(); }
         self.solve(h);
         self.tick += 1;

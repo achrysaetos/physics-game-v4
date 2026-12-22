@@ -4,6 +4,7 @@ import type { CutGroup, WorldDefs } from './frame';
 import { bake, classify, extra, loadBake, loadGlb, loadTexture, meshes, surfaceOf } from './art';
 import { blockoutLook, propGeometry, roomCaps, roomChunks } from './blockout';
 import type { BloodMesh } from './blood';
+import { Carton, cutUp } from './carton';
 import { coarsen, ready, silhouette } from './lod';
 import { u } from './gl';
 import { BONE_NAMES, hullPerson, type FoldDrive, type PersonSpec } from './people';
@@ -29,6 +30,7 @@ export interface Loaded {
   /** Panes of the sights in the frame of the gun with that id. */
   lenses: Map<string, THREE.BufferGeometry>;
   leaning: Leaning[];
+  cartons: Carton[];
   /** Baked irradiance probes, when there are any. */
   grid: Float32Array | null;
 }
@@ -115,14 +117,18 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     });
     return walls[0] && walls.every((w) => w === walls[0]) ? { mesh, wall: walls[0], home: homes.map((p) => new THREE.Vector3(...p.pos)), plane: u(new THREE.Vector4(0, 1, 0, 100)) } : null;
   };
+  const cartons: Carton[] = [];
   const register = (keys: string[], node: THREE.Object3D, mat: number, object: Kind, cls: (n: string) => Cls) => {
-    const parts = meshes(node).map((m) => [m, coarsen(bake(m, node), object === Kind.Gun ? 10 : 1)] as const);
+    const boards = object === Kind.Prop ? props.get(keys[0]!.slice(5)) : undefined, carton = boards?.carton && boards.shapes ? new Carton(boards.mesh, boards.shapes) : null;
+    const parts = meshes(node).map((m) => { const g = bake(m, node); return [m, carton ? cutUp(g, boards!.shapes!) : coarsen(g, object === Kind.Gun ? 10 : 1)] as const; });
     const lean = object === Kind.Prop ? leans(keys[0]!.slice(5), parts.map(([, g]) => g)) : null; if (lean) leaning.push(lean);
     const looks = parts.map(([m]): Surface => { const material = Array.isArray(m.material) ? m.material[0]! : m.material; return { ...surfaceOf(material, mat, cls(material.name)), ...detail(material), ...(lean ? { cutPlane: lean.plane } : {}) }; });
     const placement = { kind: 'instanced', object, marks: object === Kind.Prop } as const;
     // Things of several materials cast one shadow.
     const solid = parts.map(([, g], i) => !looks[i]!.alpha && !g.hasAttribute('aSqueeze')), joined = solid.filter(Boolean).length > 1;
-    const shade = joined ? coarsen(silhouette(parts.filter((_, i) => solid[i]).map(([, geometry]) => ({ geometry })), 0)) : null;
+    const outline = (g: THREE.BufferGeometry) => (carton ? g : coarsen(g));
+    const shade = joined ? outline(silhouette(parts.filter((_, i) => solid[i]).map(([, geometry]) => ({ geometry })), 0)) : null;
+    if (carton) { for (const [, g] of parts) carton.add(g); if (shade) carton.add(shade); cartons.push(carton); }
     for (const key of keys) poses.register(key, [
       ...parts.map(([, shape], i) => factory.batch(instanced(shape), looks[i]!, placement, { sun: !joined || !solid[i], cube: !joined || !solid[i] })),
       ...(shade ? [factory.batch(instanced(shade), { mat, twoSided: looks.some((l, i) => solid[i] && l.twoSided) }, placement, { seen: false })] : []),
@@ -186,7 +192,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   });
 
   batches.push(...poses.batches());
-  return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, lenses, folds, leaning, grid: light?.grid ?? null };
+  return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, lenses, folds, leaning, cartons, grid: light?.grid ?? null };
 }
 
 function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], folds: Loaded['folds'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>, drapery: Drapery, hang: Hang | null, creases: THREE.Texture | null): Batch[] {

@@ -70,7 +70,7 @@ impl Rub {
         let (n, mat) = if first { (k.n, k.ma) } else { (-k.n, k.mb) };
         let Some((what, dust)) = face(w, mat, n) else { return };
         let wide = broad(w, body, 90.0 * k.v * k.v);
-        let area = 0.18 * dust * PI * wide * wide * (k.v / 1.5).powi(2).min(3.0);
+        let area = 0.33 * dust * PI * wide * wide * (k.v / 1.5).powi(2).min(3.0);
         if area > 3e-5 {
             // The air under it is squeezed out on all sides and takes the dust along.
             let (x, y) = tangents(n);
