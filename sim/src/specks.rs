@@ -56,6 +56,8 @@ pub struct Specks {
     moving: Vec<u32>,
     /// Places left by drops that have landed.
     free: Vec<u32>,
+    /// Where to look next for grit that can make way.
+    turn: usize,
 }
 
 impl Specks {
@@ -65,7 +67,14 @@ impl Specks {
         let i = match self.free.pop() {
             Some(i) => { self.all[i as usize] = s; i }
             None if self.all.len() < MOST => { self.all.push(s); self.all.len() as u32 - 1 }
-            None => return,
+            // With no room left a grain of grit that has long lain still makes way.
+            None => {
+                let from = self.turn;
+                let Some(k) = (0..MOST).map(|k| (from + k) % MOST).find(|&k| { let o = &self.all[k]; o.resting() && o.kind != BLOOD && o.size < 2e-3 }) else { return };
+                self.turn = k + 1;
+                self.all[k] = s;
+                k as u32
+            }
         };
         self.moving.push(i);
     }
