@@ -2,6 +2,8 @@
 
 Rest-pose bodies, clothes and skins. `spec/people/<id>.json` is what the simulation reads. `web/public/assets/people/<id>.glb` is what the renderer draws. Both come out of `assets/people/build/` from the same fitted body, so joints match to the millimetre.
 
+**After rebuilding a GLB, run `build/soft.py` for that person too**, or the clothes stay stiff. `sim/src/soft/README.md` says how.
+
 ## Bones in the GLB
 
 - The 22 segments of the contract, `finger_{l,r}_{thumb,index,middle,ring,little}_{0,1,2}`, `eye_{l,r}`, and eight helper joints below. All have identity rest rotation. The parent chain is only a convenience, because the runtime sets world transforms.
