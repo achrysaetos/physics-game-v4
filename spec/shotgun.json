@@ -1,0 +1,103 @@
+{
+  "id": "shotgun",
+  "name": "12 gauge pump shotgun, tube magazine, twin action bars",
+  "units": "SI. Gun axes: +Z muzzle, +Y up, +X left. Origin on the bore axis at the bolt face with the bolt locked. Angles are radians.",
+  "forend": {
+    "mass": 0.40, "com": [0, -0.030, 0.155], "travel": 0.098, "friction": 2.4, "slack": 0.00035
+  },
+  "carrier": {
+    "mass": 0.07, "com": [0, -0.017, -0.082], "z_front": -0.064, "z_rear": -0.0985, "belly": -0.0205, "friction": 0.8
+  },
+  "bolt": {
+    "mass": 0.198, "com": [0, 0.0005, -0.05], "z_rear": -0.1, "top": 0.012, "belly": -0.012, "half_width": 0.0117, "home": 0.0001,
+    "friction": 1.2, "friction_mu": 0.1
+  },
+  "lock": {
+    "mass": 0.040, "z": -0.036, "drop": 0.0034, "bite": 0.003, "gap": 5e-05, "free": 0.0009, "start": 0.0016, "end": 0.0063, "stop": 0.007,
+    "slack": 0.00012, "mu": 0.12
+  },
+  "barrel": {
+    "length": 0.47, "twist": 0, "bore_r": 0.00925, "r_muzzle": 0.0109, "r_chamber": 0.0134
+  },
+  "chamber": {
+    "mouth_z": 0.0008, "r_mouth": 0.0106, "funnel_z": -0.0042, "r_funnel": 0.0129, "z_end": 0.0715, "r_front": 0.01035, "ledge_z": 0.0018,
+    "roof": 0.0136, "stick": 9.0, "stick_length": 0.006, "grip": 6e-05
+  },
+  "tube": {
+    "y": -0.0312, "r": 0.01175, "r_out": 0.0129, "mouth_z": -0.0065, "z_end": 0.418, "capacity": 6, "spring0": 12.0, "rate": 85.0, "spring_mass": 0.036,
+    "follower_mass": 0.017, "follower_length": 0.023, "follower_z": -0.0048, "solid": 0.045, "friction": 0.35
+  },
+  "latch": {
+    "mass": 0.0055, "z": -0.0082, "x_free": 0.0094, "half_width": 0.0036, "thick": 0.0011, "bevel": 0.0024, "open": 0.0025, "max": 0.0032,
+    "spring0": 7.0, "rate": 2600.0, "shut_at": 0.066, "open_at": 0.072, "pivot": [0.0138, -0.0312, -0.098]
+  },
+  "stop": {
+    "mass": 0.0055, "z": -0.005, "x_free": -0.0094, "half_width": 0.0036, "thick": 0.0009, "bevel": 0.0009, "open": 0.0025, "max": 0.0032,
+    "spring0": 7.0, "rate": 2600.0, "shut_at": 0.06, "open_at": 0.054, "pivot": [-0.0138, -0.0312, -0.098]
+  },
+  "lifter": {
+    "mass": 0.047, "inertia": 0.00036, "pivot": [0, -0.03, -0.15], "com": [0, -0.041, -0.07], "trough": -0.0436, "under": -0.0454, "front": -0.012,
+    "rear": -0.0702, "lip": -0.0362, "up": 0.2253, "max": 0.2285, "torque0": 0.36, "rate": 0.5, "friction": 0.012
+  },
+  "dog": {
+    "mass": 0.004, "inertia": 3.0e-07, "pivot": [-0.0135, -0.0068, -0.1262], "length": 0.014, "lean": 0.0858, "tip_r": 0.001, "max": 1.15, "torque0": 0.012,
+    "rate": 0.012, "friction": 0.0008, "mu": 0.12
+  },
+  "rail": {
+    "x": -0.0133, "foot": -0.0288, "top": -0.0418, "tail": -0.0925, "end": -0.0965, "low": -0.0218, "high": -0.0162
+  },
+  "hammer": {
+    "mass": 0.046, "com_r": 0.0265, "inertia": 4.3e-05, "pivot": [0, -0.042, -0.0945], "face_offset": 0.0055, "length": 0.0475,
+    "strike_r": 0.0415, "cock": 0.93, "max": 1.12, "hook_r": 0.0125, "hook_depth": 0.0009, "friction": 0.014, "torque0": 0.62, "rate": 0.62
+  },
+  "sear": {
+    "mass": 0.011, "inertia": 1.2e-06, "pivot": [0, -0.0585, -0.1165], "nose_r": 0.013, "tab_r": 0.0145, "spring0": 0.05, "spring_rate": 0.25, "max": 0.16,
+    "mu": 0.13
+  },
+  "trigger": {
+    "mass": 0.021, "inertia": 4.6e-06, "pivot": [0, -0.0535, -0.1375], "pad_r": 0.0235, "pad_phase": 0.02, "bar_r": 0.0125, "max": 0.17,
+    "spring0": 0.19, "spring_rate": 0.55, "friction": 0.008
+  },
+  "disconnector": {
+    "mass": 0.005, "gap": 0.0005, "overlap": 0.0022, "off": 0.0026, "max": 0.003, "spring": 1.4
+  },
+  "action_lock": {
+    "mass": 0.0125, "z": -0.0995, "x": 0.0133, "lift": 0.0042, "over": 0.0022, "play": 0.0006, "spring": 5.0, "mu": 0.13, "free": 0.42, "down": 0.05,
+    "pivot": [0.0133, -0.05, -0.13], "thumb": [0.0133, -0.0555, -0.0965]
+  },
+  "safety": {
+    "mass": 0.008, "travel": 0.0055, "free": 0.004, "detent": 9.0, "play": 0.012, "at": [0, -0.0575, -0.1525]
+  },
+  "firing_pin": {
+    "mass": 0.0125, "length": 0.1, "travel": 0.0016, "rest": 0.0018, "blocked": 0.0009, "spring0": 2.6, "rate": 700.0
+  },
+  "extractor": {
+    "mass": 0.0068, "eff_mass": 0.0034, "pivot": [-0.0104, 0, -0.024], "x_free": -0.01, "y": 0, "half_width": 0.0034,
+    "hook_z": 0.00215, "hook_len": 0.0018, "bevel": 0.0014, "spring0": 26.0, "rate": 9000.0, "max": 0.0022
+  },
+  "ejector": {
+    "tip": [0.0098, 0.0005, -0.0755], "r": 0.0016
+  },
+  "port": {
+    "z_rear": -0.079, "z_front": -0.0035, "y_low": -0.0112, "y_high": 0.0126, "x_in": -0.0148, "x_out": -0.0172
+  },
+  "loading": {
+    "z_rear": -0.0815, "half_width": 0.0125, "floor": -0.0455
+  },
+  "cartridge": {
+    "bullet_mass": 0.0340, "case_mass": 0.0085, "powder_mass": 0.0021, "length": 0.058, "case_length": 0.0695, "rim_r": 0.01115,
+    "rim_t": 0.0016, "groove_r": 0.01022, "groove_z": 0.0019, "body_r": 0.01022, "mouth_r": 0.01012, "bullet_r": 0.00925, "bullet_base": 0.021,
+    "shoulder_z": 0.055, "shoulder_r": 0.01016, "neck_z": 0.0562, "nose_z": 0.0562, "nose_r": 0.0018,
+    "primer_r": 0.0031, "com_live": 0.0345, "com_case": 0.017, "it_live": 1.2e-05, "ia_live": 2.0e-06, "it_case": 3.4e-06, "ia_case": 6.5e-07
+  },
+  "ballistics": {
+    "area": 0.000269, "chamber_volume": 3.6e-06, "force": 1000000.0, "gamma": 1.24, "covolume": 0.001, "burn_time": 0.0011,
+    "burn_ref": 60000000.0, "burn_exp": 0.7, "progress": 0.6, "start_pressure": 6000000.0, "engrave_force": 260.0, "bore_friction": 120.0,
+    "heat_loss": 0.12, "variation": 0.006, "ignition_delay": 0.00035, "gas_exit_speed": 1150.0, "gas_temperature": 1500.0,
+    "primer_force": 560, "primer_energy": 0.11, "primer_depth": 0.0005
+  },
+  "frame": {
+    "mass": 2.35, "com": [0, -0.022, -0.012], "inertia": [0.19, 0.187, 0.0045], "web": [0, -0.038, -0.214], "grip_axis": [0, -0.80, -0.60],
+    "grip_width": 0.036
+  }
+}

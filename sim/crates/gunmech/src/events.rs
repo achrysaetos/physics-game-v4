@@ -86,6 +86,21 @@ hits! {
     CoverLatch = "cover_latch", Cover, 1.0e7, 0.1, 0.0;
     CoverOpen = "cover_open", Cover, 5.0e6, 0.3, 0.05;
     EjectorStop = "ejector_stop", Ejector, 1.0e7, 0.2, 0.4;
+    ForendRear = "forend_rear_stop", Forend, 6.0e7, 0.12, 0.05;
+    ForendFront = "forend_front_stop", Forend, 6.0e7, 0.12, 0.05;
+    ForendCarrier = "forend_carrier", Forend, 6.0e7, 0.15, 0.15;
+    LockCam = "lock_cam", LockBlock, 6.0e7, 0.1, 0.15;
+    LockSeat = "lock_seat", LockBlock, 8.0e7, 0.1, 0.1;
+    ActionLock = "action_lock", ActionLock, 3.0e7, 0.15, 0.1;
+    ActionFree = "action_unlock", ActionLock, 3.0e7, 0.1, 0.1;
+    ShellLatch = "shell_latch", ShellLatch, 3.0e6, 0.15, 0.1;
+    LatchSnap = "shell_latch_snap", ShellLatch, 1.0e7, 0.2, 0.1;
+    ShellTube = "shell_tube", Magazine, 6.0e5, 0.25, 0.25;
+    ShellLifter = "shell_lifter", Lifter, 8.0e5, 0.2, 0.2;
+    ShellChamber = "shell_chamber", Barrel, 8.0e5, 0.2, 0.25;
+    LifterUp = "lifter_up", Lifter, 2.0e7, 0.15, 0.1;
+    LifterDown = "lifter_down", Lifter, 2.0e7, 0.2, 0.1;
+    LifterDog = "lifter_dog", LifterDog, 1.0e7, 0.15, 0.15;
 }
 
 macro_rules! parts {
@@ -110,6 +125,8 @@ parts! {
     Carrier = "carrier", Bolt = "bolt", Buffer = "buffer", BufferSpring = "buffer_spring",
     Piston = "piston", PistonSpring = "piston_spring", Safety = "safety", BoltCatch = "bolt_catch",
     Handle = "handle", HandleLatch = "handle_latch", Cover = "cover",
+    Forend = "forend", LockBlock = "lock_block", Lifter = "lifter", LifterDog = "lifter_dog",
+    ShellLatch = "shell_latch", ShellStop = "shell_stop", ActionLock = "action_lock",
 }
 
 #[derive(Clone, Copy, Debug)]

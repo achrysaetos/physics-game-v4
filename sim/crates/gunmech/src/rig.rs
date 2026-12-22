@@ -136,3 +136,38 @@ impl<G: Mechanism> Rig<G> {
         }
     }
 }
+
+/// The hand on a fore-end, and the arm that drives it toward a wanted place on the gun with limited force.
+#[derive(Clone, Copy, Debug)]
+pub struct Pump {
+    /// Hand and the part of the forearm that goes with it, kg.
+    pub mass: f64,
+    /// Most the arm pushes or pulls, N.
+    pub most: f64,
+    /// Where on the gun's `worked` part the hand sits, gun axes with that part forward.
+    pub grab: DVec3,
+    /// Wanted place of the part: 0 forward, negative rearward. `None` lets the arm hang loose.
+    pub want: Option<f64>,
+    /// Hand along the bore in the world, and its speed.
+    hand: Option<(f64, f64)>,
+}
+
+impl Pump {
+    pub fn new(grab: DVec3, most: f64) -> Pump {
+        Pump { mass: 1.3, most, grab, want: Some(0.0), hand: None }
+    }
+
+    /// Move for one base step, and set the hand's pull on the gun for the next.
+    pub fn step<G: Mechanism>(&mut self, rig: &mut Rig<G>) {
+        let (q, v) = rig.gun.worked();
+        let fwd = rig.rot * DVec3::Z;
+        let (at, speed) = ((rig.pos + rig.rot * self.grab).dot(fwd), (rig.lin + rig.ang.cross(rig.rot * self.grab)).dot(fwd));
+        let (z, vz) = self.hand.get_or_insert((at + q, speed + v));
+        // The palm gives a little before the fore-end follows.
+        let pull = (*z - at - q) * 4.0e4 + (*vz - speed - v) * 120.0;
+        let arm = self.want.map_or(-20.0 * (*vz - speed), |w| (3000.0 * (at + w - *z) - 45.0 * (*vz - speed)).clamp(-self.most, self.most));
+        *vz += (arm - pull) / self.mass * DT;
+        *z += *vz * DT;
+        rig.touch.slide = Some((DVec3::Z * pull, self.grab + DVec3::Z * q));
+    }
+}

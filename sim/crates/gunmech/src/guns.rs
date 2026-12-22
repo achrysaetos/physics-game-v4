@@ -6,6 +6,7 @@ use crate::core::{Inputs, Output};
 use crate::events::{Event, Part};
 use crate::magazine::{Magazine, MassProps};
 use crate::pistol::Pistol;
+use crate::shotgun::{Shotgun, ShotgunSpec, SHOTGUN_JSON};
 use crate::spec::{Cartridge, FrameSpec, MagazineSpec, Spec, Trigger, PISTOL_JSON};
 use glam::{DQuat, DVec3};
 use std::sync::Arc;
@@ -57,10 +58,64 @@ pub trait Mechanism: Clone {
     /// lined up in the mouth, handed back otherwise.
     #[allow(clippy::result_large_err)]
     fn offer(&mut self, mag: AnyMagazine, pos: DVec3, rot: DQuat, vel: DVec3) -> Result<(), AnyMagazine>;
+    /// Offer a round to the loading port of a gun that has one, by the pose of its head and its velocity. Taken when
+    /// it is lined up in the port. From then on `Inputs::magazine` is the hand that pushes it.
+    fn offer_round(&mut self, _round: Round, _pos: DVec3, _rot: DQuat, _vel: DVec3) -> bool {
+        false
+    }
+    /// The round a hand is pushing into the loading port: its head, rotation and velocity.
+    fn round_in_port(&self) -> Option<(DVec3, DQuat, DVec3)> {
+        None
+    }
+}
+
+/// The magazine of a gun that takes one out of a hand, and of one that is loaded round by round.
+macro_rules! detachable {
+    ($gun:ident) => {
+        fn well(&self) -> Option<&MagazineSpec> {
+            Some(&self.spec.magazine)
+        }
+        fn has_magazine(&self) -> bool {
+            self.has_magazine()
+        }
+        fn magazine_travel(&self) -> Option<(f64, f64, bool)> {
+            self.magazine_travel()
+        }
+        fn offer(&mut self, mag: AnyMagazine, pos: DVec3, rot: DQuat, vel: DVec3) -> Result<(), AnyMagazine> {
+            match mag {
+                AnyMagazine::$gun(m, s) => self.insert_magazine(m, pos, rot, vel).map_err(|m| AnyMagazine::$gun(m, s)),
+                #[allow(unreachable_patterns)]
+                other => Err(other),
+            }
+        }
+    };
+}
+
+macro_rules! fixed {
+    ($gun:ident) => {
+        fn well(&self) -> Option<&MagazineSpec> {
+            None
+        }
+        fn has_magazine(&self) -> bool {
+            true
+        }
+        fn magazine_travel(&self) -> Option<(f64, f64, bool)> {
+            None
+        }
+        fn offer(&mut self, mag: AnyMagazine, _pos: DVec3, _rot: DQuat, _vel: DVec3) -> Result<(), AnyMagazine> {
+            Err(mag)
+        }
+        fn offer_round(&mut self, round: Round, pos: DVec3, rot: DQuat, vel: DVec3) -> bool {
+            self.offer_round(round, pos, rot, vel)
+        }
+        fn round_in_port(&self) -> Option<(DVec3, DQuat, DVec3)> {
+            self.round_in_port()
+        }
+    };
 }
 
 macro_rules! mechanism {
-    ($gun:ident, $worked:ident) => {
+    ($gun:ident, $worked:ident, $magazine:ident) => {
         impl Mechanism for $gun {
             fn parts(&self) -> &'static [Part] {
                 $gun::PARTS
@@ -126,31 +181,17 @@ macro_rules! mechanism {
             fn chambered(&self) -> Option<Round> {
                 self.chambered()
             }
-            fn well(&self) -> Option<&MagazineSpec> {
-                Some(&self.spec.magazine)
-            }
-            fn has_magazine(&self) -> bool {
-                self.has_magazine()
-            }
             fn magazine_count(&self) -> usize {
                 self.magazine_count()
             }
-            fn magazine_travel(&self) -> Option<(f64, f64, bool)> {
-                self.magazine_travel()
-            }
-            fn offer(&mut self, mag: AnyMagazine, pos: DVec3, rot: DQuat, vel: DVec3) -> Result<(), AnyMagazine> {
-                match mag {
-                    AnyMagazine::$gun(m, s) => self.insert_magazine(m, pos, rot, vel).map_err(|m| AnyMagazine::$gun(m, s)),
-                    #[allow(unreachable_patterns)]
-                    other => Err(other),
-                }
-            }
+            $magazine!($gun);
         }
     };
 }
 
-mechanism!(Pistol, slide);
-mechanism!(Carbine, handle);
+mechanism!(Pistol, slide, detachable);
+mechanism!(Carbine, handle, detachable);
+mechanism!(Shotgun, forend, fixed);
 
 /// Any one of the guns.
 #[derive(Clone)]
@@ -158,6 +199,7 @@ mechanism!(Carbine, handle);
 pub enum AnyGun {
     Pistol(Pistol),
     Carbine(Carbine),
+    Shotgun(Shotgun),
 }
 
 macro_rules! each {
@@ -165,22 +207,24 @@ macro_rules! each {
         match $me {
             AnyGun::Pistol($g) => $e,
             AnyGun::Carbine($g) => $e,
+            AnyGun::Shotgun($g) => $e,
         }
     };
 }
 
 impl AnyGun {
-    /// Place of this gun among the kinds: 0 pistol, 1 carbine.
+    /// Place of this gun among the kinds: 0 pistol, 1 carbine, 2 shotgun.
     pub fn kind(&self) -> usize {
         match self {
             AnyGun::Pistol(_) => 0,
             AnyGun::Carbine(_) => 1,
+            AnyGun::Shotgun(_) => 2,
         }
     }
 
     /// Parts of a kind of gun in the order of its spec.
     pub fn parts_of(kind: usize) -> &'static [Part] {
-        [Pistol::PARTS, Carbine::PARTS][kind]
+        [Pistol::PARTS, Carbine::PARTS, Shotgun::PARTS][kind]
     }
 
     pub fn json(&self) -> &'static str {
@@ -196,9 +240,14 @@ impl AnyGun {
                 let g = Pistol::new(s.clone(), seed).with_magazine(Magazine::loaded(&s, rounds, seed)).with_hammer_cocked();
                 if rounds > 0 { g.with_chambered(live) } else { g }.into()
             }
-            _ => {
+            1 => {
                 let s = Arc::new(CarbineSpec::new());
                 let g = Carbine::new(s.clone(), seed).with_magazine(CarbineMagazine::loaded(&s, rounds, seed)).with_hammer_cocked();
+                if rounds > 0 { g.with_chambered(live) } else { g }.into()
+            }
+            _ => {
+                let s = Arc::new(ShotgunSpec::new());
+                let g = Shotgun::new(s, seed).with_shells(rounds, seed).with_hammer_cocked();
                 if rounds > 0 { g.with_chambered(live) } else { g }.into()
             }
         }
@@ -206,7 +255,7 @@ impl AnyGun {
 }
 
 /// Specs of the guns in the order of their kinds.
-pub const JSON: [&str; 2] = [PISTOL_JSON, CARBINE_JSON];
+pub const JSON: [&str; 3] = [PISTOL_JSON, CARBINE_JSON, SHOTGUN_JSON];
 
 impl From<Pistol> for AnyGun {
     fn from(g: Pistol) -> Self {
@@ -217,6 +266,12 @@ impl From<Pistol> for AnyGun {
 impl From<Carbine> for AnyGun {
     fn from(g: Carbine) -> Self {
         AnyGun::Carbine(g)
+    }
+}
+
+impl From<Shotgun> for AnyGun {
+    fn from(g: Shotgun) -> Self {
+        AnyGun::Shotgun(g)
     }
 }
 
@@ -298,6 +353,12 @@ impl Mechanism for AnyGun {
     }
     fn offer(&mut self, mag: AnyMagazine, pos: DVec3, rot: DQuat, vel: DVec3) -> Result<(), AnyMagazine> {
         each!(self, g => g.offer(mag, pos, rot, vel))
+    }
+    fn offer_round(&mut self, round: Round, pos: DVec3, rot: DQuat, vel: DVec3) -> bool {
+        each!(self, g => Mechanism::offer_round(g, round, pos, rot, vel))
+    }
+    fn round_in_port(&self) -> Option<(DVec3, DQuat, DVec3)> {
+        each!(self, g => Mechanism::round_in_port(g))
     }
 }
 
