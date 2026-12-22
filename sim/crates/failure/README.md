@@ -46,6 +46,10 @@ Fill in these fields of `Hit` when they apply.
 - `grain` is the direction of wood fibres, cardboard flutes or cloth warp.
 - `cell` is the rectangle of the tile that was struck. Without it, the crate assumes 200 mm tiles.
 - `sound` is the strength left, 1 for whole material. For a pane, pass `Pane::soundness()`.
+- `bonds` is what a thin coat is stuck to, nearest first. The coats then break as one solid, and `probe` must answer for all of them.
+- `edges` is where the face ends in open air within about 8 cm. A break that reaches an edge takes the corner off.
+- `arris` is the way a corner runs, when the bullet struck the narrow bevel along it.
+- `wrap` is the skin of a sack, when the material is loose stuff inside one.
 
 A `Response` holds everything the caller applies.
 
@@ -66,11 +70,13 @@ A `Response` holds everything the caller applies.
 
 A `Scar` is small and clones with the world. `Scar::geometry()` rebuilds its triangles from the seed. Call it once per scar and cache the result, because it costs up to 0.8 ms.
 
-- Cut `cut_front` out of the entry face and `cut_back` out of the far face. Then draw `mesh` in the gap. Its rim meets both outlines.
+- Take every outline in `cuts` out of the face it lies on, then draw `mesh` in the gap. Its rim meets the outlines. The entry face comes first, and the far face last when `scar.back` is there. The others are faces round a corner.
 - `open` is the clear hole that light passes through. It is empty when nothing passes.
-- `mesh.layer` names what each vertex shows: torn paper, crushed powder, bare metal, copper, lead, split wood. `mesh.amount` is the coverage of a smear or a crack.
+- `mesh.layer` names what each vertex shows: torn paper, crushed powder, bare metal, copper, lead, split wood. `mesh.amount` is the coverage of a smear or a crack. On the edge of a window shard it is how far the glass is crushed.
+- `mesh.sky` is the way light still gets to a vertex, as long as the share of it that does. `Mesh::shade` darkens a break that lies close behind another hole.
+- `scar.core` is what a shader needs to draw the inside finer than the mesh: the seed, the pit the nose crushed, how much lead and powder there is, and the coats from the face down.
 
-The outlines and the mesh use the entry frame, `scar.frame`. `cut_back` uses the frame stored in `scar.back`.
+The mesh uses the entry frame, `scar.frame`. Each cut brings its own frame.
 
 ## Break a pane
 
@@ -80,7 +86,7 @@ Tempered glass stores 220 J/m² at 10 mm and 100 MPa of surface compression. Tha
 
 The broken pane does not fall at once. Its dice lock together and take up slightly more room than whole glass, so the channel squeezes the pane and it bows. The lock wears off, joints begin to hinge, and the pane comes down from wherever it loses support. For a 2.0 × 2.4 m pane over ten seeds, 5 % had gone by 0.5 to 0.8 s and 95 % by 1.0 to 1.15 s. About 95 of the 730 clumps stay in the channel.
 
-Annealed glass uses the same state with other shards. Radial cracks run first, concentric ones join them, and the glass at the hole chips out. The rest of the pane usually stands.
+Annealed glass uses the same state with other shards. Radial cracks run first, concentric ones join them, and the glass at the hole chips out. The hole opens out like a cone on the side the bullet left by (`Dice::way`). The rest of the pane usually stands.
 
 Treat standing shards as static. A shard needs a rigid body only after it appears in `Shed::freed`. A pane that reports `settled()` costs nothing.
 

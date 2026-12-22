@@ -244,6 +244,13 @@ void main() {
   float pit = 1.0;
   if (vLayer != LAYER_FACE) {
     vec4 back = vec4(-vTurn.xyz, vTurn.w);
+#ifdef MAP
+    if (uMatId == MAT_BRICK) {
+      // The picture on the wall, blurred to about a centimetre, tells brick from mortar.
+      vec2 texels = vec2(textureSize(uMap, 0)); float dense = length(dFdx(vUv * texels)) / max(length(dFdx(vPos)), 1e-6);
+      vec3 wall = textureLod(uMap, vUv, log2(max(0.008 * dense, 1.0))).rgb; jointed = 1.0 - smoothstep(1.25, 1.55, wall.r / max(wall.g, 1e-3));
+    }
+#endif
     vec3 bump = layerSurface(s, fetchCore(vExtra.x), vLayer, vLocal, vSky.w, qrot(back, ng), qrot(back, vec3(0.0, 1.0, 0.0)));
     pit = s.ao;
     // Low sun would light one side of every grain and leave the other black, as if none stood in the way of the next.

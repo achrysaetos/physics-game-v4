@@ -162,6 +162,10 @@ impl World {
     fn edges(&self, c: u32, at: V3, h: &mut Hit) {
         if !stony(self.colliders[c as usize].mat) || h.material == Stuff::Tile { return; }
         let f = Frame::on(at, h.normal, V3::Y.cross(h.normal));
+        for (d, along) in [(f.u, f.v), (f.v, f.u)] {
+            let bevel = |d: V3| self.ray_out(c, at - h.normal * 1e-3, d).is_some_and(|(t, n)| t < 0.03 && (0.1..0.98).contains(&n.dot(h.normal)));
+            if bevel(d) && bevel(-d) { h.arris = along; }
+        }
         let mut n = 0;
         for d in [f.u, -f.u, f.v, -f.v] {
             // Past a bevel, if the edge was given one.
