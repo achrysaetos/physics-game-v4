@@ -111,7 +111,7 @@ fn main() {
         let c = if flag("fixed") { *look.get_or_insert(mid) } else { mid } + v3(num("dx", 0.0), num("dy", 0.0), num("dz", 0.0));
         let mut film = Film::new(cw, ch, c + v3(sin(yaw) * cos(tilt), sin(tilt), cos(yaw) * cos(tilt)) * far, c, fov);
         film.begin();
-        let l = v3(0.55, 0.55, 0.6).normalize();
+        let l = v3(num("lx", 0.55), num("ly", 0.55), num("lz", 0.6)).normalize();
         for (q, (meshes, cage)) in w.people.iter().zip(&meshes) {
             let bones = Skeleton::of(q, w);
             let mut view = vec![];
@@ -125,7 +125,7 @@ fn main() {
                 let mut top = 0.0f32;
                 let at: Vec<V3> = (0..m.v.len()).map(|i| {
                     let mut x = m.v[i];
-                    let left = { let t = ((x.0[0] + 0.03) / 0.06).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+                    let left = { let t = ((x.x() + 0.03) / 0.06).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
                     for (k, f) in m.folds.iter().enumerate() { if f.is_empty() { continue; } let w = folds[1][k] + (folds[0][k] - folds[1][k]) * left; x += f[i] * w; }
                     if let (Some((k, node, weight)), false) = (&m.sheet, nodes.is_empty()) {
                         let mut d = F3::ZERO;

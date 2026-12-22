@@ -51,7 +51,7 @@ export interface Surface {
   morph?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
   /** Blend targets of clothes: eight weights for the left half, eight for the right; normals follow positions in the texture. */
   /** Its place in the textures of `Drapery`. */
-  soft?: { row: number; on: THREE.IUniform<number> };
+  soft?: { row: number; on: THREE.IUniform<number>; crease: THREE.Texture; tiles: readonly [number, number] };
   folds?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
   /** Where this mesh's own 0..1 UV square sits in its person's blood sheet: x, y, size. */
   bloodTile?: readonly [number, number, number];
@@ -147,7 +147,7 @@ export class SurfaceFactory {
       uBase: base, uPerson: u(person), uKind: u(placement.kind === 'instanced' || placement.kind === 'slotted' ? placement.object : 0),
       uIndex: u(placement.kind === 'static' ? placement.id ?? 0 : 0), uBlood: this.blood(person), uBloodTile: u(new THREE.Vector3(...(s.bloodTile ?? [0, 0, 1]))),
       ...(s.folds ? { uFolds: u(s.folds.texture), uFoldRows: u(s.folds.rows), uFoldWeight: s.folds.weights } : {}),
-      ...(s.soft ? { uSoftRow: u(s.soft.row), uSoftOn: s.soft.on } : {}),
+      ...(s.soft ? { uSoftRow: u(s.soft.row), uSoftOn: s.soft.on, uCrease: u(s.soft.crease), uCreaseScale: u(new THREE.Vector2(...s.soft.tiles)) } : {}),
       uMorph: u(s.morph?.texture ?? null), uMorphRows: u(s.morph?.rows ?? 0), uMorphWeight: s.morph?.weights ?? u([0, 0, 0, 0, 0, 0, 0, 0]),
       ...(s.cutPlane ? { uCut: s.cutPlane, uCutWith: s.cutPlane } : s.cut ? { uCut: this.cutPlanes[s.cut], uCutWith: this.cutPlanes[s.cutWith ?? s.cut] } : {}),
     };

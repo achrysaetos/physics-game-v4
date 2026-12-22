@@ -10,7 +10,7 @@ import { BONE_NAMES, hullPerson, type FoldDrive, type PersonSpec } from './peopl
 import { Cls, instanced, Kind, type Batch, type Surface, type SurfaceFactory } from './surfaces';
 import type { PropCapsule } from './occluders';
 import type { PoseTable, Spring } from './poses';
-import { loadHang, type Drapery, type Hang } from './soft/hang';
+import { loadHang, tiles, type Drapery, type Hang } from './soft/hang';
 
 /** Bodies of one mesh that stood against a wall at the start: which wall, where they stood, and the plane that cuts them. */
 export interface Leaning { mesh: string; wall: CutGroup; home: THREE.Vector3[]; plane: THREE.IUniform<THREE.Vector4> }
@@ -166,12 +166,13 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   const specs = await Promise.all(world.people.map(personSpec));
   const art = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadGlb(`${base}people/${p}.glb`)] as const)));
   const hangs = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadHang(`${base}people/soft/${p}.hang`)] as const)));
+  const creases = await loadTexture(`${base}people/tex/crease.webp`, false);
   drapery.clear();
   const blood = new Map<number, BloodMesh[]>(), films: Loaded['films'] = [], folds: Loaded['folds'] = [];
   const faces = world.people.map(() => u([0, 0, 0, 0, 0, 0, 0, 0]));
   world.people.forEach((name, person) => {
     const root = art.get(name), spec = specs[person];
-    if (root) { const list: BloodMesh[] = []; blood.set(person, list); batches.push(...skinned(root, person, factory, id, faces[person]!, list, films, folds, detail, drapery, hangs.get(name) ?? null)); }
+    if (root) { const list: BloodMesh[] = []; blood.set(person, list); batches.push(...skinned(root, person, factory, id, faces[person]!, list, films, folds, detail, drapery, hangs.get(name) ?? null, creases)); }
     else if (spec) batches.push(factory.batch(hullPerson(spec), { mat: id('cloth'), ...blockoutLook('cloth'), cls: Cls.Cloth, sheen: 0.4 }, { kind: 'skinned', person }));
   });
 
@@ -179,7 +180,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, folds, leaning, grid: light?.grid ?? null };
 }
 
-function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], folds: Loaded['folds'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>, drapery: Drapery, hang: Hang | null): Batch[] {
+function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], folds: Loaded['folds'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>, drapery: Drapery, hang: Hang | null, creases: THREE.Texture | null): Batch[] {
   const list = meshes(root), side = Math.ceil(Math.sqrt(list.length));
   return list.flatMap((o, i) => {
     const m = o as THREE.SkinnedMesh, material = Array.isArray(m.material) ? m.material[0]! : m.material;
@@ -203,7 +204,7 @@ function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, 
       surface.bloodTile = tile; blood.push({ geometry: g, tile, skin: cls === Cls.Skin });
     }
     const sheet = hang?.find((s) => s.mesh === m.name && s.vertices === g.getAttribute('position').count);
-    if (sheet) surface.soft = drapery.add(person, sheet);
+    if (sheet && creases) surface.soft = { ...drapery.add(person, sheet), crease: creases, tiles: tiles(g) };
     const drive = m.userData.drive as FoldDrive | undefined;
     if (drive) {
       const weights: number[] = new Array(16).fill(0);

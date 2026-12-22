@@ -8,7 +8,7 @@ use crate::math::*;
 use crate::person::{Person, CHEST, PELVIS, SEGS};
 use crate::world::World;
 use bones::{fold_weights, Skeleton};
-use cage::Cage;
+use cage::{Cage, Sheet};
 use lanes::*;
 use layer::*;
 use parry3d_f64::bounding_volume::Aabb;
@@ -56,10 +56,11 @@ fn lean(p: &Person, w: &World) -> F3 {
 }
 
 /// Boxes a person's clothes may touch.
-fn solids(p: &Person, w: &World, bones: &Skeleton) -> Vec<Solid> {
+fn solids(p: &Person, w: &World) -> Vec<Solid> {
     let (mut lo, mut hi) = (V3::splat(1e9), V3::splat(-1e9));
     for s in 0..SEGS { let x = w.origin(p.seg[s]); lo = lo.min(x); hi = hi.max(x); }
-    let _ = bones;
+    let pelvis = p.seg[PELVIS];
+    let worn: Vec<u32> = w.holds.iter().filter(|h| h.alive && h.a == pelvis).map(|h| h.b).collect();
     let bb = Aabb::new(lo - V3::splat(0.25), hi + V3::splat(0.25));
     let mut near: Vec<u32> = vec![];
     w.around(&bb, |c| near.push(c));
@@ -69,7 +70,7 @@ fn solids(p: &Person, w: &World, bones: &Skeleton) -> Vec<Solid> {
         let col = &w.colliders[c as usize];
         let h = col.half.filter(|h| col.alive && h.min_element() > 0.008)?;
         let (at, k) = (w.collider_pose(col), &w.kin[col.body as usize]);
-        Some(Solid { frame: Frame::new(at.rotation, at.translation), half: [h.x as f32, h.y as f32, h.z as f32], vel: (k.v + k.w.cross(at.translation - k.x)).into(), spin: k.w.into() })
+        Some(Solid { frame: Frame::new(at.rotation, at.translation), half: [h.x as f32, h.y as f32, h.z as f32], vel: (k.v + k.w.cross(at.translation - k.x)).into(), spin: k.w.into(), worn: worn.contains(&col.body) })
     }).collect()
 }
 
@@ -111,28 +112,29 @@ impl Soft {
         if passed < if w.tick < self.brisk { BRISK } else { EASY } { return; }
         let dt = passed as f64 * h;
         let bones = Skeleton::of(p, w);
-        let solids = solids(p, w, &bones);
+        let solids = solids(p, w);
         let cage = self.cage.clone();
         let layers = Arc::make_mut(&mut self.layers);
-        let mut fastest = 0.0f32;
+        let (mut fastest, mut desk) = (0.0f32, Desk::default());
         let folds: Vec<_> = cage.sheets.iter().map(|s| s.drive.as_ref().map_or(Default::default(), |d| fold_weights(d, &bones.turns))).collect();
         let under = cage.sheets.iter().position(|s| s.name == "legs").map_or(Default::default(), |k| folds[k]);
         for (k, (l, s)) in layers.iter_mut().zip(&cage.sheets).enumerate() {
             let m = Moment { bones: &bones.frames, folds: folds[k], under, lean, dt: dt as f32, solids: &solids, flip: (w.tick / BRISK) & 1 == 0, fresh: self.fresh };
-            fastest = fastest.max(l.step(s, &m));
+            fastest = fastest.max(l.step(s, &m, &mut desk));
         }
         self.fresh = false;
         self.last = w.tick;
         self.calm = if fastest < 0.03 * 0.03 && stir < 0.5 * STIR * STIR { self.calm + dt } else { 0.0 };
         if self.calm > QUIET {
-            for (l, s) in layers.iter_mut().zip(&cage.sheets) { l.sleep(s, &bones.frames); }
+            for (l, s) in layers.iter_mut().zip(&cage.sheets) { l.crease = creases(s, &l.at); l.sleep(s, &bones.frames); }
             self.asleep = true;
             self.lean = lean;
         }
     }
 
-    /// For every node four words: offset and turn of the surface in rest space, and how much the cloth is drawn together, as
-    /// pairs of 16-bit fractions of `REACH`, 1 and 1.
+    /// For every node four words: offset of the surface in rest space, its turn, and the creases it has too little cage to show
+    /// (how much it is pushed together, times cosine and sine of twice the way it is, counted from `along`), as pairs of 16-bit
+    /// fractions of `REACH` and 1.
     pub fn show(&self, p: &Person, w: &World, o: &mut Vec<f32>) {
         let still = self.asleep && self.layers.iter().all(|l| l.at.iter().all(|d| d.square() < 1e-10));
         o.push(if still { 0.0 } else { self.cage.nodes() as f32 });
@@ -142,36 +144,30 @@ impl Soft {
         for (l, s) in self.layers.iter().zip(&self.cage.sheets) {
             let n = s.rest.len();
             let folds = bones.as_ref().and_then(|b| s.drive.as_ref().map(|d| fold_weights(d, &b.turns))).unwrap_or_default();
+            let rest: Vec<F3> = (0..n).map(|i| draped(s, i, &folds)).collect();
             let mut off = vec![F3::ZERO; n];
-            let mut rest = vec![F3::ZERO; n];
-            for i in 0..n {
-                rest[i] = draped(s, i, &folds);
-                off[i] = match &bones {
-                    Some(b) => { let f = Frame::blend(&b.frames, &s.bone[i], &s.weight[i]); f.undo(l.at[i] + l.vel[i] * late - f.point(rest[i])) }
-                    None => l.at[i],
-                };
+            let mut place = vec![F3::ZERO; s.held];
+            for i in 0..s.held {
+                let Some(b) = &bones else { off[i] = l.at[i]; continue };
+                place[i] = l.at[i] + l.vel[i] * late;
+                if i < s.free { let f = Frame::blend(&b.frames, &s.bone[i], &s.weight[i]); off[i] = f.undo(place[i] - f.point(rest[i])); }
             }
+            let crease = if self.asleep { l.crease.clone() } else { creases(s, &place) };
             let (mut was, mut now) = (vec![F3::ZERO; n], vec![F3::ZERO; n]);
             for t in &s.tri {
                 let [a, b, c] = t.map(|i| i as usize);
+                if a.min(b).min(c) >= s.free { continue; }
                 let (u, v) = (rest[b] - rest[a], rest[c] - rest[a]);
                 let (x, y) = (u.cross(v), (u + off[b] - off[a]).cross(v + off[c] - off[a]));
                 for i in [a, b, c] { was[i] += x; now[i] += y; }
             }
-            let mut drawn = vec![(0.0f32, 0.0f32); n];
-            for [i, j] in &s.pair {
-                let (i, j) = (*i as usize, *j as usize);
-                let r = rest[j] - rest[i];
-                let (a, b) = (r.len(), (r + off[j] - off[i]).len());
-                for k in [i, j] { drawn[k].0 += a; drawn[k].1 += b; }
-            }
             for i in 0..n {
+                let fold = crease.get(i).copied().unwrap_or_default();
                 let (a, b) = (was[i].unit(), now[i].unit());
                 let c = (2.0 * (1.0 + a.dot(b)).max(0.02)).sqrt();
-                let turn = a.cross(b) * (1.0 / c);
-                let tight = drawn[i].1 / drawn[i].0.max(1e-6) - 1.0;
-                let d = off[i] * (1.0 / REACH);
-                o.extend([[d.0[0], d.0[1]], [d.0[2], tight], [turn.0[0], turn.0[1]], [turn.0[2], 0.0]].map(pack));
+                let turn = if was[i].square() == 0.0 { F3::ZERO } else { a.cross(b) * (1.0 / c) };
+                let (d, turn) = ((off[i] * (1.0 / REACH)).array(), turn.array());
+                o.extend([[d[0], d[1]], [d[2], fold[0]], [turn[0], turn[1]], [turn[2], fold[1]]].map(pack));
             }
         }
     }
@@ -188,13 +184,32 @@ impl Soft {
             for i in 0..l.at.len() { let x = (l.at[i] - l.aim[i]).len(); if x > far.0 { far = (x, s.rest[i]); } }
             for v in &l.vel { fast = fast.max(v.len()); }
         }
-        format!("stretch {:.0} % at {:.2?}, fastest {fast:.2} m/s, farthest {:.1} cm at {:.2?}", over.0 * 100.0, &over.1.0[..3], far.0 * 100.0, &far.1.0[..3])
+        format!("stretch {:.0} % at {:.2?}, fastest {fast:.2} m/s, farthest {:.1} cm at {:.2?}", over.0 * 100.0, &over.1.array()[..3], far.0 * 100.0, &far.1.array()[..3])
     }
 
     pub fn eat(&self, mut f: impl FnMut(f64)) {
-        for l in self.layers.iter() { for v in l.at.iter().chain(&l.vel) { for k in 0..3 { f(v.0[k] as f64); } } }
+        for l in self.layers.iter() { for v in l.at.iter().chain(&l.vel) { for k in 0..3 { f(v.array()[k] as f64); } } }
     }
 }
+
+/// How much the cloth at every node is pushed together, and which way, from where the nodes are.
+fn creases(s: &Sheet, at: &[F3]) -> Vec<[f32; 2]> {
+    let mut e = vec![[0.0f32; 3]; s.held];
+    for ((p, h), g) in s.pair.iter().zip(&s.chord).zip(&s.tell) {
+        let p = p.map(|i| i as usize);
+        let x = (at[p[1]] - at[p[0]]).len() / h - 1.0;
+        for k in 0..2 { for c in 0..3 { e[p[k]][c] += g[k][c] * x; } }
+    }
+    e.iter().map(|[x, y, z]| {
+        let (mean, half) = (0.5 * (x + y), 0.5 * (x - y));
+        let r = (half * half + z * z).sqrt();
+        // Pushed together evenly from all sides it has no way to choose.
+        let much = (r - mean - EVEN).clamp(0.0, 1.0) / (r + 0.02);
+        [-half * much, -z * much]
+    }).collect()
+}
+/// Cloth this much shorter than at rest still lies smooth.
+const EVEN: f32 = 0.02;
 
 /// Farthest offset a view can say, m.
 pub const REACH: f32 = 0.5;

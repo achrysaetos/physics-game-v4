@@ -18,6 +18,7 @@ import weights as Wt
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = f"{HERE}/../../../web/public/assets/people/soft"
 RAW = "/tmp/people/soft"
+HABIT = .1
 # areal density kg/m2, bending rigidity N m
 FABRIC = {"shirting": (.16, 1.1e-5), "twill": (.24, 2.2e-5), "denim": (.42, 6e-5), "canvas": (.34, 7e-5), "jersey": (.18, 6e-6), "fleece": (.32, 3e-5)}
 REACH = 8           # cage nodes a drawn vertex hangs on
@@ -212,11 +213,13 @@ def cage(pid, name, m, solid, cover, tucked, fabric):
     # the hem or the ankles, the neck or the belt
     y = s.v[:, 1]
     span = y[s.rim]
+    # whoever is looked at from nearest gets the finest cage
+    fine = .72 if pid == "shooter" else 1.
     base = .024 * sleeve + (.034 if name == "top" else .036) * (1 - sleeve)
     slack = s.blur(gap, 8)
-    h = base * (1.45 - .45 * smooth(slack, .004, .012))
+    h = fine * base * (1.45 - .45 * smooth(slack, .004, .012))
     if name == "top" and not tucked:
-        h = np.minimum(h, .028 + .1 * np.maximum(y - y.min() - .06, 0))
+        h = np.minimum(h, fine * .028 + .1 * np.maximum(y - y.min() - .06, 0))
     nodes, rim, metric = scatter(s, h)
     n = len(nodes)
     _, _, src = dijkstra(metric, indices=nodes, min_only=True, return_predecessors=True)
@@ -263,26 +266,47 @@ def cage(pid, name, m, solid, cover, tucked, fabric):
         c, ci = cKDTree(cover.p).query(x)
         pinned |= (c < .03) & (((cover.p[ci] - x) * normal).sum(1) > -.004) & (sleeve[nodes] < .3)
     hold = 1 - smooth(s.blur(gap, 3)[nodes], .0045, .012)
+    # cloth that lies tight on the skin goes with it
+    cuff = (sleeve[nodes] > .5) & (dijkstra(s.graph, indices=s.rim, min_only=True, limit=.09)[nodes] < .07)
+    pinned |= (hold > .9) & ~cuff
+    # the ones that move come first, then the ones they pull on, then those nobody asks about
+    a, b = pairs.T
+    beside = np.zeros(n, bool)
+    beside[a[~pinned[b]]] = beside[b[~pinned[a]]] = True
+    order = np.lexsort((np.arange(n), np.where(~pinned, 0, np.where(beside, 1, 2))))
+    free, held = int((~pinned).sum()), int((~pinned | beside).sum())
+    new = np.argsort(order)
+    pairs, tri = np.sort(new[pairs], 1), new[tri]
+    live = pairs[:, 0] < free
+    pairs, length, chord = pairs[live], length[live], chord[live]
+    o = np.lexsort(pairs.T[::-1])
+    pairs, length, chord = pairs[o], length[o], chord[o]
+    nodes, far, x, inn, facing, normal, axis, radius, room, hold, over, cuff = (q[order] for q in (nodes, far, x, inn, facing, normal, axis, radius, room, hold, over, cuff))
     # tension left by the cloth that hangs below, and the stiffness against bending at the cage's own scale
     low = s.rim[(y[s.rim] < y[s.rim].max() - .25)]
     hang = np.minimum(dijkstra(s.graph, indices=low, min_only=True), 1.)[nodes]
     c2 = 9.81 * hang + .3
-    deg = np.bincount(pairs.ravel(), minlength=n)
+    deg = np.maximum(np.bincount(pairs.ravel(), minlength=n), 4)
     a, b = pairs.T
     pull = (.5 * (c2[a] + c2[b]) + bend / rho * (np.pi / (2 * length)) ** 2) * 8 / (deg[a] + deg[b]) / length ** 2
+    # the shape it hangs in is only a habit; what keeps cloth together is its length
+    pull *= HABIT
     folds = np.zeros((TARGETS, n, 3))
     for k, f in enumerate(m["folds"]):
         folds[k] = f[s.source][nodes]
     hangs = bind(m, s, nodes, far)
     bone, weight = Wt.top4(solid.w[inn])
+    own = np.argsort(-W[nodes], 1)
+    # a cuff slides on the wrist; it is not torn open by the hand that bends
+    bone[cuff], weight[cuff] = J[nodes][cuff], W[nodes][cuff]
     moved = np.flatnonzero(over)
-    print(f"{pid} {name}: {len(s.v)} vertices, {n} nodes ({rim} on rims, {pinned.sum()} pinned), {len(pairs)} edges, spacing {np.median(length)*100:.1f} cm, "
+    print(f"{pid} {name}: {len(s.v)} vertices, {n} nodes ({rim} on rims, {free} free, {held - free} beside them), {len(pairs)} edges, spacing {np.median(length)*100:.1f} cm, "
           f"gap {np.quantile(gap[nodes], [.1, .5, .9]).round(3)}, room {np.quantile(room, [.1, .5, .9]).round(3)}, wave {np.sqrt(np.quantile(c2, [.1, .9])).round(1)} m/s, degree {deg.min()}..{deg.max()}", flush=True)
-    return dict(name=name, drive=m["drive"], count=n, edges=len(pairs), rho=rho, vertices=len(m["v"]),
+    return dict(name=name, drive=m["drive"], count=n, free=free, held=held, edges=len(pairs), rho=rho, vertices=len(m["v"]),
                 arrays=dict(rest=x, normal=normal, axis=axis, radius=radius, room=room,
-                            back=P[inn], back_normal=facing, back_bone=bone, back_weight=weight, back_moved=moved, back_folds=solid.folds[inn[moved]].reshape(-1, 3), pinned=pinned.astype(np.float32),
+                            back=P[inn], back_normal=facing, back_bone=bone, back_weight=weight, back_moved=moved, back_folds=solid.folds[inn[moved]].reshape(-1, 3),
                             grip=(2 * np.pi * 9) ** 2 * hold + (2 * np.pi * .7) ** 2, loss=70 * hold + 2.5, tri=tri,
-                            bone=J[nodes], weight=W[nodes], folds=folds.reshape(-1, 3), pair=pairs, length=length, pull=pull)), hangs, dict(sheet=s, nodes=nodes, tri=tri)
+                            bone=np.take_along_axis(J[nodes], own, 1), weight=np.take_along_axis(W[nodes], own, 1), folds=folds.reshape(-1, 3), pair=pairs, length=length, chord=chord, pull=pull)), hangs, dict(sheet=s, nodes=nodes, tri=tri)
 
 
 def bind(m, s, nodes, far):

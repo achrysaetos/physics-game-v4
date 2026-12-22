@@ -20,6 +20,8 @@ pub struct Back {
     pub weight: [f32; 4],
     /// Offsets of the blend targets of what it belongs to, when that has any.
     pub folds: Option<Box<[F3; TARGETS]>>,
+    /// Its weights are the node's own, near enough.
+    pub same: bool,
 }
 
 /// One layer of soft stuff over the bones: a garment, or skin. All arrays but the edges have one entry a node, in rest space.
@@ -30,17 +32,22 @@ pub struct Sheet {
     pub bone: Vec<[u32; 4]>,
     pub weight: Vec<[f32; 4]>,
     pub back: Vec<Back>,
-    /// Pull back to the skinned place, 1/s2, and loss of speed relative to it, 1/s. Infinite pull: the node is sewn on.
+    /// Nodes that move, and those plus the ones they pull on. The rest go with the skin and nobody asks where they are.
+    pub free: usize,
+    pub held: usize,
+    /// Pull back to the skinned place, 1/s2, and loss of speed relative to it, 1/s.
     pub grip: Vec<f32>,
     pub loss: Vec<f32>,
-    pub pinned: Vec<bool>,
     /// Drag of the air per speed, 1/m.
     pub drag: f32,
     pub pair: Vec<[u32; 2]>,
-    /// Length of the cloth between the two, m.
+    /// Length of the cloth between the two, and how near they hang at rest, folds and all, m.
     pub length: Vec<f32>,
-    /// Pull of a difference in displacement, 1/s2.
-    pub pull: Vec<f32>,
+    pub chord: Vec<f32>,
+    /// Pull of a difference in displacement, 1/s2, and the loss of one in speed, 1/s.
+    pub pull: Vec<[f32; 2]>,
+    /// What a strain of each edge says about the strain of the cloth at its two ends: along `along(normal)`, across it, and between.
+    pub tell: Vec<[[f32; 3]; 2]>,
     pub tri: Vec<[u32; 3]>,
     /// Offsets of the blend targets, `TARGETS` a node.
     pub folds: Vec<F3>,
@@ -60,7 +67,7 @@ pub struct Cage { pub person: String, pub sheets: Vec<Sheet> }
 #[derive(Deserialize)]
 struct Head { person: String, sheets: Vec<HeadSheet>, places: HashMap<String, [usize; 2]> }
 #[derive(Deserialize)]
-struct HeadSheet { name: String, count: usize, edges: usize, rho: f64, drive: Option<Drive> }
+struct HeadSheet { name: String, count: usize, free: usize, held: usize, edges: usize, rho: f64, drive: Option<Drive> }
 
 impl Cage {
     pub fn read(b: &[u8]) -> Option<Cage> {
@@ -82,27 +89,54 @@ impl Cage {
             let folds = (0..h.count * TARGETS).map(|i| folds[(i % TARGETS) * h.count + i / TARGETS]).collect();
             let [at, normal, axis] = [points("back")?, points("back_normal")?, points("axis")?];
             let (bone, weight, moved, radius, room) = (quads("back_bone")?, floats4("back_weight")?, points("back_folds")?, floats("radius")?, floats("room")?);
+            let (own_bone, own_weight) = (quads("bone")?, floats4("weight")?);
             let dressed = words(k, "back_moved")?;
             let back = (0..h.count).map(|i| {
-                Back { at: at[i], normal: normal[i], axis: axis[i], radius: radius[i], room: room[i], bone: bone[i], weight: weight[i], folds: dressed.iter().position(|&d| d as usize == i).map(|p| Box::new(std::array::from_fn(|t| moved[p * TARGETS + t]))) }
+                let share = |b: u32, j: &[u32; 4], w: &[f32; 4]| (0..4).filter(|&k| j[k] == b).map(|k| w[k]).sum::<f32>();
+                let apart: f32 = own_bone[i].iter().chain(&bone[i]).map(|&b| (share(b, &own_bone[i], &own_weight[i]) - share(b, &bone[i], &weight[i])).abs()).sum();
+                Back { same: apart < 0.12, at: at[i], normal: normal[i], axis: axis[i], radius: radius[i], room: room[i], bone: bone[i], weight: weight[i], folds: dressed.iter().position(|&d| d as usize == i).map(|p| Box::new(std::array::from_fn(|t| moved[p * TARGETS + t]))) }
             }).collect();
-            let s = Sheet {
+            let mut s = Sheet {
                 name: h.name.clone(), rest: points("rest")?, normal: points("normal")?, bone: quads("bone")?, weight: floats4("weight")?, back,
-                grip: floats("grip")?, loss: floats("loss")?, pinned: floats("pinned")?.iter().map(|p| *p > 0.5).collect(),
+                grip: floats("grip")?, loss: floats("loss")?, free: h.free, held: h.held,
                 drag: (0.5 * 1.2 * 1.3 / h.rho) as f32,
-                pair: words(k, "pair")?.chunks_exact(2).map(|c| [c[0], c[1]]).collect(), length: floats("length")?, pull: floats("pull")?,
-                tri: words(k, "tri")?.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(), folds, drive: h.drive.clone(),
+                pair: words(k, "pair")?.chunks_exact(2).map(|c| [c[0], c[1]]).collect(), length: floats("length")?, chord: floats("chord")?, pull: floats("pull")?.iter().map(|k| [*k, 0.6 * k.sqrt()]).collect(),
+                tell: vec![], tri: words(k, "tri")?.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(), folds, drive: h.drive.clone(),
             };
             let n = h.count as u32;
-            let sound = s.rest.len() == h.count && s.bone.len() == h.count && s.pair.len() == h.edges
+            let sound = h.free <= h.held && h.held <= h.count && s.pair.iter().all(|p| p[0] < h.free as u32 && p[1] < h.held as u32) && s.rest.len() == h.count && s.bone.len() == h.count && s.pair.len() == h.edges
                 && s.pair.iter().flatten().chain(s.tri.iter().flatten()).all(|&i| i < n) && s.bone.iter().flatten().all(|&i| (i as usize) < BONES);
             if !sound { return None; }
+            s.tell = tellers(&s);
             sheets.push(s);
         }
         Some(Cage { person: head.person, sheets })
     }
 
     pub fn nodes(&self) -> usize { self.sheets.iter().map(|s| s.rest.len()).sum() }
+}
+
+/// The direction in a surface that its creases are counted from, the same rule as in surface.vert.glsl.
+pub fn along(n: F3) -> F3 { let y = F3::new(0.0, 1.0, 0.0); (y - n * n.dot(y)).unit() }
+
+/// Least squares over the edges at each node: the even strain in its plane that explains theirs best.
+fn tellers(s: &Sheet) -> Vec<[[f32; 3]; 2]> {
+    let parts = |i: usize, j: usize| {
+        let (n, r) = (s.normal[i], s.rest[j] - s.rest[i]);
+        let t = along(n);
+        let (a, b) = (r.dot(t), r.dot(n.cross(t)));
+        let l = (a * a + b * b).max(1e-12);
+        [a * a / l, b * b / l, 2.0 * a * b / l].map(f64::from)
+    };
+    let mut m = vec![crate::math::M3::IDENTITY * 0.15; s.rest.len()];
+    for p in &s.pair {
+        for [i, j] in [[p[0], p[1]], [p[1], p[0]]] {
+            let g = crate::math::V3::from_array(parts(i as usize, j as usize));
+            m[i as usize] += crate::math::M3::from_cols(g * g.x, g * g.y, g * g.z);
+        }
+    }
+    let m: Vec<_> = m.iter().map(|m| m.inverse()).collect();
+    s.pair.iter().map(|p| [[p[0], p[1]], [p[1], p[0]]].map(|[i, j]| (m[i as usize] * crate::math::V3::from_array(parts(i as usize, j as usize))).as_vec3().to_array())).collect()
 }
 
 pub fn segment(name: &str, side: &str) -> usize {

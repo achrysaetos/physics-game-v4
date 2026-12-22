@@ -29,6 +29,24 @@ export async function loadHang(url: string): Promise<Hang | null> {
   });
 }
 
+/** Side of the tile assets/people/build/crease.py makes, m. */
+const TILE = 0.3;
+
+/** How many tiles of creases one unit of `uv` spans both ways, from the triangles in the middle of the range. */
+export function tiles(g: THREE.BufferGeometry): readonly [number, number] {
+  const p = g.getAttribute('position'), t = g.getAttribute('uv'), index = g.index!, found: [number, number][] = [];
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  for (let i = 0; i + 2 < index.count; i += 3 * 17) {
+    const [x, y, z] = [index.getX(i), index.getX(i + 1), index.getX(i + 2)] as const;
+    a.fromBufferAttribute(p, x); b.fromBufferAttribute(p, y).sub(a); c.fromBufferAttribute(p, z).sub(a);
+    const [u1, v1, u2, v2] = [t.getX(y) - t.getX(x), t.getY(y) - t.getY(x), t.getX(z) - t.getX(x), t.getY(z) - t.getY(x)], det = u1 * v2 - u2 * v1;
+    if (Math.abs(det) < 1e-9) continue;
+    found.push([a.copy(b).multiplyScalar(v2).addScaledVector(c, -v1).length() / Math.abs(det), a.copy(c).multiplyScalar(u1).addScaledVector(b, -u2).length() / Math.abs(det)]);
+  }
+  const middle = (k: 0 | 1) => found.map((f) => f[k]).sort((q, r) => q - r)[found.length >> 1] ?? TILE;
+  return [middle(0) / TILE, middle(1) / TILE];
+}
+
 /** Turns the nodes the simulation moves into an offset and a turn for every drawn vertex, now and in the last picture. */
 export class Drapery {
   readonly uniforms = { uSoft: u<THREE.Texture | null>(null), uSoftTurn: u<THREE.Texture | null>(null), uSoftWas: u<THREE.Texture | null>(null) };
