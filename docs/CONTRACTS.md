@@ -5,12 +5,12 @@ Read `docs/BRIEF.md` first. This file fixes what the parts share so they can be 
 ## Machine and working rules
 
 - 4 vCPUs, 15 GB RAM, no GPU, shared by every agent. Run anything that takes more than about 20 s of CPU through `tools/heavy.sh <cmd>`. It takes one of two slots and lowers priority. Never run two heavy jobs yourself. Never use `make -j` above 2 or Cycles above 2 threads outside a slot.
-- Do not start other agents.
+- Threads with their own machine follow `docs/briefs/README.md` for machine use, helpers and pushing.
 - Blender is the `bpy` 5.3 module in `/opt/bl/bin/python`. PyTorch CPU, numpy, scipy and pillow are in `/opt/tr/bin/python`. Rust has the `wasm32-unknown-unknown` target. Node 22 and Playwright with Chromium are installed. Headless WebGL2 works through SwiftShader.
 - Reachable: pypi, npm, crates.io, huggingface, polyhaven, ambientcg, download.blender.org, files2.makehumancommunity.org. GitHub repositories other than this one are out of scope. Do not read them.
 - Only use assets whose license allows redistribution in this repo (CC0, CC-BY with credit, MIT, Apache). Record each in `assets/LICENSES.md` (name, source URL, license, where used).
 - Put raw downloads in `/tmp/dl/<agent>/`, never in the repo. Commit scripts and final runtime assets only. Total runtime assets stay under 150 MB, no single file above 25 MB.
-- Commit only your own paths with `tools/commit.sh "message" path...`. It takes a lock. Do not push, rebase, stash, checkout or reset.
+- Commit only your own paths with `tools/commit.sh "message" path...`. It takes a lock. Do not push, rebase, stash, checkout or reset on the lead's machine.
 - Judge your work by looking at rendered pictures (Read the PNG) or listening evidence (spectrograms, waveforms), never by the code. Compare with real reference you know or can find. Iterate until you cannot name an obvious flaw, then report what still falls short, plainly.
 - Comments only for a non-obvious why.
 
