@@ -34,6 +34,15 @@ def barrel_seat():
     return [rod("z", (0, 0), 14.4, 5.4, FRONT + 1, n=96), rod("z", (0, 0), 13.05, d.chamber.ext_z - 0.1, FRONT + 1, n=96)]
 
 
+def wedge(z, x):
+    """Deflector: a forged ramp that climbs from the wall to a flat pad, its flanks leaning in, its face to the port upright."""
+    x0 = WALL - 2
+    ramp = prism("y", outline([(-x0, z), (-x0, z - 34), (-WALL, z - 31, 8), (-x, z - 11, 5), (-x, z, 1.6)], 8), -14, 16)
+    side = prism("x", outline([(z - 34, -0.6), (z - 13, -5.6, 6), (z, -5.6, 1.4), (z, 9.4, 1.4), (z - 13, 9.4, 6), (z - 34, 4.2)], 8), -x - 1, -x0 + 1)
+    lean = prism("z", outline([(-x0, 11.4), (-x0, -7.6), (-x, -3.0, 2.6), (-x, 6.6, 2.6)], 8), z - 40, z + 1)
+    return ramp & side & lean
+
+
 def upper():
     side = outline([(WALL, SPLIT, 0.5), (WALL, 9.0, 7.0), (11.8, 27.6, 3.0), (-11.8, 27.6, 3.0), (-WALL, 9.0, 7.0), (-WALL, SPLIT, 0.5)], 14)
     s = prism("z", side, REAR, FRONT, 0.6)
@@ -41,9 +50,7 @@ def upper():
     # Deflector behind the port, and the ears of the cover's hinge.
     dz = d.port.deflector_z
     out = d.port.deflector_x
-    line = spline([(dz - 30, 8.0), (dz - 22, 11.4), (dz - 13, 16.0), (dz - 6.5, 19.3), (dz - 3.0, 20.0), (dz - 1.0, 19.6), (dz - 0.2, 18.2)], 6)
-    wedge = lathe("z", [(dz - 30, 0), *line, (dz - 0.2, 0)], (0, 0), 120)
-    s = s + wedge.mapped(lambda v: v * [1, 0.62, 1] + [out + 20.0, 0.8, 0])
+    s = s + wedge(dz - 0.2, -out)
     cx, cy, cz = d.cover.pivot
     ears = [rod("z", (cx, cy), 1.9, a, b, 0.3, 28) for a, b in ((cz - 43.5, cz - 37.3), (cz + 35.4, cz + 39.5))]
     s = s + ears
@@ -67,7 +74,7 @@ def upper():
     cuts.append(prism("x", outline([(p.z_rear, p.y_low, 2.5), (p.z_front, p.y_low, 2.5), (p.z_front, p.y_high, 2.5), (p.z_rear, p.y_high, 2.5)], 6), -30, -8))
     # Long reliefs in the sides: a slim one behind on both, a tall one with slanted ends where the left has no port.
     for x in (1, -1):
-        cuts.append(prism("x", outline([(-168, 0.5, 2.6), (-114, 0.5, 2.6), (-114, 5.7, 2.6), (-168, 5.7, 2.6)], 8), *sorted((x * (WALL - 0.9), x * 20))))
+        cuts.append(prism("x", outline([(-168, 0.5, 2.6), (-121, 0.5, 2.6), (-121, 5.7, 2.6), (-168, 5.7, 2.6)], 8), *sorted((x * (WALL - 0.9), x * 20))))
     cuts.append(prism("x", outline([(-104, -5.8, 2.4), (6, -5.8, 2.4), (12, 5.8, 2.4), (-98, 5.8, 2.4)], 8), WALL - 0.8, 20))
     # Tooth for the latch of the charging handle.
     cuts.append(box(7, 20, 17.5, 40, REAR - 1, REAR + 3.2) - box(7, 14.6, 17.5, 26.4, REAR + 1.2, REAR + 4))
