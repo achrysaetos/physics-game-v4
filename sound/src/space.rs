@@ -343,6 +343,53 @@ enum Via {
     Board(usize),
 }
 
+/// A bullet faster than sound. Its shock leaves the whole line at one angle, so that every place, and
+/// every wall, hears it from its own point of the flight.
+#[derive(Clone, Copy)]
+pub struct Track {
+    pub from: V3,
+    pub dir: V3,
+    pub v: f32,
+    pub len: f32,
+    /// Length of the wave one metre off the line, s. That is where its signal is given.
+    pub wave: f32,
+}
+
+/// How a sound gets to a place: the point it leaves, how far, when it is there, how strong before walls and air.
+#[derive(Clone, Copy)]
+struct Way {
+    from: V3,
+    r: f32,
+    d: f32,
+    g: [f32; 4],
+}
+
+impl Track {
+    fn way(&self, to: V3, f: &[f32; 4]) -> Way {
+        let m = self.v / C;
+        let to_it = sub(to, self.from);
+        let along = dot(to_it, self.dir);
+        let off = len(sub(to_it, mul(self.dir, along)));
+        let s = along - off / (m * m - 1.0).sqrt();
+        // The wave does not end at a knife's edge where the flight begins and ends.
+        let within = |x: f32| (0.5 + x / 0.3).clamp(0.0, 1.0);
+        let on = within(s) * within(self.len - s);
+        let from = add(self.from, mul(self.dir, s.clamp(0.0, self.len)));
+        let r = len(sub(to, from)).max(0.12);
+        // Whitham: the peak falls with the power -3/4 of the distance, and the wave grows with the
+        // power 1/4. So tones longer than the wave lose only a quarter.
+        let g = f.map(|f| {
+            let x = (f * self.wave / 0.6).powi(2);
+            on * off.max(0.3).powf(-0.25 - 0.5 * x / (1.0 + x))
+        });
+        Way { from, r, d: s.clamp(0.0, self.len) / self.v + r / C, g }
+    }
+    fn nearest(&self, p: V3) -> f32 {
+        let s = dot(sub(p, self.from), self.dir).clamp(0.0, self.len);
+        len(sub(p, add(self.from, mul(self.dir, s))))
+    }
+}
+
 struct Image {
     via: Via,
     lobe: usize,
@@ -437,6 +484,9 @@ pub struct Emitter {
     pub pos: V3,
     at: V3,
     pub bore: Option<Bore>,
+    pub track: Option<Track>,
+    /// The point heard straight.
+    whence: V3,
     /// The straight way first.
     images: Vec<Image>,
     walls: [Send<1>; NODES],
@@ -470,6 +520,8 @@ impl Emitter {
             pos: [0.0; 3],
             at: [0.0; 3],
             bore: None,
+            track: None,
+            whence: [0.0; 3],
             images: Vec::with_capacity(80),
             walls: [Send::NONE; NODES],
             late: [[Send::NONE; STEPS.len()]; LOBES],
@@ -504,6 +556,7 @@ impl Emitter {
         self.pos = pos;
         self.at = pos;
         self.bore = bore;
+        self.track = None;
         self.live = true;
         self.last_loud = t;
         self.split = [Split::default(); 2];
@@ -575,6 +628,23 @@ impl Emitter {
         (straight / C - (0.04 + 0.26 * s.scale) * s.scale).max(0.0)
     }
 
+    fn way(&self, src: V3, to: V3, f: &[f32; 4]) -> Way {
+        if let Some(t) = &self.track {
+            return t.way(to, f);
+        }
+        let r = len(sub(to, src)).max(0.12);
+        Way { from: src, r, d: r / C, g: [1.0 / r; 4] }
+    }
+
+    fn nearest(&self, src: V3, me: V3) -> f32 {
+        self.track.map_or(len(sub(src, me)), |t| t.nearest(me)).max(0.12)
+    }
+
+    /// When the middle of what it has to say is out: a flight goes on for a while.
+    fn middle(&self) -> f32 {
+        self.track.map_or(0.0, |t| 0.5 * t.len / t.v)
+    }
+
     /// Chooses the images worth hearing and works out what stands in their way, then what the room
     /// is owed beyond them.
     pub fn look(&mut self, s: &Now, field: &Field) {
@@ -587,15 +657,14 @@ impl Emitter {
         let (room, w) = (s.room, &field.bands);
         let me = room.clamp_inside(s.me.pos, 0.05);
         let src = room.clamp_inside(self.at, 0.01);
-        let straight = len(sub(src, me)).max(0.12);
+        let straight = self.nearest(src, me);
         let shift = self.shift(s, straight);
         let muzzle = self.bore.is_some();
 
         let mut list: Vec<(Via, [f32; 4], f32)> = Vec::with_capacity(160);
         // All that the first walls return before the time `soon`, mirrored or not.
-        let soon = STEPS[1] * field.hop * C;
+        let soon = STEPS[1] * field.hop + self.middle();
         let mut early = [0.0f32; 4];
-        let weight = |g: &[f32; 4], r: f32| (0..4).map(|b| (g[b] * (-w.air[b] * r).exp()).powi(2)).sum::<f32>() / (r * r);
         if room.open {
             list.push((Via::Walls([0, -1, 0]), w.mirror[2], 1.0));
         } else {
@@ -611,7 +680,8 @@ impl Emitter {
                             continue;
                         }
                         let via = Via::Walls([nx as i8, ny as i8, nz as i8]);
-                        let r = len(sub(mirrored(room, via, src), me));
+                        let way = self.way(src, seen_back(room, via, me), &w.f);
+                        let r = way.r;
                         let (mut g, mut all) = ([1.0f32; 4], [1.0f32; 4]);
                         for a in 0..3 {
                             let k = n[a];
@@ -622,8 +692,8 @@ impl Emitter {
                                 all[b] *= w.back[2 * a][b].powi(lo) * w.back[2 * a + 1][b].powi(hi);
                             }
                         }
-                        if r < soon {
-                            (0..4).for_each(|b| early[b] += all[b] * (-2.0 * w.air[b] * r).exp() / (r * r));
+                        if way.d < soon {
+                            (0..4).for_each(|b| early[b] += all[b] * (-2.0 * w.air[b] * r).exp() * way.g[b].powi(2));
                         }
                         if order > deep && !flutter {
                             continue;
@@ -631,8 +701,8 @@ impl Emitter {
                         for b in 0..4 {
                             g[b] *= (-w.thicket[b] * r).exp();
                         }
-                        let p = weight(&g, r) * straight * straight;
-                        if ((r / C - shift) as f64) < REACH - 0.01 && p > 1e-6 {
+                        let p = (0..4).map(|b| (g[b] * way.g[b] * (-w.air[b] * r).exp()).powi(2)).sum::<f32>() * straight * straight;
+                        if ((way.d - shift) as f64) < REACH - 0.01 && p > 1e-6 {
                             list.push((via, g, p));
                         }
                     }
@@ -646,11 +716,13 @@ impl Emitter {
         list.sort_by(|a, b| b.2.total_cmp(&a.2));
         list.truncate(if muzzle { 32 } else { 10 });
         for l in list.iter_mut() {
-            let open = clear_way(s, l.0, src, me, &w.f);
+            let from = self.way(src, seen_back(room, l.0, me), &w.f).from;
+            let open = clear_way(s, l.0, from, me, &w.f);
             (0..4).for_each(|b| l.1[b] *= open[b]);
         }
-        list.insert(0, (Via::Walls([0; 3]), room.obstruct(me, src, &w.f, s.mats, None), 0.0));
-        if !room.open {
+        let straight_on = self.way(src, me, &w.f).from;
+        list.insert(0, (Via::Walls([0; 3]), room.obstruct(me, straight_on, &w.f, s.mats, None), 0.0));
+        if !room.open && self.track.is_none() {
             list.extend(boards(s, src, me, &w.f));
         }
 
@@ -685,40 +757,55 @@ impl Emitter {
     fn owe(&mut self, s: &Now, field: &Field, src: V3, me: V3, early: [f32; 4], snap: bool) {
         let shift = self.lead;
         let w = &field.bands;
-        let edge = STEPS.map(|k| k * field.hop);
+        let middle = self.middle();
+        let edge = STEPS.map(|k| k * field.hop + middle);
         let slot = |t: f32| edge.iter().rposition(|e| t >= *e).unwrap_or(0);
-        let straight = len(sub(src, me)).max(0.12);
         let mut done = [[0.0f32; 4]; STEPS.len()];
         for i in self.images.iter().skip(1).filter(|i| !i.leaving) {
-            let r = len(sub(place(s.room, i.via, src), me));
+            let way = self.way(src, seen_back(s.room, i.via, me), &w.f);
             for b in 0..4 {
-                done[slot(r / C)][b] += (i.loss[b] * (-w.air[b] * r).exp() / r).powi(2);
+                done[slot(way.d)][b] += (i.loss[b] * (-w.air[b] * way.r).exp() * way.g[b]).powi(2);
             }
         }
         let mut first = f32::MAX;
+        // All that leaves the source, against the square of its signal.
+        let mut sent = [4.0 * std::f32::consts::PI; 4];
+        if self.track.is_some() {
+            sent = [1e-6; 4];
+        }
         for i in 0..NODES {
             let p = &field.patches[i];
-            let to = sub(p.c, src);
-            let r = len(to).max(0.1);
-            let falls = p.seen_from(src);
-            let open = s.room.obstruct(src, add(p.c, mul(p.n, 0.05)), &w.f, s.mats, None);
+            let way = self.way(src, p.c, &w.f);
+            let (to, r) = (sub(p.c, way.from), way.r);
+            let falls = match &self.track {
+                Some(t) => fall_on(t, p, &w.f),
+                None => [p.seen_from(src); 4],
+            };
+            if self.track.is_some() {
+                (0..4).for_each(|b| sent[b] += falls[b]);
+            }
+            let open = s.room.obstruct(way.from, add(p.c, mul(p.n, 0.05)), &w.f, s.mats, None);
             let (mut lobe, mut g) = (0, open[1] * (-w.air[1] * r).exp());
             if let Some(a) = self.bore {
                 let (l, k) = beam(a.gun, dot(a.dir, unit(to, a.dir)), w.f[1]);
                 (lobe, g) = (l, g * k);
             }
-            first = first.min(r / C);
+            if falls[1] > 0.0 {
+                first = first.min(way.d);
+            }
             let out = len(sub(p.c, me)) / C;
             for b in 0..4 {
-                done[slot(r / C + out)][b] += falls * open[b].powi(2) * w.spread[p.face][b] * field.seen[i] / (std::f32::consts::PI * p.area);
+                done[slot(way.d + out)][b] += falls[b] * open[b].powi(2) * w.spread[p.face][b] * field.seen[i] / (std::f32::consts::PI * p.area);
             }
             let x = &mut self.walls[i];
             if x.lobe != lobe && !snap {
                 x.g = [0.0];
             }
             x.lobe = lobe;
-            x.aim(s, (r / C - shift).max(0.0) as f64, [falls.sqrt() * g], snap);
+            // One gain for all bands: where most of a shock is.
+            x.aim(s, (way.d - shift).max(0.0) as f64, [falls[2].sqrt() * g], snap);
         }
+        let heard = self.way(src, me, &w.f).d;
         let mut level = [0.0f32; 4];
         for k in 0..STEPS.len() {
             // Sound takes `reach` from the patches to the ears, so it has to be on its way before.
@@ -726,9 +813,9 @@ impl Emitter {
             let mut g = [0.0f32; 4];
             for b in 0..4 {
                 let rate = w.decay[b];
-                let from = edge[k].max(straight / C);
+                let from = edge[k].max(heard);
                 let to = if k + 1 < STEPS.len() { edge[k + 1].max(from) } else { f32::MAX };
-                let mut whole = 4.0 * std::f32::consts::PI * C / s.room.volume / rate * ((-rate * from).exp() - (-rate * to).exp());
+                let mut whole = sent[b] * C / s.room.volume / rate * ((-rate * (from - middle)).exp() - (-rate * (to - middle)).exp());
                 let mut lacks = whole - done[k][b];
                 if k == 0 {
                     // So soon it is known which walls have answered; no mean over all places is needed.
@@ -738,7 +825,7 @@ impl Emitter {
                 let share = if whole > 1e-12 { (lacks / whole).clamp(0.0, 1.0) } else { 0.0 };
                 let more = (share - level[b]).max(0.0);
                 level[b] += more;
-                g[b] = (more * (-rate * start).exp()).sqrt() * w.lift[b];
+                g[b] = (more * (-rate * (start - middle)).exp() * sent[b] / (4.0 * std::f32::consts::PI)).sqrt() * w.lift[b];
             }
             for q in 0..self.rings.len() {
                 let to = match self.bore {
@@ -760,16 +847,21 @@ impl Emitter {
         let (room, w) = (s.room, &field.bands);
         let me = room.clamp_inside(s.me.pos, 0.05);
         let src = room.clamp_inside(self.at, 0.01);
-        let straight = len(sub(src, me)).max(0.12);
-        let shift = self.shift(s, straight);
+        let shift = self.shift(s, self.nearest(src, me));
+        self.whence = self.way(src, me, &w.f).from;
         self.images.retain(|i| !(i.leaving && i.path.silent()));
         let mut handed = Vec::new();
+        let track = self.track;
         for i in self.images.iter_mut() {
-            let img = place(room, i.via, src);
-            let to = sub(img, me);
-            let r = len(to).max(0.12);
-            let dir = unit(to, s.me.fwd);
-            let mut g = [0, 1, 2, 3].map(|b| i.loss[b] * (-w.air[b] * r).exp() / r);
+            let way = match &track {
+                Some(t) => t.way(seen_back(room, i.via, me), &w.f),
+                None => {
+                    let r = len(sub(place(room, i.via, src), me)).max(0.12);
+                    Way { from: src, r, d: r / C, g: [1.0 / r; 4] }
+                }
+            };
+            let dir = unit(sub(place(room, i.via, way.from), me), s.me.fwd);
+            let mut g = [0, 1, 2, 3].map(|b| i.loss[b] * (-w.air[b] * way.r).exp() * way.g[b]);
             let mut lobe = 0;
             if let Some(a) = self.bore {
                 let mut leave = mul(dir, -1.0);
@@ -786,7 +878,7 @@ impl Emitter {
                     (lobe, g[b]) = (l, g[b] * k);
                 }
             }
-            let d = (r / C - shift).max(0.0) as f64;
+            let d = (way.d - shift).max(0.0) as f64;
             if i.leaving {
                 g = [0.0; 4];
             } else if i.lobe != lobe {
@@ -847,7 +939,7 @@ impl Emitter {
         if !self.direct && self.notch.iter().flatten().chain(self.split.iter().flat_map(|s| s.0.iter().flatten())).all(|z| *z == 0.0) {
             return;
         }
-        let d = unit(sub(self.at, s.me.pos), s.me.fwd);
+        let d = unit(sub(self.whence, s.me.pos), s.me.fwd);
         let el = dot(d, s.me.up).clamp(-1.0, 1.0).asin();
         for e in 0..2 {
             let f = (7600.0 + 2700.0 * el + if e == 0 { 260.0 } else { -260.0 }).clamp(5200.0, 0.44 * s.sr);
@@ -885,6 +977,27 @@ fn mirrored(room: &Room, via: Via, src: V3) -> V3 {
         }
         room.lo[a] + k as f32 * size + if k.rem_euclid(2) == 1 { size - x } else { x }
     })
+}
+
+/// Where the listener stands as the source sees it by way of `via`: the same reflections taken back.
+fn seen_back(room: &Room, via: Via, me: V3) -> V3 {
+    match via {
+        Via::Walls(n) => mirrored(room, Via::Walls(n.map(|k| if k % 2 == 0 { -k } else { k })), me),
+        Via::Board(_) => place(room, via, me),
+    }
+}
+
+/// What of a flight's shock falls on a patch, per band, against the square of its signal.
+fn fall_on(t: &Track, p: &Patch, f: &[f32; 4]) -> [f32; 4] {
+    let mut sum = [0.0; 4];
+    for q in 0..16 {
+        let at = |k: usize| (k as f32 - 1.5) * 0.5;
+        let x = add(p.c, add(mul(p.u, at(q % 4)), mul(p.v, at(q / 4))));
+        let way = t.way(x, f);
+        let slant = dot(unit(sub(way.from, x), p.n), p.n).max(0.0);
+        (0..4).for_each(|b| sum[b] += way.g[b].powi(2) * slant * p.area / 16.0);
+    }
+    sum
 }
 
 fn board_normal(room: &Room, i: usize) -> V3 {
