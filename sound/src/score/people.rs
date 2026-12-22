@@ -17,8 +17,8 @@ type Tilt = [f32; WIDTHS];
 
 /// A heel coming down on a hard floor, and how each class grows with the speed of loading.
 /// Read off seven pairs of shoes walking on concrete.
-const SOLE_LOAD: Tilt = [-26.0, -8.0, -3.0, -13.0, -27.0, -35.0, -36.0, -40.0, -45.0, -51.0, -58.0, -66.0, -76.0];
-const SOLE_GROWS: Tilt = [1.0, 0.95, 0.85, 0.7, 0.4, 0.2, 0.15, 0.15, 0.15, 0.15, 0.15, 0.15, 0.15];
+const SOLE_LOAD: Tilt = [-26.0, -8.0, -3.0, -16.0, -28.0, -32.0, -32.0, -37.0, -44.0, -53.0, -61.0, -69.0, -79.0];
+const SOLE_GROWS: Tilt = [1.0, 0.95, 0.85, 0.6, 0.25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
 const SOLE_SLIP: Tilt = [-40.0, -30.0, -21.0, -12.0, -4.0, 0.0, -3.0, -16.0, -28.0, -38.0, -48.0, -57.0, -66.0];
 /// Weight arriving through flesh, and the slap of its surface and the cloth on it. Between
 /// the two lies the dip that falls on hard floors have at 250 to 500 Hz.
@@ -58,6 +58,26 @@ struct Touch {
     edge: f32,
     /// The patch of floor it is slipping over, in dB.
     patch: f32,
+    /// How far it has been dragged of late, m: rubber and cloth give that much before they slide.
+    shear: f32,
+    /// Lowest and highest load of late, and when it was last pressed.
+    span: (f32, f32),
+    seen: f64,
+}
+
+impl Touch {
+    /// The share of a change of load that is news. What has been pressed flat once is silent
+    /// until it is pressed harder, so a foot that only trembles in place makes no noise.
+    fn news(&mut self, t: f64, load: f32, more: f32, slip: f32) -> f32 {
+        let away = (t - self.seen - WINDOW).max(0.0) as f32;
+        self.seen = t;
+        let (lo, hi) = (self.span.0, self.span.1 * (-away / 0.06).exp());
+        let fresh = if more > 0.0 { (load - hi).clamp(0.0, more) } else { (load - lo).clamp(more, 0.0) };
+        // Old marks fade with time, and at once where the contact moves on to new floor.
+        let k = (WINDOW as f32 / 0.08 + slip * WINDOW as f32 / 0.01).min(1.0);
+        self.span = ((lo + k * (load - lo)).min(load), (hi + k * (load - hi)).max(load));
+        fresh + 0.12 * (more - fresh)
+    }
 }
 
 /// Who is where, and which body in the events belongs to whom.
@@ -148,7 +168,6 @@ impl Engine {
         let Contact { mine, foot, bare, body, other, other_mat, other_id } = self.contact(ids, mats);
         let load = p[0].abs().min(12_000.0);
         let more = p[2].clamp(-12_000.0, load);
-        let speed = more.abs() * 240.0 * if more > 0.0 { 1.0 } else { 0.2 };
         // The solver lets a planted foot creep, and a real one does not: slow slip counts for little.
         let slip = p[1].abs().min(8.0);
         let slip = slip * slip / (slip + 0.6);
@@ -159,11 +178,15 @@ impl Engine {
         if load - more < 1.0 {
             touch.edge = rng.gauss().clamp(-2.0, 2.0);
         }
+        touch.shear = touch.shear * (1.0 - WINDOW as f32 / 0.12) + slip * WINDOW as f32;
+        let slip = slip * (touch.shear / 0.015).min(1.0).powi(2);
         // Floors and walls are smoother here and rougher there, a finger's breadth apart.
         if rng.uni() < slip * WINDOW as f32 / 0.015 {
             touch.patch = 3.0 * rng.gauss().clamp(-2.0, 2.0);
         }
         let (edge, patch) = (touch.edge, from_db(touch.patch));
+        let more = touch.news(t, load, more, slip);
+        let speed = more.abs() * 240.0 * if more > 0.0 { 1.0 } else { 0.2 };
         let (rough, grit) = (rough(self.mats.name(other_mat)), grit(self.mats.name(other_mat)));
 
         let mut w = Work::none();
@@ -175,16 +198,18 @@ impl Engine {
             let r = speed / 65_000.0;
             let hard = if bare { shoe.hard } else { 0.1 };
             let heel = 0.020 * if bare { 1.0 } else { 0.35 };
+            // Fine crackle hardly grows with the blow, but the slightest pressing makes none.
+            let faint = 20.0 * (r / (r + 0.025)).max(1e-4).log10();
             let mut tilt = SOLE_LOAD;
             for (j, d) in tilt.iter_mut().enumerate() {
                 let bright = ((hard - 0.5) * 3.0 + 4.0 * edge) * ((j as f32 - 3.0) / 2.0).clamp(-1.0, 1.5);
-                *d += bright + shoe.tilt[j % 3] + 20.0 * SOLE_GROWS[j] * r.max(1e-6).log10();
+                *d += bright + shoe.tilt[j % 3] + 20.0 * SOLE_GROWS[j] * r.max(1e-6).log10() + faint;
             }
-            add_work(&mut w, &tilt, heel, 0.0, |f| speed / (45_000.0 / f).clamp(4.0, 500.0) + 0.08 * (f - 1000.0).max(0.0));
+            add_work(&mut w, &tilt, heel, 0.7, |f| speed / (45_000.0 / f).clamp(4.0, 500.0) + 0.08 * (f - 1000.0).max(0.0));
             if more > 0.0 {
                 let n = poisson(more / 420.0, rng);
                 for _ in 0..n {
-                    let f = rng.spread(0.5) * (230.0 + 260.0 * hard);
+                    let f = rng.spread(0.4) * (190.0 + 200.0 * hard);
                     knocks.push((f, heel * 1.3 * r.powf(0.85) * pareto(rng)));
                 }
             }
@@ -192,7 +217,7 @@ impl Engine {
                 let rub = 0.0065 * patch * (load.min(600.0) / 300.0).powf(0.6) * slip.powf(0.9) / 0.55 * rough;
                 add_work(&mut w, &SOLE_SLIP, rub, (1.0 - 0.4 * grit).min(0.95), |f| 0.35 * f * (load / 100.0).clamp(0.1, 1.0));
             }
-            w.creep = (0.9, 0.22);
+            w.creep = (0.9, 0.26);
             // Rubber grips a clean smooth floor and lets go hundreds of times a second.
             if grit < 0.5 && bare && shoe.hard < 0.6 && load > 120.0 && slip > 0.08 && rng.uni() < 1.6 * WINDOW as f32 {
                 let f = rng.log_range(700.0, 2200.0);
@@ -200,9 +225,9 @@ impl Engine {
             }
             // Grit lies in patches.
             let grit = grit * (0.3 + 1.4 * hash_place([at[0] * 0.12, 0.0, at[2] * 0.12]));
-            let n = poisson(grit * (more.abs() / 60.0 + load * slip / 500.0).min(6.0), rng);
+            let n = poisson(grit * (more.abs() / 40.0 + load * slip / 500.0).min(5.0), rng);
             for _ in 0..n {
-                knocks.push((rng.log_range(2200.0, 15_000.0), 0.0008 * (load / 300.0).clamp(0.02, 2.0).powf(0.4) * pareto(rng)));
+                knocks.push((rng.log_range(700.0, 13_000.0), 0.0028 * (load / 300.0).clamp(0.02, 2.0).powf(0.4) * pareto(rng)));
             }
         } else {
             if more > 0.0 && bare {
@@ -267,7 +292,7 @@ impl Engine {
         let i = self.fixed_body(id, mat, dims, at);
         let place = hash_place(at);
         let body = &mut self.bodies[i];
-        body.strike(t, 2.0 * WINDOW as f32, more * WINDOW as f32 * 0.02 * g, 0.0, 0.0, place, None);
+        body.strike(t, 2.0 * WINDOW as f32, more * WINDOW as f32 * 0.008 * g, 0.0, 0.0, place, None);
         for (f, _) in knocks.iter().filter(|k| k.0 < 1500.0) {
             let len = 1.5 / f;
             body.strike(t + rng.uni() as f64 * WINDOW, len, 0.07 * more * len * pareto(rng) * g, 0.0, 0.0, place, None);
@@ -278,7 +303,7 @@ impl Engine {
     /// one gain, so the hiss of the roll keeps its distance from the heel.
     fn drawn(&mut self, k: u64, t: f64, peak: f32) -> f32 {
         let touch = self.people.touches.entry(k).or_default();
-        touch.height = (touch.height * (-(t - touch.t).max(0.0) as f32 / 1.2).exp()).max(peak).max(2e-3);
+        touch.height = (touch.height * (-(t - touch.t).max(0.0) as f32 / 1.2).exp()).max(peak).max(0.012);
         touch.t = t;
         let h = touch.height;
         self.loud(h)
@@ -310,7 +335,7 @@ impl Engine {
         let (foot, bare) = (c.foot, c.bare);
         let who = self.people.owner(c.body, at);
         let shoe = Shoe::of(self.seed ^ who as u64);
-        let (pa, f) = if foot { (0.007 * v.powf(0.9) * (j / 0.4).powf(0.35), 700.0 + 1500.0 * shoe.hard) } else { (0.10 * v.powf(1.2) * (j / 2.0).powf(0.4), 900.0) };
+        let (pa, f) = if foot { (0.005 * v.powf(0.9) * (j / 0.4).powf(0.35), 500.0 + 1300.0 * shoe.hard) } else { (0.10 * v.powf(1.2) * (j / 2.0).powf(0.4), 900.0) };
         let pa = pa * if bare { 1.0 } else { 0.3 };
         if self.lost(at, pa) {
             return;

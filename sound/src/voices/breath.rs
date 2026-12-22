@@ -209,7 +209,7 @@ impl Breath {
         let hiss = 1.0e-3 * self.depth.powf(1.75) * (u / self.depth) * (1.0 + 0.4 * pain) * if going_out { 0.8 + 0.6 * open } else { 1.0 - 0.15 * open };
         let deep = 1.0e-3 * self.depth.powf(1.75);
         let speaks = self.voice_now(b.t);
-        let loud = if self.raw { 1.0 } else { law((3.0 * deep).max(4e-3).max(2.0 * speaks.map_or(0.0, |c| c.0.pa))) };
+        let loud = if self.raw { 1.0 } else { law((3.0 * deep).max(0.02).max(2.0 * speaks.map_or(0.0, |c| c.0.pa))) };
         self.wet(b, span, u, wet, loud, out);
 
         let (mut f0, mut pa, mut hard) = (self.base, 0.0, 0.0);
