@@ -172,12 +172,12 @@ impl Path {
     fn silent(&self) -> bool {
         self.g.iter().flatten().all(|g| g.abs() < 1e-7)
     }
-    /// Reads a block for each ear into the mixers and moves on.
-    pub fn hear(&mut self, ring: &[f32], size: usize, b: &Block, map: &TimeMap, to: &mut [Mixer; 2], ears: &mut Ears) {
-        let n = b.n as f64;
+    /// Reads a block for each ear into the mixers and moves on. Says whether there was anything to read.
+    pub fn hear(&mut self, ring: &Ring, b: &Block, map: &TimeMap, to: &mut [Mixer; 2], ears: &mut Ears) -> bool {
+        let (n, size) = (b.n as f64, ring.size());
         let (p, q) = (map.index(b.t - self.d), map.index(b.end() - self.d - self.dd * n));
         self.d += self.dd * n;
-        let old = map.w as f64 - p > (size - 4 * MAX_BLOCK) as f64;
+        let mute = map.w as f64 - p > (size - 4 * MAX_BLOCK) as f64 || ring.silent(p - 64.0, q);
         for e in 0..2 {
             let from = self.lag[e];
             self.lag[e] += self.dlag[e] * b.n as f32;
@@ -185,12 +185,13 @@ impl Path {
             for k in 0..4 {
                 self.g[e][k] += self.dg[e][k] * b.n as f32;
             }
-            if !old {
+            if !mute {
                 let (p, q) = (p - from as f64, q - self.lag[e] as f64);
                 let x = to[e].next(b.n, g, self.dg[e], &mut ears[e]);
-                glide(ring, size, p.min(map.w as f64 - 3.0), (q - p) / n, &mut x[..b.n]);
+                glide(&ring.x, size, p.min(map.w as f64 - 3.0), (q - p) / n, &mut x[..b.n]);
             }
         }
+        !mute
     }
 }
 
@@ -257,6 +258,40 @@ const COUNT: [f32; MAX_BLOCK] = {
 fn cubic(f: f32) -> [f32; 4] {
     let (a, b, c) = (f + 1.0, f - 1.0, f - 2.0);
     [-f * b * c / 6.0, 0.5 * a * b * c, -0.5 * a * f * c, a * f * b / 6.0]
+}
+
+/// What was sent, with a note of where there is anything to hear at all.
+pub struct Ring {
+    pub x: Vec<f32>,
+    loud: Vec<bool>,
+}
+
+impl Ring {
+    const PART: usize = 256;
+
+    pub fn new(size: usize) -> Self {
+        Ring { x: vec![0.0; size + GUARD], loud: vec![false; size / Self::PART] }
+    }
+    pub fn size(&self) -> usize {
+        self.x.len() - GUARD
+    }
+    pub fn clear(&mut self) {
+        self.x.fill(0.0);
+        self.loud.fill(false);
+    }
+    pub fn write(&mut self, at: usize, x: &[f32]) {
+        let size = self.size();
+        let any = x.iter().fold(0.0f32, |a, x| a.max(x.abs())) > 1e-6;
+        store(&mut self.x, size, at, x);
+        for k in at / Self::PART..=(at + x.len() - 1) / Self::PART {
+            let part = &mut self.loud[k % (size / Self::PART)];
+            *part = any || (*part && k * Self::PART < at);
+        }
+    }
+    fn silent(&self, p: f64, q: f64) -> bool {
+        let (from, to) = ((p.min(q) as usize - 16) / Self::PART, (p.max(q) as usize + 16) / Self::PART);
+        (from..=to).all(|k| !self.loud[k % self.loud.len()])
+    }
 }
 
 /// Reads a ring from position `p` on, `step` frames per frame.
@@ -349,7 +384,7 @@ impl<const B: usize> Send<B> {
             self.dg[b] = (g[b] - self.g[b]) / RAMP as f32;
         }
     }
-    fn give(&mut self, ring: &[f32], b: &Block, map: &TimeMap, out: &mut [[f32; MAX_BLOCK]]) {
+    fn give(&mut self, ring: &Ring, b: &Block, map: &TimeMap, out: &mut [[f32; MAX_BLOCK]]) {
         let n = b.n;
         let (g, dg) = (self.g, self.dg);
         let (p, q) = (map.index(b.t - self.d), map.index(b.end() - self.d - self.dd * n as f64));
@@ -363,16 +398,16 @@ impl<const B: usize> Send<B> {
                 (self.d, self.dd, self.g, self.dg) = (self.to, 0.0, self.goal, [0.0; B]);
             }
         }
-        if g.iter().chain(&self.g).all(|g| *g == 0.0) || map.w as f64 - p > (RING - 4 * MAX_BLOCK) as f64 {
+        if g.iter().chain(&self.g).all(|g| *g == 0.0) || map.w as f64 - p > (RING - 4 * MAX_BLOCK) as f64 || ring.silent(p, q) {
             return;
         }
         let step = (q - p) / n as f64;
         let mut y = [0.0f32; MAX_BLOCK];
         let x = if (step - 1.0).abs() < 1e-6 && (p - p.round()).abs() < 0.02 {
             let i = p.round() as usize & (RING - 1);
-            &ring[i..i + n]
+            &ring.x[i..i + n]
         } else {
-            glide(ring, RING, p, step, &mut y[..n]);
+            glide(&ring.x, RING, p, step, &mut y[..n]);
             &y[..n]
         };
         for k in 0..B {
@@ -391,7 +426,7 @@ const STEPS: [f32; GATES] = [0.6, 1.5, 3.5, 8.0];
 
 pub struct Emitter {
     /// One ring for a thing that sounds the same all round, three for a muzzle.
-    rings: Vec<Vec<f32>>,
+    rings: Vec<Ring>,
     lp: [[f32; 3]; LOBES],
     /// What leaves in every direction, in pascal at 1 m.
     pub inp: [f32; MAX_BLOCK],
@@ -419,6 +454,8 @@ pub struct Emitter {
     seen_panes: u32,
     split: [Split; 2],
     notch: [[f32; 2]; 2],
+    /// Whether the straight way has anything to say in this block.
+    direct: bool,
     /// By how much the ways into the room are shortened. Settled once: nobody hears a wash shift.
     lead: f32,
 }
@@ -426,7 +463,7 @@ pub struct Emitter {
 impl Emitter {
     pub fn new(muzzle: bool) -> Self {
         Emitter {
-            rings: vec![vec![0.0; RING + GUARD]; if muzzle { LOBES } else { 1 }],
+            rings: (0..if muzzle { LOBES } else { 1 }).map(|_| Ring::new(RING)).collect(),
             lp: [[0.0; 3]; LOBES],
             inp: [0.0; MAX_BLOCK],
             lobes: [[0.0; MAX_BLOCK]; LOBES],
@@ -448,6 +485,7 @@ impl Emitter {
             seen_panes: 0,
             split: [Split::default(); 2],
             notch: [[0.0; 2]; 2],
+            direct: false,
             lead: 0.0,
         }
     }
@@ -457,9 +495,10 @@ impl Emitter {
         let count = (map.w.saturating_sub(from) as usize + 8).min(RING);
         for ring in &mut self.rings {
             for k in 0..count {
-                ring[(map.w as usize).wrapping_sub(k + 1) & (RING - 1)] = 0.0;
+                ring.x[(map.w as usize).wrapping_sub(k + 1) & (RING - 1)] = 0.0;
             }
-            ring.copy_within(..GUARD, RING);
+            ring.x.copy_within(..GUARD, RING);
+            ring.loud.fill(false);
         }
         self.lp = [[0.0; 3]; LOBES];
         self.pos = pos;
@@ -485,7 +524,7 @@ impl Emitter {
         let n = b.n;
         let mut peak = self.inp[..n].iter().fold(0.0f32, |a, x| a.max(x.abs()));
         if self.rings.len() == 1 {
-            store(&mut self.rings[0], RING, map.w as usize, &self.inp[..n]);
+            self.rings[0].write(map.w as usize, &self.inp[..n]);
         } else {
             let mut plain = 0.0;
             if peak > 0.0 || self.lp.iter().flatten().any(|x| *x != 0.0) {
@@ -506,7 +545,7 @@ impl Emitter {
                     }
                     lp.iter_mut().filter(|x| x.abs() < 1e-15).for_each(|x| *x = 0.0);
                 }
-                store(ring, RING, map.w as usize, &x[..n]);
+                ring.write(map.w as usize, &x[..n]);
                 x[..n].fill(0.0);
             }
         }
@@ -605,7 +644,7 @@ impl Emitter {
             l.2 *= 1.4;
         }
         list.sort_by(|a, b| b.2.total_cmp(&a.2));
-        list.truncate(if muzzle { 40 } else { 12 });
+        list.truncate(if muzzle { 32 } else { 10 });
         for l in list.iter_mut() {
             let open = clear_way(s, l.0, src, me, &w.f);
             (0..4).for_each(|b| l.1[b] *= open[b]);
@@ -786,10 +825,10 @@ impl Emitter {
             if k == 0 {
                 // The straight way goes through the outer ear, by itself.
                 let mut one = [Mixer::new(), Mixer::new()];
-                i.path.hear(ring, RING, b, map, &mut one, near);
+                self.direct = i.path.hear(ring, b, map, &mut one, near);
                 one.iter_mut().zip(near.iter_mut()).for_each(|(m, o)| m.flush(b.n, o));
             } else {
-                i.path.hear(ring, RING, b, map, mix, rest);
+                i.path.hear(ring, b, map, mix, rest);
             }
         }
         if s.room.open {
@@ -805,6 +844,9 @@ impl Emitter {
 
     /// Adds the direct sound through the outer ear, whose notch rises from about 6 to 11 kHz with elevation.
     pub fn outer_ear(&mut self, near: &mut Ears, n: usize, s: &Now, k: &[f32; 3], out: &mut [[f32; MAX_BLOCK]; 2]) {
+        if !self.direct && self.notch.iter().flatten().chain(self.split.iter().flat_map(|s| s.0.iter().flatten())).all(|z| *z == 0.0) {
+            return;
+        }
         let d = unit(sub(self.at, s.me.pos), s.me.fwd);
         let el = dot(d, s.me.up).clamp(-1.0, 1.0).asin();
         for e in 0..2 {

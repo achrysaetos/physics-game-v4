@@ -52,7 +52,7 @@ pub struct Field {
     pub inbox: Box<[Strip; NODES]>,
     /// What joins the diffuse sound in this block, by gate and band.
     pub late: [[Strip; 4]; GATES],
-    lines: Vec<Vec<f32>>,
+    lines: Vec<Ring>,
     smear: Vec<Vec<f32>>,
     late_ring: Vec<Vec<f32>>,
     /// Length of each line, when it takes from `late`, and the spread of a patch, at full speed.
@@ -89,7 +89,7 @@ impl Field {
             hop: 0.01,
             inbox: Box::new([[0.0; MAX_BLOCK]; NODES]),
             late: [[[0.0; MAX_BLOCK]; 4]; GATES],
-            lines: (0..NODES).map(|_| ring(LINE)).collect(),
+            lines: (0..NODES).map(|_| Ring::new(LINE)).collect(),
             smear: (0..2 * NODES).map(|_| ring(SMEAR)).collect(),
             late_ring: (0..GATES).map(|_| ring(LINE)).collect(),
             tau: [0.03; NODES],
@@ -150,9 +150,8 @@ impl Field {
     }
 
     pub fn clear(&mut self) {
-        for r in self.lines.iter_mut().chain(&mut self.smear).chain(&mut self.late_ring) {
-            r.fill(0.0);
-        }
+        self.lines.iter_mut().for_each(Ring::clear);
+        self.smear.iter_mut().chain(&mut self.late_ring).for_each(|r| r.fill(0.0));
         self.lp = [[0.0; NODES]; 6];
         self.lp_in = [[0.0; NODES]; 3];
         self.lp_late = [Split::default(); GATES];
@@ -266,7 +265,8 @@ impl Field {
         if self.quiet > (0.2 / b.dt) as u64 {
             // Nothing left to hear: run on with silence until the rings hold nothing else.
             let zero = [0.0; MAX_BLOCK];
-            for r in self.lines.iter_mut().chain(&mut self.late_ring) {
+            self.lines.iter_mut().for_each(|r| r.write(at, &zero[..n]));
+            for r in self.late_ring.iter_mut() {
                 store(r, LINE, at, &zero[..n]);
             }
             for r in self.smear.iter_mut() {
@@ -288,7 +288,7 @@ impl Field {
         let mut x = [[0.0f32; MAX_BLOCK]; NODES];
         let mut tap = [0.0f32; MAX_BLOCK];
         for i in 0..NODES {
-            read(&self.lines[i], LINE, b, map, ((self.tau[i] * was).max(least), (self.tau[i] * now).max(least)), &mut x[i][..n]);
+            read(&self.lines[i].x, LINE, b, map, ((self.tau[i] * was).max(least), (self.tau[i] * now).max(least)), &mut x[i][..n]);
             for q in 0..GATES {
                 read(&self.late_ring[q], LINE, b, map, (self.join[q][i] * was, self.join[q][i] * now), &mut tap[..n]);
                 let g = self.join_gain[q][i];
@@ -345,11 +345,11 @@ impl Field {
         let mut top = 0.0f32;
         for i in 0..NODES {
             top = top.max(loud(&x[i][..n]));
-            store(&mut self.lines[i], LINE, at, &x[i][..n]);
+            self.lines[i].write(at, &x[i][..n]);
         }
         self.quiet = if top.max(peak) > 1e-8 { 0 } else { self.quiet + n as u64 };
         for i in 0..NODES {
-            self.ears[i].hear(&self.lines[i], LINE, b, map, mix, ears);
+            self.ears[i].hear(&self.lines[i], b, map, mix, ears);
         }
         self.inbox.iter_mut().for_each(|x| x[..n].fill(0.0));
         self.late.iter_mut().flatten().for_each(|x| x[..n].fill(0.0));
