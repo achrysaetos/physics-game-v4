@@ -36,7 +36,20 @@ pub struct Solid {
 }
 
 #[derive(Deserialize, Clone, Debug)]
-pub struct Pane { pub id: String, pub mat: String, pub pos: [f64; 3], #[serde(default = "unit")] pub quat: [f64; 4], pub size: [f64; 3] }
+pub struct Pane {
+    pub id: String,
+    pub mat: String,
+    pub pos: [f64; 3],
+    #[serde(default = "unit")]
+    pub quat: [f64; 4],
+    /// Across, up, thickness.
+    pub size: [f64; 3],
+    /// For a pane that is not a rectangle, see `PaneSpec`.
+    #[serde(default)]
+    pub corners: Option<[[f64; 2]; 4]>,
+    #[serde(default)]
+    pub film: bool,
+}
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Prop {
@@ -93,8 +106,13 @@ pub fn load(w: &mut World, room: &Room) -> Placed {
     let mut damage = std::mem::take(&mut w.damage);
     for (i, p) in room.panes.iter().enumerate() {
         let m = w.mat(&p.mat);
-        let c = w.add_static_box(arr(p.size) * 0.5, arr(p.pos), quat(p.quat), m);
-        damage.add_pane(w, i, c);
+        let half = arr(p.size) * 0.5;
+        let shape = match &p.corners {
+            Some(c) => SharedShape::convex_hull(&c.iter().flat_map(|c| [-half.z, half.z].map(|z| V3::new(c[0], c[1], z))).collect::<Vec<_>>()).unwrap_or_else(|| panic!("pane {} is flat", p.id)),
+            None => SharedShape::cuboid(half.x, half.y, half.z),
+        };
+        let c = w.add_collider(0, shape, Pose::from_parts(arr(p.pos), quat(p.quat)), m, L_WORLD, u32::MAX);
+        damage.add_pane(w, i, c, p);
         out.panes.push(c);
     }
     w.damage = damage;
