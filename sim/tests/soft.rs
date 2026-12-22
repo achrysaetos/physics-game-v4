@@ -118,8 +118,10 @@ fn flesh_shakes_a_little_under_a_knock_and_no_longer() {
             let after = |t: usize| x[t..].iter().fold(0.0f32, |a, &x| a.max(x));
             println!("{id:8} {what}: {most:.1} mm at {when} ms, then {:.1} after 50 ms, {:.1} after 100", after(50), after(100));
             assert!(fit.contains(&most) && when < 40, "{id}, {what}: {most:.1} mm at {when} ms");
-            // The body itself goes on moving after a push, and its flesh with it.
-            assert!(after(100) < 0.5f32.max(0.5 * most), "{id}, {what}: still {:.1} mm of {most:.1} after a tenth of a second", after(100));
+            let tenth = x[95..105].iter().fold(0.0f32, |a, &x| a.max(x));
+            assert!(tenth < 0.5f32.max(most / 3.0), "{id}, {what}: still {tenth:.1} mm of {most:.1} after a tenth of a second");
+            // Then somebody who was pushed catches himself, and his flesh feels that too.
+            assert!(after(100) < 2.5, "{id}, {what}: {:.1} mm long after", after(100));
         }
     }
 }
