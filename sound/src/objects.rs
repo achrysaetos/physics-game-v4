@@ -293,6 +293,10 @@ pub fn what_is(m: &Mat, name: &str, mass: f32, known: Option<&Known>, rng: &mut 
         Family::Stone => 1.0,
         _ => 2.0,
     };
+    // A carton has something in it or lies on something: either takes the ring out of its walls.
+    if m.family == Family::Paper {
+        w.rest = 400.0;
+    }
     w.side = 12.0 * w.edge;
     w.tube = matches!(kind, Kind::Case { .. } | Kind::Hull { .. });
     if matches!(w.ring.name.as_str(), "bench" | "sawhorse" | "stepladder") {

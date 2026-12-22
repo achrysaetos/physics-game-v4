@@ -1070,6 +1070,18 @@ impl Gym {
         println!("{} ways to lie, {} frames to rise from", self.heaps.len(), self.beds.len());
     }
 
+    /// Every 0.3 s of each way up: height of the hips, how upright they are, how far the belly points up and which side does.
+    pub fn describe(&self) {
+        for tr in self.tracks.iter().filter(|t| !t.odd) {
+            println!("{} {:.1} s, weight {}", tr.name, tr.f.len() as f64 * track::BEAT, tr.weight);
+            for (i, f) in tr.f.iter().enumerate().step_by(15) {
+                let q = f.tip.map(|x| x as f64);
+                let q = Quat::from_xyzw(q[0], q[1], q[2], q[3]);
+                println!("   {:4.1} high {:.2} up {:5.2} belly {:5.2} left {:5.2} {:?} {:.1} to go, touching {:?}", i as f64 * track::BEAT, f.root[1], (q * V3::Y).y, (q * V3::Z).y, (q * V3::X).y, tr.use_[i], tr.left[i], f.contact.map(|c| (c * 9.0) as u8));
+            }
+        }
+    }
+
     /// More ways to lie, from the game's own world (`examples/fallen.rs`), `times` as often as each of the others.
     pub fn fallen(&mut self, rows: &[f32], times: usize) {
         for r in rows.chunks_exact(5 + ACTS) {

@@ -88,11 +88,13 @@ pub struct Engine {
     /// False leaves the overloaded ear out, so that peaks go past full scale.
     pub ear_on: bool,
     panes_stamp: u32,
+    /// What lies where, once asked: the solid and its size by material and place, for contacts that go on and on.
+    pub(crate) found: std::collections::HashMap<(u32, usize, [i32; 3]), (i32, V3)>,
     turn: usize,
     offset: f64,
     synced: bool,
     volume: f32,
-    exposure: f32,
+    pub(crate) exposure: f32,
     volume_now: f32,
     mute: f32,
     pub crack_from_muzzle: Vec<(f64, V3)>,
@@ -152,7 +154,7 @@ impl Engine {
             bursts: Vec::with_capacity(MAX_BURSTS),
             crackles: Vec::with_capacity(12),
             grounds: Vec::with_capacity(32),
-            bodies: Vec::with_capacity(MAX_BODIES),
+            bodies: Vec::with_capacity(2 * MAX_BODIES),
             showers: Vec::with_capacity(MAX_SHOWERS),
             knocks: Vec::with_capacity(MAX_KNOCKS),
             panels: Vec::with_capacity(MAX_PANELS),
@@ -170,6 +172,7 @@ impl Engine {
             tone_on: true,
             ear_on: true,
             panes_stamp: 0,
+            found: Default::default(),
             turn: 0,
             offset: 0.0,
             synced: false,
@@ -198,6 +201,9 @@ impl Engine {
         let built = |t: f32, v: f32| 312.0 * t / v + 0.11;
         let over = if self.room.open { 1.0 } else { built(self.room.rt60(700.0), self.room.volume) / built(1.05, 288.0) };
         self.exposure = over.max(1.0).powf(0.5 * (GAMMA - 1.0));
+    }
+    pub(crate) fn panes_now(&self) -> u32 {
+        self.panes_stamp
     }
     pub fn set_people(&mut self, n: f32) {
         self.room.people = n;
@@ -297,7 +303,7 @@ impl Engine {
 
     /// The emitter a sound at `pos` should use, waking or sharing one as needed.
     pub fn emitter(&mut self, pos: V3, bore: Option<Bore>) -> usize {
-        let pos = if pos.iter().all(|x| x.is_finite()) { self.room.clamp_inside(pos, 0.01) } else { self.me.pos };
+        let pos = if pos.iter().all(|x| x.is_finite()) { self.room.clamp_inside(pos, 1e-3) } else { self.me.pos };
         let range = if bore.is_some() { 0..MUZZLES } else { MUZZLES..EMITTERS };
         let near = len(sub(pos, self.me.pos)).max(0.3);
         let mut best = (f32::MAX, range.start);
@@ -405,7 +411,7 @@ impl Engine {
         self.panels.push(Panel::new(key, e, leaves, self.dt()));
         self.panels.len() - 1
     }
-    /// Finds the ringing body for `key` or makes one, evicting the quietest when full.
+    /// Finds the ringing body for `key` or makes one.
     pub fn body(&mut self, key: u64, pos: V3, make: impl FnOnce(&Engine, &mut Rng) -> (Vec<Mode>, f32)) -> usize {
         self.ringing(key, pos, |e, rng, em, seed| {
             let (modes, hold) = make(e, rng);
@@ -425,13 +431,16 @@ impl Engine {
         }
         let seed = mix(self.seed ^ mix(key));
         let body = make(self, &mut Rng::new(seed), e, seed);
-        if self.bodies.len() >= MAX_BODIES {
+        self.bodies.push(body);
+        self.bodies.len() - 1
+    }
+    /// Lets the quietest bodies go. Only between blocks, when nobody holds the number of one and all have been heard.
+    fn thin_out(&mut self) {
+        while self.bodies.len() > MAX_BODIES {
             let i = (0..self.bodies.len()).min_by(|a, b| self.bodies[*a].level.total_cmp(&self.bodies[*b].level)).unwrap();
             self.stats.dropped += self.bodies[i].sounding() as usize;
             self.bodies.swap_remove(i);
         }
-        self.bodies.push(body);
-        self.bodies.len() - 1
     }
 
     pub fn render(&mut self, l: &mut [f32], r: &mut [f32]) {
@@ -477,6 +486,7 @@ impl Engine {
             }
         }
         self.voices(&b);
+        self.thin_out();
         let bare: Option<Vec<f32>> = self.dry.then(|| (0..n).map(|i| self.emitters.iter().map(|e| e.inp[i]).sum()).collect());
         self.hear(&b, l, r);
         if let Some(x) = bare {

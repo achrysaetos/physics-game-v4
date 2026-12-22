@@ -46,6 +46,9 @@ impl Engine {
         if j <= 0.0 {
             return;
         }
+        // A thing cannot give more than it takes to turn it round. Whatever leans on it from behind, a man on a box or a pile
+        // on a screw, gives the rest over as long as that takes to stop, which is a push and not a knock.
+        let own = j.min(2.0 * mass * v);
         let (ma, mb) = (self.mats.list[mats.0], self.mats.list[mats.1]);
         if soft(&ma) || soft(&mb) {
             self.thud(t, ids, mats, at, j, v, rng);
@@ -54,7 +57,7 @@ impl Engine {
         let tiny = |m: &Mat, id: i32| id > 0 && (mass < 0.0022 || (matches!(m.family, Family::Glass | Family::Stone | Family::Board) && mass < 0.09));
         if tiny(&ma, ids.0) || tiny(&mb, ids.1) {
             let len = contact_time(mass, 5e-3, pair_stiffness(&ma, &mb), v) * rng.range(0.88, 1.15);
-            self.crumb(t, if tiny(&ma, ids.0) { ma } else { mb }, mass, j, len, at, rng, b);
+            self.crumb(t, if tiny(&ma, ids.0) { ma } else { mb }, mass, own, len, at, rng, b);
             return;
         }
         // The event's mass is that of the lighter body; it says nothing of the other.
@@ -68,8 +71,8 @@ impl Engine {
             self.end(ids.1, mats.1, at, (!first).then_some((mass, along)), rng),
         ];
         // How much of the thing's mass the blow feels follows from the impulse it needed; the rest turned away.
-        let felt = (j / (1.45 * v)).min(mass);
-        self.meet(t, ends, felt, j, v, (mass, at), rng);
+        let felt = (own / (1.45 * v)).min(mass);
+        self.meet(t, ends, felt, own, v, (mass, at), rng);
     }
 
     /// The voice and surface of body `id`, or of the building when it is no body. `light` is mass and place
@@ -102,11 +105,22 @@ impl Engine {
         End { body: Some(i), what, along, face, direct: 0.0, gun }
     }
 
-    fn solid(&self, at: V3, mat: usize) -> (i32, V3) {
-        match self.room.solid_at(at, mat) {
+    fn solid(&mut self, at: V3, mat: usize) -> (i32, V3) {
+        const CELL: f32 = 0.03;
+        let cell = at.map(|x| (x / CELL).round() as i32);
+        let key = (self.panes_now(), mat, cell);
+        if let Some(x) = self.found.get(&key) {
+            return *x;
+        }
+        let x = match self.room.solid_at(cell.map(|c| c as f32 * CELL), mat) {
             Some((i, s)) => (i as i32, s.dims()),
             None => (1000 + mat as i32, default_dims(&self.mats.list[mat])),
+        };
+        if self.found.len() > 4096 {
+            self.found.clear();
         }
+        self.found.insert(key, x);
+        x
     }
 
     pub(super) fn loose_body(&mut self, id: i32, mat: usize, mass: Option<f32>, at: V3) -> usize {
@@ -186,7 +200,7 @@ impl Engine {
             if e.direct == 0.0 {
                 body.spin(x.spin.min(90.0));
                 // Too slow to leave the floor again: the thing is resting and its ring is choked.
-                body.held_until = if j / mass < 0.12 { t + 0.4 } else { 0.0 };
+                body.held_until = if j / w.ring.mass < 0.12 { t + 0.4 } else { 0.0 };
             }
             // Whatever is loose in a gun flies on when the gun stops.
             if let Some(gun) = e.gun {
@@ -263,10 +277,12 @@ impl Engine {
         }
     }
 
-    /// Two hard things slide over each other, or one rolls if `p` gives a radius.
-    pub(super) fn rub(&mut self, t: f64, ids: (i32, i32), mats: (usize, usize), at: V3, p: [f32; 4], rng: &mut Rng) {
-        let (force, speed, dur, radius) = (p[0].abs().min(3000.0), p[1].abs(), p[2], p[3]);
-        if speed < 0.004 || force <= 0.0 || [mats.0, mats.1].iter().any(|m| self.mats.list[*m].family == Family::Paper) {
+    /// Two hard things slide over each other, or one rolls if `radius` is not zero. `p` holds the force, the speed, how
+    /// much the force changed and how long this lasts.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn rub(&mut self, t: f64, ids: (i32, i32), mats: (usize, usize), at: V3, p: [f32; 4], radius: f32, rng: &mut Rng) {
+        let (force, speed, change, dur) = (p[0].abs().min(3000.0), p[1].abs(), p[2].abs(), p[3]);
+        if speed < 0.004 || force <= 0.0 {
             return;
         }
         let until = t + (dur.clamp(0.0, 0.1) as f64 * 1.6).max(0.006);
@@ -277,9 +293,8 @@ impl Engine {
         let ends = [self.end(ids.0, mats.0, at, None, rng), self.end(ids.1, mats.1, at, None, rng)];
         let names = [self.mats.name(mats.0), self.mats.name(mats.1)];
         let round = if radius > 0.0 { radius } else { ends[0].face.round.min(ends[1].face.round) };
-        let mut s = scrape((&ends[0].face, names[0]), (&ends[1].face, names[1]), round, force, speed);
-        // What presses with its own weight.
-        let mass = force / 9.81;
+        let mass = ends.iter().filter(|e| e.direct == 0.0).filter_map(|e| Some(e.what.as_ref()?.ring.mass)).fold(force / 9.81, f32::min);
+        let mut s = scrape((&ends[0].face, names[0]), (&ends[1].face, names[1]), round, mass, force, speed);
         let mut up = s.hop.unwrap_or(0.0);
         if up > 0.0 {
             let len;
@@ -291,23 +306,18 @@ impl Engine {
         }
         // Stone has no voice of its own: what rubs on it speaks for it.
         let mute: f32 = ends.iter().filter(|e| e.body.is_none()).map(|e| e.direct).sum();
-        let shows = |f: f32| s.len.iter().map(|c| 1.0 / (1.0 + (f * c / 0.45).powi(2)).sqrt()).product::<f32>();
         for e in &ends {
             let (Some(i), Some(w)) = (e.body, &e.what) else { continue };
             // A thing rolls and slides on its ends: a case on its rim and lip, a plank or a leg on its foot.
-            let weight = w.weights(w.point(if rng.uni() < 0.5 { 1.0 } else { -1.0 }, rng), 1.0, 0.0);
-            let ring: f32 = w.ring.modes.iter().zip(&weight).filter(|m| m.0.hz < 20e3).map(|(q, s1)| (q.gain * s1 * shows(q.hz)).powi(2)).sum();
-            let pa = ring.sqrt() * s.j;
-            if self.lost(at, pa * 3.0) {
-                continue;
-            }
-            let g = self.loud(pa);
-            let body = &mut self.bodies[i];
+            let side = if rng.uni() < 0.5 { 1.0 } else { -1.0 };
+            let weight = if self.bodies[i].stays(up, s.j) { Vec::new() } else { w.weights(w.point(side, rng), 1.0, 0.0) };
             let spin = if radius > 0.0 { speed / radius / (2.0 * PI) } else { 0.0 };
             // A heavy thing on legs also sticks and slips, at the pace at which the leg swings.
             let swing = w.ring.modes.iter().map(|m| m.hz).find(|f| *f > 60.0).unwrap_or(0.0);
-            let grip = if s.hop.is_none() && e.direct == 0.0 && swing < 400.0 { STICKS * force } else { 0.0 };
-            body.rub(Rubbing { from: t, until, rate: s.rate, j: s.j * g, contact: s.len, up, spin, direct: e.direct + mute, weight, grip: grip * g, swing, speed, mass: 0.1 * mass * g, load: force, joint: 0.0 });
+            let grip = if s.hop.is_none() && w.joint > 0.0 { STICKS * force } else { 0.0 };
+            let exposure = if self.raw { 0.0 } else { self.exposure };
+            let body = &mut self.bodies[i];
+            body.rub(Rubbing { from: t, until, rate: s.rate, j: s.j, contact: s.len, up, spin, direct: e.direct + mute, weight, press: force / (9.81 * w.ring.mass), grip, swing, speed, mass: 0.1 * w.ring.mass, joint: w.joint, exposure }, change);
             body.held_until = until + 0.02;
         }
     }

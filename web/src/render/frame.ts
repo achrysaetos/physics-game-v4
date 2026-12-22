@@ -256,6 +256,8 @@ export interface RenderOptions {
   keep?: Vec3[];
   /** People, by their place in `FrameInput.people`, whom nothing in the room may hide. The inner wall, the column and big loose things are cut down while they do. */
   watch?: readonly number[];
+  /** The loose thing the player has in hand, by its place in `FrameInput.bodies`. It is never left out, nor what it is over. */
+  hold?: number;
   /** Development timings. Never for the player's view. */
   perf?: boolean;
   debug?: DebugView;

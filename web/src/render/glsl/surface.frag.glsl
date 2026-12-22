@@ -135,7 +135,10 @@ void main() {
   if (dot(uCut.xyz, vPos) > uCut.w) discard;
 #endif
 #ifdef WALLED
-  if (unwalled(vPos)) discard;
+  if (vId != ivec2(1, uInHand) && unwalled(vPos)) discard;
+#elif defined(LOOSE)
+  // Guns are also held over a bench, so of these only what lies on it goes.
+  if (cutDown(vPos, 0.2)) discard;
 #endif
 #ifdef TWO_SIDED
   // A strip of hair is lit like the scalp it grows from, whichever side of it shows.

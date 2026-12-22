@@ -22,11 +22,22 @@ vec3 worldAt(vec2 uv, float d) {
   vec4 p = uInvViewProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
   return p.xyz / p.w;
 }
-uniform vec4 uGoneLo[6], uGoneHi[6];   // where big loose things are cut down, with all that lies on them
+uniform vec4 uGoneAt[8];     // big loose things that are cut down with all that lies on them: the middle in x and z, which way they run
+uniform vec4 uGoneSize[8];   // half their length and width, from what height to what height they are missing
 uniform int uGoneN;
+uniform int uInHand;         // the thing the player holds: it is never missing
+/** Part of a big thing that this picture leaves out, or on it, `below` metres short of how high such things may lie. */
+bool cutDown(vec3 p, float below) {
+  for (int i = 0; i < uGoneN; i++) {
+    vec4 at = uGoneAt[i], size = uGoneSize[i];
+    vec2 d = p.xz - at.xy;
+    if (p.y > size.z && p.y < size.w - below && abs(at.z * d.x + at.w * d.y) < size.x && abs(at.z * d.y - at.w * d.x) < size.y) return true;
+  }
+  return false;
+}
 /** On something that this picture leaves out: stuck to a wall, or part of a big thing or on it. */
 bool unwalled(vec3 p) {
-  for (int i = 0; i < uGoneN; i++) if (all(greaterThan(p, uGoneLo[i].xyz)) && all(lessThan(p, uGoneHi[i].xyz))) return true;
+  if (cutDown(p, 0.0)) return true;
   vec2 h = 0.5 * uRoom.xz - 0.03;
   return (p.x < -h.x && p.y > uStands.x) || (p.x > h.x && p.y > uStands.y) || (p.z < -h.y && p.y > uStands.z) || (p.z > h.y && p.y > uStands.w)
       || (abs(p.x - uStandsIn.x) < uStandsIn.y + 0.01 && p.z > uStandsIn.z - 0.01 && p.y > uStandsIn.w)
