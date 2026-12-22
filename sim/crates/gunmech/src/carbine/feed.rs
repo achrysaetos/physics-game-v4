@@ -298,7 +298,7 @@ impl Carbine {
             None => -0.2,
         };
         let ext = ch.cavity_r;
-        let blocks: [Block; 13] = [
+        let blocks: [Block; 14] = [
             // Receiver: left wall, roof, right wall under, over, before and behind the port, deflector.
             (v(wide, -0.03, -0.2), v(0.02, 0.02, 0.01), 0),
             (v(-0.02, wide, -0.2), v(0.02, 0.02, 0.01), 0),
@@ -307,7 +307,8 @@ impl Carbine {
             (v(outside, -0.03, port.z_front), v(inside, 0.02, 0.02), 0),
             (v(outside, -0.03, -0.2), v(inside, 0.02, port.z_rear), 0),
             (v(port.deflector_x, -0.012, port.deflector_z - 0.014), v(outside, 0.012, port.deflector_z), 0),
-            // Barrel extension round its opening.
+            // End of the barrel, shut to a round that tumbles, and its extension round the opening.
+            (v(-0.02, -0.03, ch.face_z), v(0.02, 0.02, 0.1), 0),
             (v(-0.02, -0.03, ch.ext_z), v(-ext, 0.02, 0.05), 0),
             (v(ext, -0.03, ch.ext_z), v(0.02, 0.02, 0.05), 0),
             (v(-0.02, ext, ch.ext_z), v(0.02, 0.02, 0.05), 0),

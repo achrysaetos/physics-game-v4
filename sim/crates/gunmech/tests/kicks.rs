@@ -91,6 +91,8 @@ fn set(kind: usize, state: State, n: usize, seed: u64, dice: &mut Dice) -> Case 
     c
 }
 
+/// A light part struck by a heavy one leaves with up to twice its speed, and no more.
+///
 /// Two kicks a few steps apart, like a corner that lands and then the rest of it. Returns the fastest
 /// a cartridge and a sliding part went, as a share of what the kicks can give.
 fn kick(case: &mut Case, dice: &mut Dice, free: f64) -> Result<(f64, f64), String> {
@@ -131,7 +133,7 @@ fn kick(case: &mut Case, dice: &mut Dice, free: f64) -> Result<(f64, f64), Strin
             let Some((_, b)) = before.0.iter().find(|b| b.0 == *name) else { continue };
             let v = (*a - *b).length() / DT;
             worst.0 = worst.0.max(v / given);
-            if v > 1.6 * given + slack {
+            if v > 2.0 * given + slack {
                 return Err(format!("step {i}: a round at {v:.1} m/s from {given:.1} m/s, y {:.1} z {:.1} mm", a.y * 1e3, a.z * 1e3));
             }
         }
@@ -139,7 +141,7 @@ fn kick(case: &mut Case, dice: &mut Dice, free: f64) -> Result<(f64, f64), Strin
             if let (Some(a), Some(b), false) = (a, b, turning.contains(p)) {
                 let v = (*a - *b).length() / DT;
                 worst.1 = worst.1.max(v / given);
-                if !v.is_finite() || v > 1.6 * given + 3.0 {
+                if !v.is_finite() || v > 2.0 * given + 3.0 {
                     return Err(format!("step {i}: {} at {v:.1} m/s from {given:.1} m/s", p.name()));
                 }
             }
@@ -182,7 +184,7 @@ fn batter(kind: usize, state: State, times: u64) {
     let most = [16, 30][kind];
     let mut bad = Vec::new();
     let mut top = (0.0f64, 0.0f64);
-    for seed in 1..=times {
+    for seed in seeds(times) {
         let mut dice = Dice(seed * 7919 + kind as u64 * 131 + state as u64 * 17);
         let n = match seed % 4 {
             0 => most,
@@ -211,7 +213,7 @@ fn batter(kind: usize, state: State, times: u64) {
 fn maul(kind: usize, times: u64) {
     let most = [16, 30][kind];
     let mut bad = Vec::new();
-    for seed in 1..=times {
+    for seed in seeds(times) {
         let mut dice = Dice(seed * 6007 + kind as u64);
         let state = [State::Closed, State::Open, State::Feeding, State::Bare][seed as usize % 4];
         let n = (dice.unit() * (most as f64 + 0.99)) as usize;
@@ -263,6 +265,12 @@ fn pistol_mauled() {
 #[test]
 fn carbine_mauled() {
     maul(1, times(160));
+}
+
+/// The cases to run, or the one in SEED.
+fn seeds(times: u64) -> std::ops::RangeInclusive<u64> {
+    let one: Option<u64> = std::env::var("SEED").ok().and_then(|s| s.parse().ok());
+    one.unwrap_or(1)..=one.unwrap_or(times)
 }
 
 /// How many cases to run. KICKS=20 runs twenty times as many.
