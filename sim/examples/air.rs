@@ -62,14 +62,18 @@ fn main() {
     let mut fired = 1;
     let mut views = Views::default();
     let clock = std::time::Instant::now();
-    let mut spent = 0.0;
+    let (mut spent, mut frames) = (0.0, vec![0.0f64]);
     for (i, ms) in at.iter().enumerate() {
         let shut = w.tick;
         while w.time() - t0 < ms * 1e-3 - 1e-9 {
             if fired < n && w.time() - t0 >= gap * fired as f64 { shot(&mut w); fired += 1; }
             let c = std::time::Instant::now();
             w.step();
-            spent += c.elapsed().as_secs_f64();
+            let c = c.elapsed().as_secs_f64();
+            spent += c;
+            let k = ((w.time() - t0) * 60.0) as usize;
+            if frames.len() <= k { frames.resize(k + 1, 0.0); }
+            frames[k] += c * 1e3;
         }
         let since = if num("open", 0.0) > 0.0 { w.tick.saturating_sub((num("open", 0.0) * 12.0) as u64) } else { shut.max(w.tick - 1) };
         views.fill(&mut w, since);
@@ -139,6 +143,7 @@ fn main() {
             for k in 0..3 { let v = c[k] + (top - c[k]) * fade * 0.8; let v = v * (1.0 + v / 9.0) / (1.0 + v) * 1.25; sheet[d + k] = (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8; }
         } }
     }
+    if num("cost", 0.0) > 0.0 { frames.sort_by(|a, b| b.total_cmp(a)); println!("worst pictures' share of 1/60 s, ms: {:.1} {:.1} {:.1} {:.1} {:.1}  middle {:.1}", frames[0], frames[1], frames[2], frames[4], frames[8], frames[frames.len() / 2]); }
     println!("simulated in {:.1} ms, all {:.0} ms", spent * 1e3, clock.elapsed().as_secs_f64() * 1e3);
     let mut o = std::process::Command::new("ffmpeg").args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{}x{}", cw * cols, ch * rows), "-i", "-", &a[1]]).stdin(std::process::Stdio::piped()).spawn().unwrap();
     o.stdin.take().unwrap().write_all(&sheet).unwrap();
