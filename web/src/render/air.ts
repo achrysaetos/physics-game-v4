@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Pass, glsl, u, type Uniforms } from './gl';
-import { AIR_FULL, GRAIN, STRIDE, type AirGrid, type FrameInput, type RoomSpec } from './frame';
+import { GRAIN, STRIDE, type AirGrid, type FrameInput, type RoomSpec } from './frame';
 import lightChunk from './glsl/light.glsl?raw';
 import mediumChunk from './glsl/airmedium.glsl?raw';
 import airFs from './glsl/air.frag.glsl?raw';
@@ -11,8 +11,6 @@ import probesChunk from './glsl/probes.glsl?raw';
 import culletChunk from './glsl/cullet.glsl?raw';
 import chipsVs from './glsl/chips.vert.glsl?raw';
 import chipsFs from './glsl/chips.frag.glsl?raw';
-import grainsVs from './glsl/grains.vert.glsl?raw';
-import grainsFs from './glsl/grains.frag.glsl?raw';
 
 const MOTES = 26000;
 /** Extinction per metre of the dust that never settles: people have been cutting and sanding here. */
@@ -54,25 +52,24 @@ class Sprites {
 }
 const CHIPS: ReadonlySet<number> = new Set([GRAIN.crumb, GRAIN.splinter, GRAIN.fibre]);
 
-/** Everything that hangs in the room: haze, single motes, puffs of dust and smoke, and the smallest pieces. */
+/** What hangs in the whole room, haze and single motes, and the smallest solid pieces. */
 export class Air {
   readonly pass: Pass;
   readonly motes: THREE.Mesh;
-  private readonly clouds: Sprites;
   private readonly chips: Sprites;
   private readonly grid = u<THREE.Data3DTexture>(emptyGrid());
-  private readonly box: Uniforms;
+  /** What the shaders need to know about the haze. */
+  readonly box: Uniforms;
   readonly lens: Uniforms = { uLens: u(0), uFocus: u(1) };
 
   constructor(light: Uniforms, tex: Uniforms, flash: Uniforms, probes: Uniforms, outSize: THREE.IUniform<THREE.Vector2>) {
-    this.box = { uAirMin: u(new THREE.Vector3()), uAirSize: u(new THREE.Vector3(1, 1, 1)), uAirGrid: this.grid, uAirFull: u(AIR_FULL), uHaze: u(HAZE), uDrift: u(drift()) };
+    this.box = { uAirMin: u(new THREE.Vector3()), uAirSize: u(new THREE.Vector3(1, 1, 1)), uAirGrid: this.grid, uHaze: u(HAZE), uDrift: u(drift()) };
     const all = { ...light, ...tex, ...flash, ...this.box, ...this.lens, uOutSize: outSize };
     this.pass = new Pass('air', glsl(lightChunk, mediumChunk, airFs), all);
     const add = { glslVersion: THREE.GLSL3, uniforms: all, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor } as const;
     const mg = quad(); mg.instanceCount = MOTES;
     this.motes = new THREE.Mesh(mg, new THREE.RawShaderMaterial({ name: 'motes', ...add, blendDst: THREE.OneFactor, vertexShader: glsl(lightChunk, mediumChunk, motesVs), fragmentShader: glsl(motesFs) }));
     const over = { ...add, blendDst: THREE.OneMinusSrcAlphaFactor } as const;
-    this.clouds = new Sprites(new THREE.RawShaderMaterial({ name: 'grains', ...over, vertexShader: glsl(lightChunk, mediumChunk, grainsVs), fragmentShader: glsl(lightChunk, mediumChunk, grainChunk, grainsFs) }));
     this.chips = new Sprites(new THREE.RawShaderMaterial({ name: 'chips', ...over, uniforms: { ...all, ...probes }, vertexShader: glsl(lightChunk, chipsVs), fragmentShader: glsl(lightChunk, probesChunk, culletChunk, grainChunk, chipsFs) }));
     this.motes.frustumCulled = false;
   }
@@ -85,29 +82,33 @@ export class Air {
   update(f: FrameInput, cam: THREE.Vector3, haze: number): void {
     this.setGrid(f.air);
     this.box.uHaze!.value = HAZE * haze;
-    const S = STRIDE.grains, chips: number[] = [], clouds: number[] = [];
+    const S = STRIDE.grains, chips: number[] = [];
     for (let i = 0; i < f.grains.length / S; i++) {
       const kind = f.grains[i * S + 5]! & 15;
-      (CHIPS.has(kind) || (kind === GRAIN.mist && f.grains[i * S + 3]! <= 0.004) ? chips : clouds).push(i);
+      if (CHIPS.has(kind) || (kind === GRAIN.mist && f.grains[i * S + 3]! <= 0.004)) chips.push(i);
     }
     this.chips.update(f.grains, chips, cam);
-    this.clouds.update(f.grains, clouds, cam);
   }
 
-  /** Solid pieces, then the clouds around them. */
-  get grains(): THREE.Mesh[] { return [this.chips.mesh, this.clouds.mesh]; }
+  /** The solid pieces; `Veil` draws the clouds around them. */
+  get grains(): THREE.Mesh { return this.chips.mesh; }
 
   private setGrid(a: AirGrid | null): void {
     const t = this.grid.value;
     if (!a) { if (t.image.width !== 1) { t.dispose(); this.grid.value = emptyGrid(); } return; }
-    if (t.image.width === a.nx && t.image.height === a.ny && t.image.depth === a.nz) { (t.image.data as Uint8Array).set(a.density); t.needsUpdate = true; return; }
+    let d = t.image.data as unknown as Uint16Array;
+    const fits = t.image.width === a.nx && t.image.height === a.ny && t.image.depth === a.nz;
+    if (!fits) d = new Uint16Array(a.density.length);
+    // A single puff changes a cell by less than a byte could tell apart.
+    for (let i = 0; i < d.length; i++) d[i] = THREE.DataUtils.toHalfFloat(a.density[i]!);
+    if (fits) { t.needsUpdate = true; return; }
     t.dispose();
-    this.grid.value = grid(a.density.slice(), a.nx, a.ny, a.nz);
+    this.grid.value = grid(d, a.nx, a.ny, a.nz);
   }
 }
-function grid(data: Uint8Array, x: number, y: number, z: number): THREE.Data3DTexture {
+function grid(data: Uint8Array | Uint16Array, x: number, y: number, z: number): THREE.Data3DTexture {
   const t = new THREE.Data3DTexture(data as Uint8Array<ArrayBuffer>, x, y, z);
-  t.format = THREE.RedFormat; t.type = THREE.UnsignedByteType; t.minFilter = t.magFilter = THREE.LinearFilter; t.unpackAlignment = 1; t.needsUpdate = true;
+  t.format = THREE.RedFormat; t.type = data instanceof Uint16Array ? THREE.HalfFloatType : THREE.UnsignedByteType; t.minFilter = t.magFilter = THREE.LinearFilter; t.unpackAlignment = 1; t.needsUpdate = true;
   return t;
 }
 const emptyGrid = () => grid(new Uint8Array(1), 1, 1, 1);

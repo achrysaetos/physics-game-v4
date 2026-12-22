@@ -1,13 +1,12 @@
-uniform sampler3D uAirGrid, uDrift;
+uniform sampler3D uAirGrid, uDrift;   // extinction per metre of what the simulation put into the air; noise
 uniform vec3 uAirMin, uAirSize;
-uniform float uAirFull;        // extinction per metre at 1.0
 uniform float uHaze;           // extinction per metre of the dust that always hangs there
 uniform samplerCube uFlashDistance;
 uniform vec3 uFlashPos, uFlashI;
 
 float airDensity(vec3 p) {
   float base = uHaze * (0.65 + 0.7 * textureLod(uDrift, (p * vec3(1.1, 1.7, 1.1) + vec3(uTime * 0.05, -uTime * 0.02, 0.0)) / 16.0, 0.0).r);
-  return base + uAirFull * textureLod(uAirGrid, (p - uAirMin) / uAirSize, 0.0).r;
+  return base + textureLod(uAirGrid, (p - uAirMin) / uAirSize, 0.0).r;
 }
 // Dust throws most light forward, some of it everywhere.
 float dustPhase(float c) {

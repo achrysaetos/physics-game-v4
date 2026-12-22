@@ -79,7 +79,7 @@ pub fn escape(w: &World, at: V3, threat: V3, floor: f64, nerve: f64, rng: &mut R
         let p = centre(i);
         let far = flat(p - threat).length();
         let hid = [0.55, 1.05].map(|h| !seen(w, eye, p + v3(0.0, floor + h, 0.0)) as u8 as f64);
-        let score = 2.2 * hid[0] + 1.3 * hid[1] + (0.12 + 0.25 * nerve) * far.min(9.0) - 0.28 * cost[i] + rng.f() * 0.5;
+        let score = 2.2 * hid[0] + 1.3 * hid[1] + (0.38 + 0.2 * nerve) * far.min(9.0) - 0.28 * cost[i] + rng.f() * 0.25;
         if score > best.0 { best = (score, i); }
     }
     let mut cells = vec![best.1];

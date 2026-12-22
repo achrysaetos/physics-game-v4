@@ -65,14 +65,16 @@ class Plane:
 
     def solid(self, bodies, slack=0.012):
         """Bodies melted together. Each is (silhouette, half width, radius of its edges, radius of the
-        fillet where it meets the ones before it), numbers or values on the grid."""
+        fillet where it meets the ones before it), numbers or values on the grid. In place of a silhouette
+        stands a function from the distance to the middle plane to the body's field there, for shapes a
+        silhouette cannot say; its edge radius is not used."""
         n = int(math.ceil(max(float(np.max(b[1])) for b in bodies) / self.cell)) + 2
         x = np.arange(-n, n + 1, dtype=np.float32) * self.cell
 
         def at(a):
             out = None
             for shape, half, edge, fillet in bodies:
-                one = meet(shape, a - half, edge)
+                one = shape(a) if callable(shape) else meet(shape, a - half, edge)
                 out = one if out is None else join(out, one, fillet)
             return out
 
@@ -84,8 +86,61 @@ class Plane:
         return s
 
 
-class Field:
-    """Keeps the distance field of a body, for the normals of what is left of its surface after the cuts."""
+class Shaded:
+    """A surface known better than by the triangles that stand for it. `sample` gives the distance to it and
+    its normal, for the normals of what is left of it after the cuts."""
+
+    broken = False  # whether the edges between its faces are rounded already
+
+    def shade(self, ob, moved):
+        """Shade what remains of the surface by what is known of it."""
+        me = ob.data
+        n = len(me.loops)
+        co, vi, now = np.empty(len(me.vertices) * 3), np.empty(n, int), np.empty(n * 3)
+        me.vertices.foreach_get("co", co)
+        me.loops.foreach_get("vertex_index", vi)
+        me.corner_normals.foreach_get("vector", now)
+        now = now.reshape(-1, 3)
+        d, want = self.sample(co.reshape(-1, 3) - moved)
+        face = np.empty(len(me.polygons) * 3)
+        me.polygons.foreach_get("normal", face)
+        total = np.empty(len(me.polygons), int)
+        me.polygons.foreach_get("loop_total", total)
+        face = np.repeat(face.reshape(-1, 3), total, axis=0)
+        ours = (np.abs(d[vi]) < 0.05) & ((want[vi] * face).sum(1) > 0.8)
+        me.normals_split_custom_set(np.where(ours[:, None], want[vi], now).tolist())
+
+
+class Extruded(Shaded):
+    """The sides of a prism along z whose outline has rounded corners between flats."""
+
+    def __init__(self, pts):
+        self.p = np.array(pts)
+        leg = np.roll(self.p, -1, 0) - self.p
+        long = np.linalg.norm(leg, axis=1)
+        out = np.column_stack([leg[:, 1], -leg[:, 0]]) / long[:, None]
+        before, was = np.roll(out, 1, 0), np.roll(long, 1)
+        # A flat keeps its normal up to where its corner begins.
+        n = np.where((was > 2 * long)[:, None], before, np.where((long > 2 * was)[:, None], out, before + out))
+        self.n = n / np.linalg.norm(n, axis=1)[:, None]
+
+    def sample(self, p):
+        q = p[:, :2]
+        best, normal = np.full(len(q), 1e9), np.zeros((len(q), 3))
+        for a, b, na, nb in zip(self.p, np.roll(self.p, -1, 0), self.n, np.roll(self.n, -1, 0)):
+            e = b - a
+            t = np.clip((q - a) @ e / (e @ e), 0, 1)[:, None]
+            d = np.linalg.norm(q - a - t * e, axis=1)
+            near = d < best
+            best = np.where(near, d, best)
+            normal[:, :2] = np.where(near[:, None], na + (nb - na) * t, normal[:, :2])
+        return best, normal / np.linalg.norm(normal, axis=1)[:, None]
+
+
+class Field(Shaded):
+    """Keeps the distance field of a body."""
+
+    broken = True
 
     def __init__(self, d, origin, cell, order):
         self.d, self.origin, self.cell, self.order = d, np.array(origin), cell, np.argsort(order)
@@ -107,24 +162,6 @@ class Field:
         n = np.stack([self._at(g + s) - self._at(g - s) for s in 0.75 * np.eye(3)], 1)
         n /= np.maximum(np.linalg.norm(n, axis=1), 1e-9)[:, None]
         return self._at(g), n[:, np.argsort(self.order)]
-
-    def shade(self, ob, moved):
-        """Shade what remains of the field's own surface by the field, whatever triangles stand for it."""
-        me = ob.data
-        n = len(me.loops)
-        co, vi, now = np.empty(len(me.vertices) * 3), np.empty(n, int), np.empty(n * 3)
-        me.vertices.foreach_get("co", co)
-        me.loops.foreach_get("vertex_index", vi)
-        me.corner_normals.foreach_get("vector", now)
-        now = now.reshape(-1, 3)
-        d, want = self.sample(co.reshape(-1, 3) - moved)
-        face = np.empty(len(me.polygons) * 3)
-        me.polygons.foreach_get("normal", face)
-        total = np.empty(len(me.polygons), int)
-        me.polygons.foreach_get("loop_total", total)
-        face = np.repeat(face.reshape(-1, 3), total, axis=0)
-        ours = (np.abs(d[vi]) < 0.05) & ((want[vi] * face).sum(1) > 0.8)
-        me.normals_split_custom_set(np.where(ours[:, None], want[vi], now).tolist())
 
 
 def mesh(d, origin, cell, order, slack):
