@@ -61,7 +61,7 @@ export class Engine {
     this.step = x.sim_dt(world);
     for (const p of s.people) {
       const i = this.lend(text(p.def), (d, n) => x.sim_add_person(world, d, n, 0, p.x, p.y, p.z, p.yaw));
-      if (brain && !this.lend(brain, (b, n) => x.sim_person_brain(world, i, b, n))) throw new Error('unreadable balance controller');
+      if (brain && !p.untaught && !this.lend(brain, (b, n) => x.sim_person_brain(world, i, b, n))) throw new Error('unreadable balance controller');
       if (p.limp) x.sim_person_tone(world, i, 0);
       if (p.armed !== undefined) x.sim_arm(world, i, p.armed, 0);
     }
