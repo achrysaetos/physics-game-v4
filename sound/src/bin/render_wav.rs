@@ -14,7 +14,7 @@
 use sound::engine::{Engine, EVENT};
 use sound::json::Json;
 use sound::objects::{Inside, Known};
-use sound::score::part_class;
+use sound::score::contact_named;
 use sound::things::named;
 
 fn main() {
@@ -53,7 +53,7 @@ fn run(from: &str, to: &str) -> Result<(), String> {
         e.set_listener(p, l.get("fwd").vec3().unwrap_or([1.0, 0.0, 0.0]), l.get("up").vec3().unwrap_or([0.0, 1.0, 0.0]));
     }
     for (i, n) in doc.get("gun_sounds").arr().iter().enumerate() {
-        e.gun_sounds.insert((-1, i as i32), part_class(n.str()));
+        e.gun_sounds.insert((-1, i as i32), contact_named(n.str()));
     }
     for i in doc.get("panes_broken").floats() {
         e.set_pane(i as usize, true);

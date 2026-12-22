@@ -14,6 +14,9 @@ pub const STEPS: usize = 40;
 /// Modes slower than this many per contact time move enough to matter.
 const REACH: f32 = 7.0;
 const MOST: usize = 28;
+/// Hard things press harder while they close than while they part, by this much per m/s: 0.08 to 0.32 for steel,
+/// bronze and ivory (Hunt and Crossley 1975), here with oil and dirt between them.
+const LOSS: f32 = 1.5 * 0.2;
 
 /// What a contact point feels like from outside.
 #[derive(Clone, Copy)]
@@ -205,6 +208,8 @@ pub fn blow(a: Face, b: Face, give: f32, v: f32) -> Vec<Pulse> {
             let springs = (most * (most_force / (k * most.powf(1.5))) + 0.3 * rough).min(most);
             most_force * ((deep - most + springs) / springs).max(0.0).powf(1.5)
         };
+        let closing = u - modes.iter().map(|m| m[0] * m[3]).sum::<f32>();
+        let f = f * (1.0 + LOSS * closing).clamp(0.0, 3.0);
         if f > 0.0 {
             if len == 0 {
                 began = t;

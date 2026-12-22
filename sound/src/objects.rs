@@ -96,6 +96,8 @@ pub fn kind_of(m: &Mat, name: &str, mass: f32, known: Option<&Known>) -> Kind {
         (Family::Metal, "brass") => match mass {
             x if x < 0.0052 => Kind::Case { r: 4.8e-3, len: 0.019, wall: 0.36e-3, full: false },
             x if x < 0.0085 => Kind::Case { r: 4.6e-3, len: 0.0447, wall: 0.42e-3, full: false },
+            // A live 5.56 is half a gram lighter than a live 9 mm.
+            x if (0.0112..0.0121).contains(&x) => Kind::Case { r: 4.6e-3, len: 0.057, wall: 0.42e-3, full: true },
             x if x < 0.030 => Kind::Case { r: 4.8e-3, len: 0.030, wall: 0.40e-3, full: true },
             _ => Kind::Hull { full: true },
         },
@@ -270,10 +272,11 @@ impl What {
 pub fn what_is(m: &Mat, name: &str, mass: f32, known: Option<&Known>, rng: &mut Rng) -> What {
     let kind = kind_of(m, name, mass, known);
     let solved = match kind {
-        Kind::Case { full, len, .. } => named(match (len < 0.025 || full, full) {
-            (true, false) => "case9",
-            (true, true) => "round9",
-            _ => "case556",
+        Kind::Case { full, len, .. } => named(match (full, if full { len > 0.05 } else { len > 0.025 }) {
+            (false, false) => "case9",
+            (true, false) => "round9",
+            (false, true) => "case556",
+            (true, true) => "round556",
         }),
         _ => known.and_then(|k| k.thing),
     };

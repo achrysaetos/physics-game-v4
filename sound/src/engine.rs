@@ -6,6 +6,7 @@ use crate::materials::Materials;
 use crate::objects::{Known, What};
 use crate::room::*;
 use crate::space::*;
+use crate::score::Contact;
 use crate::voices::*;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -63,7 +64,9 @@ pub struct Engine {
     queue: Vec<(f64, Event)>,
     pub known: BTreeMap<i32, Known>,
     pub persons: BTreeMap<i32, (f32, f32, bool)>,
-    pub gun_sounds: BTreeMap<(i32, i32), usize>,
+    /// Contacts by gun (-1 for all) and the id its spec gives them, and which guns are which.
+    pub gun_sounds: BTreeMap<(i32, i32), &'static Contact>,
+    pub guns: BTreeMap<i32, &'static str>,
     /// Physical output in pascal at the ears: no loudness law, no ear, no room tone.
     pub raw: bool,
     /// What the sources give off at one metre in open air, all added up, in place of what the ears hear.
@@ -135,6 +138,7 @@ impl Engine {
             known: BTreeMap::new(),
             persons: BTreeMap::new(),
             gun_sounds: BTreeMap::new(),
+            guns: BTreeMap::new(),
             raw: false,
             dry: false,
             tone_on: true,

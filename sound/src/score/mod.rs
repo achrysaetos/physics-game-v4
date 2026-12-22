@@ -8,7 +8,7 @@ mod glass;
 mod people;
 mod touch;
 
-pub use action::{part_class, part_name, PARTS};
+pub use action::{contact_named, Contact, CONTACTS};
 
 use crate::dsp::*;
 use crate::engine::{Engine, Event};

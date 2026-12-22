@@ -313,6 +313,12 @@ impl Body {
         self.rub = r;
     }
 
+    /// What the modes show of a steady push of one newton. The air hears a surface speed up, not where it stands,
+    /// so this has to come off again: a mode much faster than the push stays silent.
+    fn still(&self, weight: &[f32]) -> f32 {
+        weight.iter().enumerate().map(|(i, w)| w * self.lanes[i / 8].out[i % 8] / (2.0 * PI * self.modes[i].f)).sum()
+    }
+
     fn free(&mut self, out: &mut [f32], drive: Option<(&Drive, usize)>) {
         let live = &mut self.lanes[..self.live];
         if let Some((d, from)) = drive {
@@ -350,6 +356,7 @@ impl Body {
         let turn = ((-x).exp() * x.cos(), (-x).exp() * x.sin());
         let count = self.modes.len().div_ceil(8);
         let lanes = &mut lanes[..count];
+        let still: Vec<f32> = self.pushes.iter().map(|p| self.still(&p.weight)).collect();
         for (i, o) in out.iter_mut().enumerate() {
             let t1 = t + dt * i as f64;
             for s in 0..sub {
@@ -378,6 +385,8 @@ impl Body {
                 }
                 *o += self.slip[1] / sub as f32;
             }
+            let after = t1 + dt;
+            *o -= self.pushes.iter().zip(&still).map(|(p, q)| q * p.pulse.at((after - p.t0) as f32)).sum::<f32>();
             if let Some((d, from)) = drive {
                 for (l, k) in lanes.iter_mut().zip(&d.kick) {
                     for (re, w) in l.re.iter_mut().zip(k) {
@@ -507,8 +516,9 @@ impl Body {
             let digital = 1.0 / (1.0 + ((1.0 - kl) / kl * 2.0 * (PI * f * dt).sin().abs()).powi(2));
             kick[i / 8][i % 8] = w * (analog / digital).min(1.0);
         }
+        let still: f32 = kick.iter().zip(&self.lanes).flat_map(|(k, l)| k.iter().zip(&l.out)).zip(&self.modes).map(|((k, g), m)| k * g / (2.0 * PI * m.f)).sum();
         for (o, x) in out.iter_mut().zip(&hits[..b.n]) {
-            *o += x * r.direct / dt;
+            *o += x * (r.direct - still) / dt;
         }
         Drive { hits, kick }
     }
