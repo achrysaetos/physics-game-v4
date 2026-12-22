@@ -181,6 +181,8 @@ pub struct What {
     /// Radius of the spots that touch: at its ends and edges, and along its side, m.
     pub edge: f32,
     pub side: f32,
+    /// Impulse of one slip of its joints, N s, if it is put together from pieces that rub.
+    pub joint: f32,
     /// Extra decay while it lies on something, 1/s, and what a short touch leaves of a ring.
     pub rest: f32,
     pub spares: f32,
@@ -210,7 +212,7 @@ impl What {
             hums.push(Hum { f: 1.41 * f, sigma: PI * 1.41 * f * tail.eta, gain: (0.5 * count).sqrt() * tail.shape * tail.gain });
             f *= 2.0;
         }
-        What { tune, air: None, tube: false, bulk, edge: 1e-3, side: 5e-3, rest: 90.0, spares: 0.8, above, hums, ring }
+        What { tune, air: None, tube: false, bulk, edge: 1e-3, side: 5e-3, joint: 0.0, rest: 90.0, spares: 0.8, above, hums, ring }
     }
 
     pub fn modes(&self) -> Vec<Mode> {
@@ -293,6 +295,9 @@ pub fn what_is(m: &Mat, name: &str, mass: f32, known: Option<&Known>, rng: &mut 
     };
     w.side = 12.0 * w.edge;
     w.tube = matches!(kind, Kind::Case { .. } | Kind::Hull { .. });
+    if matches!(w.ring.name.as_str(), "bench" | "sawhorse" | "stepladder") {
+        w.joint = 1e-3;
+    }
     match kind {
         Kind::Case { full, len, .. } => {
             let long = len > 0.025 && !full;

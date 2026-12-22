@@ -144,6 +144,51 @@ fn roughness(name: &str) -> f32 {
     }
 }
 
+/// How far apart the bumps of a surface stand, m: sand in concrete, rings in sawn wood, waves in rolled or glazed things.
+fn pitch(name: &str) -> f32 {
+    match name {
+        "concrete" | "brick" | "plaster" | "drywall" => 1.0e-3,
+        "pine" | "plywood" => 1.5e-3,
+        "tile" | "glass_tempered" | "glass_annealed" => 4.0e-3,
+        _ => 0.5e-3,
+    }
+}
+
+/// Knocks that sliding or rolling over a rough thing is made of.
+#[derive(Clone, Copy)]
+pub struct Scrape {
+    /// Knocks per second, and the impulse of one, N s.
+    pub rate: f32,
+    pub j: f32,
+    /// How long each lasts, and how long it takes to come on, s.
+    pub len: [f32; 2],
+    /// How fast the thing comes down on the next bump, m/s, or nothing where it is pressed on too many to leave them.
+    pub hop: Option<f32>,
+}
+
+/// A thing pressed on by `force` that goes at `speed` over another. A light one is thrown up by each bump it
+/// meets and lands on another: `recorded` cases roll with a knock every 3 to 9 ms (`/tmp/ref/action/facts.md`), which is how
+/// long gravity takes to bring them back. A heavy one stands on many grains at once, each sunk into the softer side.
+/// `round` is the radius it rolls on or that of the edge that slides.
+pub fn scrape(a: (&Face, &str), b: (&Face, &str), round: f32, force: f32, speed: f32) -> Scrape {
+    let high = a.0.rough + b.0.rough;
+    let apart = if a.0.rough > b.0.rough { pitch(a.1) } else { pitch(b.1) };
+    let slope = (2.0 * high / round).sqrt().min(0.3);
+    // Half of a bump is met on the way down or aside.
+    let up = 0.5 * slope * speed;
+    let aloft = 2.0 * up / 9.81;
+    let hops = 1.0 / aloft.max(apart / speed);
+    let grain = 2.0 * PI * a.0.hard.min(b.0.hard) * high * 0.5 * apart;
+    let grains = force / grain * speed / apart;
+    if grains > hops {
+        // Under a steady load the furrow of a grain is a third deeper here and shallower there, and its tip is a tenth
+        // as wide as the way to the next.
+        Scrape { rate: grains, j: 0.3 * force / grains, len: [apart / speed, 0.1 * apart / speed], hop: None }
+    } else {
+        Scrape { rate: hops, j: force * aloft, len: [1e-4; 2], hop: Some(up.max(1e-3)) }
+    }
+}
+
 /// A blow at closing speed `v` between faces whose bodies, taken as rigid, change speed by `give` per
 /// newton second. Returns the touches in order; more than one when the thing rattles against the surface.
 pub fn blow(a: Face, b: Face, give: f32, v: f32) -> Vec<Pulse> {

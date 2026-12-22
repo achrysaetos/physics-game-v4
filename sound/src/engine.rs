@@ -63,6 +63,8 @@ pub struct Engine {
     tone: Tone,
     queue: Vec<(f64, Event)>,
     pub known: BTreeMap<i32, Known>,
+    /// Mass of bodies nobody told of, from the first impact in which one was the lighter.
+    pub(crate) weighed: BTreeMap<i32, f32>,
     pub persons: BTreeMap<i32, (f32, f32, bool)>,
     /// Contacts by gun (-1 for all) and the id its spec gives them, and what gun each body turned out to be.
     pub gun_sounds: BTreeMap<(i32, i32), &'static Contact>,
@@ -136,6 +138,7 @@ impl Engine {
             tone: Tone { rng: Rng::new(seed ^ 77), lp: [0.0; 8], svf: [Svf::default(); 4], phase: 0.0, car: (0.0, 6.0, 0.0), sway: 0.0 },
             queue: Vec::with_capacity(1024),
             known: BTreeMap::new(),
+            weighed: BTreeMap::new(),
             persons: BTreeMap::new(),
             gun_sounds: BTreeMap::new(),
             guns: BTreeMap::new(),
@@ -233,6 +236,7 @@ impl Engine {
     /// Drops everything in flight after a rewind or a room reset.
     pub fn reset(&mut self) {
         self.queue.clear();
+        self.weighed.clear();
         self.shocks.clear();
         self.bursts.clear();
         self.crackles.clear();

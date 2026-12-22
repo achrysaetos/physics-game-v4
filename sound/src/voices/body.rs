@@ -98,19 +98,39 @@ struct Drive {
 }
 type Lanes = [f32; 8];
 
-/// Rubbing or rolling: many small knocks that each last `contact` seconds.
+/// Rubbing or rolling: many small knocks.
 #[derive(Clone, Default)]
 pub struct Rubbing {
+    pub from: f64,
     pub until: f64,
     /// Knocks per second and the impulse of a middling one, already at output level.
     pub rate: f32,
     pub j: f32,
-    pub contact: f32,
+    /// How long a knock lasts and how long it takes to come on, s.
+    pub contact: [f32; 2],
+    /// Speed of the knocks for which `contact` was worked out, m/s.
+    pub up: f32,
     /// Turns per second of what rolls, or zero.
     pub spin: f32,
     pub direct: f32,
     pub weight: Vec<f32>,
+    /// Friction that is lost once a foot slips, N, on something that swings at `swing` hertz with `mass` at its foot, both at
+    /// output level, while the whole goes at `speed`.
+    pub grip: f32,
+    pub swing: f32,
+    pub mass: f32,
+    pub speed: f32,
+    /// What presses the thing down, N, and the impulse of a joint that slips a little further as that changes.
+    pub load: f32,
+    pub joint: f32,
 }
+
+/// Slip at which half of what holds a standing foot is gone, m/s: Coulomb's wood lost it by a few centimeters a second.
+const SLIPS: f32 = 0.03;
+
+/// Change of load at which a joint of a bench gives again, N. A guess: it sets the pitch of a creak, 40 to 200 slips a
+/// second while someone leans on it and off again.
+const GIVES: f32 = 6.0;
 
 /// A solid object with its own modes. It keeps ringing between contacts and is driven by
 /// force over time, so the length of each contact decides which modes wake.
@@ -139,6 +159,12 @@ pub struct Body {
     rub_env: f32,
     rub_lp: [f32; 2],
     turned: f32,
+    /// Where a foot that sticks and slips stands against the thing above it, m, and how fast it goes.
+    foot: [f32; 2],
+    /// Load of the moment before, how much of its change the joints have still to follow, and how fast they do, N/s.
+    before: f32,
+    strain: f32,
+    follow: f32,
     rng: Rng,
     dt: f64,
     /// Lanes that can be heard at this speed, and how long the others have not been turned, s.
@@ -188,6 +214,10 @@ impl Body {
             rub_env: 0.0,
             rub_lp: [0.0; 2],
             turned: 0.0,
+            foot: [0.0; 2],
+            before: 0.0,
+            strain: 0.0,
+            follow: 0.0,
             rng: Rng::new(seed),
             dt,
             live: 0,
@@ -307,10 +337,34 @@ impl Body {
         self.settles = self.settles.max(p.thrown.tau);
         self.pushes.push(p);
     }
+    /// Goes on rubbing as told. The spot that touches changes only while nothing presses on it, for a load that
+    /// jumps from one spot to another would be a blow. Other spots that rub at the same moment add their power.
     pub fn rub(&mut self, mut r: Rubbing) {
         let given = std::mem::take(&mut r.weight);
-        r.weight = self.order.iter().map(|i| given[*i as usize]).collect();
+        let old = &mut self.rub;
+        if old.from == r.from {
+            r.j = r.j.hypot(old.j);
+            r.grip = r.grip.max(old.grip);
+            r.direct = r.direct.max(old.direct);
+            r.load += old.load;
+        } else {
+            let change = if old.load > 0.0 { (old.load - self.before).abs() } else { 0.0 };
+            self.before = old.load;
+            self.strain = (self.strain + change).min(20.0 * GIVES);
+            self.follow = self.strain / (r.from - old.from).clamp(1e-3, 0.02) as f32;
+        }
+        let pressed = r.up == 0.0 || self.rub_lp[1] > 0.002 * r.j;
+        r.weight = if self.rub_env > 1e-3 && pressed && !old.weight.is_empty() {
+            std::mem::take(&mut old.weight)
+        } else {
+            self.order.iter().map(|i| given[*i as usize]).collect()
+        };
         self.rub = r;
+    }
+
+    /// Speed and length of the knocks of a rub going on, if they still hold for `up`.
+    pub fn knocked(&self, up: f32) -> Option<(f32, f32)> {
+        ((up - self.rub.up).abs() < 0.2 * self.rub.up).then_some((self.rub.up, self.rub.contact[0]))
     }
 
     /// What the modes show of a steady push of one newton. The air hears a surface speed up, not where it stands,
@@ -414,7 +468,12 @@ impl Body {
         }
         let n = b.n;
         let on = b.t < self.rub.until && self.rub.j > 0.0;
-        let drive = if on || self.rub_env > 1e-4 { Some(self.rubbed(b, on, out)) } else { None };
+        let drive = if on || self.rub_env > 1e-4 {
+            Some(self.rubbed(b, on, out))
+        } else {
+            self.foot = [0.0; 2];
+            None
+        };
         let drive = |from: usize| drive.as_ref().map(|d| (d, from));
         let span = |p: &Push| {
             let a = ((p.t0 - b.t) / b.dt).floor().clamp(0.0, n as f64) as usize;
@@ -481,12 +540,13 @@ impl Body {
         let chance = r.rate.min(1.2e5) * dt;
         // Two poles give a knock its length once that is longer than a sample; before that the modes'
         // weights carry what the length takes away.
-        let kl = pole(0.45 / r.contact, dt);
+        let kl = r.contact.map(|c| pole(0.45 / c, dt));
         let env0 = self.rub_env;
         let target = if on { 1.0 } else { 0.0 };
         self.rub_env = target + (env0 - target) * (1.0 - ke).powi(b.n as i32);
         let slope = (self.rub_env - env0) / b.n as f32;
         let mut hits = [0.0f32; MAX_BLOCK];
+        let mut power = 0.0f32;
         let mut at = 0.0f32;
         loop {
             at += self.rng.expo() / chance.max(1e-9);
@@ -494,26 +554,61 @@ impl Body {
                 break;
             }
             let u = self.rng.uni();
-            let mut a = 0.25 + 2.0 * u * u * u * u;
+            let mut a = (0.25 + 2.0 * u * u * u * u) / 0.65;
             if r.spin > 0.0 {
                 let turn = 2.0 * PI * (self.turned + r.spin * dt * at);
                 a *= 0.55 + 0.45 * turn.cos() + 0.3 * (2.0 * turn + 1.0).cos();
             }
-            hits[at as usize] += r.j * a * (env0 + slope * at);
+            let j = r.j * a * (env0 + slope * at);
+            hits[at as usize] += j;
+            power += j * j;
+        }
+        let shows = |f: f32| r.contact.iter().map(|c| 1.0 / (1.0 + (f * c / 0.45).powi(2)).sqrt()).product::<f32>();
+        for h in &mut self.bands {
+            h.amp = (h.amp * h.amp + power * (h.hum.gain * shows(h.hum.f)).powi(2)).sqrt();
         }
         self.turned = (self.turned + r.spin * dt * b.n as f32).fract();
         let [mut l0, mut l1] = self.rub_lp;
         for x in &mut hits[..b.n] {
-            l0 += kl * (*x - l0) + 1e-20;
-            l1 += kl * (l0 - l1);
+            l0 += kl[0] * (*x - l0) + 1e-20;
+            l1 += kl[1] * (l0 - l1);
             *x = l1;
         }
         self.rub_lp = [l0, l1];
+        if r.grip > 0.0 {
+            let stiff = r.mass * (2.0 * PI * r.swing).powi(2);
+            let loses = 0.1 * r.mass * 2.0 * PI * r.swing;
+            let [mut x0, mut v0] = self.foot;
+            for x in &mut hits[..b.n] {
+                let slip = r.speed - v0;
+                let hold = r.grip * (slip / 1e-3).tanh() / (1.0 + slip.abs() / SLIPS);
+                v0 += (hold - stiff * x0 - loses * v0) / r.mass * dt;
+                x0 += v0 * dt;
+                *x += hold * dt * self.rub_env;
+            }
+            self.foot = [x0, v0];
+        }
+        if r.joint > 0.0 && self.strain > GIVES {
+            let mut at = 0.0;
+            loop {
+                let step = GIVES * self.rng.range(0.7, 1.3);
+                at += step / (self.follow * dt);
+                if at >= b.n as f32 || self.strain < step {
+                    break;
+                }
+                self.strain -= step;
+                let j = r.joint * self.rng.range(0.4, 1.6);
+                hits[at as usize] += j;
+                for h in &mut self.bands {
+                    h.amp = h.amp.hypot(j * h.hum.gain);
+                }
+            }
+        }
         let mut kick = [[0.0f32; 8]; LANES];
         for (i, w) in r.weight.iter().enumerate() {
-            let (f, c) = (self.modes[i].f, r.contact);
-            let analog = 1.0 / (1.0 + (f * c / 0.45).powi(2));
-            let digital = 1.0 / (1.0 + ((1.0 - kl) / kl * 2.0 * (PI * f * dt).sin().abs()).powi(2));
+            let f = self.modes[i].f;
+            let analog = shows(f);
+            let digital: f32 = kl.iter().map(|k| 1.0 / (1.0 + ((1.0 - k) / k * 2.0 * (PI * f * dt).sin().abs()).powi(2)).sqrt()).product();
             kick[i / 8][i % 8] = w * (analog / digital).min(1.0);
         }
         let still: f32 = kick.iter().zip(&self.lanes).flat_map(|(k, l)| k.iter().zip(&l.out)).zip(&self.modes).map(|((k, g), m)| k * g / (2.0 * PI * m.f)).sum();
