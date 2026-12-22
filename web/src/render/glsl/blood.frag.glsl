@@ -30,7 +30,7 @@ void main() {
   fall = mat2(cos(wander), sin(wander), -sin(wander), cos(wander)) * fall;
 
   // Folds and seams a few centimetres apart let it through or hold it up.
-  float lobes = vnoise(place * vec3(31.0, 24.0, 1.0) + 11.0), uneven = (0.2 + 2.8 * lobes * lobes) * (0.5 + 1.0 * vnoise(place * 130.0)), grain = vnoise(place * vec3(210.0, 90.0, 1.0) + 5.0);
+  float lobes = vnoise(place * vec3(31.0, 24.0, 1.0) + 11.0), uneven = (0.35 + 1.5 * lobes) * (0.6 + 0.8 * vnoise(place * 130.0)), grain = vnoise(place * vec3(210.0, 90.0, 1.0) + 5.0);
   float hold = cloth ? 0.30 + 0.45 * grain : 0.05 + 0.16 * grain;
   float mine = max(soak - STAYS, 0.0) / (1.0 - STAYS);
   float creep = 0.0, sink = 0.0, run = 0.0, level = 0.0;
@@ -48,7 +48,7 @@ void main() {
       float knit = k < 2 ? 0.9 : 1.1;
       // The last of it wicks on thinly past the wet front.
       creep += min(CREEP * knit * uneven * (0.5 * (mine + theirs) + 0.10) * uStep / (H * H), 0.15) * (ns.r - soak);
-      float drip = 0.006 * uStep / H;
+      float drip = 0.012 * uStep / H;
       sink += min(drip * max(-along, 0.0), 0.2) * theirs * theirs * (1.0 - soak) - min(drip * max(along, 0.0), 0.2) * mine * mine * (1.0 - ns.r);
     }
     // A film of 0.3 mm of blood runs 8 cm in a second down a wall.
