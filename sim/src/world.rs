@@ -34,7 +34,7 @@ pub struct Rates {
 
 impl Rates {
     pub fn at(hz: f64) -> Self {
-        Rates { h: 1.0 / hz, collide: (hz / 600.0).round().max(1.0) as u64, joints: (hz / 1500.0).round().max(1.0) as u64, muscles: (hz / 1000.0).round().max(1.0) as u64, passes: 1 }
+        Rates { h: 1.0 / hz, collide: (hz / 400.0).round().max(1.0) as u64, joints: (hz / 1500.0).round().max(1.0) as u64, muscles: (hz / 1000.0).round().max(1.0) as u64, passes: 1 }
     }
 }
 

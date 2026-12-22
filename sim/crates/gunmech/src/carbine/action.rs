@@ -188,7 +188,10 @@ impl Carbine {
             k.between(Hit::FollowerCatch, -bc.reach - f - a, (D::Catch, 1.0), (D::Follower, 1.0), at);
         }
         let front = b + s.bolt.lip;
-        let over = bc.low + a + s.bolt.lug_r;
+        let (c, _) = k.get(D::Carrier);
+        // The carrier runs lower over it than the bolt does.
+        let under = if c + s.carrier.z_front > bc.z { s.carrier.belly } else { -s.bolt.lug_r };
+        let over = bc.low + a - under;
         let behind = front < bc.z;
         self.sides.catch = match self.sides.catch {
             Side::Past if behind && over > 6.0e-4 => Side::Behind,
@@ -215,7 +218,7 @@ impl Carbine {
         let (t, tv) = k.get(D::Trigger);
         let (d, dv) = k.get(D::Disc);
         let (hm, tr, dc) = (&s.hammer, &s.trigger, &s.disconnector);
-        let nose_at = hm.pivot + DVec3::new(0.0, -0.4 * hm.hook_r, -hm.hook_r);
+        let nose_at = hm.pivot + DVec3::new(0.0, -0.93 * hm.hook_r, -0.37 * hm.hook_r);
         let hook_at = hm.pivot + DVec3::new(0.0, 0.012, -0.012);
 
         k.add(D::Hammer, -hm.torque0 - hm.rate * h - slip(hv, hm.friction, hm.inertia));

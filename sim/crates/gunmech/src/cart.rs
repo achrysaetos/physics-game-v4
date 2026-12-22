@@ -2,7 +2,7 @@
 //! ejector hits it, a full 3D body after that.
 
 use crate::core::{Inputs, Loose};
-use crate::events::{Hit, Hits, H};
+use crate::events::{Hit, Hits, Key, H};
 use crate::spec::Cartridge;
 use glam::{DMat3, DQuat, DVec2, DVec3};
 
@@ -35,8 +35,30 @@ pub(crate) fn turn(angle_up: f64) -> DVec2 {
 
 #[inline(always)]
 pub(crate) fn rotate(a: DVec2, da: f64) -> DVec2 {
-    let b = a + a.perp() * da;
-    b * (1.5 - 0.5 * b.length_squared())
+    (a + a.perp() * da).normalize()
+}
+
+/// Places where a cartridge can touch the gun, each a contact of its own.
+pub(crate) mod spot {
+    pub const LIPS: u32 = 0;
+    pub const REAR: u32 = 2;
+    pub const FRONT: u32 = 3;
+    pub const NEIGHBOUR: u32 = 4;
+    pub const FOLLOWER: u32 = 7;
+    pub const FACE: u32 = 9;
+    pub const ROOF: u32 = 11;
+    pub const RAIL: u32 = 12;
+    pub const CLAW: u32 = 16;
+    pub const EJECTOR: u32 = 17;
+    /// In the port: the claw's two edges, the breech recess, the blocks round it.
+    pub const EDGES: u32 = 18;
+    pub const RECESS: u32 = 24;
+    pub const BOLT: u32 = 64;
+    pub const BARREL: u32 = 128;
+    pub const THROAT: u32 = 192;
+    pub const RIBS: u32 = 220;
+    pub const BLOCKS: u32 = 256;
+    pub const WELL: u32 = 1024;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -58,6 +80,8 @@ pub(crate) struct Flight {
     pub vel: DVec3,
     pub ang: DVec3,
     pub time: f64,
+    /// How many places touched it in the last step.
+    pub crowd: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -83,6 +107,8 @@ pub(crate) struct Cart {
     pub hook: Hook,
     pub rail: Rail,
     pub fly: Option<Flight>,
+    /// Tells the cartridges of a gun apart.
+    pub tag: u8,
 }
 
 /// What the outside world knows about a cartridge.
@@ -124,6 +150,7 @@ impl Cart {
             hook: Hook::Free,
             rail: Rail::Front,
             fly: None,
+            tag: 0,
         };
         c.weigh(s);
         c
@@ -176,19 +203,23 @@ impl Cart {
     /// which points at the cartridge. Returns the force on the cartridge.
     #[inline]
     #[allow(clippy::too_many_arguments)]
-    pub fn contact(&mut self, hits: &mut Hits, hit: Hit, p: DVec2, n: DVec2, pen: f64, vo: DVec2, wo: f64, mu: f64) -> DVec2 {
+    pub fn contact(&mut self, hits: &mut Hits, spot: u32, hit: Hit, p: DVec2, n: DVec2, pen: f64, vo: DVec2, wo: f64, mu: f64) -> DVec2 {
         if pen <= 0.0 {
             return DVec2::ZERO;
         }
         let v = self.vel_at(p) - vo;
         let meff = 1.0 / (self.minv(p, n) + wo);
-        // A round wedged deep into something is eased out, not fired out.
-        let fn_ = hits.press_shared(hit, pen.min(5.0e-4), -v.dot(n), meff, at_x(self.x, p));
         let t = n.perp();
+        let fn_ = hits.press_shared(self.key(spot), hit, pen, -v.dot(n), v.dot(t), meff, at_x(self.x, p));
         let mt = 1.0 / (self.minv(p, t) + wo);
         let f = n * fn_ - t * slip(v.dot(t), mu * fn_, mt);
         self.push(p, f);
         f
+    }
+
+    #[inline(always)]
+    pub fn key(&self, spot: u32) -> Key {
+        (self.tag as u32) << 12 | spot
     }
 
     pub fn integrate(&mut self) {
@@ -214,6 +245,11 @@ impl Cart {
         Loose { what: self.round, pos, rot, vel: inp.lin + inp.ang.cross(f.pos) + f.vel, ang: inp.ang + f.ang }
     }
 
+    /// Too far from the way up the ramp for the walls that guide a round there.
+    pub fn strays(&self, lowest: f64) -> bool {
+        self.fly.is_none() && (self.a.x < 0.77 || self.head().y.min(self.at(0.02, 0.0).y) < lowest)
+    }
+
     pub fn take_off(&mut self) {
         self.fly = Some(Flight {
             pos: at_x(self.x, self.c),
@@ -221,6 +257,7 @@ impl Cart {
             vel: at_x(0.0, self.v),
             ang: DVec3::new(-self.w, 0.0, 0.0),
             time: 0.0,
+            crowd: 0.0,
         });
     }
 }

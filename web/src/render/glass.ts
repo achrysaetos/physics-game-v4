@@ -8,6 +8,7 @@ import lightChunk from './glsl/light.glsl?raw';
 import probesChunk from './glsl/probes.glsl?raw';
 import mediumChunk from './glsl/airmedium.glsl?raw';
 import glassChunk from './glsl/glass.glsl?raw';
+import culletChunk from './glsl/cullet.glsl?raw';
 import diceChunk from './glsl/dice.glsl?raw';
 import paneVs from './glsl/pane.vert.glsl?raw';
 import paneFs from './glsl/pane.frag.glsl?raw';
@@ -43,7 +44,7 @@ export class Glass {
     this.mesh = new THREE.Mesh(this.geometry, new THREE.RawShaderMaterial({
       name: 'pane', ...common, uniforms: { ...light, ...tex, ...flash, ...probes, ...this.own, ...this.film }, side: THREE.FrontSide,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      vertexShader: glsl(paneVs), fragmentShader: glsl(lightChunk, phaseOnly, probesChunk, glassChunk, diceChunk, paneFs),
+      vertexShader: glsl(paneVs), fragmentShader: glsl(lightChunk, phaseOnly, probesChunk, glassChunk, '#define CULLET', culletChunk, diceChunk, paneFs),
     }));
     this.sunMesh = new THREE.Mesh(this.geometry, new THREE.RawShaderMaterial({
       name: 'pane-sun', ...common, defines: { SUN_MAP: '' }, uniforms: { ...light, ...sun.casterUniforms, ...this.film, uSunGlass: u(null) }, side: THREE.FrontSide,

@@ -2,10 +2,8 @@
 import math
 
 import dims as d
-import numpy as np
-from barrel import coil
 from frame import leaned
-from kit import Solid, arc, box, hull, inset, lathe, lift, outline, prism, rod, stack, tidy, tube_along
+from kit import arc, box, coil, hull, lathe, outline, pillow, prism, rod, spline, tidy, tube_along
 
 
 def hammer():
@@ -67,35 +65,11 @@ def trigger():
     face = spline([(4.4, -2.0), (6.2, -7.0), (5.6, -12.5), (3.4, -18.0), (2.5, -21.8), (3.1, -25.0), (4.9, -27.4)], 6)
     back = spline([(2.0, -30.0), (-0.9, -27.0), (-2.7, -22.5), (-2.6, -16.5), (-1.7, -11.0), (-2.4, -6.0), (-4.4, -2.0)], 6)
     tip = arc(3.4, -28.5, 1.9, 0.6, -2.3, 8)
-    blade = rounded(tidy([tuple(q) for q in face] + tip + [tuple(q) for q in back]), -4.8, 4.8, 1.3)
+    blade = pillow(tidy([tuple(q) for q in face] + tip + [tuple(q) for q in back]), -4.8, 4.8, 1.3)
     arm = prism("x", outline([(-3.3, -3.3, 3.2), (3.3, -3.3, 3.2), (2.7, t.bar_r + 2.7, 2.65), (-2.7, t.bar_r + 2.7, 2.65)], 8), -10.7, -8.1, 0.25)
     s = blade + [rod("x", (0, 0), 4.5, -4.8, 4.8, 0.3, 48), rod("x", (0, 0), 3.3, -10.0, 0, 0.2, 48), arm, rod("x", (0, t.bar_r), 1.5, -13.0, -8.4, 0.3, 28)]
     s = s - rod("x", (0, 0), 1.6, -12, 8, n=28)
     return s.moved(0, py, pz).paint("small")
-
-
-def rounded(pts, lo, hi, r, steps=4):
-    """Prism along x with both rims rounded."""
-    rings = []
-    turn = [k * math.pi / 2 / steps for k in range(steps + 1)]
-    for a in turn:
-        rings.append(lift("x", inset(pts, r * (1 - math.sin(a))) if a < math.pi / 2 else pts, lo + r * (1 - math.cos(a))))
-    for a in turn[::-1]:
-        rings.append(lift("x", inset(pts, r * (1 - math.sin(a))) if a < math.pi / 2 else pts, hi - r * (1 - math.cos(a))))
-    s = stack(rings)
-    return s if s.volume() > 0 else Solid(s.v, [f[::-1] for f in s.f])
-
-
-def spline(pts, n):
-    p = np.array([pts[0]] + list(pts) + [pts[-1]], float)
-    out = []
-    for i in range(1, len(p) - 2):
-        for k in range(n):
-            t = k / n
-            a, b, c, e = p[i - 1], p[i], p[i + 1], p[i + 2]
-            out.append(0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - e) * t * t + (3 * b - 3 * c + e - a) * t ** 3))
-    out.append(p[-2])
-    return out
 
 
 def trigger_bar():

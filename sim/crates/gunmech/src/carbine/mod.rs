@@ -181,6 +181,7 @@ impl Carbine {
             let mut c = Cart::new(&s.cartridge, mag.rounds[0], mag.side, s.place(0.0).head - DVec2::Y * deep, DVec2::X);
             c.x = mag.side * s.magazine.half_width;
             c.v = -DVec2::Y * v;
+            self.k.welcome(&mut c);
             c
         });
         self.n = mag.n.saturating_sub(1);
@@ -196,6 +197,7 @@ impl Carbine {
     pub fn with_chambered(mut self, round: Round) -> Carbine {
         let mut c = Cart::new(&self.spec.cartridge, round, 1.0, p2(2.0e-5, 0.0), DVec2::X);
         c.hook = Hook::Under;
+        self.k.welcome(&mut c);
         self.loose[0] = Some(c);
         self.k.q[D::Ejector.at()] = 0.0;
         self.k.wake();
@@ -376,7 +378,7 @@ impl Carbine {
             Part::Extractor => {
                 let e = &s.extractor;
                 let turn = about_z(-q(D::Turn));
-                let open = DQuat::from_rotation_y(q(D::Extractor) / (e.hook_z - e.pivot.z));
+                let open = DQuat::from_rotation_y(-q(D::Extractor) / (e.hook_z - e.pivot.z));
                 (DVec3::Z * bolt + turn * e.pivot, turn * open)
             }
             Part::Ejector => {
@@ -391,11 +393,11 @@ impl Carbine {
             Part::Trigger => (s.trigger.pivot, up(-q(D::Trigger))),
             Part::Disconnector => (s.trigger.pivot, up(-q(D::Disc))),
             Part::Safety => (s.safety.pivot, up(q(D::Safety))),
-            Part::BoltCatch => (DVec3::new(s.bolt_catch.x, s.bolt_catch.low + q(D::Catch), s.bolt_catch.z), about_z(q(D::Catch) / 0.014)),
-            Part::MagCatch => (DVec3::new(-q(D::MagCatch), s.mag_catch.y, s.mag_catch.z), DQuat::IDENTITY),
+            Part::BoltCatch => (s.bolt_catch.pivot, about_z(-q(D::Catch) / (s.bolt_catch.pivot.x - s.bolt_catch.x))),
+            Part::MagCatch => (DVec3::new(q(D::MagCatch), s.mag_catch.y, s.mag_catch.z), DQuat::IDENTITY),
             Part::Handle => (DVec3::new(0.0, s.handle.y, q(D::Handle)), DQuat::IDENTITY),
-            Part::HandleLatch => (DVec3::new(s.handle.latch_x, s.handle.y, s.handle.z_latch + q(D::Handle)), DQuat::from_rotation_y(-q(D::Latch))),
-            Part::Cover => (s.cover.pivot, about_z(-q(D::Cover))),
+            Part::HandleLatch => (DVec3::new(s.handle.latch_x, s.handle.y, s.handle.z_latch + q(D::Handle)), DQuat::from_rotation_y(q(D::Latch))),
+            Part::Cover => (s.cover.pivot, about_z(q(D::Cover))),
             Part::Magazine => (s.magazine.origin + sunk, DQuat::IDENTITY),
             Part::Follower => {
                 let (p, q) = tube::follower_pose(s, q(D::Follower) - q(D::Mag));
@@ -519,7 +521,7 @@ impl Works<N> for Carbine {
         }
         if inp.slide_stop != 0.0 {
             k.add(D::Catch, -inp.slide_stop);
-            k.external(s.bolt_catch.thumb, DVec3::NEG_Y * inp.slide_stop);
+            k.external(s.bolt_catch.thumb, DVec3::NEG_X * inp.slide_stop);
         }
         if inp.mag_catch != 0.0 {
             k.add(D::MagCatch, inp.mag_catch);
@@ -600,10 +602,14 @@ impl Works<N> for Carbine {
         let s = self.spec.clone();
         for slot in &mut self.loose {
             let Some(c) = slot else { continue };
-            let Some(f) = &c.fly else { continue };
-            let p = f.pos;
             let reach = 0.5 * c.len(&s.cartridge) + 0.004;
             let well = s.magazine.origin.y - s.magazine.well_length;
+            // A hard knock can throw a round down through an empty well.
+            if c.fly.is_none() && c.c.y < well {
+                c.take_off();
+            }
+            let Some(f) = &c.fly else { continue };
+            let p = f.pos;
             if p.x < s.port.x_out - reach || p.x > 0.0129 + reach || p.y > 0.03 + reach || p.y < well {
                 out.rounds.push(c.leave(inp));
                 *slot = None;

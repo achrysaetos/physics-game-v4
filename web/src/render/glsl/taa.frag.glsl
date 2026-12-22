@@ -25,7 +25,7 @@ void main() {
   vec2 at = vUv * uRes.xy;
   ivec2 c = ivec2(floor(at)), hi = ivec2(uRes.xy) - 1;
   vec2 jit = uJitter * 0.5 * uRes.xy;
-  vec3 sum = vec3(0.0), m1 = vec3(0.0), m2 = vec3(0.0); float wsum = 0.0, best = 0.0;
+  vec3 sum = vec3(0.0), all = vec3(0.0), m1 = vec3(0.0), m2 = vec3(0.0); float wsum = 0.0, asum = 0.0, best = 0.0;
   ivec2 nearest = c; float zn = 1.0;
   float sharp = uOutSize.x / uRes.x;       // narrower reconstruction when upsampling
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
@@ -33,6 +33,7 @@ void main() {
     vec3 s = toYcc(squash(max(texelFetch(uColor, q, 0).rgb, vec3(0.0))));
     vec2 d = (vec2(q) + 0.5 - jit - at) * sharp;
     float w = exp(-2.2 * dot(d, d));
+    float soft = exp(-0.9 * dot(d, d)); all += s * soft; asum += soft;
     sum += s * w; wsum += w; best = max(best, w);
     m1 += s; m2 += s * s;
     float z = texelFetch(gDepth, q, 0).r;
@@ -50,7 +51,8 @@ void main() {
   bool lost = uReset > 0.5 || any(lessThan(was, vec2(0.0))) || any(greaterThan(was, vec2(1.0)));
   vec4 h = uStill > 0.5 ? texelFetch(uHistory, ivec2(gl_FragCoord.xy), 0) : catmull(was);
   if (uHistoryScale != 1.0) h.rgb = squash(unsquash(h.rgb) * uHistoryScale);
-  if (lost) { oHistory = vec4(fromYcc(now), 1.0); return; }
+  // A first picture has no others to lean on, so it leans on its neighbours.
+  if (lost) { oHistory = vec4(fromYcc(all / asum), 1.0); return; }
   float n = h.a;
   vec3 old = toYcc(h.rgb);
   if (uStill > 0.5) {
@@ -64,8 +66,9 @@ void main() {
   float wide = mix(1.5, 1.0, saturate(px * 0.5));
   vec3 ext = dev * wide + 0.0008, d = old - m1, q = abs(d / ext);
   float over = max(q.x, max(q.y, q.z));
-  if (over > 1.0) { old = m1 + d / over; n = min(n, mix(10.0, 4.0, saturate((over - 1.0) * 0.5))); }
-  n = min(n, mix(16.0, 9.0, saturate(px * 0.25))) ;
+  if (over > 1.0) { old = m1 + d / over; n = min(n, mix(10.0, 3.0, saturate((over - 1.0) * 0.5))); }
+  now = mix(all / asum, now, saturate(n / 5.0));
+  n = min(n, mix(16.0, 9.0, saturate(px * 0.25)));
   float a = max(best, 0.15) / (n + 1.0);
   oHistory = vec4(fromYcc(mix(old, now, a)), n + 1.0);
 }

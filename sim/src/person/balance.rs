@@ -96,13 +96,13 @@ impl Default for Balance {
 }
 
 const SWAY: f64 = 0.006;
-const LEG: [usize; 2] = [14, 18];
+pub const LEG: [usize; 2] = [14, 18];
 
 pub fn flat(v: V3) -> V3 { v3(v.x, 0.0, v.z) }
 fn turn(a: f64) -> f64 { let mut a = a % (2.0 * PI); if a > PI { a -= 2.0 * PI } if a < -PI { a += 2.0 * PI } a }
 fn smooth(x: f64) -> f64 { let x = x.clamp(0.0, 1.0); x * x * x * (10.0 - 15.0 * x + 6.0 * x * x) }
 
-fn below(s: usize) -> std::ops::Range<usize> {
+pub fn below(s: usize) -> std::ops::Range<usize> {
     match s { 1 => 1..14, 2 => 2..14, 3 => 3..14, 4 => 4..6, 5 => 5..6, 6..=9 => s..10, 10..=13 => s..14, 14..=17 => s..18, _ => s..22 }
 }
 
@@ -436,7 +436,7 @@ impl Balance {
 }
 
 /// Hip, knee and ankle coordinates that bring the ankle to `target` with the foot turned to `q_foot`.
-fn reach_leg(p: &Person, w: &World, s: usize, q_p: Q, hip: V3, target: V3, q_foot: Q) -> [V3; 3] {
+pub fn reach_leg(p: &Person, w: &World, s: usize, q_p: Q, hip: V3, target: V3, q_foot: Q) -> [V3; 3] {
     let d = &p.def;
     let a = d.joint(s + 1) - d.joint(s);
     let b = d.joint(s + 2) - d.joint(s + 1);

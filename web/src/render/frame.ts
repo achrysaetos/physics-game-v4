@@ -17,17 +17,8 @@ export const STRIDE = {
   marks: 14, grains: 8, light: 8, events: 16, panes: 8, wounds: 8,
 } as const;
 
-export const MARK = {
-  hole: 0,
-  exitHole: 1,
-  crater: 2,
-  dent: 3,
-  chip: 4,
-  scuff: 5,
-  blood: 6,
-  smear: 7,
-  splinter: 8,
-} as const;
+/** Broken material is geometry (`scars`); only what lies on a surface is a mark. */
+export const MARK = { blood: 6, smear: 7 } as const;
 
 /**
  * `marks[].body`: -1 is the fixed room in world space, 0..n is an index into `bodies` with the

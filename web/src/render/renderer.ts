@@ -17,6 +17,7 @@ import aroundFs from './glsl/around.frag.glsl?raw';
 import bloomUpFs from './glsl/bloomup.frag.glsl?raw';
 import toneFs from './glsl/tone.frag.glsl?raw';
 import resolveFs from './glsl/resolve.frag.glsl?raw';
+import nearTilesFs from './glsl/neartiles.frag.glsl?raw';
 import dofFs from './glsl/dof.frag.glsl?raw';
 import tileFs from './glsl/tilemax.frag.glsl?raw';
 import pickFs from './glsl/pick.frag.glsl?raw';
@@ -119,12 +120,12 @@ class ShopRenderer implements Renderer {
   private history!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private bloom: THREE.WebGLRenderTarget[] = [];
   private leaning: Leaning[] = [];
-  private around!: THREE.WebGLRenderTarget;
+  private around!: THREE.WebGLRenderTarget; private near!: THREE.WebGLRenderTarget;
   private picture!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private tiles!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private occlusion!: THREE.WebGLRenderTarget; private air!: THREE.WebGLRenderTarget;
 
-  private readonly pass: Record<'ao' | 'aoFilter' | 'sunMask' | 'sunFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'resolve' | 'dof' | 'tiles' | 'motion' | 'down' | 'up' | 'around' | 'tone', Pass>;
+  private readonly pass: Record<'ao' | 'aoFilter' | 'sunMask' | 'sunFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'resolve' | 'dof' | 'near' | 'tiles' | 'motion' | 'down' | 'up' | 'around' | 'tone', Pass>;
   private readonly tex: Record<'gAlbedo' | 'gNormal' | 'gMotion' | 'gIndirect' | 'gParams' | 'gDepth' | 'uAo' | 'uSun' | 'uRaw' | 'uLit' | 'uSsr' | 'uOcclusion' | 'uAir', THREE.IUniform<THREE.Texture | null>>;
   private readonly flash: Flash;
   private readonly haze: Air;
@@ -175,10 +176,10 @@ class ShopRenderer implements Renderer {
     this.press = new TexturePress(r, compress);
     this.scene.matrixWorldAutoUpdate = this.overlay.matrixWorldAutoUpdate = false;
 
-    this.shared = { ...this.view.uniforms, ...this.marks.uniforms, uPoses: this.poses.uniform, uBones: this.skeletons.uniform };
+    this.shared = { ...this.view.uniforms, ...this.marks.uniforms, uSunDir: u(this.sun.dir), uPoses: this.poses.uniform, uBones: this.skeletons.uniform };
     this.lightU = {
       ...this.shared,
-      uSunDepth: u(this.sun.map), uSunGlass: u<THREE.Texture | null>(null), uSunMatrix: u(this.sun.matrix), uSunScale: u(this.sun.scale), uSunDir: u(this.sun.dir), uSunRight: u(this.sun.right), uSunUp: u(this.sun.up), uSunE: u(new THREE.Vector3()), uSkyE: u(new THREE.Vector3()),
+      uSunDepth: u(this.sun.map), uSunGlass: u<THREE.Texture | null>(null), uSunMatrix: u(this.sun.matrix), uSunScale: u(this.sun.scale), uSunRight: u(this.sun.right), uSunUp: u(this.sun.up), uSunE: u(new THREE.Vector3()), uSkyE: u(new THREE.Vector3()),
       uFlashOn: u(0), uGi: u<THREE.Texture | null>(null), uFlashGi: u<THREE.Texture | null>(null),
     };
     const t = () => u<THREE.Texture | null>(null);
@@ -188,13 +189,13 @@ class ShopRenderer implements Renderer {
     this.lightU.uFlashGi!.value = this.gi.flash.texture;
 
     this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, (p) => this.blood.uniform(p), this.press);
-    this.haze = new Air(this.lightU, this.tex, this.flash.uniforms, this.out);
+    this.haze = new Air(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.out);
     this.glass = new Glass(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.sun);
     this.occluders = new Occluders(this.lightU, this.tex);
     this.lightU.uSunGlass!.value = this.glass.map.texture;
     const all = { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU, uDebug: this.debug, uOutSize: this.out };
     this.pass = {
-      ao: new Pass('ao', glsl(aoFs), { ...all, uRadius: u(0.42) }),
+      ao: new Pass('ao', glsl(lightChunk, aoFs), { ...all, uRadius: u(0.42) }),
       aoFilter: new Pass('ao-filter', glsl(aoFilterFs), all),
       sunMask: new Pass('sun-mask', glsl(lightChunk, faceChunk, sunMaskFs), all),
       sunFilter: new Pass('sun-filter', glsl(sunFilterFs), { ...all, uRaw2: t(), uStride: u(new THREE.Vector2()) }),
@@ -203,13 +204,14 @@ class ShopRenderer implements Renderer {
       composite: new Pass('composite', glsl(lightChunk, probesChunk, compositeFs), all),
       taa: new Pass('taa', glsl(postChunk, taaFs), { ...all, uColor: t(), uHistory: t(), uStill: u(0), uReset: u(1), uHistoryScale: u(1) }),
       resolve: new Pass('resolve', glsl(postChunk, resolveFs), { ...all, ...this.haze.lens, uHistory: t() }),
-      dof: new Pass('dof', glsl(dofFs), { ...all, uSource: t(), uMaxCoc: u(0) }),
+      dof: new Pass('dof', glsl(dofFs), { ...all, uSource: t(), uNear: t() }),
+      near: new Pass('near-blur', glsl(nearTilesFs), { ...all, uSource: t(), uTile: u(16) }),
       tiles: new Pass('tile-max', glsl(tileFs), { ...all, uSource: t(), uStage: u(0), uShutter: u(0.5), uTile: u(TILE) }),
       motion: new Pass('motion-blur', glsl(motionFs), { ...all, uSource: t(), uTiles: t(), uShutter: u(0.5) }),
       down: new Pass('bloom-down', glsl(bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
       up: new Pass('bloom-up', glsl(bloomUpFs), { ...all, uSource: t(), uWeight: u(0.5) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
-      around: new Pass('around', glsl(aroundFs), { ...all, uSource: t() }),
-      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uSquashed: u(0), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
+      around: new Pass('around', glsl(aroundFs), { ...all, ...this.tex, uSource: t() }),
+      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, ...this.tex, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uSquashed: u(0), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
     this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
@@ -231,7 +233,8 @@ class ShopRenderer implements Renderer {
       this.picture = [target(width, height, [{}]), target(width, height, [{}])];
       this.bloom = []; this.around?.dispose();
       for (let i = 0, bw = width, bh = height; i < 6; i++) { bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); this.bloom.push(target(bw, bh, [{}])); }
-      this.around = target(this.bloom[3]!.width, this.bloom[3]!.height, [{ format: THREE.RedFormat, filter: THREE.NearestFilter }]);
+      this.near?.dispose(); this.near = target(Math.ceil(width / 16), Math.ceil(height / 16), [{ format: THREE.RedFormat }]);
+      this.around = target(this.bloom[3]!.width, this.bloom[3]!.height, [{ format: THREE.RGFormat, filter: THREE.NearestFilter }]);
       this.out.value.set(width, height);
       this.reset = true;
     }
@@ -447,7 +450,7 @@ class ShopRenderer implements Renderer {
     clock.mark('composite');
     this.pass.composite.run(r, this.hdr);
     clock.mark('glass, dust');
-    if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.shards.glass(), this.rafts.mesh, this.glass.mesh, this.haze.grains]);
+    if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.shards.glass(), this.rafts.mesh, this.glass.mesh, ...this.haze.grains]);
 
     clock.mark('anti-aliasing');
     const [now, last] = this.history;
@@ -549,7 +552,9 @@ class ShopRenderer implements Renderer {
       const lens = this.haze.lens.uLens!.value as number, focus = this.view.focus;
       const most = Math.min(40, lens * Math.max(Math.abs(1 - focus / this.view.near), Math.abs(1 - focus / this.view.far)));
       if (most > 0.8) {
-        const q = this.pass.dof.material.uniforms; q.uSource!.value = now.texture; q.uMaxCoc!.value = most;
+        const q = this.pass.dof.material.uniforms, n = this.pass.near.material.uniforms;
+        n.uSource!.value = now.texture; this.pass.near.run(r, this.near);
+        q.uSource!.value = now.texture; q.uNear!.value = this.near.texture;
         this.pass.dof.run(r, spare); swap();
       }
       if (shutter > 0) {

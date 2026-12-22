@@ -166,33 +166,43 @@ pub fn mirrors(act: &[(usize, usize)]) -> (Vec<(usize, f32)>, Vec<(usize, f32)>)
     (o, a)
 }
 
-/// Three networks. The will turns senses and wishes into a nudge in the space of skills; the habits say which
-/// skill usually follows from the senses alone; the body turns senses and skill into muscle targets.
+/// What turns senses and wishes into muscle targets.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Skills { will: Policy, habits: Policy, body: Policy }
+pub enum Skills {
+    /// The will nudges in a space of skills; the habits say which skill usually follows from the senses alone; the body turns senses and skill into targets.
+    Three { will: Policy, habits: Policy, body: Policy },
+    /// One network that learned from those three.
+    One(Policy),
+}
 
 impl Skills {
-    /// `PGS1`, then three times a byte count and a network as `Policy` reads it. Little endian.
+    /// Either `PGS1`, then three times a byte count and a network as `Policy` reads it, or just one such network. Little endian.
     pub fn read(b: &[u8]) -> Option<Self> {
-        let mut b = b.strip_prefix(b"PGS1")?;
+        let Some(mut b) = b.strip_prefix(b"PGS1") else { return Policy::read(b).filter(|p| p.inputs() == SELF + ASK).map(Skills::One) };
         let mut next = || {
             let n = u32::from_le_bytes(b.get(..4)?.try_into().unwrap()) as usize;
             let p = Policy::read(b.get(4..4 + n)?);
             b = &b[4 + n..];
             p
         };
-        let s = Skills { will: next()?, habits: next()?, body: next()? };
-        (s.will.inputs() == SELF + ASK && s.habits.inputs() == SELF).then_some(s)
+        let (will, habits, body) = (next()?, next()?, next()?);
+        (will.inputs() == SELF + ASK && habits.inputs() == SELF).then_some(Skills::Three { will, habits, body })
     }
 
     /// Muscle orders from `SELF + ASK` inputs.
     pub fn decide(&self, o: &[f32]) -> Vec<f32> {
-        let (mut nudge, mut z, mut out) = (vec![], vec![], vec![]);
-        self.will.eval(o, &mut nudge);
-        self.habits.eval(&o[..SELF], &mut z);
-        let mut x = o[..SELF].to_vec();
-        x.extend(z.iter().zip(&nudge).map(|(a, b)| a + b));
-        self.body.eval(&x, &mut out);
+        let mut out = vec![];
+        match self {
+            Skills::One(p) => p.eval(o, &mut out),
+            Skills::Three { will, habits, body } => {
+                let (mut nudge, mut z) = (vec![], vec![]);
+                will.eval(o, &mut nudge);
+                habits.eval(&o[..SELF], &mut z);
+                let mut x = o[..SELF].to_vec();
+                x.extend(z.iter().zip(&nudge).map(|(a, b)| a + b));
+                body.eval(&x, &mut out);
+            }
+        }
         out
     }
 }
@@ -205,18 +215,34 @@ pub struct Life {
     felt: Vec<([f32; FELT], V3, f64)>,
     /// On the floor, until well up again.
     pub down: bool,
-    /// For how long.
+    /// Not taught to stand with a gun held out: while one is in the hand the stepping controller has the body.
+    pub unarmed: bool,
+    pub asleep: bool,
+    /// For how long it has been down.
     lain: f64,
 }
 
 impl Life {
-    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, lain: 0.0 } }
+    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, unarmed: false, asleep: false, lain: 0.0 } }
+
+    /// Wakes or sleeps with what the hands hold. True while asleep.
+    pub fn rests(&mut self, p: &mut Person) -> bool {
+        let to = self.unarmed && p.shooter.as_ref().is_some_and(|s| s.gun.is_some() && !s.stumbles);
+        if to != self.asleep {
+            self.felt.clear();
+            p.balance.reset();
+            p.brace = [1.0; 4];
+            self.asleep = to;
+        }
+        to
+    }
 
     pub fn beat(&mut self, p: &mut Person, w: &World) {
         let arms = [5, 9].map(|a| (a..a + 4).any(|j| p.muscles[j].over_w.max_element() > 0.5));
         // What a busy hand holds is not a touch.
         for (i, h) in [HAND_L, HAND_R].into_iter().enumerate() { if arms[i] { p.load[h] = 0.0; } }
         let busy = arms[0] || arms[1];
+        let held = p.shooter.as_ref().map_or(p.drives.carried, |s| s.carried(w));
         let s = self.snap(p, w);
         let mut o = [0f32; SELF + ASK];
         let yaw = feel(&s, &mut o);
@@ -228,15 +254,16 @@ impl Life {
         o[..FELT].copy_from_slice(felt);
         let of = |f: &dyn Fn(usize, usize) -> f64| -> [f32; ACTS] { std::array::from_fn(|i| f(p.act[i].0, p.act[i].1) as f32) };
         // What the muscles are being told, whoever is telling them.
-        let want = of(&|j, k| { let m = &p.muscles[j]; m.want[k] + (m.over[k] - m.want[k]) * m.over_w[k] + m.bias[k] + m.jolt[k] });
-        let lag = of(&|j, k| p.muscles[j].lag[k]);
+        let pull = |m: &super::Muscle, x: V3, k: usize| if m.kp[k] > 0.0 { (x[k] / (m.kp[k] * m.stiff[k])).clamp(-0.6, 0.6) } else { 0.0 };
+        let want = of(&|j, k| { let m = &p.muscles[j]; m.want[k] + (m.over[k] - m.want[k]) * m.over_w[k] + m.bias[k] + m.jolt[k] + pull(m, m.push, k) });
+        let lag = of(&|j, k| { let m = &p.muscles[j]; m.lag[k] + pull(m, m.push_lag, k) });
         let f = |v: &[f64]| -> [f32; ACTS] { std::array::from_fn(|i| v[i] as f32) };
         let strength: [f32; JOINTS] = std::array::from_fn(|j| ((p.muscles[j].cap_neg + p.muscles[j].cap_pos).element_sum() / 6.0) as f32);
         known(&want, &lag, &f(&p.rest_c), &f(&p.scale), &strength, p.def.height as f32, p.def.mass as f32, p.vigor as f32, p.tone as f32, &mut o[FELT..SELF]);
         let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { p.cmd.vel } else { [0.0; 2] };
         let high = (s.o[0].y - s.floor) / p.leg;
         self.down = floored(self.down, high);
-        let mut wish = Wish { vel, heading: p.cmd.heading, crouch: p.cmd.crouch, anchor: p.cmd.anchor, busy, wall: p.drives.wall, down: self.down, held: p.drives.carried };
+        let mut wish = Wish { vel, heading: p.cmd.heading, crouch: p.cmd.crouch, anchor: p.cmd.anchor, busy, wall: p.drives.wall, down: self.down, held };
         self.lain = if self.down { self.lain + BEAT } else { 0.0 };
         if self.down {
             let leg = |r: std::ops::Range<usize>| strength[r].iter().fold(1.0, |a: f32, b| a.min(*b)) as f64;
