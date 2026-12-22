@@ -438,15 +438,19 @@ impl Shooter {
                     if self.hands[0].squeeze > 0.7 { self.jobs.pop_front(); self.job_t = 0.0; }
                 }
             }
-            Some(Step::Pull) => {
-                self.hands[0].goal = calm * Pose::from_parts(V3::Z * -(1.6 * t).min(0.085), Q::IDENTITY) * self.grasps.slide.0;
-                if w.guns[g].mech.slide().0 < -0.0440 || t > 0.5 { self.jobs.pop_front(); self.job_t = 0.0; }
-            }
-            Some(Step::Peek) => {
-                self.gaze = Some(gun.transform_point(v3(-0.01, 0.005, 0.02)));
-                let open = if t < 0.6 { 0.016 } else { 0.016 - 0.1 * (t - 0.6) };
-                self.hands[0].goal = calm * Pose::from_parts(V3::Z * -open, Q::IDENTITY) * self.grasps.slide.0;
-                if t > 0.6 && w.guns[g].mech.in_battery() || t > 1.4 { self.jobs.pop_front(); self.job_t = 0.0; }
+            Some(Step::Pull | Step::Peek) => {
+                if t < 1.5 * dt { self.deep = 0.0; }
+                let back = -w.guns[g].mech.slide().0;
+                let peek = self.jobs.front() == Some(&Step::Peek);
+                // All the way back for a round, or a finger's breadth to look, held there against the spring by feel.
+                if peek {
+                    self.gaze = Some(gun.transform_point(v3(-0.01, 0.005, 0.02)));
+                    let open = if t < 0.75 { 0.014 } else { 0.0 };
+                    self.deep = (self.deep + (12.0 * (open - back)).clamp(-0.5, 0.25) * dt).clamp(0.0, 0.09);
+                } else { self.deep = (self.deep + 1.6 * dt).min(0.13); }
+                let held = self.hands[0].anchor - self.grasps.slide.0.transform_point(self.shape[0].grip);
+                self.hands[0].goal = calm * Pose::from_translation(held - V3::Z * self.deep) * self.grasps.slide.0;
+                if if peek { t > 0.8 && w.guns[g].mech.in_battery() || t > 1.4 } else { back > 0.0440 || t > 0.7 } { self.jobs.pop_front(); self.job_t = 0.0; }
             }
             Some(Step::LetGo) => {
                 self.hands[0].grip = 0.0;
