@@ -95,11 +95,14 @@ def hairlines(p, n, along, seed, spacing=1.2, length=26.0, slope=0.06, keep=0.7,
     return out
 
 
-def streaks(p, along, seed, across=1.5, length=40.0):
-    """Uneven rubbing along a direction, 0..1, finer and finer bands."""
+def streaks(p, along, seed, across=1.5, length=40.0, finest=np.inf):
+    """Uneven rubbing along a direction, 0..1, finer and finer bands, `across` to a mm at first and `finest` at last.
+    Bands finer than two texels turn into slanting stripes and patches of dashes."""
     a, u, v = frame_of(along)
     out, amp, total = 0.0, 1.0, 0.0
     for o in range(4):
+        if o and across * 2.1 ** o > finest:
+            break
         q = np.column_stack([p @ a / length * 1.3 ** o, p @ u * across * 2.1 ** o, p @ v * across * 2.1 ** o])
         out = out + amp * value(q + 7.7 * o, seed + o)
         total += amp

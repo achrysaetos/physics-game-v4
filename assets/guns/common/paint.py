@@ -3,6 +3,7 @@ The gun's own `finish.py` holds a function per material. Colours are linear unti
 are in mm and join the rounding of the edges in the normal map."""
 import multiprocessing
 import sys
+import warnings
 
 import finish
 import numpy as np
@@ -17,6 +18,24 @@ RUN = 400_000
 def bleed(ok):
     """Index of the nearest painted texel for every texel, to carry colours past the islands."""
     return tuple(distance_transform_edt(~ok, return_distances=False, return_indices=True))
+
+
+def calm(bev, ok):
+    """Rounded normals without the lone texels where the bake met a hair-thin triangle: each such texel takes what
+    most of its neighbours say."""
+    around = np.stack([np.roll(bev, (i, j), (0, 1)) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j])
+    there = np.stack([np.roll(ok, (i, j), (0, 1)) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j])
+    around[~there] = np.nan
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        middle = np.nanmedian(around, axis=0)
+    # Whole neighbourhoods that agree with each other but not with the texel. A rounded edge is never that.
+    agree = (np.linalg.norm(around - middle, axis=3) < 0.15).sum(0)
+    lone = ok & (agree >= 5) & (np.linalg.norm(bev - middle, axis=2) > 0.25)
+    out = bev.copy()
+    out[lone] = middle[lone]
+    print(int(lone.sum()), "lone texels calmed", flush=True)
+    return out
 
 
 def slopes(h, pos, nrm, bev, ok, part):
@@ -105,7 +124,7 @@ def main():
             base.reshape(-1, 3)[at] = made[0]
             for a, b in zip((rough, metal, h, ao), made[1:]):
                 a.ravel()[at] = b
-    slope, good = slopes(h, pos, nrm, bev, ok, ident[..., 0])
+    slope, good = slopes(h, pos, nrm, calm(bev, ok), ok, ident[..., 0])
     slope = slope[bleed(good)]
     n = np.dstack([slope[..., 0], slope[..., 1], np.ones_like(h)])
     n /= np.linalg.norm(n, axis=2)[..., None]

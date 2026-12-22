@@ -19,6 +19,7 @@ WALNUT = np.array([0.120, 0.050, 0.021], np.float32)
 BRASS = np.array([0.80, 0.565, 0.235], np.float32)
 RED = np.array([0.400, 0.010, 0.012], np.float32)
 TUBE = d.tube.y
+FINEST = 2.6  # lines to a mm that the texels of a gun this long can still show
 
 
 def thin(s, amount, reach=0.0):
@@ -37,9 +38,8 @@ def blued(s):
     box = frame & (z < d.FRONT + 0.1)
     inner = (box & (s.ao < 0.45) & (np.abs(x) < 16.2) & (y < 15.6)) | (r < 12.9) & bar & (np.abs(z) < 60)
     round_ = ~box
-    # Polished along the receiver and round the barrel and the tube.
-    s.brush((0, 0, 1), 0.0011, box & ~inner, across=7, length=34)
-    s.brush((1, 0, 0), 0.0010, round_, across=5, length=16)
+    # Polished lengthwise before it was blued.
+    s.brush((0, 0, 1), 0.0016, ~inner, across=1.2, length=34, finest=FINEST)
     s.blast(0.0045, (box & (n[:, 1] > 0.9) & (np.abs(x) < 2.3)) * 1.0)
     s.rough += 0.20 * (box & (n[:, 1] > 0.85) & (np.abs(x) < 2.3) & (y > 17))
     s.cut((0, 0, 1), 0.8, 0.0050, inner & (np.abs(n[:, 2]) < 0.5))
@@ -58,11 +58,11 @@ def blued(s):
     s.lay(low * step(0.25, 0.6, s.fine) * 0.7, STEEL, 0.2)
     # The fore-end's sleeve has drawn its lines on the tube, the bars and the bolt theirs inside.
     way = frame & (z > 16) & (z < 400) & (rt < 13.2)
-    s.rub((0, 0, 1), way * step(300, 292, z) * (0.35 + 0.65 * (np.abs(n[:, 0]) > 0.72)) * 0.85, STEEL * 0.95, 0.17, 0.46, 0.68, across=1.3, length=90)
-    s.rub((0, 0, 1), inner * box * 0.75, STEEL * 0.8, 0.22, 0.44, 0.68, across=1.2, length=70)
-    s.scratch((0, 0.05, 1), 0.30 * ~inner, PLUM * 2.0, 0.24, spacing=4.2, keep=0.74, length=34)
-    s.scratch((0, 1.0, 0.5), 0.26 * ~inner, STEEL * 0.6, 0.22, spacing=7.5, keep=0.82, length=9)
-    s.scratch((0, 0.0, 1), 0.35 * bar * round_ * (z > 14), PLUM * 1.9, 0.24, spacing=3.2, keep=0.76, length=46)
+    s.rub((0, 0, 1), way * step(300, 292, z) * (0.35 + 0.65 * (np.abs(n[:, 0]) > 0.72)) * 0.85, STEEL * 0.95, 0.17, 0.46, 0.68, across=0.9, length=90, finest=FINEST)
+    s.rub((0, 0, 1), inner * box * 0.75, STEEL * 0.8, 0.22, 0.44, 0.68, across=0.9, length=70, finest=FINEST)
+    s.scratch((0, 0.05, 1), 0.30 * ~inner, PLUM * 2.0, 0.24, spacing=4.2, keep=0.78, length=34, width=0.13)
+    s.scratch((0, 1.0, 0.5), 0.26 * ~inner, STEEL * 0.6, 0.22, spacing=7.5, keep=0.84, length=9, width=0.12)
+    s.scratch((0, 0.0, 1), 0.35 * bar * round_ * (z > 14), PLUM * 1.9, 0.24, spacing=4.0, keep=0.80, length=46, width=0.13)
     # Chamber and bore.
     s.lay(bar * (r < 11.6) * (z > 0) * (z < 74) * 0.85, STEEL * 0.92, 0.15)
     s.lay(bar * (r < 9.6) * (z > 74) * 0.75, [0.20, 0.19, 0.18], 0.24)
@@ -82,8 +82,8 @@ def blued(s):
 def steel(s):
     """Sleeve of the fore-end, bare."""
     s.base(STEEL * 0.8, 0.28)
-    s.brush((1, 0, 0), 0.0015, across=5)
-    s.rub((0, 0, 1), 0.6, STEEL * 1.1, 0.17, across=1.5, length=60)
+    s.brush((1, 0, 0), 0.0015, across=1.2, finest=FINEST)
+    s.rub((0, 0, 1), 0.6, STEEL * 1.1, 0.17, across=1.2, length=60, finest=FINEST)
     s.grime(0.6)
     s.oil(0.6)
 
@@ -92,9 +92,9 @@ def bar(s):
     """Action bars: drawn steel, streaked bright by the slots they run in."""
     x, y, z = s.p.T
     s.base(STEEL * 0.62, 0.32)
-    s.brush((0, 0, 1), 0.0016, across=6, length=40)
+    s.brush((0, 0, 1), 0.0016, across=1.2, length=40, finest=FINEST)
     s.lay(step(0.35, 0.7, s.broad) * 0.35, STEEL * 0.42, 0.38)
-    s.rub((0, 0, 1), 0.85, STEEL * 1.12, 0.15, 0.40, 0.66, across=1.6, length=96)
+    s.rub((0, 0, 1), 0.85, STEEL * 1.12, 0.15, 0.40, 0.66, across=1.2, length=96, finest=FINEST)
     s.wear(0.9, STEEL * 1.15, 0.15, 0.05)
     s.film(0.22 * step(20, -60, z), CARBON * 1.8, 0.42, 0.6)
     s.grime(0.6)
@@ -108,10 +108,10 @@ def bolt(s):
     r = np.hypot(x, y)
     main, claw = s.named("bolt"), s.named("extractor")
     s.base(STEEL * 0.86, 0.23, vary=0.04)
-    s.brush((0, 0, 1), 0.0013, np.abs(s.n[:, 2]) < 0.6, across=7, length=30)
+    s.brush((0, 0, 1), 0.0013, np.abs(s.n[:, 2]) < 0.6, across=1.2, length=30, finest=FINEST)
     s.lay(step(0.40, 0.75, s.broad) * 0.25, STEEL * 0.66, 0.30)
     side = main * (np.abs(s.n[:, 0]) > 0.75)
-    s.rub((0, 0, 1), side * 0.8, STEEL * 1.12, 0.12, 0.42, 0.66, across=1.5, length=76)
+    s.rub((0, 0, 1), side * 0.8, STEEL * 1.12, 0.12, 0.42, 0.66, across=1.2, length=76, finest=FINEST)
     s.scratch((0, 0.03, 1), 0.55 * main, STEEL * 0.45, 0.32, spacing=1.7, keep=0.66, length=48)
     s.scratch((0, 0.05, 1), 0.45 * main, STEEL * 1.2, 0.12, spacing=2.3, keep=0.66, length=36)
     face = main * (s.n[:, 2] > 0.7) * (z > -1.0)
@@ -131,7 +131,7 @@ def bolt(s):
 def carrier(s):
     s.base(PHOSPHATE, 0.44)
     s.blast(0.0050)
-    s.rub((0, 0, 1), 0.9, STEEL * 0.95, 0.18, 0.44, 0.70, across=1.4, length=60)
+    s.rub((0, 0, 1), 0.9, STEEL * 0.95, 0.18, 0.44, 0.70, across=1.2, length=60, finest=FINEST)
     s.wear(0.8, STEEL, 0.18, 0.04)
     s.film(0.25, CARBON * 2, 0.45, 0.6)
     s.grime(0.6)
@@ -143,13 +143,13 @@ def stamped(s):
     x, y, z = s.p.T
     s.base(PHOSPHATE * 1.25, 0.42)
     s.blast(0.0040)
-    s.brush((0, 0, 1), 0.0010, across=5, length=30)
+    s.brush((0, 0, 1), 0.0010, across=1.2, length=30, finest=FINEST)
     lift = s.named("lifter")
     near = lift * step(76, 84, z)
-    s.rub((0, 0, 1), near * (s.n[:, 1] > 0.3) * 0.95, STEEL * 1.05, 0.16, 0.32, 0.58, across=1.0, length=50)
+    s.rub((0, 0, 1), near * (s.n[:, 1] > 0.3) * 0.95, STEEL * 1.05, 0.16, 0.32, 0.58, across=1.0, length=50, finest=FINEST)
     under = near * (s.n[:, 1] < -0.6)
     s.lay(under * step(0.30, 0.62, s.broad) * 0.55, STEEL * 0.75, 0.22)
-    s.rub((0, 0, 1), under * 0.8, STEEL, 0.17, 0.42, 0.66, across=1.2, length=40)
+    s.rub((0, 0, 1), under * 0.8, STEEL, 0.17, 0.42, 0.66, across=1.2, length=40, finest=FINEST)
     s.lay(under * step(0.5, 0.75, s.fine) * step(0.45, 0.65, s.cloud) * 0.25, [0.50, 0.38, 0.19], 0.3)
     hooks = s.like("latch") | s.like("stop")
     s.lay(hooks * step(80, 86, z) * 0.7, STEEL * 1.05, 0.16)
@@ -179,7 +179,7 @@ def trigger(s):
     """Blued once. The finger has polished its face."""
     x, y, z = s.p.T
     s.base(BLUE * 1.2, 0.26)
-    s.brush((0, 1, 0), 0.0012, across=5, length=14)
+    s.brush((0, 1, 0), 0.0012, across=1.2, length=14, finest=FINEST)
     s.lay(step(0.1, 0.8, s.n[:, 2]) * step(-8, -16, y) * 0.8, STEEL * 0.95, 0.16)
     s.wear(0.8, STEEL, 0.18, 0.05)
     s.grime(0.6)
@@ -188,7 +188,7 @@ def trigger(s):
 
 def pin(s):
     s.base(STEEL * 0.72, 0.28)
-    s.brush((0.3, 1, 0.2), 0.0014, across=4)
+    s.brush((0.3, 1, 0.2), 0.0014, across=1.2, finest=FINEST)
     s.lay(step(0.45, 0.7, s.cloud) * 0.5, PLUM * 1.8, 0.34)
     s.wear(0.6, STEEL * 1.1, 0.16)
     s.grime(0.85)
@@ -245,7 +245,7 @@ def walnut(s):
     s.col *= (1 + 0.16 * curl * step(0.42, 0.62, fbm(s.p * 0.02, 2, 207)))[:, None]
     # Pores: short dark grooves that the oil never filled.
     a = (0, FALL, 1)
-    pore = np.maximum(hairlines(s.p, s.n, a, 210, spacing=0.75, length=5.0, slope=0.05, keep=0.35, width=0.085), hairlines(s.p, s.n, a, 211, spacing=0.55, length=3.2, slope=0.05, keep=0.45, width=0.06))
+    pore = np.maximum(hairlines(s.p, s.n, a, 210, spacing=0.95, length=5.5, slope=0.05, keep=0.40, width=0.13), hairlines(s.p, s.n, a, 211, spacing=0.80, length=3.6, slope=0.05, keep=0.50, width=0.11))
     pore = pore * (0.45 + 0.55 * step(0.25, 0.75, late + 0.3 * s.cloud))
     s.lay(pore * 0.75, WALNUT * 0.24, 0.62)
     s.h -= 0.035 * pore
@@ -255,16 +255,15 @@ def walnut(s):
     # Hands darken and polish the wrist, the grip and the fore-end.
     hand = np.where(fore, 0.8, np.exp(-((z + 246) / 46) ** 2))
     s.lay(hand * step(0.30, 0.65, s.broad) * 0.40, s.col * 0.62, 0.27)
-    # The butt has been knocked about. Dents are smooth, scuffs show pale dry wood.
-    dent = step(0.66, 0.80, fbm(s.p * 0.115, 2, 220)) * ~grip
-    s.h -= 0.30 * dent
-    s.lay(dent * 0.30, s.col * 0.6, 0.42)
+    # Corners rubbed thin, and pale dry wood where something hard has nicked them.
     dry = np.array([0.245, 0.140, 0.075], np.float32)
-    s.wear(0.42 + 0.25 * fore + 0.3 * (z < -455), WALNUT * [1.75, 1.95, 2.1], 0.46, 0.10)
-    s.wear(0.55, dry, 0.62, -0.10)
-    s.scratch((0, 0.35, 1), 0.60, dry * 0.9, 0.62, spacing=6.0, length=22, keep=0.80, width=0.10, depth=0.03)
-    s.scratch((0, 1, 0.3), 0.55, dry * 0.8, 0.62, spacing=8.0, length=12, keep=0.82, width=0.10, depth=0.03)
-    s.scratch((0.4, 1, 0.1), 0.6 * fore, dry * 0.8, 0.6, spacing=5.0, length=6, keep=0.80, width=0.09, depth=0.02)
+    s.wear(0.30 + 0.15 * (z < -455), WALNUT * [1.5, 1.6, 1.7], 0.44, -0.02)
+    s.wear(0.60, dry, 0.62, -0.34)
+    off = ~grip
+    s.scratch((0, 0.35, 1), 0.42 * off, dry * 0.85, 0.60, spacing=9.0, length=20, keep=0.84, width=0.15, depth=0.03)
+    s.scratch((0, 1, 0.3), 0.36 * off, dry * 0.75, 0.60, spacing=11.0, length=10, keep=0.86, width=0.15, depth=0.03)
+    # Strokes that marked the finish and did not go through it.
+    s.scratch((0, 0.2, 1), 0.30 * off, s.col * 1.35, 0.46, spacing=3.4, length=14, keep=0.78, width=0.12, depth=0.006)
     # Oil gone dull in clouds.
     s.rough += 0.10 * step(0.45, 0.70, s.cloud) * (1 - 0.7 * hand)
     s.metal[:] = 0

@@ -56,6 +56,7 @@ pub struct World {
     pub guns: Vec<Gun>,
     pub rounds: Vec<LooseRound>,
     pub mags: Vec<LooseMag>,
+    pub stands: Vec<gun::stand::Stand>,
     /// Bodies that pass through each other for now: a hand and what it is closed round, a magazine at its well.
     apart: Vec<(u32, u32)>,
     /// The last few shots, for ears.
@@ -104,7 +105,7 @@ impl World {
         let mut w = World {
             tick: 0, rates: Rates::at(6000.0), gravity: v3(0.0, -G, 0.0), mats: Arc::new(mats),
             kin: vec![], bodies: vec![], colliders: vec![], joints: vec![], holds: vec![], pairs: vec![], parked: vec![], people: vec![],
-            guns: vec![], rounds: vec![], mags: vec![], apart: vec![],
+            guns: vec![], rounds: vec![], mags: vec![], stands: vec![], apart: vec![],
             bangs: vec![], events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], awake_joints: vec![],
             statics: Arc::new(Grid::default()), sleepers: Arc::new(Grid::default()), movers: Arc::new(Grid::default()), tracking: false,
             grid_dirty: true, sleep_dirty: true, next_group: 1,
@@ -432,6 +433,7 @@ impl World {
         let mut people = std::mem::take(&mut self.people);
         for p in people.iter_mut() { p.update(self); }
         self.people = people;
+        gun::stand::step(self);
         gun::step(self);
         if self.tick % self.rates.collide == 0 || self.sleep_dirty || self.grid_dirty { self.collide(); }
         self.solve(h);

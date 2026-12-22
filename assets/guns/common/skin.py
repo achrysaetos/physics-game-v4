@@ -69,9 +69,9 @@ class Skin:
         t = t + 0.5 * pitch * (drift - 0.5)
         self.h += where * depth * (np.abs(np.sin(math.pi * t / pitch)) - 0.6) * (0.3 + 1.2 * drift)
 
-    def brush(self, along, depth, where=1.0, across=6.0, length=14.0):
+    def brush(self, along, depth, where=1.0, across=6.0, length=14.0, **kw):
         """Fine lines of a belt or a stone."""
-        self.h += 3.0 * where * depth * (streaks(self.p, along, self.seed + 4, across, length) - 0.5)
+        self.h += 3.0 * where * depth * (streaks(self.p, along, self.seed + 4, across, length, **kw) - 0.5)
 
     def wear(self, amount, col=WORN, rough=0.22, reach=0.0):
         """Finish rubbed off the outside corners, thin and broken up. `reach` lets it creep in from the corner."""

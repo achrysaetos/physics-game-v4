@@ -12,6 +12,7 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 pub use gunmech;
+pub mod stand;
 
 /// Time constant of a cartridge cooling in air, s.
 const COOL: f64 = 45.0;
