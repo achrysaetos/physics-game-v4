@@ -14,7 +14,7 @@ export type Segment = (typeof SEGMENTS)[number];
 
 export const STRIDE = {
   bodies: 8, bones: 7, pose: 7, rounds: 9, bullets: 8, shards: 8,
-  marks: 14, grains: 8, light: 8, events: 16, panes: 8, wounds: 8,
+  marks: 14, grains: 8, light: 8, events: 16, panes: 8, wounds: 12,
 } as const;
 
 /** Broken material is geometry (`scars`); only what lies on a surface is a mark. */
@@ -49,11 +49,11 @@ export interface PersonView {
   bones: Float32Array;
   /** Bend in radians of the three joints of thumb, index, middle, ring and little finger, left hand, then right: 30. */
   fingers: Float32Array;
-  /** lids, jaw, grimace, gaze yaw, gaze pitch, pallor. */
+  /** lids, jaw, grimace, gaze yaw, gaze pitch, pallor, brow_knit, brow_raise, squint, snarl, mouth_stretch. */
   face: Float32Array;
   /**
-   * Open wounds, 8 each: segment, xyz in rest space relative to the segment's joint,
-   * radius m, blood lost so far mL, age s, seed.
+   * Places that show blood, 12 each: segment, xyz in rest space relative to the segment's joint, radius m, blood lost so far mL,
+   * age s, seed, the way out in rest space xyz, kind (0 a bullet's way in, 1 its way out, 2 blood on a palm).
    */
   wounds?: Float32Array;
 }

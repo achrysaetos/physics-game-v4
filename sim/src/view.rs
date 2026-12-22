@@ -13,7 +13,7 @@ pub mod id {
     pub const BONES: usize = 1;
     pub const FINGERS: usize = 2;
     pub const FACE: usize = 3;
-    /// 9 each: person, then the 8 of `PersonView.wounds`.
+    /// 13 each: person, then the 12 of `PersonView.wounds`.
     pub const WOUNDS: usize = 4;
     /// For every gun, then every magazine outside one: which gun it is, how many poses follow, then 7 for the frame and
     /// each part. Zeros for what is not there.
@@ -80,6 +80,8 @@ impl Views {
                 of[id::WOUNDS].push(o.seg as f32);
                 vec(&mut of[id::WOUNDS], o.at);
                 put(&mut of[id::WOUNDS], &[o.radius, o.lost, (w.tick - o.born) as f64 * h, o.seed]);
+                vec(&mut of[id::WOUNDS], o.n);
+                of[id::WOUNDS].push(o.kind as usize as f32);
             }
         }
         for g in &w.guns {

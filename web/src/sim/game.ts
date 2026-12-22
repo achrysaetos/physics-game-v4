@@ -1,4 +1,5 @@
 import type { FrameInput, PersonView, RoomSpec, ScarView, ShardDef, WorldDefs } from '../render/frame';
+import { STRIDE } from '../render/frame';
 import materialsText from '../../../spec/materials.json?raw';
 import roomText from '../../../spec/room.json?raw';
 import pistolText from '../../../spec/pistol.json?raw';
@@ -91,7 +92,7 @@ export class Game {
     const mien = face.length / this.world.people.length;
     const people = this.world.people.map((_, i): PersonView => {
       const mine: number[] = [];
-      for (let k = 0; k < wounds.length; k += 9) if (wounds[k] === i) mine.push(...wounds.subarray(k + 1, k + 9));
+      for (let k = 0; k < wounds.length; k += STRIDE.wounds + 1) if (wounds[k] === i) mine.push(...wounds.subarray(k + 1, k + 1 + STRIDE.wounds));
       return { bones: bones.subarray(i * 154, i * 154 + 154), fingers: fingers.subarray(i * 30, i * 30 + 30), face: face.subarray(i * mien, i * mien + mien), wounds: new Float32Array(mine) };
     });
     // A magazine on the floor counts as a gun of which nothing else is there, so the list of guns grows with them.

@@ -97,8 +97,6 @@ function filmGrain(): THREE.DataTexture {
   return t;
 }
 
-function blank(): THREE.Texture { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true; return t; }
-
 function join(list: readonly Float32Array[]): Float32Array {
   const all = new Float32Array(list.reduce((n, a) => n + a.length, 0));
   let n = 0;
@@ -151,7 +149,7 @@ class ShopRenderer implements Renderer {
   private readonly pickRt = target(2, 1, [{ type: THREE.FloatType, filter: THREE.NearestFilter }]);
   private readonly pickPass: Pass;
   private readonly skeletons = new Skeletons();
-  private readonly blood = new Blood(this.skeletons.uniform, blank());
+  private readonly blood = new Blood(this.skeletons.uniform);
   private faces: THREE.IUniform<number[]>[] = [];
   private folds: Awaited<ReturnType<typeof loadWorld>>['folds'] = [];
   private readonly mirrors = new Reflections();
@@ -201,7 +199,7 @@ class ShopRenderer implements Renderer {
     this.gi = new ProbeGi(this.lightU, this.flash.uniforms);
     this.lightU.uFlashGi!.value = this.gi.flash.texture;
 
-    this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, (p) => this.blood.uniform(p), this.press);
+    this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, this.blood.uniforms, this.press);
     this.haze = new Air(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.out);
     this.glass = new Glass(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.sun);
     this.occluders = new Occluders(this.lightU, this.tex);

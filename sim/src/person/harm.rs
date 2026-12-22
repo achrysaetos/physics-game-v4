@@ -14,9 +14,14 @@ const NUMB: f64 = 30.0;
 /// Share of a stopped bullet's energy that body armour passes on to the body behind it.
 const BEHIND_ARMOUR: f64 = 0.14;
 
-/// A hole in the skin.
+/// What a place that shows blood is: a hole a bullet went in or came out by, or a palm that has blood on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind { Entry, Exit, Palm }
+
+/// A hole in clothes and skin, or in a vest alone, or blood on a hand from one.
 #[derive(Clone, Debug)]
 pub struct Opening {
+    pub kind: Kind,
     pub seg: usize,
     /// In the segment's own space.
     pub at: V3,
@@ -151,6 +156,12 @@ impl Harm {
     pub fn pallor(&self) -> f64 { ((self.lost / 1600.0).min(1.0) * 0.7 + 0.5 * (1.0 - self.pressure)).min(1.0) }
 }
 
+/// Skin closes round a small hole, over a trunk more than over a limb: most of what is lost stays inside. mL/min.
+fn outward(flow: f64, seg: usize) -> f64 {
+    let free = match seg { 0..=3 | 6 | 10 => 24.0, 4 | HEAD => 200.0, _ => 45.0 };
+    if flow > free { (free * flow).sqrt() } else { flow }
+}
+
 /// A bullet arrives at one segment of a person.
 #[allow(clippy::too_many_arguments)]
 pub fn shot(w: &mut World, person: usize, seg: usize, c: u32, b: &Bullet, normal: V3, inside: bool, rng: &mut failure::Rng) -> Response {
@@ -171,7 +182,9 @@ pub fn shot(w: &mut World, person: usize, seg: usize, c: u32, b: &Bullet, normal
                 let hurt = blunt(BEHIND_ARMOUR * (r.energy.before - r.energy.bullet), &site);
                 tell(w, person, seg, &hurt, b.pos, normal);
                 let harm = &mut w.people[person].harm;
-                harm.spots.push(Spot { seg, at: rot.inverse() * (b.pos - pos), n: rot.inverse() * normal, wound: harm.record.len(), flow: 0.0 });
+                let (at, n) = (rot.inverse() * (b.pos - pos), rot.inverse() * normal);
+                harm.spots.push(Spot { seg, at, n, wound: harm.record.len(), flow: 0.0 });
+                harm.openings.push(Opening { kind: Kind::Entry, seg, at, n, radius: 0.0045, lost: 0.0, flow: 0.0, born: tick, seed: rng.f(), drop: 0.0, wiped: V3::splat(1e9) });
                 harm.record.push((tick, Arc::new(hurt.clone())));
                 harm.take(tick, &hurt);
                 return r;
@@ -191,13 +204,13 @@ pub fn shot(w: &mut World, person: usize, seg: usize, c: u32, b: &Bullet, normal
     let end = r.bullet.as_ref().map_or(b.pos, |x| x.pos);
     let harm = &mut w.people[person].harm;
     let wound = harm.record.len();
-    let mut open = |at: V3, n: V3, radius: f64| {
-        let (at, n, flow) = (back * (at - pos), back * n, hurt.flow_out / holes.max(1) as f64);
+    let mut open = |kind: Kind, at: V3, n: V3, radius: f64| {
+        let (at, n, flow) = (back * (at - pos), back * n, outward(hurt.flow_out / holes.max(1) as f64, seg));
         harm.spots.push(Spot { seg, at, n, wound, flow });
-        harm.openings.push(Opening { seg, at, n, radius, lost: 0.0, flow, born: tick, seed: rng.f(), drop: 0.0, wiped: V3::splat(1e9) });
+        harm.openings.push(Opening { kind, seg, at, n, radius, lost: 0.0, flow, born: tick, seed: rng.f(), drop: 0.0, wiped: V3::splat(1e9) });
     };
-    if hurt.entry > 0.0 { open(b.pos, normal, hurt.entry); }
-    if hurt.exit > 0.0 { open(end, dir, hurt.exit); }
+    if hurt.entry > 0.0 { open(Kind::Entry, b.pos, normal, hurt.entry); }
+    if hurt.exit > 0.0 { open(Kind::Exit, end, dir, hurt.exit); }
     harm.record.push((tick, Arc::new(hurt.clone())));
     harm.take(tick, &hurt);
     if let Some(a) = before {
@@ -265,7 +278,45 @@ impl Person {
         let g = &mut self.harm;
         let press = g.pressure;
         let first = self.seg[0];
+        for side in 0..2 {
+            let hand = [HAND_L, HAND_R][side];
+            let (x, q) = (w.origin(self.seg[hand]), w.kin[self.seg[hand] as usize].q);
+            let palm = &self.palms[side];
+            let mid = x + q * palm.0;
+            // What the hand is held on: a hole that bleeds, and where that is.
+            let Some((at, ml)) = g.openings.iter().filter(|o| o.kind != Kind::Palm && o.seg != hand && o.lost > 1.0)
+                .map(|o| { let k = &w.kin[self.seg[o.seg] as usize]; (w.origin(self.seg[o.seg]) + k.q * o.at, o.flow / 60.0 * dt * press, k.q * o.n) })
+                .filter(|(at, _, n)| (*at - mid).length() < 0.075 && n.dot(q * palm.1) < -0.2).map(|(at, ml, _)| (at, ml)).max_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
+            let i = g.openings.iter().position(|o| o.kind == Kind::Palm && o.seg == hand).unwrap_or_else(|| {
+                let local = q.inverse() * (at - x);
+                let at = local - palm.1 * (local - palm.0).dot(palm.1);
+                g.openings.push(Opening { kind: Kind::Palm, seg: hand, at, n: palm.1, radius: 0.0, lost: 0.0, flow: 0.0, born: w.tick, seed: g.rng.f(), drop: 0.0, wiped: V3::splat(1e9) });
+                g.openings.len() - 1
+            });
+            let o = &mut g.openings[i];
+            o.lost += (0.35 * ml + 0.15 * dt).min((7.0 - o.lost).max(0.0));
+        }
         for o in g.openings.iter_mut() {
+            if o.kind == Kind::Palm {
+                // A bloody hand prints what it is laid on and smears what it slides over.
+                let body = self.seg[o.seg];
+                if o.lost < 0.4 { continue; }
+                let on = w.active.iter().map(|&i| &w.pairs[i as usize]).filter(|p| p.touching && (p.a == body || p.b == body))
+                    .map(|p| { let own = p.a == body; (if own { p.b } else { p.a }, w.kin[p.a as usize].x + p.ca_r, if own { -p.n } else { p.n }) })
+                    .find(|t| !(first..first + SEGS as u32).contains(&t.0));
+                let Some((other, c, cn)) = on else { continue };
+                if (c - o.wiped).length() < 0.022 { continue; }
+                let slip = w.point_vel(body, c) - w.point_vel(other, c);
+                let slip = slip - cn * slip.dot(cn);
+                let wet = (o.lost / 5.0).min(1.0);
+                if let (Some(code), p, pn) = place(w, other, c, cn) {
+                    let t = if other == 0 { slip } else { w.kin[other as usize].q.inverse() * slip };
+                    w.damage.marks.push(Mark { kind: MARK_SMEAR, body: code, pos: p, n: pn, t: if slip.length() > 0.02 { t.normalize_or_zero() } else { tangents(pn).0 }, size: 0.022 + 0.012 * wet, depth: 0.8e-5 + 2.5e-5 * wet, seed: g.rng.f() });
+                    o.lost *= 0.93;
+                }
+                o.wiped = c;
+                continue;
+            }
             let ml = o.flow / 60.0 * dt * press * if o.lost < 1.0 { 2.0 } else { 1.0 };
             if ml <= 0.0 { continue; }
             o.lost += ml;
@@ -275,7 +326,7 @@ impl Person {
             let (at, n) = (x + q * o.at, q * o.n);
             // Cloth drinks the first of it. Bare skin lets it run at once.
             let bare = matches!(o.seg, 4 | HEAD | HAND_L | HAND_R);
-            let past = if bare { 1.0 } else { ((o.lost - 6.0) / 22.0).clamp(0.0, 1.0) };
+            let past = if bare { 1.0 } else { ((o.lost - 9.0) / 30.0).clamp(0.0, 1.0) };
             o.drop += ml * past;
             // Blood goes straight onto whatever the wound is pressed against.
             let touch = w.active.iter().map(|&i| &w.pairs[i as usize]).filter(|p| p.touching && (p.a == body || p.b == body))
