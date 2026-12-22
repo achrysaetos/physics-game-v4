@@ -192,6 +192,9 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, lenses, folds, leaning, grid: light?.grid ?? null };
 }
 
+/** m a soft armour vest, which only follows the bones, is drawn in front of the sweater under it, which the simulation moves. */
+const VEST_OVER = 0.025;
+
 function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], folds: Loaded['folds'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>, drapery: Drapery, hang: Hang | null, creases: THREE.Texture | null): Batch[] {
   return meshes(root).flatMap((o) => {
     const m = o as THREE.SkinnedMesh, material = Array.isArray(m.material) ? m.material[0]! : m.material;
@@ -214,7 +217,11 @@ function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, 
     const surface: Surface = { ...surfaceOf(material, id(cls === Cls.Skin ? 'skin' : 'cloth'), cls), ...detail(material) };
     if (cls !== Cls.Eye && cls !== Cls.Hair) { surface.bleeds = true; blood.push({ geometry: g, skin: cls === Cls.Skin }); }
     const sheet = hang?.sheets.find((s) => s.mesh === m.name && s.vertices === g.getAttribute('position').count);
-    if (hang && sheet && creases) surface.soft = { ...drapery.add(person, hang, sheet), crease: creases, tiles: tiles(g, cls === Cls.Skin ? SKIN_TILE : undefined) };
+    if (hang && sheet && creases) {
+      const { over, ...place } = drapery.add(person, hang, sheet);
+      surface.soft = { ...place, crease: creases, tiles: tiles(g, cls === Cls.Skin ? SKIN_TILE : undefined) };
+      surface.over = over;
+    } else if (m.name === 'vest') surface.over = VEST_OVER;
     const drive = m.userData.drive as FoldDrive | undefined;
     if (drive) {
       const weights: number[] = new Array(16).fill(0);

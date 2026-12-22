@@ -141,9 +141,9 @@ export class Drapery {
   }
 
   /** Builds the program without drawing. */
-  async compile(renderer: THREE.WebGLRenderer, people: number): Promise<void> {
+  async compile(renderer: THREE.WebGLRenderer): Promise<void> {
     if (!this.rows.length) return;
-    if (!this.pass) this.build(people);
+    if (!this.pass) this.build();
     await this.pass!.compile(renderer);
     for (const rt of [this.now!, this.was!]) this.pass!.run(renderer, rt);
   }
