@@ -155,7 +155,9 @@ impl Env {
         for &s in &b.seg { w.kin[s as usize].v = v0; }
         self.last = vec![0.0; n + 3];
         self.last2 = vec![0.0; n + 3];
+        b.balance.rng = Rng::new(r.next());
         b.sense(&w);
+        b.think(&w);
         self.pts = amp_points(&b, &w);
         let f = amp_frame(&self.pts, &self.pts, b.leg, 0.02, 0.0);
         self.amp = [f; 3];
@@ -275,6 +277,7 @@ impl Env {
 
         let mut p = self.w.people.pop().unwrap();
         p.sense(&self.w);
+        p.think(&self.w);
         let w = &self.w;
         let f = heading(&p, w);
         let pts = amp_points(&p, w);
@@ -465,6 +468,8 @@ pub fn mirrors(act: &[(usize, usize)]) -> (Vec<(usize, f32)>, Vec<(usize, f32)>,
     at += JOINTS;
     for i in 0..4 { o.push((at + i, 1.0)); }
     at += 4;
+    for (i, s) in [(1, 1.0), (0, 1.0), (3, 1.0), (2, 1.0), (4, 1.0), (5, -1.0), (6, 1.0), (7, -1.0), (8, 1.0), (9, 1.0)] { o.push((at + i, s)); }
+    at += 10;
     for &(i, s) in &acts_only { o.push((at + i, s)); }
     let mut m: Vec<(usize, f32)> = vec![];
     for f in 0..2 {

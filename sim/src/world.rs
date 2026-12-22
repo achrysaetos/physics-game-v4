@@ -44,6 +44,8 @@ pub struct World {
     pub joints: Vec<Joint>,
     pub holds: Vec<Hold>,
     pub pairs: Vec<Pair>,
+    /// Contacts between sleepers, kept aside until something wakes.
+    parked: Vec<Pair>,
     pub people: Vec<Person>,
     pub events: Vec<Event>,
     pub record_events: bool,
@@ -69,7 +71,7 @@ impl World {
     pub fn new(mats: Vec<Material>) -> Self {
         let mut w = World {
             tick: 0, rates: Rates::at(6000.0), gravity: v3(0.0, -G, 0.0), mats: Arc::new(mats),
-            kin: vec![], bodies: vec![], colliders: vec![], joints: vec![], holds: vec![], pairs: vec![], people: vec![],
+            kin: vec![], bodies: vec![], colliders: vec![], joints: vec![], holds: vec![], pairs: vec![], parked: vec![], people: vec![],
             events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], awake_joints: vec![],
             statics: Arc::new(Grid::default()), sleepers: Arc::new(Grid::default()),
             grid_dirty: true, sleep_dirty: true, next_group: 1,
@@ -184,6 +186,13 @@ impl World {
         self.bodies[bi].still = 0.0;
         if self.bodies[bi].awake || !self.bodies[bi].alive { return; }
         let g = self.bodies[bi].group;
+        let rouse = |w: &World, i: usize| i == bi || (g != 0 && w.bodies[i].group == g && !w.bodies[i].awake);
+        let mut pairs = std::mem::take(&mut self.pairs);
+        for p in pairs.iter_mut() {
+            let (a, b) = (p.a as usize, p.b as usize);
+            if (rouse(self, a) && self.bodies[b].awake && b != 0) || (rouse(self, b) && self.bodies[a].awake && a != 0) { p.drop_impulses(); }
+        }
+        self.pairs = pairs;
         for i in 1..self.bodies.len() {
             if i == bi || (g != 0 && self.bodies[i].group == g && !self.bodies[i].awake) {
                 let bd = &mut self.bodies[i];
@@ -253,7 +262,14 @@ impl World {
     }
 
     pub fn collide(&mut self) {
+        let changed = self.sleep_dirty;
         self.refresh_lists();
+        if changed && !self.parked.is_empty() {
+            let mut all = std::mem::take(&mut self.pairs);
+            all.append(&mut self.parked);
+            all.sort_by_key(|p| p.key);
+            self.pairs = all;
+        }
         let span = self.rates.h * self.rates.collide as f64;
         let mut boxes: Vec<(f64, f64, u32, Aabb)> = Vec::with_capacity(self.awake.len());
         for &b in &self.awake {
@@ -309,6 +325,11 @@ impl World {
             out.push(p);
         }
         for p in oi { if resting(self, &p) { out.push(p); } }
+        if changed {
+            let (parked, live) = out.into_iter().partition(|p| resting(self, p));
+            self.parked = parked;
+            out = live;
+        }
         self.pairs = out;
         self.active.clear();
         for (i, p) in self.pairs.iter().enumerate() {
@@ -467,6 +488,9 @@ impl World {
             let p = &self.pairs[i as usize];
             if p.touching && self.bodies[p.a as usize].awake && self.bodies[p.b as usize].awake { join(&mut root, p.a, p.b); }
         }
+        // A case caught in clothing may tremble for ever; it does not get to keep the body awake.
+        let mut heavy = vec![false; n];
+        for &b in &self.awake { if self.bodies[b as usize].m > 0.05 { let r = find(&mut root, b) as usize; heavy[r] = true; } }
         let mut least = vec![f64::INFINITY; n];
         for &b in &self.awake {
             let k = &self.kin[b as usize];
@@ -475,7 +499,7 @@ impl World {
             let quiet = bd.can_sleep && (k.x - bd.was.0).length_squared() < 0.0012f64.powi(2) && turned < 3.0e-5;
             if quiet { bd.still += dt } else { bd.still = 0.0; bd.was = (k.x, k.q); }
             let r = find(&mut root, b) as usize;
-            least[r] = least[r].min(bd.still);
+            if !heavy[r] || bd.m > 0.05 { least[r] = least[r].min(bd.still); }
         }
         let mut done: Vec<u32> = vec![];
         for r in 0..n { if least[r].is_finite() && least[r] > 0.5 { done.push(r as u32); } }

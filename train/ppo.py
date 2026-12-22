@@ -77,7 +77,7 @@ class Agent(nn.Module):
         self.no, self.npv = Norm(g.no), Norm(g.np)
         self.pi = mlp([g.no, *hid, g.na], 0.01)
         self.v = mlp([g.np, 320, 192, 1], 1.0)
-        self.log_std = nn.Parameter(torch.full((g.na,), -1.9))
+        self.log_std = nn.Parameter(torch.full((g.na,), -2.3))
 
 
 def export(agent, path):

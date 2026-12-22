@@ -32,6 +32,7 @@ fn main() {
         w.add_static_box(v3(20.0, 0.1, 20.0), v3(0.0, -0.1, 0.0), Q::IDENTITY, c);
         person::spawn(&mut w, Arc::new(def.clone()), V3::ZERO, 0.0);
         w.people[0].policy = pol.clone();
+    if let Ok(f) = std::env::var("KF") { let v: Vec<f64> = serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap(); w.people[0].balance.k[..v.len()].copy_from_slice(&v); }
         let mut f = Film::new(cw, ch, v3(3.6, 1.2, 0.0), V3::ZERO, 0.55);
         let (mut frames, mut t, mut fell) = (vec![], 0.0, 0.0);
         let mut slip = 0.0;

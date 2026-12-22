@@ -18,6 +18,7 @@ fn run(pol: &Option<Arc<Policy>>, j: f64, dir: f64, hz: f64, male: bool, film: O
     let d = if male { PersonDef::standard("m", true, 1.80, 82.0) } else { PersonDef::standard("f", false, 1.65, 62.0) };
     let id = person::spawn(&mut w, Arc::new(d), V3::ZERO, 0.0);
     w.people[id].policy = pol.clone();
+    if let Ok(f) = std::env::var("KF") { let v: Vec<f64> = serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap(); w.people[0].balance.k[..v.len()].copy_from_slice(&v); }
     let (t_push, dur) = (3.0, 0.15);
     let end = 7.0;
     let n = (end * hz) as u64;

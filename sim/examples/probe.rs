@@ -18,6 +18,7 @@ fn main() {
     w.add_static_box(v3(20.0, 0.1, 20.0), v3(0.0, -0.1, 0.0), Q::IDENTITY, c);
     person::spawn(&mut w, Arc::new(PersonDef::standard("m", true, 1.80, 82.0)), V3::ZERO, 0.0);
     if let Ok(s) = std::env::var("K") { for kv in s.split(',') { let (i, v) = kv.split_once('=').unwrap(); w.people[0].balance.k[i.parse::<usize>().unwrap()] = v.parse().unwrap(); } }
+    if let Ok(f) = std::env::var("KF") { let v: Vec<f64> = serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap(); w.people[0].balance.k[..v.len()].copy_from_slice(&v); }
     if std::env::var("OFF").is_ok() { w.people[0].balance.on = false; }
     for i in 0..(end * hz) as usize {
         let t = i as f64 / hz;

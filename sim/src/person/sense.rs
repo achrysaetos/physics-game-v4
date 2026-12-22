@@ -2,7 +2,7 @@
 use super::*;
 
 const DELAYED_FIXED: usize = 16 + 8 + 18;
-const INNER_FIXED: usize = 7 + JOINTS + 4;
+const INNER_FIXED: usize = 7 + JOINTS + 4 + 10;
 
 pub fn obs_len(acts: usize) -> usize { DELAYED_FIXED + 2 * acts + INNER_FIXED + acts }
 
@@ -57,5 +57,6 @@ pub fn inner_senses(p: &Person, w: &World, o: &mut Vec<f32>) {
     o.push(((p.def.mass / (p.def.height * p.def.height) - 24.0) * 0.15) as f32);
     o.push(p.vigor as f32);
     o.push(p.tone as f32);
+    for x in p.balance.senses(p, w) { o.push(x as f32); }
     for (i, &(j, k)) in p.act.iter().enumerate() { o.push(((p.muscles[j].lag[k] - p.rest_c[i]) / p.scale[i]) as f32); }
 }

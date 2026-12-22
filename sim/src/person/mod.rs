@@ -165,11 +165,11 @@ pub fn nominal(act: &[(usize, usize)]) -> (Vec<f64>, Vec<f64>) {
             ("farm", _) => (0.0, 0.5),
             ("hand", 0) => (6.0 * d, 0.3),
             ("hand", _) => (0.0, 0.2),
-            ("thigh", 0) => (5.0 * d, 0.8),
-            ("thigh", 1) => (1.0 * d, 0.4),
-            ("thigh", _) => (4.0 * d, 0.35),
-            ("shank", 0) => (8.0 * d, 0.9),
-            ("foot", 0) => (3.0 * d, 0.6),
+            ("thigh", 0) => (5.0 * d, 0.5),
+            ("thigh", 1) => (1.0 * d, 0.3),
+            ("thigh", _) => (4.0 * d, 0.3),
+            ("shank", 0) => (8.0 * d, 0.6),
+            ("foot", 0) => (3.0 * d, 0.4),
             ("foot", _) => (0.0, 0.25),
             ("toes", _) => (0.0, 0.3),
             _ => (0.0, 0.3),
@@ -214,6 +214,7 @@ impl Person {
         }
         for &j in &self.joint { w.joints[j as usize].clear_impulses(); }
         self.history.clear();
+        self.balance.rng = Rng::new(self.id as u64 * 7919 + 17);
         self.balance.reset();
         for p in self.past.iter_mut() { *p = [V3::ZERO; JOINTS]; }
     }
@@ -327,7 +328,7 @@ impl Person {
             for k in 0..3 {
                 let v = j.cdot[k] / m.vmax;
                 // Force falls as the muscle shortens faster and rises when it is stretched.
-                let hill = |v: f64| if v > 0.0 { ((1.0 - v) / (1.0 + 3.0 * v)).max(0.0) } else { 1.0 + 0.3 * (-v * 6.0).min(1.0) };
+                let hill = |v: f64| if v > 0.0 { ((1.0 - v) / (1.0 + 1.3 * v)).max(0.0) } else { 1.0 + 0.3 * (-v * 6.0).min(1.0) };
                 let (cn, cp) = (m.cap_neg[k] * (1.0 - 0.6 * m.tired_neg[k]), m.cap_pos[k] * (1.0 - 0.6 * m.tired_pos[k]));
                 j.tpos[k] = (m.tpos[k] * live * cp * hill(v)).max(m.dry);
                 j.tneg[k] = (m.tneg[k] * live * cn * hill(-v)).max(m.dry);

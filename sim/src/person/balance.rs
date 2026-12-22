@@ -9,17 +9,17 @@ pub enum Mode { Stand, Shift(usize), Swing(usize) }
 #[derive(Clone)]
 pub struct Snap { com: V3, vel: V3, x: [V3; SEGS], o: [V3; SEGS], q: [Q; SEGS], w0: V3, load: [f64; 2] }
 
-pub const TUNE: usize = 28;
+pub const TUNE: usize = 32;
 /// Hand-set starting values; `tune` in the training code searches around them.
 pub const DEFAULT: [f64; TUNE] = [
     1.1,   // 0 centre-of-pressure gain while standing
     0.9,   // 1 the same on one leg
     0.045, // 2 extra look-ahead beyond the sensing delay, s
     0.42,  // 3 swing time walking, s
-    0.27,  // 4 swing time catching a fall, s
+    0.34,  // 4 swing time catching a fall, s
     0.07,  // 5 double support, s
-    0.075, // 6 foot clearance, m
-    0.10,  // 7 swing tracking lead, s
+    0.10,  // 6 foot clearance, m
+    0.06,  // 7 swing tracking lead, s
     1.0,   // 8 share of gravity carried feed-forward
     0.19,  // 9 stance width, share of leg length
     0.012, // 10 how far past the edge before a step
@@ -38,8 +38,12 @@ pub const DEFAULT: [f64; TUNE] = [
     0.5,   // 23 spine shares the lean
     0.6,   // 24 share of the swing after which contact counts as landing
     0.10,  // 25 foot turns flat this fast, share of swing
-    1.0,   // 26 leg stiffness while stepping
+    1.4,   // 26 leg stiffness while stepping
     0.985, // 27 standing height
+    0.9,   // 28 swing damping made up for
+    0.7,   // 29 swing inertia made up for
+    0.15,  // 30 height kept per metre still to go
+    0.75,  // 31 share of the swing in which the landing spot may still change
 ];
 
 #[derive(Clone)]
@@ -66,15 +70,19 @@ pub struct Balance {
     /// Leg stiffness asked for on top of the policy's.
     pub firm: f64,
     fall: V3,
+    /// Slow error of the balance sense, what makes a standing person sway.
+    drift: V3,
+    pub rng: Rng,
 }
 
 impl Default for Balance {
     fn default() -> Self {
         let z = V3::ZERO;
-        Balance { on: true, k: DEFAULT, mode: Mode::Stand, t: 1.0, swing_t: 0.4, from: z, from_yaw: 0.0, from_q: Q::IDENTITY, to: z, to_yaw: 0.0, start_xi: z, hurry: false, last: 2, vel: z, past: vec![], hope: 1.0, xi: z, want: vec![], firm: 1.0, fall: z }
+        Balance { on: true, k: DEFAULT, mode: Mode::Stand, t: 1.0, swing_t: 0.4, from: z, from_yaw: 0.0, from_q: Q::IDENTITY, to: z, to_yaw: 0.0, start_xi: z, hurry: false, last: 2, vel: z, past: vec![], hope: 1.0, xi: z, want: vec![], firm: 1.0, fall: z, drift: z, rng: Rng::new(1) }
     }
 }
 
+const SWAY: f64 = 0.006;
 const LEG: [usize; 2] = [14, 18];
 /// Centre of the sole ahead of the ankle, and how far pressure may move from there, as shares of leg length.
 const SOLE: f64 = 0.055;
@@ -90,7 +98,7 @@ fn below(s: usize) -> std::ops::Range<usize> {
 }
 
 impl Balance {
-    pub fn reset(&mut self) { let (k, on) = (self.k, self.on); *self = Balance { k, on, ..Default::default() }; }
+    pub fn reset(&mut self) { *self = Balance { k: self.k, on: self.on, rng: self.rng.clone(), ..Default::default() }; }
 
     /// What the planner is doing, for the policy: swing left, swing right, shift left, shift right, phase, landing
     /// spot and fall line in the heading frame, hope.
@@ -130,7 +138,9 @@ impl Balance {
         let cop0 = if sum > 0.1 { (sole[0] * s.load[0] + sole[1] * s.load[1]) / sum } else { flat(s.com) };
         let v = flat(s.vel) + (flat(s.com) - cop0) * (om * om * ahead * if sum > 0.1 { 1.0 } else { 0.0 });
         let c = flat(s.com) + (flat(s.vel) + v) * (0.5 * ahead);
-        let xi = c + v / om;
+        let n = v3(self.rng.normal(), 0.0, self.rng.normal());
+        self.drift += self.drift * (-dt / 0.6) + n * (SWAY * (2.0 * dt / 0.6f64).sqrt());
+        let xi = c + v / om + self.drift;
         self.xi = xi;
         let pel_yaw = yaw_of(s.q[0]) + s.w0.y * ahead;
         let lead = turn(p.cmd.heading - pel_yaw);
@@ -268,7 +278,8 @@ impl Balance {
                 self.to_yaw = yaw_f[st] + d_yaw;
                 let spot = sole[st] + q_face * v3(lat * side(i), 0.0, fwd) + flat(q_face * v3(bf.x * -1.0 + if moving { (q_face.conjugate() * stride).x * 0.5 } else { 0.0 }, 0.0, 0.0));
                 let spot = spot - Q::from_rotation_y(self.to_yaw) * v3(0.0, 0.0, SOLE * leg);
-                self.to = v3(spot.x, floor + p.def.joint(16).y, spot.z);
+                // The last part of a step is committed.
+                if self.t < k[31] * self.swing_t { self.to = v3(spot.x, floor + p.def.joint(16).y, spot.z); }
             }
         }
 
@@ -294,23 +305,42 @@ impl Balance {
         for (i, &(j, a)) in p.act.iter().enumerate() { want[j][a] = p.rest_c[i]; }
         let mut thigh_x = [0.0; 2];
         for i in 0..2 {
-            let swing = self.mode == Mode::Swing(i);
-            let (q_p, y) = if swing { (q_now, pel.y) } else { ((damp * q_up).normalize(), floor + high) };
-            let q_p = if swing { q_p } else { s.q[0].slerp(q_p, k[14].min(1.0)) };
-            let hip = v3(pel.x, y, pel.z) + q_p * (p.def.joint(LEG[i]) - p.def.joint(0));
-            let (target, q_foot) = if swing {
-                let u = ((self.t + k[7]) / self.swing_t).clamp(0.0, 1.0);
-                let m = smooth(u);
-                let lift = k[6] * leg / 0.92 * (4.0 * u * (1.0 - u)).powf(0.8);
-                let g = self.from.lerp(self.to, m);
-                let walk = if self.hurry { 0.3 } else { (self.vel.length() / 1.2).min(1.0) };
-                (v3(g.x, self.from.y.max(self.to.y) * 0.5 + 0.5 * g.y + lift, g.z), {
+            let hip_of = |q: Q, at: V3| at + q * (p.def.joint(LEG[i]) - p.def.joint(0));
+            let r = if self.mode == Mode::Swing(i) {
+                // The leg has weight and its muscles lag, so ask for where it should be plus what gets it there.
+                let old = &self.past[self.past.len().min(2) - 1];
+                let foot_v = (old.o[[16, 20][i]] - ankle[i]) / dt;
+                let to_go = flat(self.to - ankle[i] - foot_v * ahead).length();
+                let hold = (k[30] * to_go).min(1.2 * k[6]) * smooth(self.t / 0.12);
+                let plan = |later: f64| {
+                    let u = ((self.t + k[7] + later) / self.swing_t).clamp(0.0, 1.0);
+                    let m = smooth((u - 0.06) / 0.88);
+                    let lift = k[6] * leg / 0.92 * (4.0 * u * (1.0 - u)).powf(0.8);
+                    let lift = lift.max(hold);
+                    let g = self.from.lerp(self.to, m);
+                    let walk = if self.hurry { 0.3 } else { (self.vel.length() / 1.2).min(1.0) };
                     let yaw = self.from_yaw + turn(self.to_yaw - self.from_yaw) * m;
                     let air = Q::from_rotation_y(yaw) * Q::from_rotation_x(walk * (k[21] * (1.0 - u * 2.2).max(0.0) - k[22] * smooth(u)));
-                    self.from_q.slerp(air, smooth(self.t / (self.swing_t * k[25].max(0.02))))
-                })
-            } else { (v3(ankle[i].x, floor + p.def.joint(16).y, ankle[i].z), Q::from_rotation_y(yaw_f[i])) };
-            let r = reach_leg(p, w, LEG[i], q_p, hip, target, q_foot);
+                    let q_foot = self.from_q.slerp(air, smooth((self.t + later) / (self.swing_t * k[25].max(0.02))));
+                    reach_leg(p, w, LEG[i], q_now, hip_of(q_now, pel + flat(v) * later), v3(g.x, g.y + lift, g.z), q_foot)
+                };
+                let e = 0.02;
+                let (a, b, c) = (plan(-e), plan(0.0), plan(e));
+                let mut r = b;
+                let heavy = p.weight / G * leg * leg;
+                for (n, inertia) in [(0, 0.026), (1, 0.0065)] {
+                    let m = &p.muscles[LEG[i] - 1 + n];
+                    for x in 0..3 { if m.kp[x] > 0.0 {
+                        let rate = ((c[n][x] - a[n][x]) / (2.0 * e)).clamp(-12.0, 12.0);
+                        let acc = ((c[n][x] + a[n][x] - 2.0 * b[n][x]) / (e * e)).clamp(-150.0, 150.0);
+                        r[n][x] += k[28] * m.kd[x] / m.kp[x] * rate + k[29] * inertia * heavy / m.kp[x] * acc * if x == 2 { 0.15 } else { 1.0 };
+                    } }
+                }
+                r
+            } else {
+                let q_p = s.q[0].slerp((damp * q_up).normalize(), k[14].min(1.0));
+                reach_leg(p, w, LEG[i], q_p, hip_of(q_p, v3(pel.x, floor + high, pel.z)), v3(ankle[i].x, floor + p.def.joint(16).y, ankle[i].z), Q::from_rotation_y(yaw_f[i]))
+            };
             for n in 0..3 { want[LEG[i] - 1 + n] = r[n]; }
             thigh_x[i] = r[0].x;
         }

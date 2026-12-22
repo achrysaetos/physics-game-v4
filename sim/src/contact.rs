@@ -39,6 +39,7 @@ pub struct Pair {
     pub hz: f64,
     /// Rolling resistance length in metres; 0 for things that do not roll.
     pub crr: f64,
+    pub round: bool,
     /// From a to b.
     pub n: V3,
     pub t1: V3,
@@ -93,10 +94,20 @@ impl Pair {
             mu: (ma.mu * mb.mu).sqrt(),
             rest: ma.rest.min(mb.rest),
             hz: ma.hz.min(mb.hz),
-            crr: if round { 0.00011 + 0.8 / ma.hz.min(mb.hz).powi(2) } else if ma.hz.min(mb.hz) < 60.0 { 0.004 } else { 0.0 },
-            n: V3::Y, t1: V3::X, t2: V3::Z, pts: ArrayVec::new(), flat: None, lt: V3::ZERO, d: V3::ZERO, ls: 0.0, da: 0.0, ca_r: V3::ZERO, cb_r: V3::ZERO, kt: 1.0, ks: 1.0, patch: 0.0, lr: V3::ZERO, kr: 0.0,
+            crr: match (round, ma.hz.min(mb.hz) < 60.0) { (true, true) => 0.002, (true, false) => 0.00011 + 0.8 / ma.hz.min(mb.hz).powi(2), (false, true) => 0.004, _ => 0.0 },
+            round, n: V3::Y, t1: V3::X, t2: V3::Z, pts: ArrayVec::new(), flat: None, lt: V3::ZERO, d: V3::ZERO, ls: 0.0, da: 0.0, ca_r: V3::ZERO, cb_r: V3::ZERO, kt: 1.0, ks: 1.0, patch: 0.0, lr: V3::ZERO, kr: 0.0,
             fresh: true, touching: false, since: 1.0, hit_t: -1.0, hit_j: 0.0, hit_v: 0.0, slide_n: 0.0, slide_v: 0.0, man: vec![],
         }
+    }
+
+    /// Forget stored impulses, for when one side has just gone from fixed to free.
+    pub fn drop_impulses(&mut self) {
+        for p in self.pts.iter_mut() { p.ln = 0.0; }
+        self.lt = V3::ZERO;
+        self.lr = V3::ZERO;
+        self.ls = 0.0;
+        self.d = V3::ZERO;
+        self.da = 0.0;
     }
 
     pub fn load(&self) -> f64 { self.pts.iter().map(|p| p.ln).sum() }
@@ -268,6 +279,8 @@ impl Pair {
                 p.sep = (b.x + p.rb - a.x - p.ra).dot(self.n);
             }
         }
+        // A small spinning part turns enough between collision passes to change how heavy each point feels.
+        if self.round { self.masses(a, b); }
         if !self.touching { return; }
         self.centre();
         let (mut j, mut ta, mut tb) = (V3::ZERO, self.lr + self.n * self.ls, self.lr + self.n * self.ls);

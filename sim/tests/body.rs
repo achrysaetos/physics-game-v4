@@ -66,10 +66,32 @@ fn unconscious_body_collapses_settles_and_stays() {
 fn standing_needs_control() {
     let mut w = floor();
     let p = person::spawn(&mut w, man(), V3::ZERO, 0.0);
+    w.people[p].balance.on = false;
     let mut t = 0.0;
     while t < 6.0 && w.people[p].com(&w).0.y > 0.6 { run(&mut w, 0.05); t += 0.05; }
     println!("frozen posture topples at {t:.2} s");
     assert!(t > 1.0 && t < 6.0, "ankles alone must not hold a person up: {t}");
+}
+
+#[test]
+fn stands_and_sways() {
+    for d in [man(), woman()] {
+        let mut w = floor();
+        let p = person::spawn(&mut w, d, V3::ZERO, 0.4);
+        run(&mut w, 2.0);
+        let feet = [FOOT_L, FOOT_R].map(|s| w.origin(w.people[p].seg[s]));
+        let c0 = w.people[p].com(&w).0;
+        let (mut far, mut low) = (0.0f64, 9.0f64);
+        for _ in 0..200 {
+            run(&mut w, 0.05);
+            let c = w.people[p].com(&w).0;
+            far = far.max(v3(c.x - c0.x, 0.0, c.z - c0.z).length());
+            low = low.min(c.y);
+        }
+        let slid = [FOOT_L, FOOT_R].iter().zip(feet).map(|(&s, f)| (w.origin(w.people[p].seg[s]) - f).length()).fold(0.0, f64::max);
+        println!("sway {:.1} mm over 10 s, feet moved {:.2} mm", far * 1e3, slid * 1e3);
+        assert!(low > 0.8 && far > 0.002 && far < 0.06 && slid < 0.004);
+    }
 }
 
 #[test]
