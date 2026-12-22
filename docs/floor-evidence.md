@@ -21,7 +21,7 @@ Nobody has published the largest shove people recover from in N·s, so the shove
 | p04 | 90 | 130 | 90 |
 | p05 | 60 | 130 | 90 |
 
-Of 132 random falls (shoves of 120 to 230 N·s and feet pulled away, all six people, half of them with the pistol) all 132 ended on the feet within 14 s.
+Of 205 random falls (shoves of 120 to 230 N·s and feet pulled away, all six people, half of them with the pistol) 204 ended on the feet within 14 s.
 
 ## What still differs
 
