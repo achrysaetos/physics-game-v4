@@ -137,7 +137,7 @@ impl Field {
                 let u = (k + rng.uni() as f64) / NODES as f64 * mean;
                 join[i] = if u < a { u } else { b - ((b - a).powi(2) - 2.0 * (b - a) * (u - a)).max(0.0).sqrt() };
             }
-            // Two rounds of parts, coarse and fine, for sixteen returns from each patch.
+            // Coarse parts for the first return, finer ones for what goes round.
             let member = i / GROUPS;
             let part = member as f64 * 0.3 - 0.25 + 0.3 * rng.uni() as f64;
             let whole = (SPREAD * self.patches[i].area.sqrt() / C) as f64;
@@ -297,6 +297,10 @@ impl Field {
                 }
             }
         }
+        // What has been round once is spread twice, what comes straight from a wall only once.
+        let spread = self.spread_scale(b.dt);
+        let (once, again) = self.smear.split_at_mut(NODES);
+        smear(&mut x, &self.apart[1].map(|a| a * spread), again, b, map);
         let mut v = [[0.0f32; NODES]; MAX_BLOCK];
         turn(&x, &mut v, n);
         let mut w = [[0.0f32; NODES]; MAX_BLOCK];
@@ -333,15 +337,7 @@ impl Field {
         }
         (self.lp, self.lp_in) = (lp, li);
         back(&v, &mut x, n);
-        quads(&mut x, n);
-        let spread = self.spread_scale(b.dt);
-        for (apart, smear) in self.apart.iter().zip(self.smear.chunks_mut(NODES)) {
-            for i in GROUPS..NODES {
-                store(&mut smear[i], SMEAR, at, &x[i][..n]);
-                read(&smear[i], SMEAR, b, map, (apart[i] * spread, apart[i] * spread), &mut x[i][..n]);
-            }
-            quads(&mut x, n);
-        }
+        smear(&mut x, &self.apart[0].map(|a| a * spread), once, b, map);
         let mut top = 0.0f32;
         for i in 0..NODES {
             top = top.max(loud(&x[i][..n]));
@@ -467,6 +463,16 @@ fn hadamard(v: &mut Row) {
         h /= 2;
     }
     v.iter_mut().for_each(|x| *x *= 0.176_776_7);
+}
+
+/// Spreads each signal over four times, without loss or colour: mixed in fours, held apart, mixed again.
+fn smear(x: &mut [Strip; NODES], apart: &[f64; NODES], rings: &mut [Vec<f32>], b: &Block, map: &TimeMap) {
+    quads(x, b.n);
+    for i in GROUPS..NODES {
+        store(&mut rings[i], SMEAR, map.w as usize, &x[i][..b.n]);
+        read(&rings[i], SMEAR, b, map, (apart[i], apart[i]), &mut x[i][..b.n]);
+    }
+    quads(x, b.n);
 }
 
 /// Mixes each patch with the three others of its group, without loss.
