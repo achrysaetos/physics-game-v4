@@ -12,6 +12,7 @@ uniform sampler2D gDepth;
 #define GR_FIBRE 4
 #define GR_MIST 5
 #define GR_SMOKE 6
+#define GR_WISP 7
 /** Fresh powder of a material: paler than the material, because every grain scatters. */
 vec3 powder(int mat) {
   switch (mat) {
@@ -35,16 +36,16 @@ vec3 powder(int mat) {
 }
 void main() {
   int code = int(vLook.y + 0.5), kind = code & 15, mat = code >> 4; float seed = vLook.w;
-  vec3 tint = kind == GR_SMOKE ? vec3(0.72, 0.72, 0.74) : kind == GR_MIST ? vec3(0.22, 0.012, 0.008) : powder(mat);
+  vec3 tint = kind >= GR_SMOKE ? vec3(0.72, 0.72, 0.74) : kind == GR_MIST ? vec3(0.22, 0.012, 0.008) : powder(mat);
   float z = linearDepth(texelFetch(gDepth, ivec2(gl_FragCoord.xy), 0).r), here = dot(vWorld - uCam, uCamFwd);
   vec3 v = normalize(vWorld - uCam);
   float b2 = dot(vQ, vQ);
-  if (kind == GR_DUST || kind == GR_SMOKE || (kind == GR_MIST && vBall.w > 0.004)) {
+  if (kind == GR_DUST || kind >= GR_SMOKE || (kind == GR_MIST && vBall.w > 0.004)) {
     if (b2 >= 1.0) discard;
     float half_ = sqrt(1.0 - b2) * vBall.w;
     float room = (z - here + half_) / max(2.0 * half_, 1e-5);
     if (room <= 0.0) discard;
-    float reach = min(room, 1.0), tau = 0.0;
+    float reach = min(room, 1.0);
     vec3 L = vec3(0.0); float T = 1.0;
     float jitter = ign(gl_FragCoord.xy, uFrame);
     const int N = 4;
@@ -52,12 +53,16 @@ void main() {
       float s = (float(i) + jitter) / float(N) * reach;
       vec3 p = vWorld + v * (s * 2.0 - 1.0) * half_;
       vec3 q = (p - vBall.xyz) / vBall.w;
-      // Threads take their noise from the room, so neighbouring beads agree and read as one ribbon.
-      float n = kind == GR_SMOKE ? fbm(p * 70.0 + vec3(seed * 61.0, -uTime * 9.0, 0.0)) : fbm(q * 1.7 + seed * 61.0 + vec3(0.0, -uTime * 0.15, 0.0));
-      float edge = 1.0 - smoothstep(0.35, 1.0, length(q) + (n - 0.5) * 0.9);
-      float dens = edge * (0.35 + 1.3 * n);
-      float k = exp(-dens * vLook.x * 3.2 * 2.0 * half_ / vBall.w * reach / float(N));
-      float self = exp(-vLook.x * 1.6 * max(0.0, dot(q, -uSunDir) + 0.6) * edge);
+      // Thickest in the middle and nothing at the rim, so that overlapping puffs make one cloud with no outlines.
+      float f = 1.0 - min(dot(q, q), 1.0), dens = f * f;
+      if (kind != GR_WISP) {
+        vec3 at = q * 1.3 + seed * 61.0;
+        float n = fbm(at + 0.9 * vec3(vnoise(at * 1.7 + 7.0), vnoise(at * 1.7 + 23.0), vnoise(at * 1.7 + 41.0)));
+        dens *= 0.12 + 7.0 * n * n * n;
+      }
+      // vLook.x is the optical depth straight through the middle.
+      float k = exp(-dens * vLook.x * 0.94 * 2.0 * half_ / vBall.w * reach / float(N));
+      float self = exp(-vLook.x * 0.45 * f * f * (1.0 + dot(q, -uSunDir)));
       vec3 l = uSunE * sunHard(p) * self * (dustPhase(dot(v, uSunDir)) * 1.6 + 0.05) + vSky / PI * 0.92;
       if (uFlashOn > 0.0) { vec3 d = p - uFlashPos; float r = length(d); l += uFlashI / max(r * r, 0.001) * dustPhase(dot(-d / r, v)) * step(r, textureLod(uFlashDistance, d, 0.0).r + 0.02); }
       L += T * (1.0 - k) * tint * l; T *= k;

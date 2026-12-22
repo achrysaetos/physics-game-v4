@@ -12,6 +12,8 @@ pub const SPARK: u32 = 3;
 pub const FIBRE: u32 = 4;
 pub const BLOOD: u32 = 5;
 pub const SMOKE: u32 = 6;
+/// A bead of a smoke thread, see `wisps`.
+pub const WISP: u32 = 7;
 const MOST: usize = 24_000;
 
 #[derive(Clone, Copy, Debug)]
@@ -22,6 +24,7 @@ pub struct Speck {
     pub vel: V3,
     pub size: f64,
     pub mass: f64,
+    /// Optical depth through the middle of a puff.
     pub opacity: f64,
     pub heat: f64,
     pub seed: f64,
@@ -187,20 +190,27 @@ fn drift(s: &mut Speck, w: &mut World) -> bool {
         return true;
     }
     let v = (s.vel - w.air.at(s.pos)).length();
-    // A jet widens by about a quarter of the way it travels; still air spreads it slowly.
+    // A jet widens by a fifth of the way it travels, a hot one faster; still air spreads it slowly.
     let was = s.size;
     let slow = if s.kind == SMOKE { 0.0011 } else { 0.0016 };
-    s.size = (s.size * s.size + 4.0 * slow * dt).sqrt() + 0.12 * v * dt;
+    s.size = (s.size * s.size + 4.0 * slow * dt).sqrt() + if s.kind == SMOKE { 0.3 } else { 0.2 } * v * dt;
     s.opacity *= (was / s.size).powi(2);
     s.heat *= exp(-dt / 0.5);
-    let lift = if s.kind == SMOKE { 0.10 + 0.9 * s.heat } else { -0.012 };
+    let lift = if s.kind == SMOKE { 0.05 + 0.9 * s.heat } else { -0.012 };
     let wind = w.air.at(s.pos) + v3(0.0, lift, 0.0);
     // Entrained air slows the puff in proportion to how far it has swept.
     let slow = 1.0 / (1.0 + v * dt * 0.9 / was.max(0.004));
     s.vel = wind + (s.vel - wind) * slow;
-    if s.opacity < 0.012 || s.size > 0.45 {
-        w.air.soak(s.pos, s.opacity * s.size * s.size * 3.0, s.size);
+    // Once wider than a hand it goes over, little by little, to the haze that the air itself carries.
+    let area = 0.9 * s.opacity * s.size * s.size;
+    if s.opacity < 0.003 || s.size > 0.3 {
+        w.air.soak(s.pos, area, s.size);
         return false;
+    }
+    if s.size > 0.08 {
+        let part = 1.0 - exp(-dt * 3.0);
+        w.air.soak(s.pos, area * part, s.size);
+        s.opacity *= 1.0 - part;
     }
     let step = ((0.02 / (s.vel.length() + 0.05)).clamp(h, 1.0 / 90.0) / h).round().max(1.0);
     let d = s.vel * (step * h);
@@ -221,12 +231,16 @@ pub fn muzzle(w: &mut World, m: &Muzzle) {
     let gas = m.gas_mass / 0.35e-3;
     let mut rng = Rng::new(w.rng.next());
     let (a, b) = tangents(m.dir);
-    let puffs = (12.0 * gas.powf(0.5)).round().min(40.0) as usize;
+    let puffs = (72.0 * gas.powf(0.5)).round().min(130.0) as usize;
     for i in 0..puffs {
-        let u = i as f64 / puffs as f64;
-        let side = (a * rng.normal() + b * rng.normal()) * (0.10 + 0.25 * u);
-        let v = (m.dir + side) * (70.0 * (1.0 - u) + 4.0) * rng.range(0.5, 1.2) * gas.powf(0.25);
-        let s = Speck::new(SMOKE, 0, m.pos + m.dir * (0.01 + 0.05 * rng.f()), v, rng.range(0.006, 0.012), 1e-6, rng.range(0.25, 0.55), rng.range(0.3, 0.8), rng.f());
+        let u = (i as f64 + rng.f()) / puffs as f64;
+        // The fast core goes ahead, the middle rolls up into a ragged cloud, and the last of it only seeps out.
+        let side = (a * rng.normal() + b * rng.normal()) * (0.22 + 0.45 * u);
+        let v = (m.dir + side) * (110.0 * (1.0 - u).powi(2) + 1.5 + 9.0 * rng.f()) * rng.range(0.4, 1.2) * gas.powf(0.25);
+        let size = rng.range(0.006, 0.014);
+        // Extinction area of one puff, m2: some milligrams of soot and metal vapour shared by them all.
+        let area = 0.38e-4 * rng.range(0.2, 1.8);
+        let s = Speck::new(SMOKE, 0, m.pos + m.dir * (0.005 + 0.06 * rng.f() * (1.0 - u)), v, size, 1e-6, area / (0.9 * size * size), rng.range(0.2, 0.6), rng.f());
         w.specks.add(tick, s);
     }
     // Overpressure falls off as one over distance; what counts for dust is the brief wind behind the front.
@@ -242,7 +256,7 @@ pub fn muzzle(w: &mut World, m: &Muzzle) {
         let p = m.pos + d * r.t;
         let along = (d - r.normal * d.dot(r.normal)).normalize_or_zero();
         let up = r.normal.y.max(0.15);
-        lifted.push(Speck::new(DUST, w.colliders[r.collider as usize].mat, p + r.normal * 0.004, along * (2.6 * gust.sqrt() * rng.range(0.4, 1.3)) + r.normal * (0.9 * gust.sqrt() * rng.f()), rng.range(0.012, 0.03), 1e-6, (0.16 * up * gust.sqrt() * rng.range(0.4, 1.0)).min(0.3), 0.0, rng.f()));
+        lifted.push(Speck::new(DUST, w.colliders[r.collider as usize].mat, p + r.normal * 0.004, along * (2.6 * gust.sqrt() * rng.range(0.4, 1.3)) + r.normal * (0.9 * gust.sqrt() * rng.f()), rng.range(0.012, 0.03), 1e-6, (0.22 * up * gust.sqrt() * rng.range(0.4, 1.0)).min(0.35), 0.0, rng.f()));
     }
     for s in lifted { w.specks.add(tick, s); }
 }

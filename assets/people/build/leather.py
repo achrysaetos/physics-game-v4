@@ -74,7 +74,7 @@ def boot_sheets(form, side):
     return [up, wall, tread] + lace, groups
 
 
-def paint(c, leather=(.145, .070, .030), rubber=(.030, .026, .022), lace=(.20, .135, .060), belt=(.050, .026, .014), thread=(.55, .44, .26), dirt=.6, seed=4, gloss=.5):
+def paint(c, leather=(.082, .042, .021), rubber=(.024, .022, .020), lace=(.105, .072, .040), belt=(.050, .026, .014), thread=(.55, .44, .26), dirt=.6, seed=4, gloss=.5):
     dl, dr, dt, db = np.moveaxis(c.edge, -1, 0)
     q = np.stack([c.flat[..., 0], c.flat[..., 1], c.id * .29], -1)
     up, wall, tread, lc, bl = (c.of(n) for n in ("upper", "wall", "tread", "lace", "belt"))
@@ -90,14 +90,20 @@ def paint(c, leather=(.145, .070, .030), rubber=(.030, .026, .022), lace=(.20, .
     grain = A.cells(q, 1 / .0016, seed)
     pit = np.exp(-((grain[..., 1] - grain[..., 0]) / .14) ** 2)
     tone = .16 * A.noise(q, 9, seed, 4) + .10 * A.noise(q, 60, seed + 1, 3)
-    body = np.asarray(leather) * np.exp(tone)[..., None] * (np.clip(tile, .3, 2) ** .35)[..., None]
+    body = np.asarray(leather) * np.exp(tone)[..., None] * (np.clip(tile, .3, 2) ** .12)[..., None]
     h = -.00006 * pit + .00010 * (sm - 1)
-    # creases where the toes bend: rows of folds across the vamp
-    v = np.exp(-(((s - .24) / .085) ** 2)) * smooth(.105 - ax, 0, .05)
-    f = np.sin((s * 150 + 5 * A.noise(q, 26, seed + 2, 3)))
-    crease = v * np.clip(-f, 0, 1) ** 2
-    h += .0011 * v * f * .6
-    body = body * (1 - .30 * crease)[..., None] + .10 * (v * np.clip(f, 0, 1) ** 3)[..., None] * np.array([.30, .19, .11])
+    # creases where the toes bend: a few broken wrinkles across the vamp, each its own length and depth
+    v = np.exp(-(((s - .255) / .060) ** 2)) * smooth(.115 - ax, 0, .06)
+    wx = c.flat[..., 0]
+    lines = np.zeros_like(s)
+    for j, (at, x0, half, deep, bow) in enumerate(((.200, .012, .036, .7, .020), (.226, -.014, .048, 1.0, .030), (.247, .022, .034, .6, -.012), (.268, .000, .060, 1.0, .026), (.296, -.020, .040, .7, .008), (.318, .016, .046, .5, .030))):
+        u = (wx - x0) / half
+        d = (s - at - bow * u * u - .010 * A.noise(q, 34, seed + 40 + j, 3)) * .205
+        lines += deep * np.clip(1 - u * u, 0, 1) * np.exp(-np.sqrt((d / .0011) ** 2 + .15) * 1.4)
+    fine = np.clip(1 - abs(A.noise(q * [1, 1, 1], 150, seed + 2, 3)) / .18, 0, 1) * v
+    crease = up * np.clip(lines, 0, 1)
+    h += up * (.0010 * v * A.noise(np.stack([q[..., 0] * .4, q[..., 1], q[..., 2]], -1), 70, seed + 3, 2) - .0011 * crease - .00016 * fine)
+    body = body * (1 - .45 * crease - .10 * fine)[..., None]
     seams = []
     pale = np.zeros_like(s)
     def seam(d, al, w, rows=(.0022, .0052), step=.0013):
@@ -134,7 +140,7 @@ def paint(c, leather=(.145, .070, .030), rubber=(.030, .026, .022), lace=(.20, .
     scuff = np.clip(A.noise(np.stack([c.flat[..., 0] * 60, y * 85, c.id * .3], -1), 1.0, seed + 5, 5, .65) + .55 * smooth(.09 - ax, 0, .08) * smooth(.30 - s, 0, .2) - .34, 0, 1)
     pale += .9 * scuff
     pale = np.clip(pale, 0, 1)
-    body = body * (1 - .55 * pale)[..., None] + (.55 * pale)[..., None] * np.array([.34, .24, .16])
+    body = body * (1 - .55 * pale)[..., None] + (.55 * pale)[..., None] * np.array([.24, .165, .11])
     rough = .52 + .16 * (1 - gloss) + .22 * pale + .06 * A.noise(q, 40, seed + 6, 2)
     dust = dirt * up * np.clip(.75 * smooth(.16 - s, 0, .16) + .55 * A.noise(q, 16, seed + 7, 4) + .5 * crease + .25 * pit * smooth(.4 - s, 0, .3), 0, 1) * .75
     lin = up * c.inner
@@ -143,11 +149,14 @@ def paint(c, leather=(.145, .070, .030), rubber=(.030, .026, .022), lace=(.20, .
     # sole wall: welt with stitches, then ribbed rubber; tread: lugs
     rb = np.asarray(rubber) * np.exp(.25 * A.noise(q, 22, seed + 8, 3))[..., None]
     welt = wall * (dt < .013)
-    col = np.where(wall[..., None], rb, col)
     col = np.where((welt > 0)[..., None], np.asarray(leather) * .62 * np.exp(tone)[..., None], col)
     seams.append((dt - .0070, dl, wall.astype(float), (0.0,)))
-    side = wall * (dt > .019) * (dt < .033)
-    h += .0009 * side * np.sign(np.sin(dl / .0052 * 2 * np.pi)) * smooth(abs(np.sin(dl / .0052 * 2 * np.pi)), 0, .5)
+    low = c.edge[..., 3]      # height above the ground edge of the wall
+    lugs = wall * smooth(.0125 - low, 0, .0008)
+    h -= .0018 * lugs * smooth(np.sin(dl / .0150 * 2 * np.pi), .45, .62)
+    h -= .0008 * wall * np.exp(-((low - .0145) / .0006) ** 2)
+    rb = rb * (1 - .55 * lugs * smooth(np.sin(dl / .0150 * 2 * np.pi), .45, .62))[..., None]
+    col = np.where(wall[..., None] * ~(welt > 0)[..., None], rb, col)
     scr = np.clip(A.noise(q, 70, seed + 9, 3) - .1, 0, 1)
     col = col * (1 + .8 * wall * (dt > .013) * scr)[..., None]
     fx, fz = c.flat[..., 0], c.flat[..., 1]

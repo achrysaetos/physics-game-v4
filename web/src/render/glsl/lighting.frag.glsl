@@ -36,7 +36,7 @@ vec3 evalLight(Pixel s, vec3 l, vec3 e, float shadow, float edge) {
     float tl = dot(t, l), tv = dot(t, s.v), th = dot(t, h);
     float sinTH1 = sqrt(saturate(1.0 - sq(th + 0.06))), sinTH2 = sqrt(saturate(1.0 - sq(th - 0.10)));
     float wrap = saturate((nl + 0.4) / 1.96);
-    vec3 r = vec3(0.046) * pow(sinTH1, 90.0) * 3.0 + s.albedo * pow(sinTH2, 18.0) * 0.9;
+    vec3 r = vec3(0.046) * pow(sinTH1, 90.0) * 0.8 + s.albedo * pow(sinTH2, 18.0) * 0.45;
     return e * shadow * (diffuse * wrap / PI + r * wrap * (0.5 + 0.5 * saturate(1.0 - tv * tv)));
   }
   if (nl <= 0.0) return vec3(0.0);

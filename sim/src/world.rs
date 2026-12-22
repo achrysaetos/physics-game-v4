@@ -9,6 +9,7 @@ use crate::joint::*;
 use crate::math::*;
 use crate::person::Person;
 use crate::specks::Specks;
+use crate::wisps::Wisps;
 use crate::air::Air;
 use parry3d_f64::bounding_volume::{Aabb, BoundingVolume};
 use parry3d_f64::query::{Ray, ShapeCastOptions};
@@ -76,6 +77,7 @@ pub struct World {
     pub damage: Damage,
     pub debris: Debris,
     pub specks: Specks,
+    pub wisps: Wisps,
     pub air: Air,
     /// The player's hold on something, an index into `holds`.
     pub hand: Option<u32>,
@@ -106,7 +108,7 @@ impl World {
             bangs: vec![], events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], awake_joints: vec![],
             statics: Arc::new(Grid::default()), sleepers: Arc::new(Grid::default()), movers: Arc::new(Grid::default()), tracking: false,
             grid_dirty: true, sleep_dirty: true, next_group: 1,
-            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), air: Air::default(), knocks: vec![], hand: None,
+            damage: Damage::default(), debris: Debris::default(), specks: Specks::default(), wisps: Wisps::default(), air: Air::default(), knocks: vec![], hand: None,
         };
         w.add_body(0.0, V3::ZERO, M3::ZERO, V3::ZERO, Q::IDENTITY, Tag::Static);
         w
@@ -439,6 +441,7 @@ impl World {
         // Anything thrown up while they were being moved joins them now.
         for x in std::mem::take(&mut self.specks).all { s.add(self.tick, x); }
         self.specks = s;
+        crate::wisps::step(self);
         let mut a = std::mem::take(&mut self.air);
         a.step(self);
         self.air = a;

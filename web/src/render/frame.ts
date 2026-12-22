@@ -40,7 +40,7 @@ export const PERSON_MARK_BASE = 100000;
  * `grains[].kind` is one of these + 16 * the row of spec/materials.json it came from. The first six are
  * the failure crate's `GrainKind`. `size` is a radius in metres, `heat` 0 cold to 1 glowing.
  */
-export const GRAIN = { dust: 0, crumb: 1, splinter: 2, spark: 3, fibre: 4, mist: 5, smoke: 6 } as const;
+export const GRAIN = { dust: 0, crumb: 1, splinter: 2, spark: 3, fibre: 4, mist: 5, smoke: 6, wisp: 7 } as const;
 
 /** What a vertex of broken material shows: the failure crate's `Layer`. */
 export const LAYER = {

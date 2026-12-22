@@ -17,7 +17,7 @@ vec3 emission(vec3 q, float age) {     // q: radial, radial, axial metres from t
   float disc = 0.67 * 2.0 * R * uPlumeShape.w * exp(-e * 1.1) * push;
   float bottle = R * (1.0 + 4.5 * sin(saturate(z / max(disc, 1e-4)) * 2.2)) * lobes;
   float inside = z < disc ? 1.0 : 0.0;
-  float shell = exp(-sq((r - bottle) / (0.22 * bottle + 0.0006))) * inside * 0.55;
+  float shell = exp(-sq((r - bottle) / (0.22 * bottle + 0.0006))) * inside * 0.55 * exp(-sq(e / 1.4));
   float core = exp(-sq(r / (R * 0.9))) * exp(-z / (R * 3.0)) * exp(-e * 1.6) * 6.0;
   float plate = exp(-sq((z - disc) / (0.10 * disc + 0.001))) * exp(-sq(r / (bottle * 0.55 + 0.001))) * 1.6 * exp(-e * 1.2);
   // Fuel-rich gas meets air behind the disc and burns in rolling lumps that drift off the muzzle.
