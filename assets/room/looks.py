@@ -7,7 +7,7 @@ from layout import PLANES
 
 
 def L(tex, mat, core, plane=None, rep=(1, 1), detail=None, n=1.0, **kw):
-    d = dict(tex=tex, mat=mat, core=core, plane=plane, rep=rep, detail=detail, n=n, color=(1, 1, 1), rough=1.0, metal=None); d.update(kw); return d
+    d = dict(tex=tex, mat=mat, core=core, plane=plane, rep=rep, detail=detail, n=n, color=(1, 1, 1), rough=1.0); d.update(kw); return d
 
 
 LOOKS = {
@@ -44,7 +44,7 @@ LOOKS = {
     'fire_door': L('fire_door', 'steel', 'core_steel', 'fire_door'),
     'mineral_wool': L('mineral_wool', 'mineral_wool', 'core_mineral_wool', rep=(.6, .6)),
     'plastic': L('grime', 'polymer', 'core_polymer', rep=(.4, .4), rough=.62),
-    'metal_plain': L('grime', 'steel', 'core_steel', rep=(.4, .4), rough=.55, metal=1.0),
+    'metal_plain': L('bare_metal', 'steel', 'core_steel', rep=(.4, .4), rough=.55),
     'cardboard': L('cardboard', 'cardboard', 'core_cardboard', rep=(.5, .5)),
     'cloth': L('cloth', 'cloth', 'cloth', rep=(.54, .54), double=True),
     'core_brick': L('core_brick', 'brick', 'core_brick', rep=(.9, .45)),

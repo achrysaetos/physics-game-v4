@@ -216,7 +216,7 @@ def screw():
     p = Prop(); h = .025; r = .0025; tin = (.72, .58, .30); n, m = 11, 62; y = np.linspace(h - .0045, -h + .0002, m); th = np.linspace(0, 2 * math.pi, n + 1); Y, Th = np.meshgrid(y, th, indexing='ij'); core = np.where(y > .006, .00185, .00155) * np.clip((y + h) / .006, .06, 1); full = .0024 * np.clip((y + h) / .007, .10, 1); ph = (Y / .0027 + Th / (2 * math.pi)) % 1; thread = np.clip(1 - np.abs(ph - .5) / .20, 0, 1) * (Y < .006); R = core[:, None] + (full - core)[:, None] * thread
     P = np.stack([R * np.cos(Th), Y, R * np.sin(Th)], -1); N, T = grid_mesh(P); N = N.reshape(P.shape); N[:, 0] = N[:, -1] = norm(N[:, 0] + N[:, -1]); N = N.reshape(-1, 3); q = P.reshape(-1, 3)
     if (N[:, [0, 2]] * q[:, [0, 2]]).sum() < 0: N, T = -N, T[:, ::-1]
-    p.b.add(None, 'metal_plain', q, N, np.stack([Th.ravel() * .002, Y.ravel()], 1) / .4, T, np.stack([Th.ravel() * .002, Y.ravel()], 1), 0, tin); p.turn(None, 'metal_plain', [(.0018, -.0045), (.0045, -.0010), (.0047, -.0004), (.0046, 0), (.0022, 0), (.0009, -.0016), (0, -.0018)], (0, h, 0), n=16, tint=tin)
+    p.b.add(None, 'metal_plain', q, N, np.stack([Th.ravel() * .002, Y.ravel()], 1) / .4, T, np.stack([Th.ravel() * .002, Y.ravel()], 1), 0, tin); p.turn(None, 'metal_plain', [(.0018, -.0040), (.0038, -.0010), (.0040, -.0004), (.0039, 0), (.0021, 0), (.0009, -.0016), (0, -.0018)], (0, h, 0), n=16, tint=tin)
     for a in (0, 90): p.box(None, 'metal_plain', (.0046, .0003, .0008), (0, h - .00005, 0), LY.quat('y', a), bevel=0, tint=(.05, .04, .03))
     return p.b
 

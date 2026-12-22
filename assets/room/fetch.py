@@ -5,18 +5,18 @@ DL = '/tmp/dl/room'
 PH_TEX = {  # id: what it is used for
     'concrete_floor_worn_001': 'floor', 'concrete_floor_02': 'floor stains', 'scuffed_cement': 'floor, screed', 'garage_floor': 'floor wear',
     'dirty_concrete': 'floor, stall sills', 'concrete_wall_008': 'column', 'concrete_wall_007': 'column', 'granular_concrete': 'render, core faces',
-    'rough_plasterbrick_05': 'cement render, adhesive', 'large_red_bricks': 'old brick', 'red_bricks_04': 'storefront brick', 'red_brick_plaster_patch_02': 'plaster residue on brick',
-    'painted_plaster_wall': 'painted plaster', 'white_plaster_02': 'plaster', 'plaster_grey_04': 'new plaster', 'plastered_wall_04': 'drywall, skim', 'grey_plaster_03': 'old plaster relief',
-    'peeling_painted_wall': 'flaking paint', 'hinoki_planks': 'framing timber', 'raw_plank_wall': 'framing timber', 'wood_planks': 'timber', 'brown_planks_09': 'old deck boards',
-    'plywood': 'plywood', 'kitchen_wood': 'clear pine', 'wood_peeling_paint_weathered': 'painted frames', 'green_metal_rust': 'painted steel', 'blue_metal_plate': 'fire door',
-    'rusty_painted_metal': 'railing', 'rusty_metal_04': 'steel wear', 'rusty_metal_sheet': 'galvanised', 'asphalt_04': 'road', 'asphalt_02': 'road cracks', 'concrete_pavement_02': 'pavement',
-    'large_square_pattern_01': 'pavement', 'rough_linen': 'dust sheet', 'hessian_230': 'rubble bag', 'polystyrene': 'mineral wool base', 'raw_wooden_floor_01': 'bench top',
+    'rough_plasterbrick_05': 'cement render, adhesive', 'red_bricks_04': 'storefront brick', 'red_brick_plaster_patch_02': 'plaster residue on brick',
+    'painted_plaster_wall': 'painted plaster', 'white_plaster_02': 'plaster', 'plaster_grey_04': 'new plaster', 'plastered_wall_04': 'drywall, skim',
+    'peeling_painted_wall': 'flaking paint', 'hinoki_planks': 'framing timber', 'raw_plank_wall': 'framing timber', 'brown_planks_09': 'old deck boards',
+    'plywood': 'plywood', 'wood_peeling_paint_weathered': 'painted frames', 'blue_metal_plate': 'fire door',
+    'rusty_metal_04': 'steel wear', 'rusty_metal_sheet': 'galvanised', 'asphalt_04': 'road',
+    'large_square_pattern_01': 'pavement', 'rough_linen': 'dust sheet', 'raw_wooden_floor_01': 'bench top',
 }
-AC_TEX = ['SurfaceImperfections003', 'SurfaceImperfections013', 'SurfaceImperfections015', 'Fingerprints002', 'Smear008', 'Scratches003', 'Cardboard002', 'Cardboard004',
-          'Leaking012A', 'Leaking014B', 'Leaking016A', 'Leaking018C', 'TreeEnd005', 'Paper001', 'Rust006', 'PaintedWood003', 'Plaster003', 'Chipboard006', 'Concrete034', 'Wood060', 'Sponge001']
+AC_TEX = ['SurfaceImperfections003', 'SurfaceImperfections013', 'Fingerprints002', 'Scratches003', 'Cardboard004',
+          'Leaking012A', 'Leaking016A', 'Paper001']
 PH_MODEL = ['Drill_01', 'measuring_tape_01', 'cement_bag', 'wooden_broom', 'dustpan', 'wooden_ladder', 'flood_lights', 'korean_fire_extinguisher_01', 'modified_thermos', 'crowbar_01',
             'handsaw_wood', 'pliers', 'screwdriver', 'trashbag', 'boombox', 'cleaner_tin_01', 'can_rusted', 'metal_toolbox', 'metal_stool_02', 'sledgehammer_01', 'covered_car', 'garden_gloves_01',
-            'spray_paint_bottles', 'clipboard', 'street_lamp_01']
+            'spray_paint_bottles', 'clipboard']
 PH_HDRI = ['urban_street_04']
 
 

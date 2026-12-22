@@ -12,6 +12,7 @@ from looks import LOOKS, detail_repeat
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(LY.REPO, 'web', 'public', 'assets', 'room'); TEX = os.path.join(OUT, 'tex')
 HDRI = '/tmp/dl/room/hdri/urban_street_04.hdr'
 SKY_KLUX = 9.0                      # horizontal illuminance of the street sky with the sun taken out
+TOP_KLUX = 6.0
 HDR_SKY, HDR_SUN_AZ = .8174, 35.95  # measured on the file: horizontal irradiance without the sun, sun azimuth from centre
 B = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
 
@@ -54,15 +55,16 @@ def material(name, spec):
         d = N('ShaderNodeCombineXYZ', N.math('MULTIPLY', N.math('SUBTRACT', s.outputs[1], .5), 2 * k), N.math('MULTIPLY', N.math('SUBTRACT', s.outputs[2], .5), 2 * k), 0.0); nv = N.vec('ADD', nv, d)
     ncol = N.vec('ADD', N.vec('SCALE', N.vec('NORMALIZE', nv)), (.5, .5, .5)); ncol.node.inputs[0].links[0].from_node.inputs['Scale'].default_value = .5; nrm = N('ShaderNodeNormalMap', spec['n'], ncol, uv_map='UV0')
     o = N('ShaderNodeSeparateColor', N.tex(spec['tex'] + '_o.webp', uv), out=None); b = N('ShaderNodeBsdfPrincipled', out=None); L = N.t.links.new; L(col, b.inputs['Base Color']); L(nrm, b.inputs['Normal']); L(N.math('MULTIPLY', o.outputs[1], spec['rough']), b.inputs['Roughness'])
-    if spec['metal'] is None: L(o.outputs[2], b.inputs['Metallic'])
-    else: b.inputs['Metallic'].default_value = spec['metal']
-    N('ShaderNodeOutputMaterial', b.outputs[0]); return m
+    # wall tops only show once the ceiling is lifted off, so in stills they glow with the skylight they would get then
+    at = N.t.nodes.new('ShaderNodeAttribute'); at.attribute_name = 'Top'; L(col, b.inputs['Emission Color']); L(N.math('MULTIPLY', at.outputs['Fac'], TOP_KLUX / math.pi), b.inputs['Emission Strength'])
+    L(o.outputs[2], b.inputs['Metallic'])
+    N('ShaderNodeOutputMaterial', b.outputs[0], out=None); return m
 
 
 def glass_material(name, tex, tint, rough_view=True):
     """Clear pane plus a film of dust: the film scatters half forward, half back."""
     m = bpy.data.materials.new(name); N = Nodes(m); uv = N('ShaderNodeUVMap', uv_map='UV0'); t = N.tex(tex + '_d.webp', uv, False, out=None); a = t.outputs[1]; o = N('ShaderNodeSeparateColor', N.tex(tex + '_o.webp', uv), out=None)
-    fr = N('ShaderNodeFresnel', 1.5); clear = N('ShaderNodeMixShader', fr, N('ShaderNodeBsdfTransparent', (*tint, 1)), N('ShaderNodeBsdfAnisotropic', (1, 1, 1, 1), .02)); film = N('ShaderNodeMixShader', .5, N('ShaderNodeBsdfDiffuse', t.outputs[0]), N('ShaderNodeBsdfTranslucent', t.outputs[0])); N('ShaderNodeOutputMaterial', N('ShaderNodeMixShader', a, clear, film)); return m
+    fr = N('ShaderNodeFresnel', 1.5); clear = N('ShaderNodeMixShader', fr, N('ShaderNodeBsdfTransparent', (*tint, 1)), N('ShaderNodeBsdfAnisotropic', (1, 1, 1, 1), .02)); film = N('ShaderNodeMixShader', .5, N('ShaderNodeBsdfDiffuse', t.outputs[0]), N('ShaderNodeBsdfTranslucent', t.outputs[0])); N('ShaderNodeOutputMaterial', N('ShaderNodeMixShader', a, clear, film), out=None); return m
 
 
 def mesh(name, d, mat, uv1=None):
@@ -70,6 +72,7 @@ def mesh(name, d, mat, uv1=None):
     for nm, u in (('UV0', UV), ('UV1', uv1)):
         if u is None: continue
         l = me.uv_layers.new(name=nm); w = u[T.ravel()].astype(np.float32).copy(); w[:, 1] = 1 - w[:, 1]; l.data.foreach_set('uv', w.ravel())
+    top = (P[:, 1] > LY.H - .001) & (N_[:, 1] > .9); me.attributes.new('Top', 'FLOAT', 'POINT').data.foreach_set('value', top.astype(np.float32))
     c = me.color_attributes.new('Col', 'FLOAT_COLOR', 'POINT'); c.data.foreach_set('color', C.astype(np.float32).ravel()); me.polygons.foreach_set('use_smooth', np.ones(len(T), bool)); n = np.stack([N_[:, 0], -N_[:, 2], N_[:, 1]], 1); me.normals_split_custom_set_from_vertices(n.astype(np.float32)); me.materials.append(mat); me.validate(); o = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(o); return o
 
 
@@ -89,7 +92,8 @@ def world(sky=True, scale=1.0):
     co = n.new('ShaderNodeTexCoord'); e = n.new('ShaderNodeTexEnvironment'); bg = n.new('ShaderNodeBackground'); o = n.new('ShaderNodeOutputWorld'); e.image = bpy.data.images['street_nosun']; bg.inputs[1].default_value = SKY_KLUX / HDR_SKY * scale * (1 if sky else 0)
     # Blender's equirect centre looks along +X (azimuth 0) and u runs clockwise, so a point at image azimuth a sits at world angle -a.
     d = -LY.sun_dir(); want = math.atan2(-d[2], d[0]); rot = n.new('ShaderNodeVectorRotate'); rot.rotation_type = 'Z_AXIS'; rot.inputs['Angle'].default_value = -(want + math.radians(HDR_SUN_AZ))
-    t.links.new(co.outputs['Generated'], rot.inputs['Vector']); t.links.new(rot.outputs[0], e.inputs[0]); t.links.new(e.outputs[0], bg.inputs[0]); t.links.new(bg.outputs[0], o.inputs[0]); return w
+    t.links.new(co.outputs['Generated'], rot.inputs['Vector']); t.links.new(rot.outputs[0], e.inputs[0]); t.links.new(e.outputs[0], bg.inputs[0]); k = n.new('ShaderNodeBackground'); k.inputs[0].default_value = (.055, .052, .048, 1); lp = n.new('ShaderNodeLightPath'); mu = n.new('ShaderNodeMath'); mu.operation = 'MULTIPLY'; mu.name = 'Backdrop'; mu.inputs[1].default_value = 0; mx = n.new('ShaderNodeMixShader')
+    t.links.new(lp.outputs['Is Camera Ray'], mu.inputs[0]); t.links.new(mu.outputs[0], mx.inputs[0]); t.links.new(bg.outputs[0], mx.inputs[1]); t.links.new(k.outputs[0], mx.inputs[2]); t.links.new(mx.outputs[0], o.inputs[0]); return w
 
 
 def sun(on=True):
@@ -111,11 +115,12 @@ def cameras():
     close = dict(bench=((3.2, 2.0, .15), (4.75, .92, 1.38), 24, []), studs=((3.6, 2.0, -.6), (1.6, 1.25, 1.65), 32, []), studs_w=((-1.0, 1.9, .1), (1.6, 1.35, 1.9), 34, []), tiling=((3.3, 2.0, -1.0), (2.0, 1.15, -3.72), 30, []), brick=((-.6, 1.9, -.6), (-2.4, 1.1, -3.7), 34, []), column=((-3.0, 1.0, .6), (-1.2, .35, -.9), 22, []),
                  stair=((1.3, 2.1, -.2), (4.2, .8, -2.9), 34, []), door=((3.9, 2.4, -1.2), (6.0, 1.95, -2.95), 34, []), windows=((-1.2, 2.0, 1.1), (-6.0, 1.3, 1.2), 48, []), floor=((-1.2, 1.7, 1.9), (.4, 0, .5), 30, []), east=((2.4, 1.5, .1), (6, .8, .35), 40, []), screws=((4.35, 1.35, .82), (4.77, .93, 1.24), 18, []))
     for k, (p, t, f, cut) in close.items(): c[k] = dict(pos=list(p), target=list(t), fov=f, cut=cut)
+    for k, ev in dict(bench=1.9, screws=2.2, door=1.6, windows=.2, floor=.4, tiling=.6, brick=.6).items(): c[k]['ev'] = ev
     return c
 
 
 def set_camera(cd, w, h):
-    s = bpy.context.scene; o = bpy.data.objects.get('cam')
+    s = bpy.context.scene; s.view_settings.exposure = cd.get('ev', EXPOSURE); s.world.node_tree.nodes['Backdrop'].inputs[1].default_value = 1 if cd['cut'] else 0; o = bpy.data.objects.get('cam')
     if not o: o = bpy.data.objects.new('cam', bpy.data.cameras.new('cam')); s.collection.objects.link(o)
     s.camera = o; p, t = (B.to_3x3() @ Vector(cd[k]) for k in ('pos', 'target')); o.location = p; o.rotation_mode = 'QUATERNION'; o.rotation_quaternion = (t - p).to_track_quat('-Z', 'Y'); o.data.sensor_fit = 'VERTICAL'; o.data.angle = math.radians(cd['fov']); o.data.clip_start = .02; o.data.clip_end = 200; s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage = w, h, 100
     for ob in s.objects:
@@ -124,13 +129,14 @@ def set_camera(cd, w, h):
 
 def settings(spp, threads=2, bounces=8):
     s = bpy.context.scene; s.render.engine = 'CYCLES'; c = s.cycles; c.device = 'CPU'; c.samples = spp; c.use_adaptive_sampling = True; c.adaptive_threshold = .012; c.use_denoising = True; c.denoiser = 'OPENIMAGEDENOISE'; c.max_bounces = bounces; c.diffuse_bounces = bounces; c.glossy_bounces = 4; c.transparent_max_bounces = 16; c.transmission_bounces = 6; c.caustics_reflective = False; c.caustics_refractive = False; c.sample_clamp_indirect = 40; c.blur_glossy = .5; s.render.threads_mode = 'FIXED'; s.render.threads = threads; s.render.film_transparent = False; s.render.use_persistent_data = True
-    s.view_settings.view_transform = 'AgX'; s.view_settings.look = 'AgX - Medium High Contrast'; s.view_settings.exposure = EXPOSURE
+    s.view_settings.view_transform = 'AgX'; s.view_settings.look = 'AgX - Medium High Contrast'; s.view_settings.exposure = EXPOSURE; s.view_settings.use_white_balance = True; s.view_settings.white_balance_temperature = 5400; s.view_settings.white_balance_tint = 10
 
 
-EXPOSURE = 1.15
+EXPOSURE = .85
 
 
 def build(props=True, uv1=None, groups=None):
+    if props: import props_art; lib = props_art.library()      # may run the cloth solver, which resets Blender
     bpy.ops.wm.read_factory_settings(use_empty=True)
     if groups is None: import art; groups = art.build_room().merged()
     mats = {}
@@ -140,7 +146,7 @@ def build(props=True, uv1=None, groups=None):
     gm = {'glass_w': glass_material('glass_w', 'glass_w', (.90, .93, .92)), 'glass_p': glass_material('glass_p', 'glass_p', (.93, .965, .955))}
     for p in LY.build().panes: d, pl = pane_mesh(p); o = mesh(p['id'], d, gm[pl]); o['cut'] = p.get('cut') or 'none'; o['pane'] = 1
     if props:
-        import props_art; props_art.place(mats)
+        props_art.place(mats, lib)
     world(); sun(); return groups
 
 

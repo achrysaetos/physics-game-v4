@@ -19,7 +19,7 @@ COURSE = 0.075                 # brick course with its joint
 SHEET = 0.0125
 
 SUN_AZ, SUN_EL = 9.0, 10.5     # degrees: heading north of +X, height above horizon
-SUN_LUX, SUN_K = 52000, 4000
+SUN_LUX, SUN_K = 52000, 4300
 
 
 def sun_dir():
@@ -623,7 +623,7 @@ def lamp_shapes():
     return s
 
 
-SCREW = dict(r=.0025, len=.050)
+SCREW = dict(r=.0030, len=.050)     # between the 2.4 mm thread and the 4 mm head
 
 
 def bench_items(R, rng, bxx, T, bzz):

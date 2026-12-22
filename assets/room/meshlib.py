@@ -8,6 +8,15 @@ A = np.asarray
 def norm(v): return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
 
 
+PRINTED = {'timber', 'board', 'paint_tin'}      # textures with lettering on them
+
+
+def unmirror(P, N, UV, T):
+    a, b, c = T.T; u1, u2 = UV[b] - UV[a], UV[c] - UV[a]; s = (np.cross(P[b] - P[a], P[c] - P[a]) * N[a]).sum(1) * (u1[:, 0] * u2[:, 1] - u2[:, 0] * u1[:, 1])
+    if s.sum() > 0: UV = UV.copy(); UV[:, 0] = UV[:, 0].min() + UV[:, 0].max() - UV[:, 0]
+    return UV
+
+
 class Bag:
     """Mesh chunks keyed by (cut group, look)."""
 
@@ -15,6 +24,7 @@ class Bag:
 
     def add(self, cut, look, P, N, UV, T, LUV, chart, tint=1.0, weight=1.0):
         n = len(P); t = np.ones((n, 4), np.float32); t[:, :3] = tint
+        if look in PRINTED: UV = unmirror(A(P), A(N), A(UV), A(T))
         self.g.setdefault((cut or 'none', look), []).append((A(P, np.float32), A(N, np.float32), A(UV, np.float32), A(T, np.int64), A(LUV, np.float32), np.broadcast_to(A(chart, np.int64) + self.chart, (n,)), t, np.full(n, weight, np.float32)))
         self.chart += int(np.max(chart)) + 1
 
@@ -22,7 +32,9 @@ class Bag:
         out = {}
         for k, cs in self.g.items():
             o = np.cumsum([0] + [len(c[0]) for c in cs]); m = [np.concatenate([c[i] for c in cs]) for i in (0, 1, 2, 4, 5, 6, 7)]
-            out[k] = dict(P=m[0], N=norm(m[1]), UV=m[2], T=np.concatenate([c[3] + a for c, a in zip(cs, o)]), LUV=m[3], chart=m[4], C=m[5], W=m[6])
+            T = np.concatenate([c[3] + a for c, a in zip(cs, o)]); P, N = m[0], norm(m[1]); bad = np.linalg.norm(N, axis=1) < .5
+            if bad.any(): f = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]); s = np.zeros_like(N); [np.add.at(s, T[:, i], f) for i in range(3)]; s = norm(s); N[bad] = np.where(np.linalg.norm(s[bad], axis=1, keepdims=True) < .5, [[0, 1, 0]], s[bad])
+            out[k] = dict(P=P, N=N, UV=m[2], T=T, LUV=m[3], chart=m[4], C=m[5], W=m[6])
         return out
 
 
@@ -42,7 +54,7 @@ def rbox(size, bevel=.002, seg=1, div=(1, 1, 1), skip=()):
     for ax, sg in FACES:
         if (ax, sg) in skip: continue
         u, v = [i for i in range(3) if i != ax]; gu, gv = _axis(h[u], b, seg, div[u]), _axis(h[v], b, seg, div[v]); U, V = np.meshgrid(gu, gv, indexing='ij'); P = np.zeros((U.size, 3)); P[:, u], P[:, v], P[:, ax] = U.ravel(), V.ravel(), sg * h[ax]
-        I = np.clip(P, -(h - b), h - b); N = norm(P - I); P = I + N * b; nu, nv = len(gu), len(gv); i = (np.arange(nu - 1)[:, None] * nv + np.arange(nv - 1)).ravel(); q = np.stack([i, i + nv, i + nv + 1, i + 1], 1)
+        flat = np.eye(3)[ax] * sg; I = np.clip(P, -(h - b), h - b); N = norm(P - I) if b > 0 else np.broadcast_to(flat, P.shape); P = I + N * b; nu, nv = len(gu), len(gv); i = (np.arange(nu - 1)[:, None] * nv + np.arange(nv - 1)).ravel(); q = np.stack([i, i + nv, i + nv + 1, i + 1], 1)
         T = np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]]); a, b_, c = P[T[0]]
         if np.dot(np.cross(b_ - a, c - a), N[T[0]].sum(0)) < 0: T = T[:, ::-1]
         yield ax, sg, P, N, T, (nu, nv)

@@ -126,7 +126,7 @@ def floor():
             x, z = R.uniform(-5.8, 5.8), R.uniform(-2.6, 3.2); a = R.normal(.1, .5) + (R.random() < .3) * 1.4; l = R.uniform(.1, .9); p = wander(x - x0, z - z0, x - x0 + l * math.cos(a), z - z0 + l * math.sin(a), .03, 20, R)
             d.line([(u * k, v * k) for u, v in p], fill=int(R.uniform(60, 200)), width=max(1, int(R.uniform(.0008, .003) * k)))
     m = S.draw(scr); S.col *= (1 + (.35 * m)[..., None]); S.hgt -= .0004 * m
-    S.col = S.col.clip(.02, .8); S.rgh = (S.rgh + .03 * fine).clip(.28, .97)
+    m = S.col.mean((0, 1)); S.col = (m * .88 * (S.col.clip(.005) / m) ** 1.3).clip(.02, .7); S.rgh = (S.rgh + .03 * fine).clip(.28, .97)
     S.save('floor', 88)
 
 
@@ -275,7 +275,7 @@ def plaster_w():
 def plaster_e():
     S, Z, Y = plane('plaster_e', 3072 / 7.5, 8); c3, n3, r3 = S.hexed('plastered_wall_04', 3.2, 90); w = S.wear('plaster_grey_04', 2.4, 91); c4, n4, r4 = S.hexed('white_plaster_02', 1.0, 92)
     # dry pink skim: trowel arcs, lap lines between the two lifts, darker where it is still damp
-    pink, damp = tone(c3, (.555, .415, .335), .8, 2.4), tone(c3, (.41, .285, .225), .9, 2.4); wet = smooth(.2, 1.3, S.n(1.2, 93) + .5 * w - .35)
+    pink, damp = tone(c3, (.575, .455, .375), .8, 2.2), tone(c3, (.44, .325, .262), .85, 2.2); wet = smooth(.2, 1.3, S.n(1.2, 93) + .5 * w - .35)
     S.lay(mix(pink, damp, wet), .66 + .18 * (1 - wet), n3 * .7); S.col *= (1 + .03 * w)[..., None]
     q = np.hypot(((Z + .25 * np.floor(Y / 1.05)) % 1.5) - .75, (Y % 1.05) - 1.35); arcs = np.sin((q + .012 * S.n(.4, 94)) * 2 * math.pi / .13); S.hgt += .00025 * arcs; S.col *= (1 + .025 * arcs)[..., None]
     lap = np.exp(-((Y - 1.62 - .02 * S.n(.8, 95)) / .006) ** 2); S.hgt += .0004 * lap; S.col *= (1 - .10 * lap)[..., None]
@@ -389,7 +389,7 @@ def timber():
     for k in range(ROWS):
         s = slice(int(k * ROW * S.ppm), int((k + 1) * ROW * S.ppm)); b = order[k % 13]; flip = R.random() < .5; u = (X[s] + R.uniform(0, 1.89)) / 1.89; v = (b * pitch + .024 + (ROW - ly[s] if flip else ly[s])) / 1.89
         warp = .003 * np.sin(X[s] * 2.1 + k) / 1.89; c = bilinear(ci, u, v + warp); n = bilinear(ni, u, v + warp)[..., :2] * np.array([1, -1 if flip else 1], f32); col[s] = c / c.mean((0, 1)); nor[s] = n; rg[s] = bilinear(ri, u, v + warp)
-        tint = np.array([.56, .385, .215]) * R.uniform(.90, 1.10) * np.array([1, R.uniform(.94, 1.03), R.uniform(.82, 1.08)]); col[s] = np.clip(col[s], .02, 5) ** 1.25 * tint
+        tint = np.array([.58, .43, .275]) * R.uniform(.90, 1.10) * np.array([1, R.uniform(.94, 1.03), R.uniform(.82, 1.08)]); col[s] = np.clip(col[s], .02, 5) ** 1.25 * tint
     S.lay(col, .62 + .25 * rg, nor * 1.2)
     # earlywood and latewood streaks finer than the scan resolves, saw ripple, blue stain, dirt
     g = np.asarray(Image.fromarray(noise(S.h, max(8, S.w // 90), 5, .6, 22)).resize((S.w, S.h), Image.BICUBIC), f32); S.col *= (1 + .045 * g)[..., None]; S.hgt += .00005 * g
@@ -453,20 +453,20 @@ def deck_boards():
     S.lay(tone(c, (.25, .165, .095), .9, 1.2), .9, n); S.col *= (1 - .3 * smooth(.2, 1.6, S.n(.5, 3)))[..., None]; S.save('deck_boards', 82)
 
 
-def enamel(S, col, seed, chips=.0, wood=True, gloss=.36, under=(.50, .47, .38)):
+def enamel(S, col, seed, chips=.0, wood=True, gloss=.36, under=(.50, .47, .38), drag=1.0):
     """Thick old gloss: brush drag along x, chips to undercoat then substrate, grime in the hollows."""
-    br = np.asarray(Image.fromarray(noise(S.h, max(8, S.w // 60), 4, .5, seed + 1)).resize((S.w, S.h), Image.BICUBIC), f32); w = S.wear('SurfaceImperfections003', .8, seed + 2, kind='opacity'); S.lay(np.array(col, f32) * (1 + .05 * br + .06 * S.n(.4, seed + 3))[..., None], gloss + .10 * np.tanh(w) + .04 * br)
+    br = drag * np.asarray(Image.fromarray(noise(S.h, max(8, S.w // 60), 4, .5, seed + 1)).resize((S.w, S.h), Image.BICUBIC), f32); w = S.wear('SurfaceImperfections003', .8, seed + 2, kind='opacity'); S.lay(np.array(col, f32) * (1 + .05 * br + .06 * S.n(.4, seed + 3))[..., None], gloss + .10 * np.tanh(w) + .04 * br)
     S.hgt += .00006 * br; src = S.hexed('wood_peeling_paint_weathered' if wood else 'rusty_metal_04', .762 if wood else 1.4, seed + 4, spin=not wood, kinds=('diff',))[0]; q = (src[..., 0] - src[..., 2]) / (lum(src) + .02); q = (q - q.mean()) / q.std()
     a = smooth(1.0, 1.5, q + chips + .55 * S.n(.35, seed + 5)); b = smooth(1.5, 1.9, q + chips + .55 * S.n(.35, seed + 5)); S.lay(under, .6, None, -.00025, mask=a); base = (.40, .26, .14) if wood else (.17, .075, .035); S.lay(np.array(base, f32) * (1 + .2 * br[..., None]), .85, None, -.00025, mask=b)
     S.lay((.30, .27, .22), .9, mask=smooth(.5, 2.4, w) * .30); return a, b
 
 
 @job
-def frame_painted(): S = Surf(1.0, 1.0, 1024, 22); enamel(S, (.045, .062, .066), 1, -.25); S.save('frame_painted', 82)
+def frame_painted(): S = Surf(1.0, 1.0, 1024, 22); enamel(S, (.045, .062, .066), 1, -1.15); S.save('frame_painted', 82)
 
 
 @job
-def cream_painted(): S = Surf(1.0, 1.0, 1024, 23); enamel(S, (.60, .555, .44), 1, -.15, under=(.105, .135, .11)); S.save('cream_painted', 82)
+def cream_painted(): S = Surf(1.0, 1.0, 1024, 23); enamel(S, (.60, .555, .44), 1, -.95, under=(.105, .135, .11)); S.save('cream_painted', 82)
 
 
 @job
@@ -501,7 +501,7 @@ def aluminium():
 
 @job
 def fire_door():
-    S, Z, Y = plane('fire_door', 2048 / 2.085, 29); y = Y - 1.02; a, b = enamel(S, (.235, .275, .290), 1, -.75, wood=False, gloss=.38, under=(.30, .30, .29)); w = S.wear('blue_metal_plate', 1.6, 5); S.col *= (1 + .05 * w)[..., None]
+    S, Z, Y = plane('fire_door', 2048 / 2.085, 29); y = Y - 1.02; a, b = enamel(S, (.235, .275, .290), 1, -.75, wood=False, gloss=.38, under=(.30, .30, .29), drag=.3); w = S.wear('blue_metal_plate', 1.6, 5); S.col *= (1 + .05 * w)[..., None]
     S.hgt += .00005 * noise(S.h, S.w, .004 * S.ppm, .3, 6, 2)
     def scuff(d, k):
         R = np.random.default_rng(7)
@@ -522,7 +522,7 @@ def fire_door():
 def mineral_wool():
     S = Surf(.6, .6, 1024 / .6, 30); a = np.zeros((S.h, S.w), f32)
     for i, (dx, dy) in enumerate(((14, 1.2), (1.2, 9), (9, 5))): a += ndi.gaussian_filter(np.random.default_rng(i).standard_normal((S.h, S.w)).astype(f32), (dy / 3, dx / 3), mode='wrap') * math.sqrt(dx * dy)
-    a = (a - a.mean()) / a.std(); b = S.n(.10, 5); S.lay(np.array([.50, .375, .135], f32) * (1 + .20 * a + .14 * b)[..., None], .96); S.hgt += .0010 * a + .0035 * b; S.save('mineral_wool', 80)
+    a = (a - a.mean()) / a.std(); b = S.n(.10, 5); S.lay(np.array([.52, .43, .21], f32) * (1 + .22 * a + .05 * b)[..., None], .96); S.hgt += .0010 * a + .0035 * b; S.save('mineral_wool', 80)
 
 
 @job
@@ -585,7 +585,7 @@ def cloth_dirt():
 @job
 def grime():
     """Near-white handling dirt for small painted and plastic parts whose colour comes from the vertices."""
-    S = Surf(.4, .4, 512 / .4, 44); a, b = S.wear('SurfaceImperfections003', .5, 1, kind='opacity'), S.wear('concrete_floor_02', .6, 2); S.lay((.96, .95, .93), .55 + .10 * np.tanh(a)); S.col *= (1 - .10 * smooth(.3, 2, a) - .08 * smooth(.2, 1.8, b))[..., None]; S.lay((.42, .39, .33), .9, mask=smooth(1.2, 2.4, b + .5 * a) * .35); S.hgt += .00002 * S.n(.004, 3, 1, 3); S.save('grime', 82)
+    S = Surf(.4, .4, 512 / .4, 44); a, b = S.wear('SurfaceImperfections003', .5, 1, kind='opacity'), S.wear('concrete_floor_02', .6, 2); S.lay((.96, .95, .93), .55 + .10 * np.tanh(a)); S.col *= (1 - .10 * smooth(.3, 2, a) - .08 * smooth(.2, 1.8, b))[..., None]; S.lay((.42, .39, .33), .9, mask=smooth(1.2, 2.4, b + .5 * a) * .35); S.hgt += .00002 * S.n(.004, 3, 1, 3); S.save('grime', 82); S.met[:] = 1 - .8 * smooth(1.2, 2.4, b + .5 * a) * .35; S.save('bare_metal', 82)
 
 
 @job
@@ -636,7 +636,7 @@ def glass_w():
 
 @job
 def glass_p():
-    S, Z, Y = plane('glass_p', 1536 / 2.45, 43); e = np.minimum(np.minimum(Z - 1.73, 3.73 - Z), np.minimum(Y - .015, 2.415 - Y)); d = pane_dirt(S, Z, Y, 50, (np.where(e > -.05, e, 9),), .45); f = S.decal(scan('Fingerprints002', 'opacity', 1024), .35, 1.25, .5, .5)[0]; d = d + .10 * f
+    S, Z, Y = plane('glass_p', 1536 / 2.45, 43); e = np.minimum(np.minimum(Z - 1.73, 3.73 - Z), np.minimum(Y - .015, 2.415 - Y)); d = pane_dirt(S, Z, Y, 50, (np.where(e > -.05, e, 9),), .28); f = S.decal(scan('Fingerprints002', 'opacity', 1024), .35, 1.25, .5, .5)[0]; d = d + .10 * f
     def lab(dr, k): dr.rectangle([(2.90 - 1.70) * k, (2.45 - 2.12) * k, (3.02 - 1.70) * k, (2.45 - 2.04) * k], fill=255)
     m = S.draw(lab); col = mix(np.broadcast_to(np.array([.56, .53, .465], f32), S.col.shape), np.broadcast_to(np.array([.80, .79, .75], f32), S.col.shape), m); d = np.maximum(d, m * .97)
     st = S.draw(lambda dr, k: dr.text(((3.55 - 1.70) * k, (2.45 - .10) * k), 'TOUGHENED EN 12150', font=font(int(.012 * k), False), fill=255)); d = np.maximum(d, st * .35); glass_out('glass_p', S, col, d, .03 + .45 * smooth(.03, .4, d))
@@ -650,8 +650,8 @@ def glass_out(name, S, col, a, rgh):
 @job
 def bench_top():
     """Three scarred planks: glue, paint rings, saw kerfs, burns. World 1.8 x .70 m, v runs along +z."""
-    S = Surf(1.8, .7, 2048 / 1.8, 60); R = np.random.default_rng(60); c, n, r_ = S.grid('raw_wooden_floor_01', 1.4, (.2, .33)); w = S.wear('raw_wooden_floor_01', 1.1, 3, .004); S.lay(tone(c, (.30, .205, .125), .75, 1.25), .72 + .14 * r_, n * .8)
-    p = np.floor(S.Y / .2335); S.col *= np.array([.92, 1.06, .97], f32)[np.clip(p, 0, 2).astype(int)][..., None]; g = S.wear('SurfaceImperfections003', .5, 4, kind='opacity'); S.lay((.10, .075, .052), .6, mask=(.26 * smooth(-.2, 1.8, S.n(.5, 5) + .5 * w)).clip(0, .5)); S.lay((.45, .41, .34), .95, mask=(.30 * smooth(.2, 2.2, g + .4 * S.n(.4, 6))).clip(0, .5))
+    S = Surf(1.8, .7, 2048 / 1.8, 60); R = np.random.default_rng(60); c, n, r_ = S.grid('raw_wooden_floor_01', 1.4, (.2, .33)); w = S.wear('raw_wooden_floor_01', 1.1, 3, .004); S.lay(tone(c, (.455, .355, .245), .6, 1.15), .72 + .14 * r_, n * .8)
+    p = np.floor(S.Y / .2335); S.col *= np.array([.92, 1.06, .97], f32)[np.clip(p, 0, 2).astype(int)][..., None]; g = S.wear('SurfaceImperfections003', .5, 4, kind='opacity'); S.lay((.13, .10, .072), .6, mask=(.16 * smooth(-.2, 1.8, S.n(.5, 5) + .5 * w)).clip(0, .5)); S.lay((.45, .41, .34), .95, mask=(.30 * smooth(.2, 2.2, g + .4 * S.n(.4, 6))).clip(0, .5))
     def cuts(d, k):
         for _ in range(150):
             x, y, a, l = R.uniform(0, 1.8), R.uniform(0, .7), R.choice([R.normal(math.pi / 2, .08), R.uniform(0, 3.14)]), R.uniform(.02, .16); d.line([(q[0] * k, q[1] * k) for q in wander(x, y, x + l * math.cos(a), y + l * math.sin(a), .0006, 12, R)], fill=int(R.uniform(90, 255)), width=max(1, int(R.uniform(.0004, .0012) * k)))
