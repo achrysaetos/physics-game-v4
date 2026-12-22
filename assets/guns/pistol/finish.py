@@ -34,7 +34,7 @@ def slide(s):
     shoulder = step(0.45, 0.70, np.abs(n[:, 0])) * step(0.95, 0.75, np.abs(n[:, 0])) * out
     s.rub((0, 0, 1), np.clip(shoulder * step(20, 90, z) + 0.8 * out * step(92, 112, z), 0, 1) * 0.35, BLACK * 2.1, 0.24, 0.42, 0.75, across=1.6, length=45)
     s.scratch((0.0, 0.04, 1), 0.40 * side, BLACK * 2.6, 0.26, spacing=3.4, keep=0.74, length=34)
-    s.scratch((0, 0.7, 1), 0.30 * out, BLACK * 2.6, 0.28, spacing=5.0, length=9, wander=0.2, keep=0.84)
+    s.scratch((0, 0.7, 1), 0.30 * out, BLACK * 2.6, 0.28, spacing=5.0, length=9, slope=0.25, keep=0.84)
     # Bright line rubbed along the inside of the rail grooves.
     groove = step(8.8, 9.2, np.abs(x)) * (y < -9.7) * ~out
     s.rub((0, 0, 1), groove * 0.9, WORN, 0.2, 0.36, 0.55, across=2.5, length=50)

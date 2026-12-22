@@ -64,17 +64,19 @@ def outer():
     straps = [lean((back(q) - 1.3 * math.exp(-((q - 74) / 17) ** 2), q)) for q in ks] + [lean((FRONT + 1.1 * float(sdf.smooth((q - 97) / 16)), q)) for q in np.linspace(END + 12, 24, 42)]
     grip = sdf.polygon(straps, z, y)
     upper = sdf.polygon(outline([(-61.5, -6), (-61.5, -30, 3), (-30, -41, 6), (-9, -35.2, 4), (25, -35.2, 14), (50, -25.6, 30), (NOSE, -25.6, 4.5), (NOSE, -6)], 16), z, y)
-    guard = sdf.polygon(outline([(-26, -40), (-21.5, -52.5, 4), (-4, -63.2, 20), (46.2, -63.2, 14.5), (49.4, -22, 0), (-14, -22)], 24), z, y)
-    hole = sdf.polygon(outline([(-9.4, -35.4, 3.5), (-9.0, -60.0, 14), (43.0, -60.0, 11.6), (45.2, -29.2, 5.5), (26, -35.4, 12)], 24), z, y)
-    shape = np.maximum(sdf.join(sdf.join(upper, guard, 3.0), grip, 4.5), -hole)
-    post = sdf.smooth((z - 24) / 16)
-    column = 4.9 + 8.0 * sdf.smooth((y + 62) / 22)
-    front = 4.9 + 8.0 * sdf.smooth((y + 33.5) / 8.5)
-    out = sdf.smooth((e - FRONT + 2.0) / 8.0)
-    half = (CORE + (HALF - CORE) * sdf.smooth((46 - k) / 18)) * (1 - out) + (column * (1 - post) + front * post) * out
+    # Full width carries on forward of the grip, round the magazine catch.
+    column = sdf.polygon(outline([(-34, -26), (-8.4, -26), (-8.4, -46.5, 5), (-14.5, -56.0, 9), (-34, -62)], 12), z, y)
+    hole = sdf.polygon(outline([(-9.4, -35.0, 3.5), (-9.4, -60.0, 14), (43.0, -60.0, 11.6), (45.2, -29.0, 5.5), (26, -35.0, 12)], 24), z, y)
+    body = np.maximum(sdf.join(sdf.join(upper, column, 1.0), grip, 4.5), -hole)
+    fore = sdf.smooth((e - FRONT + 2.0) / 9.0)
     low = 1 - sdf.smooth((y + 36) / 6)
-    edge = (8.8 + 2.4 * sdf.smooth((BACK - e) / 12)) * (1 - out) + (1.9 * low + (1.2 + 1.6 * post) * (1 - low)) * out
-    s = g.slab(shape, half, edge)
+    half = CORE + (HALF - CORE) * (1 - (1 - sdf.smooth((46 - k) / 18)) * (1 - fore))
+    edge = (8.8 + 2.4 * sdf.smooth((BACK - e) / 12)) * (1 - fore) + (2.8 + 1.6 * low) * fore
+    # The bow is a bent bar, narrower than the body and filleted into it.
+    path = outline([(-18, -44), (-12.6, -61.6, 13.5), (44.4, -61.6, 13.2), (47.4, -21)], 28)
+    away, along = sdf.stroke(path, z, y)
+    root = np.maximum(sdf.smooth((along - 0.80) / 0.2), sdf.smooth((0.16 - along) / 0.16))
+    s = g.solid([(body, half, edge, 0), (away - 1.8 - 0.5 * root, 5.1 + 1.6 * root, 1.7, 4.0)])
     return s - [box(-20, 20, DECK, 40, -120, 120), leaned(prism("z", [(-40, -60), (40, -60), (40, 80), (-40, 80)], END, END + 40))]
 
 
@@ -146,6 +148,9 @@ def frame():
     cuts.append(prism("x", outline([(72, -27), (72, -23.6, 0.5), (77.2, -23.6, 0.5), (77.2, -27)], 3), -20, 20))
     cuts.append(engrave("K 20417", 4.2, 0.16, (-HALF, -16.0, 47), (0, 0, 1), (0, 1, 0)))
     cuts.append(box(7.0, 12, -15, -5, d.stop.catch_z - 0.4, d.stop.catch_z + 5.8))
+    # The panels are let into the sides.
+    for x in (1, -1):
+        cuts.append(leaned(prism("x", [(k, e) for e, k in panel_rim(0.12)], *sorted((x * (CORE - LET), x * 30)))))
     s = s - cuts
     return s.paint("frame")
 
@@ -163,6 +168,7 @@ def pins():
 # ---------- grip panels ----------
 
 SCREWS = ((10.0, 46.0), (6.0, 99.5))
+LET = 0.6  # how deep the panels sit in the frame
 
 
 def panel_edge(u, v):
@@ -173,6 +179,18 @@ def panel_edge(u, v):
     k = top + (108.5 - top) * v
     e += 1.6 * math.sin(math.pi * v) * (1 - u) * -1.0
     return e, k
+
+
+def panel_rim(grow, n=14):
+    """Outline (e, k) of a panel with a gap round it."""
+    w, h, r = 36.6, 77.0, 6.0 + grow
+    a, b = w / 2 + grow, h / 2 + grow
+    p = outline([(-a, -b, r), (a, -b, r), (a, b, r), (-a, b, r)], n)
+    out = []
+    for (x0, y0), (x1, y1) in zip(p, p[1:] + p[:1]):
+        m = max(1, int(math.hypot(x1 - x0, y1 - y0) / 4))
+        out += [panel_edge((x0 + (x1 - x0) * i / m) / w + 0.5, (y0 + (y1 - y0) * i / m) / h + 0.5) for i in range(m)]
+    return out
 
 
 def panel(side):
@@ -201,7 +219,7 @@ def panel(side):
     faces = [(idx(j, i), idx(j, i + 1), idx(j + 1, i + 1), idx(j + 1, i)) for j in range(nv) for i in range(nu)]
     loop = [idx(0, i) for i in range(nu + 1)] + [idx(j, nu) for j in range(1, nv + 1)] + [idx(nv, i) for i in range(nu - 1, -1, -1)] + [idx(j, 0) for j in range(nv - 1, 0, -1)]
     low = top[loop].copy()
-    low[:, 0] = CORE + 0.02
+    low[:, 0] = CORE - LET + 0.02
     v = np.concatenate([top, low])
     m = len(loop)
     for a in range(m):

@@ -56,7 +56,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     const c = group ? CORES[core] : undefined, map = c && slices.get(c[0]), cutMap = map && { map, metres: [c[1], c[2]] as const };
     return { cut: group, ...(cutMap ? { cutMap } : {}) }; };
 
-  const details = new Map(await Promise.all([...['concrete', 'brick', 'plaster', 'paper'].map((n) => ['room', n]), ...['denim', 'flannel', 'fleece', 'canvas'].map((n) => ['people', n]), ['guns', 'blast']].map(async ([dir, n]) => [n!, await loadTexture(`${base}${dir}/tex/detail_${n}.webp`, false)] as const)));
+  const details = new Map(await Promise.all([...['concrete', 'brick', 'plaster', 'paper'].map((n) => ['room', n]), ...['denim', 'flannel', 'fleece', 'canvas'].map((n) => ['people', n])].map(async ([dir, n]) => [n!, await loadTexture(`${base}${dir}/tex/detail_${n}.webp`, false)] as const)));
   /** `extras.detail` on a material: map name, repeats across uv in u and v, strength. */
   const detail = (m: THREE.Material): Pick<Surface, 'detail'> => {
     const d = m.userData.detail as [string, number, number, number] | undefined, map = d && details.get(d[0]);

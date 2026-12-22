@@ -124,7 +124,8 @@ void main() {
   #ifdef DETAIL
   nt.xy += (fine.gb - 0.5) * 2.0 * uDetailInfo.z;
   #endif
-  nt.xy *= uNormalScale;
+  // Green points up the picture in glTF, against v.
+  nt.xy *= vec2(uNormalScale, -uNormalScale);
   s.n = normalize(tbn * nt);
   #endif
 #endif

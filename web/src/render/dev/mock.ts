@@ -88,7 +88,7 @@ export function mockFrame(time: number, dt: number): FrameInput {
     const a = hash(i + 900) * 6.283, d = 0.9 * Math.sqrt(hash(i + 1500));
     rounds.push(1, -2.6 + d * Math.cos(a * 7), 0.005, 0.8 + d * Math.sin(a * 7), 0, Math.sin(a / 2), 0, Math.cos(a / 2), i % 40 ? 0 : 0.5);
   }
-  if (scene.has('dust')) for (let i = 0; i < 90; i++) {
+  if (scene.has('dust') && !fixture.gun) for (let i = 0; i < 90; i++) {
     const s = hash(i + 700), k = i % 3 === 0 ? GRAIN.smoke : GRAIN.dust + 16 * (i % 3 === 1 ? 3 : 4);
     const at = k === GRAIN.smoke ? [-3.7 + hash(i + 1) * 0.7, 1.45 + hash(i + 2) * 0.25, 0.1 + (hash(i + 3) - 0.5) * 0.25] : [1.45 - hash(i + 4) * 0.5, 1.3 + (hash(i + 5) - 0.7) * 0.7, 2.0 + (hash(i + 6) - 0.5) * 0.5];
     grains.push(...at, 0.04 + 0.12 * s, 0.05 + 0.25 * hash(i + 8), k, 0, hash(i + 9));
