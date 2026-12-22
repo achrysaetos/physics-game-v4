@@ -73,10 +73,10 @@ export function silhouette(parts: readonly { geometry: THREE.BufferGeometry; mat
   return out;
 }
 
-/** The coarsest level that strays less than `reach` metres. */
-export function pickLevel(levels: readonly Level[], reach: number): Level {
+/** The coarsest level that strays less than `reach` metres. Below `enough` triangles more of them would be lost between the pixels, however far it strays. */
+export function pickLevel(levels: readonly Level[], reach: number, enough = Infinity): Level {
   let best = levels[0]!;
-  for (const l of levels) if (l.error <= reach) best = l;
+  for (const l of levels) if (l.error <= reach || best.count > enough * 3) best = l;
   return best;
 }
 

@@ -26,6 +26,17 @@ Only a hand, forearm or foot can be seen to jerk from it. Everything else a pers
 * Someone walking walks on. The next step is a little shorter ([Nieuwenhuijzen 2000](https://pubmed.ncbi.nlm.nih.gov/10899184/)).
 * About a quarter to a third of badly hurt people feel no pain at first ([Melzack 1982](https://pubmed.ncbi.nlm.nih.gov/7145438/), no gunshots among them).
 
+## A shoulder, and not expecting it
+Searched and checked a second time for the moment in the brief. Nobody has timed a standing, unready person after one pistol hit to the shoulder. What there is:
+
+* **Up or down.** Of 31 severe nerve wounds to arm, armpit and shoulder, 22 did not fall at once, 6 fell awake, 3 fell senseless ([Mitchell 1864](https://api.wellcomecollection.org/text/v1/b21905939)). One pistol hit to an arm or leg stopped 14 % at once, one to the trunk 41 % ([Ellifritz](https://www.buckeyefirearms.org/alternate-look-handgun-stopping-power)). So most of ours keep their feet at first, and some do not.
+* **A moment of weakness.** In nearly all of those 1864 cases it came with the hit, "more or less general and nearly instantaneous". That is the sag of the knee in `stagger.rs`. Which joints and how long is set.
+* **The arm.** In 32 of 43 the whole limb lost its power at once, for minutes or for good. With no nerve hit it may be numb for a second or not at all: a teacher hit in the upper arm by a 9 mm went on moving furniture ([testimony](https://www.cbsnews.com/detroit/news/he-was-aiming-to-kill-me-oxford-teacher-molly-darnell-gives-emotional-testimony-during-trial-of-james-crumbley)). That is `numb` in `instinct.rs`.
+* **They do not know.** A blow, a burn or a punch, and often nothing more until they look or see blood. The hand comes to the wound only then, 0.5 to 2.2 s here (set). Pain is late as often as not.
+* **The struck side leads.** In the one film studied frame by frame, of a seated man hit by a rifle bullet through the right of the back, the struck shoulder goes in and down first, shoulders and trunk stiffen, and the cry comes about a third of a second later ([HSCA vol. VI](https://www.aarclibrary.org/publib/jfk/hsca/reportvols/vol6/pdf/HSCA_Vol6_2_Shots.pdf), [Itek](https://www.jfk-assassination.net/jbchit.htm); the order is sure, the times are disputed). Someone only frightened folds evenly and turns outward to the noise.
+* **The step.** Someone thrown off balance starts the catching step after 0.25 to 0.29 s ([1999](https://augusta.elsevierpure.com/en/publications/factors-influencing-the-quick-onset-of-stepping-following-postura/)), steps in nine cases of ten, and is down about 0.7 s after the start if that fails ([2018](https://www.frontiersin.org/articles/10.3389/fneur.2018.00986/full)).
+* **Down for good.** With the heart destroyed there are still 10 to 15 s of strength ([FBI, 1989](https://archive.org/details/fbi-handgun-wounding-factors-and-effectiveness)). Whoever goes down sooner from a shoulder lost the balance or gave up. The legs go first and the trunk outlasts them by a second or two (set).
+
 ## Then
 * A chest hit: grunt, trunk bent to the side of the wound, hand flat on the ribs, elbow clamped, short shallow breaths, 25 to 35 a minute.
   Most stay up for seconds to minutes unless the brain, the cord or a great vessel is hit.

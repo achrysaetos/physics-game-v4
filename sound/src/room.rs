@@ -1,5 +1,6 @@
 //! Geometry and materials of the space: absorption, decay times, occlusion, reflections.
 
+use crate::dsp::Rng;
 use crate::json::Json;
 use crate::materials::{absorb_at, air_db_per_m, Mat, Materials};
 use crate::objects::Known;
@@ -93,7 +94,11 @@ impl Slab {
         let h = self.h;
         8.0 * (h[0] * h[1] + h[1] * h[2] + h[0] * h[2])
     }
-    fn thin_axis(&self) -> usize {
+    /// Half its extent along a world axis.
+    fn reach(&self, axis: usize) -> f32 {
+        (0..3).map(|i| self.ax[i][axis].abs() * self.h[i]).sum()
+    }
+    pub fn thin_axis(&self) -> usize {
         (0..3).min_by(|&a, &b| self.h[a].total_cmp(&self.h[b])).unwrap()
     }
 }
@@ -116,8 +121,10 @@ pub struct Room {
     pub hi: V3,
     pub volume: f32,
     pub surface: f32,
-    walls: [[f32; 7]; 6],
+    pub faces: [Face; 6],
     loose_area: [f32; 7],
+    /// Surface and size of every loose thing too small to mirror or to throw a shadow of its own.
+    clutter: Vec<(f32, f32)>,
     pub blockers: Vec<Slab>,
     pub solids: Vec<Slab>,
     pub panes: Vec<Slab>,
@@ -127,11 +134,12 @@ pub struct Room {
     pub people: f32,
 }
 
-/// Losses a half-finished shop has that the listed solids do not show: gaps, open joists,
-/// stacked stock, rough edges. Set so the bare unit lands between 0.8 and 1.2 s.
-const CLUTTER: [f32; 7] = [0.015, 0.030, 0.042, 0.050, 0.055, 0.062, 0.070];
-/// Share of sound each bounce scatters out of the mirror direction.
-const SCATTER: [f32; 7] = [0.03, 0.05, 0.08, 0.12, 0.17, 0.22, 0.28];
+/// What no drawing shows: slits, cables, sockets, edges, dust. The barest real rooms at hand (145 to 250 m3,
+/// 1.9 to 2.5 s) take 0.06 of what falls on them, where the tables give their stone, plaster and glass 0.04.
+const CLUTTER: [f32; 7] = [0.010, 0.015, 0.020, 0.022, 0.022, 0.025, 0.030];
+/// Share of sound each bounce scatters out of the mirror direction for what no drawing shows:
+/// edges, frames, fixings, skirting. Relief that the solids do show comes on top.
+const SCATTER: [f32; 7] = [0.03, 0.04, 0.05, 0.07, 0.10, 0.14, 0.18];
 const PERSON: [f32; 7] = [0.15, 0.25, 0.50, 0.90, 1.10, 1.10, 1.05];
 
 impl Room {
@@ -167,17 +175,17 @@ impl Room {
                 panes.push(Slab { c, ax, h, mat: m.id(p.get("mat").str()), pane: Some(panes.len()) });
             }
         }
-        let defaults: Vec<String> = {
-            let w = j.get("walls").arr();
-            let d = ["glass_annealed", "plaster", "concrete", "drywall", "brick", "plaster"];
-            (0..6).map(|i| w.get(i).map(|v| v.str().to_string()).filter(|s| !s.is_empty()).unwrap_or(d[i].into())).collect()
+        // Each side is a material, or the absorption itself from 125 Hz to 8 kHz; all ones is open sky.
+        let bare = |i: usize| {
+            let w = j.get("walls").arr().get(i);
+            let own = w.and_then(|v| <[f32; 7]>::try_from(v.floats()).ok());
+            let name = w.map(|v| v.str()).filter(|s| !s.is_empty());
+            own.unwrap_or(m.list[m.id(name.unwrap_or(["glass_annealed", "plaster", "concrete", "drywall", "brick", "plaster"][i]))].absorb)
         };
-        let mut walls = [[0.0; 7]; 6];
-        for (i, wall) in walls.iter_mut().enumerate() {
-            *wall = wall_absorption(i, lo, hi, &solids, &panes, m, m.id(&defaults[i]));
-        }
+        let faces = [0, 1, 2, 3, 4, 5].map(|i| Face::look(i, lo, hi, &solids, &panes, m, bare(i)));
         let inside = |s: &Slab| (0..3).all(|k| s.c[k] > lo[k] + 0.15 && s.c[k] < hi[k] - 0.15);
         let mut loose_area = [0.0; 7];
+        let mut clutter = Vec::new();
         for s in solids.iter().chain(&panes).filter(|s| inside(s)) {
             for k in 0..7 {
                 loose_area[k] += s.area() * 0.7 * m.list[s.mat].absorb[k];
@@ -195,17 +203,13 @@ impl Room {
                     for k in 0..7 {
                         loose_area[k] += a * 0.6 * mat.absorb[k];
                     }
+                    clutter.push((a, (a / 6.0).sqrt()));
                 }
             }
         }
-        let mut blockers: Vec<Slab> = solids
-            .iter()
-            .filter(|s| {
-                let d = s.dims();
-                d[1] >= 0.3 && inside(s) && m.name(s.mat) != "mineral_wool"
-            })
-            .cloned()
-            .collect();
+        let blocks = |s: &&Slab| s.dims()[1] >= 0.3 && inside(s) && m.name(s.mat) != "mineral_wool";
+        let mut blockers: Vec<Slab> = solids.iter().filter(blocks).cloned().collect();
+        clutter.extend(solids.iter().filter(|s| inside(s) && !blocks(s)).map(|s| (s.area(), (s.area() / 6.0).sqrt())));
         blockers.extend(panes.iter().filter(|s| inside(s)).cloned());
         // Channels and skim coats close the slits that the drawings leave beside panels.
         for b in &mut blockers {
@@ -220,8 +224,9 @@ impl Room {
             hi,
             volume: s[0] * s[1] * s[2],
             surface: 2.0 * (s[0] * s[1] + s[1] * s[2] + s[0] * s[2]),
-            walls,
+            faces,
             loose_area,
+            clutter,
             blockers,
             solids,
             panes,
@@ -248,7 +253,7 @@ impl Room {
             a = self.loose_area[6] + self.people * PERSON[6];
         }
         for i in 0..6 {
-            a += areas[i] * absorb_at(&self.walls[i], f);
+            a += areas[i] * self.absorption(i, f);
         }
         a += self.surface * absorb_at(&CLUTTER, f);
         let mean = (a / self.surface).min(0.95);
@@ -260,9 +265,27 @@ impl Room {
         4.0 * self.volume / self.surface
     }
 
-    /// Mirror reflection gain of wall `i` (x lo, x hi, floor, ceiling, z lo, z hi).
-    pub fn mirror(&self, i: usize, f: f32) -> f32 {
-        (1.0 - absorb_at(&self.walls[i], f) - 0.4 * absorb_at(&CLUTTER, f) - absorb_at(&SCATTER, f)).max(0.02).sqrt()
+    /// Share of sound that face `i` (x lo, x hi, floor, ceiling, z lo, z hi) keeps. A broken pane keeps it all.
+    pub fn absorption(&self, i: usize, f: f32) -> f32 {
+        let w = &self.faces[i];
+        let glass = w.panes.iter().map(|p| p.1 * if self.broken[p.0] { 1.0 } else { absorb_at(&p.2, f) });
+        absorb_at(&w.soft, f) + glass.sum::<f32>()
+    }
+
+    /// Share of what face `i` returns that leaves in all directions instead of the mirror one.
+    pub fn scattering(&self, i: usize, f: f32) -> f32 {
+        1.0 - (1.0 - absorb_at(&SCATTER, f)) * self.faces[i].smooth(f)
+    }
+
+    /// Share of sound that loose things knock off a straight path, per metre.
+    pub fn thicket(&self, f: f32) -> f32 {
+        // A thing scatters once it is about as large as a wavelength over two pi.
+        let hit = |area: f32, size: f32| {
+            let x = 2.0 * std::f32::consts::PI * f * size / C;
+            0.25 * area * x * x / (1.0 + x * x)
+        };
+        let small: f32 = self.clutter.iter().map(|c| hit(c.0, c.1)).sum();
+        (small + self.people * hit(1.8, 0.3)) / self.volume
     }
 
     pub fn standing(&self, s: &Slab) -> bool {
@@ -272,14 +295,17 @@ impl Room {
     /// Pressure gain past everything between two points, per frequency.
     pub fn obstruct(&self, a: V3, b: V3, f: &[f32; 4], m: &Materials, skip: Option<usize>) -> [f32; 4] {
         let mut g = [1.0f32; 4];
+        let (ab, mid) = (sub(b, a), mul(add(a, b), 0.5));
+        let half = 0.5 * len(ab);
         for (i, s) in self.blockers.iter().enumerate() {
-            if Some(i) == skip || !self.standing(s) {
+            let near = len(sub(s.c, mid)) < half + s.h[0] + s.h[1] + s.h[2];
+            if !near || Some(i) == skip || !self.standing(s) {
                 continue;
             }
             let (la, lb) = (s.local(a), s.local(b));
             let Some((t0, t1)) = s.hit(la, lb) else { continue };
             let mid = [0, 1, 2].map(|k| la[k] + (lb[k] - la[k]) * 0.5 * (t0 + t1));
-            let straight = len(sub(b, a));
+            let straight = 2.0 * half;
             let mut detour = f32::MAX;
             let face = |t: f32, k: usize| (la[k] + (lb[k] - la[k]) * t).abs() > s.h[k] - 1e-4;
             for k in (0..3).filter(|&k| !(face(t0, k) && face(t1, k))) {
@@ -411,28 +437,166 @@ fn read_solid(s: &Json, m: &Materials) -> Option<Slab> {
     Some(b)
 }
 
-fn wall_absorption(i: usize, lo: V3, hi: V3, solids: &[Slab], panes: &[Slab], m: &Materials, fallback: usize) -> [f32; 7] {
-    let axis = i / 2;
-    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
-    let mut sum = [0.0; 7];
-    const N: usize = 14;
-    for a in 0..N {
-        for b in 0..N {
+/// One side of the box that sound lives in.
+pub struct Face {
+    /// Mean absorption of all that cannot break.
+    soft: [f32; 7],
+    /// Pane, its share of the face, what it absorbs.
+    panes: Vec<(usize, f32, [f32; 7])>,
+    /// How far the surface lies behind the nominal plane, m, with the share that does.
+    depth: Vec<(f32, f32)>,
+}
+
+/// Roughness within one material, m rms. It matters only to the ultrasound that slow motion lets us hear.
+const TEXTURE: f32 = 0.0004;
+
+impl Face {
+    fn look(i: usize, lo: V3, hi: V3, solids: &[Slab], panes: &[Slab], m: &Materials, bare: [f32; 7]) -> Face {
+        const N: usize = 20;
+        let axis = i / 2;
+        let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+        let out = if i % 2 == 0 { -1.0 } else { 1.0 };
+        let plane = if i % 2 == 0 { lo[axis] } else { hi[axis] };
+        let near: Vec<&Slab> = solids.iter().chain(panes).filter(|s| ((s.c[axis] - plane) * out - 0.2).abs() < 0.4 + s.reach(axis)).collect();
+        // The slabs that a line along the axis through `p` can meet.
+        let column = |p: V3| near.iter().filter(move |s| (s.c[u] - p[u]).abs() <= s.reach(u) && (s.c[v] - p[v]).abs() <= s.reach(v));
+        let mut face = Face { soft: [0.0; 7], panes: Vec::new(), depth: Vec::new() };
+        let part = 1.0 / (N * N) as f32;
+        let mut rng = Rng::new(i as u64 + 11);
+        for a in 0..N * N {
             let mut p = [0.0; 3];
-            p[axis] = if i % 2 == 0 { lo[axis] } else { hi[axis] };
-            p[u] = lo[u] + (hi[u] - lo[u]) * (a as f32 + 0.5) / N as f32;
-            p[v] = lo[v] + (hi[v] - lo[v]) * (b as f32 + 0.5) / N as f32;
-            let near = solids
-                .iter()
-                .chain(panes)
-                .map(|s| (s.distance(p), s))
-                .filter(|t| t.0 < 0.15)
-                .min_by(|x, y| x.0.total_cmp(&y.0));
-            let mat = near.map(|t| t.1.mat).unwrap_or(fallback);
-            for k in 0..7 {
-                sum[k] += m.list[mat].absorb[k] / (N * N) as f32;
+            p[u] = lo[u] + (hi[u] - lo[u]) * ((a % N) as f32 + rng.uni()) / N as f32;
+            p[v] = lo[v] + (hi[v] - lo[v]) * ((a / N) as f32 + rng.uni()) / N as f32;
+            // From just inside, where boards lean and pipes run, to half a metre into the wall.
+            let (from, to) = (-0.12f32, 0.5f32);
+            let (mut q, mut w) = (p, p);
+            q[axis] = plane + out * from;
+            w[axis] = plane + out * to;
+            let first = column(p).filter_map(|s| s.hit(s.local(q), s.local(w)).map(|t| (from + (to - from) * t.0, *s))).min_by(|x, y| x.0.total_cmp(&y.0));
+            let (deep, absorb) = first.map_or((0.0, &bare), |h| (h.0, &m.list[h.1.mat].absorb));
+            let glass = first.and_then(|h| h.1.pane);
+            match glass.map(|k| (k, face.panes.iter_mut().find(|x| x.0 == k))) {
+                Some((_, Some(x))) => x.1 += part,
+                Some((k, None)) => face.panes.push((k, part, *absorb)),
+                None => (0..7).for_each(|k| face.soft[k] += absorb[k] * part),
+            }
+            match face.depth.iter_mut().find(|d| (d.0 - deep).abs() < 0.004) {
+                Some(d) => d.1 += part,
+                None => face.depth.push((deep, part)),
             }
         }
+        // Between open joists and studs sound also meets their sides, which are too stout to
+        // give way to the lows as a board does.
+        let mut sides = [0.0f32; 7];
+        for s in &near {
+            let rise = (0..3).max_by(|&a, &b| s.ax[a][axis].abs().total_cmp(&s.ax[b][axis].abs())).unwrap();
+            let deep = (s.c[axis] - plane) * out;
+            if s.pane.is_some() || s.h[rise] < 0.015 || !(0.0..0.5).contains(&deep) {
+                continue;
+            }
+            for k in (0..3).filter(|k| *k != rise) {
+                let along = 3 - rise - k;
+                for (sg, at) in [-1.0f32, 1.0].into_iter().flat_map(|sg| [-0.75f32, -0.25, 0.25, 0.75].map(|at| (sg, at))) {
+                    let mut l = [0.0; 3];
+                    l[k] = sg * (s.h[k] + 0.02);
+                    l[along] = at * s.h[along];
+                    let p = s.world(l);
+                    let mut q = p;
+                    q[axis] = plane - out * 0.12;
+                    let within = [u, v].iter().all(|&w| p[w] > lo[w] && p[w] < hi[w]);
+                    if within && !column(p).any(|o| o.contains(p, 0.0) || o.hit(o.local(q), o.local(p)).is_some()) {
+                        let absorb = &m.list[s.mat].absorb;
+                        (0..7).for_each(|f| sides[f] += s.h[rise] * s.h[along] * if f < 3 { absorb[f].min(absorb[3]) } else { absorb[f] });
+                    }
+                }
+            }
+        }
+        let area = (hi[u] - lo[u]) * (hi[v] - lo[v]);
+        (0..7).for_each(|f| face.soft[f] += sides[f] / (area + sides[f]));
+        face
     }
-    sum
+
+    /// Share of a mirror reflection that relief leaves in step.
+    fn smooth(&self, f: f32) -> f32 {
+        let mut sum = 0.0;
+        for slant in [0.35f32, 0.65, 0.92] {
+            let k = 4.0 * std::f32::consts::PI * f * slant / C;
+            let (mut re, mut im) = (0.0, 0.0);
+            for d in &self.depth {
+                let (s, c) = (k * d.0).sin_cos();
+                re += d.1 * c;
+                im += d.1 * s;
+            }
+            sum += (re * re + im * im) * (-(k * TEXTURE).powi(2)).exp() / 3.0;
+        }
+        sum
+    }
+}
+
+/// A rectangle of wall that takes in sound and gives it back in all directions.
+#[derive(Clone, Copy)]
+pub struct Patch {
+    pub c: V3,
+    /// Into the room.
+    pub n: V3,
+    /// Half sides.
+    pub u: V3,
+    pub v: V3,
+    pub area: f32,
+    pub face: usize,
+}
+
+impl Patch {
+    /// Solid angle the patch fills as seen from `p`.
+    pub fn seen_from(&self, p: V3) -> f32 {
+        let d = sub(p, self.c);
+        let z = dot(d, self.n).max(0.02);
+        let (hu, hv) = (len(self.u), len(self.v));
+        let (x, y) = (dot(d, self.u) / hu, dot(d, self.v) / hv);
+        let corner = |a: f32, b: f32| (a * b / (z * (a * a + b * b + z * z).sqrt())).atan();
+        (corner(hu - x, hv - y) + corner(hu + x, hv - y) + corner(hu - x, hv + y) + corner(hu + x, hv + y)).max(0.0)
+    }
+}
+
+impl Room {
+    /// The box in thirty-two pieces: eight groups of four neighbours, member `m` of group `g` at `8 m + g`.
+    pub fn patches(&self) -> [Patch; 32] {
+        let size = sub(self.hi, self.lo);
+        let areas = self.wall_areas();
+        let mut shares = [1usize; 6];
+        for _ in 0..2 {
+            let i = (0..6).filter(|&k| shares[k] < 2).max_by(|&a, &b| (areas[a] / shares[a] as f32).total_cmp(&(areas[b] / shares[b] as f32))).unwrap();
+            shares[i] += 1;
+        }
+        let blank = Patch { c: [0.0; 3], n: [0.0, 1.0, 0.0], u: [1.0, 0.0, 0.0], v: [0.0, 0.0, 1.0], area: 1.0, face: 0 };
+        let mut out = [blank; 32];
+        let mut group = 0;
+        for i in 0..6 {
+            let axis = i / 2;
+            let (mut n, mut c) = ([0.0; 3], mul(add(self.lo, self.hi), 0.5));
+            n[axis] = if i % 2 == 0 { 1.0 } else { -1.0 };
+            c[axis] = if i % 2 == 0 { self.lo[axis] } else { self.hi[axis] };
+            let half = |a: usize| {
+                let mut h = [0.0; 3];
+                h[a] = 0.5 * size[a];
+                h
+            };
+            let whole = Patch { c, n, u: half((axis + 1) % 3), v: half((axis + 2) % 3), area: areas[i], face: i };
+            let halves = |p: Patch| {
+                let (u, v) = if len(p.u) >= len(p.v) { (mul(p.u, 0.5), p.v) } else { (mul(p.v, 0.5), p.u) };
+                [-1.0, 1.0].map(|s| Patch { c: add(p.c, mul(u, s)), u, v, area: 0.5 * p.area, ..p })
+            };
+            let mut parts = vec![whole];
+            while parts.len() < shares[i] {
+                parts = parts.into_iter().flat_map(halves).collect();
+            }
+            for p in parts.into_iter().take(shares[i]) {
+                for (m, q) in halves(p).into_iter().flat_map(halves).enumerate() {
+                    out[8 * m + group] = q;
+                }
+                group += 1;
+            }
+        }
+        out
+    }
 }
