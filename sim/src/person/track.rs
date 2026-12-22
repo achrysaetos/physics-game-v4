@@ -234,10 +234,33 @@ pub struct Life {
     slack: f64,
     /// Whether these weights know how to get up.
     pub rises: bool,
+    /// What the body has made of the wishes so far: velocity, facing, crouch.
+    eased: Option<([f64; 2], f64, f64)>,
+}
+
+fn knob(k: usize) -> f64 {
+    static K: std::sync::OnceLock<Vec<f64>> = std::sync::OnceLock::new();
+    K.get_or_init(|| std::env::var("KNOBS").unwrap_or("4,4,1.6,0.8,1.5,0.9,0.9".into()).split(',').map(|x| x.parse().unwrap()).collect())[k]
+}
+
+/// Nobody can be asked for a step change: speed builds and fades, the hips turn at a rate, and going sideways or
+/// backwards is slower than going ahead. Everything starts on the very next beat.
+fn ease(was: ([f64; 2], f64, f64), vel: [f64; 2], heading: f64, crouch: f64, yaw: f64) -> ([f64; 2], f64, f64) {
+    let near = |a: f64| sin(a).atan2(cos(a));
+    let turn = near(heading - was.1).clamp(-knob(1) * BEAT, knob(1) * BEAT);
+    let face = yaw + near(was.1 + turn - yaw).clamp(-knob(6), knob(6));
+    let v = vel[0].hypot(vel[1]);
+    let off = if v > 0.0 { near(vel[0].atan2(vel[1]) - face).abs() } else { 0.0 };
+    let most = (knob(2) + (knob(5) - knob(2)) * ((off - 0.5) / 0.6).clamp(0.0, 1.0)) * (1.0 - 0.4 * was.2);
+    let to = vel.map(|x| if v > most { x * most / v } else { x });
+    let d = [to[0] - was.0[0], to[1] - was.0[1]];
+    let k = (knob(0) * BEAT / d[0].hypot(d[1]).max(1e-9)).min(1.0);
+    let low = crouch.min(knob(3));
+    ([was.0[0] + d[0] * k, was.0[1] + d[1] * k], face, was.2 + (low - was.2).clamp(-knob(4) * BEAT, knob(4) * BEAT))
 }
 
 impl Life {
-    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, unarmed: false, asleep: false, lain: 0.0, idle: 0.0, slack: 0.0, rises: false } }
+    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, unarmed: false, asleep: false, lain: 0.0, idle: 0.0, slack: 0.0, rises: false, eased: None } }
 
     /// Wakes or sleeps with what the hands hold. True while asleep.
     pub fn rests(&mut self, p: &mut Person) -> bool {
@@ -277,7 +300,11 @@ impl Life {
         let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { p.cmd.vel } else { [0.0; 2] };
         let high = (s.o[0].y - s.floor) / p.leg;
         self.down = floored(self.down, high);
-        let mut wish = Wish { vel, heading: p.cmd.heading, crouch: p.cmd.crouch, anchor: p.cmd.anchor, busy, wall: p.drives.wall, down: self.down, held };
+        let (vel, heading, crouch) = ease(self.eased.unwrap_or(([0.0; 2], *yaw, 0.0)), vel, p.cmd.heading, p.cmd.crouch, *yaw);
+        self.eased = Some((vel, heading, crouch));
+        // Coming to a stop, the place to stand is wherever that ends.
+        if vel != [0.0; 2] { p.cmd.anchor = [root.x + vel[0] * 0.2, root.z + vel[1] * 0.2]; }
+        let mut wish = Wish { vel, heading, crouch, anchor: p.cmd.anchor, busy, wall: p.drives.wall, down: self.down, held };
         self.lain = if self.down { self.lain + BEAT } else { 0.0 };
         if self.down {
             let leg = |r: std::ops::Range<usize>| strength[r].iter().fold(1.0, |a: f32, b| a.min(*b)) as f64;
