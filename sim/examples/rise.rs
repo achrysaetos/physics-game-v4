@@ -14,7 +14,7 @@ mod run {
     use sim::person::track::{Skills, ASK, OUT, SELF};
     use std::time::Instant;
 
-    const CLIPS: [(&str, f32); 12] = [("140_*", 4.0), ("77_16", 3.0), ("77_17", 3.0), ("77_18", 3.0), ("114_02", 3.0), ("114_11", 2.0), ("111_06", 3.0), ("111_07", 3.0), ("113_08", 2.0), ("111_03", 6.0), ("133_01", 0.0), ("*", 0.0)];
+    const CLIPS: [(&str, f32); 11] = [("140_*", 4.0), ("77_16*", 3.0), ("77_17*", 1.0), ("77_18*", 1.0), ("114_02*", 1.0), ("114_11*", 0.5), ("111_06*", 0.5), ("111_07*", 3.0), ("113_08*", 3.0), ("111_03*", 5.0), ("*", 0.0)];
     fn share(n: &str) -> f32 { CLIPS.iter().find(|(p, _)| p.strip_suffix('*').map_or(*p == n, |q| n.starts_with(q))).unwrap().1 }
 
     fn each<R: Send>(w: &mut [Worker], f: impl Fn(usize, &mut Worker) -> R + Sync) -> Vec<R> {
@@ -29,7 +29,7 @@ mod run {
         let last = format!("{dir}/last.net");
         let (out, feet) = (get("--export", ""), get("--feet", ""));
         if !out.is_empty() { std::fs::write(out, Skills::join(&std::fs::read(feet).unwrap(), &std::fs::read(last).unwrap())).unwrap(); return; }
-        let clip = clips::read(&std::fs::read(get("--clips", "/tmp/clips3.bin")).unwrap());
+        let clip = clips::read(&std::fs::read(get("--clips", "/tmp/clips4.bin")).unwrap());
         let w: Vec<f32> = clip.iter().map(|c| share(&c.name)).collect();
         let mats: Vec<sim::body::Material> = serde_json::from_str(include_str!("../../spec/materials.json")).unwrap();
         let mut f = std::io::BufReader::new(std::fs::File::open(get("--from", "")).unwrap());
