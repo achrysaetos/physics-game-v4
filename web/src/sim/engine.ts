@@ -1,5 +1,5 @@
 import type { DamageMesh, ScarView, ShardDef } from '../render/frame';
-import { VIEW, type Ask, type Cue, type Deed, type Reply, type Setup } from './protocol';
+import { DO, VIEW, type Ask, type Cue, type Deed, type Reply, type Setup } from './protocol';
 
 interface Exports {
   memory: WebAssembly.Memory;
@@ -94,6 +94,7 @@ export class Engine {
   /** Turns a point given relative to a segment, world directions, into one in the world. */
   private place(d: Deed, on: NonNullable<Cue['on']>): Deed {
     const out = [...d] as [number, ...number[]];
+    if (d[0] === DO.shove || d[0] === DO.grab) out[1] = this.x.play_body(this.play, on.person, on.segment);
     for (let k = 0; k < 3; k++) out[2 + k] = (out[2 + k] ?? 0) + this.x.play_where(this.play, on.person, on.segment, k);
     return out;
   }
