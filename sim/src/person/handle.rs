@@ -372,8 +372,8 @@ impl Shooter {
                     On::Mag(i) => {
                         let b = w.mags[i].body;
                         let (is, aside, tilt) = w.guns[g].line_up(w, b);
-                        // Wait at the mouth until it will go in.
-                        let stop = if is > mouth - 0.001 && (aside > 0.0045 || tilt > 0.13) { mouth + 0.006 } else { -0.004 };
+                        // Wait at the mouth until it will go in, and back off when it catches on the lip.
+                        let stop = if is > mouth - num("SI", 0.008) && (aside > 0.0045 || tilt > 0.13) { mouth + num("SO", 0.006) } else { is - num("SP", 0.05) };
                         self.deep = (self.deep - 0.8 * dt).max(stop);
                         let deep = self.deep;
                         self.hands[0].goal = calm * in_well(deep) * self.grasps.mag.0;
