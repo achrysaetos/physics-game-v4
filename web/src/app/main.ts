@@ -6,6 +6,7 @@ import { Crane } from './camera';
 import { Controls, SPEEDS } from './controls';
 import { measure } from './measure';
 import { studio } from './studio';
+import { openAreas } from '../world/area';
 
 const base = `${import.meta.env.BASE_URL}assets/`;
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
@@ -38,9 +39,11 @@ async function play(): Promise<void> {
   let sound: Sound | null = null;
   void createSound({ seed: (Math.random() * 2 ** 32) >>> 0 }).then((s) => (sound = s), (e) => console.error('No sound:', e));
 
+  // `?world=street` opens a place beside the shop, where this build has it.
+  const areas = await openAreas(query.get('world')?.split(',') ?? []);
   let steady = true;
   for (;;) {
-    const game = await Game.start(base, null, 1.2, await brain(base));
+    const game = await Game.start(base, null, 1.2, await brain(base), areas);
     if (sound) introduce(sound, game);
     await round(game, () => sound);
   }
@@ -148,7 +151,7 @@ async function play(): Promise<void> {
 
 function introduce(sound: Sound, game: Game): void {
   sound.setRoom(game.room);
-  sound.setProps(game.props);
+  sound.setProps(game.props.slice(0, game.room.props.length));
   sound.setPeople(game.builds);
   sound.nameGunSounds(-1, game.gunSounds);
 }

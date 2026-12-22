@@ -1,13 +1,14 @@
-"""The passage beside the shop and the yard behind its fire door."""
+"""The yard behind the shop's fire door, at the head of the passage."""
 import math
 import numpy as np
 from site_plan import *
 
 
+META = dict(replaces=['ps_gate', 'ps_head'], needs=['street'])
+
+
 def build():
-    R = Room(); z0, z1 = PASS
-    # the passage climbs one metre, about 1 in 12, from the street to the yard
-    R.prism('ps_floor', 'brick', [(FX, -.5), (FX, FOOT), (BX, YARD), (BX, -.5)], 'z', z0, z1, look='setts')
+    R = Room(); z1 = PASS[1]
     R.box('yd_floor', 'concrete', (BX, .80, YN), (YX, YARD, z1), look='yard_concrete')
     W = dict(look='stock_brick')
     R.box('yd_north', 'brick', (BX, YARD, YN - .22), (YX + .22, 3.45, YN), cut='yard_n', **W); R.box('yd_north_cope', 'concrete', (BX, 3.45, YN - .26), (YX + .26, 3.52, YN + .04), cut='yard_n', look='stone')

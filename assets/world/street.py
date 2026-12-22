@@ -2,18 +2,24 @@
 import math
 import numpy as np
 from site_plan import *
+import things
 
 BRICK = .215
 
 
 def ground(R):
+    # Under everything, wider than anyone can get: nothing that leaves the street falls for ever. The slabs come first in the file because a
+    # crumb of broken brick only looks at the eight nearest solids, in file order.
+    R.box('st_under', 'concrete', (-44, -.90, -30), (20, -.50, 30), look='earth')
     A = dict(look='asphalt'); P = dict(look='flags')
-    R.box('st_foot', 'concrete', (KX + KERB, -.17, -END), (FX, FOOT, END), **P)
-    kerbs = [[(KX, END), (KX, -END)]]
     mid = (KX + FKX) / 2
-    # the road falls from its crown to the channels; where the side street joins, it is level
-    R.prism('st_road_e', 'concrete', [(mid, -.40), (mid, CROWN), (KX, ROAD), (KX, -.40)], 'z', -END, END, **A)
-    R.prism('st_road_w', 'concrete', [(FKX, -.40), (FKX, ROAD), (mid, CROWN), (mid, -.40)], 'z', -END, END, **A)
+    # past the closed ends the ground goes on, plainer, so that nothing pushed beyond the barriers drops out of sight
+    for nm, z0, z1 in (('', -END, END), ('_farn', -FAREND, -END), ('_fars', END, FAREND)):
+        R.box(f'st_foot{nm}', 'concrete', (KX + KERB, -.17, z0), (FX, FOOT, z1), **P); R.box(f'st_kerb{nm}', 'concrete', (KX, -.30, z0), (KX + KERB, FOOT, z1), look='kerb')
+        R.prism(f'st_road_e{nm}', 'concrete', [(mid, -.40), (mid, CROWN), (KX, ROAD), (KX, -.40)], 'z', z0, z1, **A)
+        R.prism(f'st_road_w{nm}', 'concrete', [(FKX, -.40), (FKX, ROAD), (mid, CROWN), (mid, -.40)], 'z', z0, z1, **A)
+        if nm: R.box(f'st_foot_w{nm}', 'concrete', (FAR, -.17, z0), (FKX - KERB, FOOT, z1), **P); R.box(f'st_kerb_w{nm}', 'concrete', (FKX - KERB, -.30, z0), (FKX, FOOT, z1), look='kerb')
+    # where the side street joins, the road is level
     n, s = meets(FKX, -SHALF), meets(FKX, SHALF); far = along(SIDE_END, 0)
     slab(R, 'st_side_road', 'concrete', [(FKX, n[1] - 3), (FKX, s[1] + 3), along(3.2, SHALF), along(SIDE_END, SHALF), along(SIDE_END, -SHALF), along(3.2, -SHALF)], -.40, ROAD, **A)
     for nm, w, sgn in (('n', -1, -1), ('s', 1, 1)):
@@ -22,7 +28,6 @@ def ground(R):
         slab(R, f'st_foot_{nm}1', 'concrete', [b, *inner[m:], along(SIDE_END, w * (SHALF + KERB)), along(SIDE_END, w * HALF)], -.17, FOOT, **P)
         out = [(FKX, sgn * END), *arc, along(SIDE_END, w * SHALF)]; ins = [(FKX - KERB, sgn * END), *inner, along(SIDE_END, w * (SHALF + KERB))]
         for i in range(len(out) - 1): slab(R, f'st_kerb_{nm}{i:02d}', 'concrete', [out[i], out[i + 1], ins[i + 1], ins[i]], -.30, FOOT, look='kerb')
-    R.box('st_kerb', 'concrete', (KX, -.30, -END), (KX + KERB, FOOT, END), look='kerb')
 
 
 def sash(F, id, u, y, sill='stone', look='sash_white', blind=0, dark=True):
@@ -56,13 +61,13 @@ def upper(F, W, u0, floors, wall, trim='stone', head='flat', seed=1, look='sash_
     F.wall('parapet', mat, (a, b), (y + .17, y + .95), ([], (0, 0)), .22, wall); F.box('coping', 'concrete', (a, b), (y + .95, y + 1.02), (-.27, .05), look=trim)
 
 
-def frontage(F, W, u0, paint, top=3.45, ends=(.42, .42), project=.13):
+def frontage(F, W, u0, paint, top=3.45, ends=(.42, .42), project=.13, drop=.53):
     """What every shop front has: a pilaster each side with its console, the fascia between them, and a small cornice."""
     a, b = u0, u0 + W; P = dict(look=paint)
     for n, (p, q) in (('l', (a, a + ends[0])), ('r', (b - ends[1], b))):
         F.box(f'pil_{n}', 'pine', (p + .03, q - .03), (.20, top - .62), (0, project * .7), grain='y', **P); F.box(f'plinth_{n}', 'pine', (p, q), (FOOT, .20), (0, project), **P)
         F.box(f'cap_{n}', 'pine', (p, q), (top - .62, top - .55), (0, project), **P); F.box(f'console_{n}', 'pine', (p + .04, q - .04), (top - .55, top + .02), (0, project + .11), **P)
-    F.box('fascia', 'pine', (a + ends[0], b - ends[1]), (top - .53, top - .02), (0, .10), grain='x', look=paint + '_sign'); F.box('fascia_cap', 'pine', (a - .02, b + .02), (top + .02, top + .09), (0, project + .15), grain='x', **P)
+    F.box('fascia', 'pine', (a + ends[0], b - ends[1]), (top - drop, top - .02), (0, .10), grain='x', look=paint + '_sign'); F.box('fascia_cap', 'pine', (a - .02, b + .02), (top + .02, top + .09), (0, project + .15), grain='x', **P)
     F.box('fascia_lead', 'steel', (a - .02, b + .02), (top + .09, top + .094), (0, project + .16), look='lead', thick=.004)
 
 
@@ -102,20 +107,21 @@ def floors(n, w=(1.05, 1.0)): return [(y0, y1, n, w[k], s, h) for k, (y0, y1, _,
 
 def terrace(R):
     """Our side. The shop keeps its own ground floor; this adds what stands over it, and its neighbours."""
-    F = Face(R, 'own', (FX, SN), (-1, 0), 'west'); w = SS - SN
-    frontage(F, w, 0, 'paint_own', ends=(.36, .36)); U = Face(R, 'own', (FX, SN), (-1, 0), 'ceiling')
+    F = Face(R, 'own', (FX, SN), (-1, 0), 'own_front'); w = SS - SN
+    # a fascia any deeper would cut the sun off the top of the shop's windows
+    frontage(F, w, 0, 'paint_own', ends=(.36, .36), drop=.47); U = Face(R, 'own', (FX, SN), (-1, 0), 'own_upper')
     upper(U, w, 0, floors(3), 'stock_brick', seed=3)
     F.box('downpipe', 'steel', (w - .16, w - .07), (.05, 3.3), (.13, .22), look='cast_iron', thick=.004)
-    N = Face(R, 'north', (FX, SN - 6.6), (-1, 0), 'terrace_n')
+    N = Face(R, 'north', (FX, SN - 6.6), (-1, 0), 'north')
     frontage(N, 6.6, 0, 'paint_green'); N.wall('gf', 'brick', (0, 6.6), (FOOT, 3.45), ([(.42, 6.18)], (0, 2.92)), .33, 'red_brick')
     shutter(N, 'sh0', (.50, 4.72), (0, 2.62)); shutter(N, 'sh1', (4.98, 6.10), (0, 2.62)); N.box('post', 'steel', (4.78, 4.92), (0, 2.92), (-.12, -.02), look='galvanised', thick=.004)
     N.box('dark', 'plaster', (.42, 6.18), (0, 2.92), (-.34, -.30), look='dim'); upper(N, 6.6, 0, floors(2, (1.25, 1.15)), 'painted_brick', head='hood', trim='trim_white', seed=8)
-    N2 = Face(R, 'north2', (FX, SN - 13.4), (-1, 0), 'terrace_n')
+    N2 = Face(R, 'north2', (FX, SN - 13.4), (-1, 0), 'north2')
     frontage(N2, 6.8, 0, 'paint_blue'); N2.wall('gf', 'brick', (0, 6.8), (FOOT, 3.45), ([(.42, 6.38)], (0, 2.92)), .33, 'red_brick'); shopfront(N2, 'sf', (.42, 6.38), 2.92, 2.9, 'paint_blue'); upper(N2, 6.8, 0, floors(3), 'red_brick', seed=5)
-    S = Face(R, 'south', (FX, PASS[1]), (-1, 0), 'terrace_s')
+    S = Face(R, 'south', (FX, PASS[1]), (-1, 0), 'south')
     frontage(S, 7.0, 0, 'paint_cream'); S.wall('gf', 'brick', (0, 7.0), (FOOT, 3.45), ([(.42, 6.58)], (0, 2.92)), .33, 'stock_brick'); shopfront(S, 'sf', (.42, 6.58), 2.92, 1.7, 'paint_cream', stall='stall_green'); upper(S, 7.0, 0, floors(3), 'stock_brick', seed=11)
     # party and flank walls, and roofs
-    for nm, z0, z1, cut, look in (('own', SN, SS, 'ceiling', 'stock_brick'), ('north', SN - 6.6, SN, 'terrace_n', 'painted_brick'), ('north2', SN - 13.4, SN - 6.6, 'terrace_n', 'red_brick'), ('south', PASS[1], PASS[1] + 7.0, 'terrace_s', 'stock_brick')):
+    for nm, z0, z1, cut, look in (('own', SN, SS, 'own_upper', 'stock_brick'), ('north', SN - 6.6, SN, 'north', 'painted_brick'), ('north2', SN - 13.4, SN - 6.6, 'north2', 'red_brick'), ('south', PASS[1], PASS[1] + 7.0, 'south', 'stock_brick')):
         yb = 3.45 if nm == 'own' else FOOT; back = FX + 8.4
         for i, (a, b) in enumerate(((z0, z0 + .22), (z1 - .22, z1))): R.box(f'{nm}_flank{i}', 'brick', (FX + .33, yb, a), (back, 10.0, b), cut=cut, look='stock_brick')
         R.box(f'{nm}_rear', 'brick', (back - .22, yb, z0 + .22), (back, 9.2, z1 - .22), cut=cut, look='stock_brick'); mid = (FX + back) / 2
@@ -139,48 +145,24 @@ def opposite(R):
         upper(G, m, 0, [(y0, y1, 5, 1.05, .75, 1.8 - .3 * k) for k, (y0, y1) in enumerate(hs)], wall, trim=trim, head='hood' if sgn < 0 else 'flat', seed=30 + w)
 
 
-def steel_box(R, id, look, size, pos, yaw=0, t=.005, mat='steel', **kw): R.obox(id, mat, size, pos, quat('y', yaw), look=look, thick=t, **kw)
+def passage(R):
+    """The way up beside the shop: one metre in twelve and a half, about 1 in 12, to a boarded gate that stays shut until the yard is there."""
+    z0, z1 = PASS; R.prism('ps_floor', 'brick', [(FX, -.5), (FX, FOOT), (BX, YARD), (BX, -.5)], 'z', z0, z1, look='setts')
+    R.box('ps_head', 'concrete', (BX, -.5, z0), (BX + .6, YARD, z1), look='yard_concrete'); G = dict(cut='gate')
+    for i, z in enumerate((z0 + .06, z1 - .06)): R.box(f'ps_gate_post{i}', 'pine', (BX + .10, YARD, z - .06), (BX + .22, YARD + 2.25, z + .06), look='gate_paint', **G)
+    n = 16; w = (z1 - z0 - .26) / n
+    for i in range(n): R.box(f'ps_gate_board{i:02d}', 'pine', (BX + .10, YARD + .05, z0 + .13 + i * w + .002), (BX + .122, YARD + 2.1, z0 + .13 + (i + 1) * w - .002), look='gate_boards', **G)
+    for i, y in enumerate((.35, 1.1, 1.85)): R.box(f'ps_gate_ledge{i}', 'pine', (BX + .122, YARD + y - .06, z0 + .13), (BX + .16, YARD + y + .06, z1 - .13), look='gate_boards', **G)
 
 
-def furniture(R):
-    """What stands in the street and does not move when leaned on."""
-    for i, z in enumerate((-12.6, -4.6, 7.2)):
-        R.tube(f'lamp{i}_base', 'steel', (-8.72, FOOT, z), (-8.72, 1.1, z), .07, .005, look='column_paint'); R.tube(f'lamp{i}_pole', 'steel', (-8.72, 1.1, z), (-8.72, 5.6, z), .044, .004, look='column_paint')
-        R.tube(f'lamp{i}_arm', 'steel', (-8.72, 5.6, z), (-9.55, 5.85, z), .025, .003, look='column_paint'); R.box(f'lamp{i}_head', 'aluminium', (-10.05, 5.80, z - .13), (-9.45, 5.89, z + .13), look='column_paint', thick=.004)
-    for i, z in enumerate((-2.6, -1.0, .6, 2.2, 3.8)): R.tube(f'bollard{i}', 'steel', (-8.62, FOOT, z), (-8.62, .98, z), .06, .006, look='bollard')
-    # bus shelter on the far footway
-    for i, z in enumerate((-11.4, -9.7, -8.0)): R.box(f'shelter_post{i}', 'aluminium', (-17.75, FOOT, z - .03), (-17.69, 2.45, z + .03), look='shelter', thick=.004); R.box(f'shelter_arm{i}', 'aluminium', (-17.75, 2.45, z - .03), (-16.35, 2.53, z + .03), look='shelter', thick=.004)
-    R.box('shelter_roof', 'aluminium', (-17.8, 2.53, -11.5), (-16.3, 2.56, -7.9), look='shelter', thick=.003); R.box('shelter_seat', 'aluminium', (-17.6, .50, -11.0), (-17.32, .54, -8.4), look='shelter', thick=.004)
-    for i, (a, b) in enumerate(((-11.36, -9.74), (-9.66, -8.04))): R.pane(f'shelter_glass{i}', 'glass_tempered', (-17.72, 1.32, (a + b) / 2), b - a, 1.9, .008, look='shelter_glass')
-    R.pane('shelter_end', 'glass_tempered', (-17.0, 1.32, -11.42), 1.25, 1.9, .008, q=quat('y', 0), look='shelter_glass')
+def spawns():
+    """Where people stand when a round opens out here: the shooter outside the shop door, looking down the side street."""
+    f = lambda x, z, tx, tz: dict(yaw=math.atan2(tx - x, tz - z)); me = (-8.05, -.35); at = lambda x, z, y, t=me: dict(pos=[x, y, z], **f(x, z, *t))
+    return dict(shooter=at(*me, FOOT, (-20, 2.2)), people=[at(-13.4, 1.4, CROWN), at(-16.9, -6.4, FOOT), at(-7.7, 5.4, FOOT, (-12, 6)), at(-12.6, -4.9, CROWN, (-10.9, -3)), at(-16.8, 7.4, FOOT, (-9, 8))])
 
 
-def skip(R, at, yaw):
-    """A six-yard builder's skip: 5 mm plate, open on top, sloped ends."""
-    q = quat('y', yaw); M = qmat(q); L0, L1, W, H, t = 2.55, 3.35, 1.7, 1.22, .005; o = np.array(at, float)
-    def put(id, size, c, r=None, **kw): R.obox(f'skip_{id}', 'steel', size, o + M @ np.array(c), qmul(q, r) if r is not None else q, look='skip_paint', thick=t, **kw)
-    put('floor', (L0, t, W), (0, .10, 0)); an = math.degrees(math.atan2((L1 - L0) / 2, H - .1)); sl = math.hypot((L1 - L0) / 2, H - .1)
-    for s in (-1, 1):
-        put(f'end{s}', (t, sl, W), (s * (L0 + L1) / 4, (H + .1) / 2, 0), quat('z', -s * an)); put(f'rim{s}', (.08, .08, W + .1), (s * L1 / 2, H, 0)); put(f'rimside{s}', (L1, .08, .08), (0, H, s * W / 2)); put(f'runner{s}', (L0 - .2, .10, .12), (0, .05, s * .55))
-        pts = [(-L0 / 2, .1), (L0 / 2, .1), (L1 / 2, H), (-L1 / 2, H)]; P = [o + M @ np.array([x, y, s * W / 2 + z]) for x, y in pts for z in (-t / 2, t / 2)]; R.hull(f'skip_side{s}', 'steel', P, look='skip_paint', thick=t)
-        for k in (-.8, 0, .8): put(f'rib{s}{k}', (.07, H - .2, .05), (k, H / 2 + .05, s * (W / 2 + .025)))
-        for k in (-1, 1): R.tube(f'skip_lug{s}{k}', 'steel', (o + M @ np.array([k * .75, .95, s * (W / 2 + .05)])).tolist(), (o + M @ np.array([k * .75, .95, s * (W / 2 + .17)])).tolist(), .035, .03, look='skip_paint')
-
-
-def barrier(R, id, x, z, yaw):
-    """Plastic pedestrian barrier, 2 x 1 m, on two feet."""
-    q = quat('y', yaw); s = []
-    for y, h in ((.90, .20), (.28, .16)): s.append(bx((1.96, h, .035), (0, y, 0)))
-    for sx in (-1, -.33, .33, 1): s.append(bx((.05, .86, .035), (sx * .955, .53, 0)))
-    for sx in (-1, 1): s.append(bx((.10, .06, .52), (sx * .80, .03, 0)))
-    R.prop(id, 'barrier', 'polymer', 11.5, [0, .48, 0], s, (x, ROAD + .0005, z), q)
-
-
-def loose(R):
-    skip(R, (-10.55, ROAD, -1.9), 90)
-    for i, (x, z, y) in enumerate(((-10.2, 12.9, 8), (-12.35, 13.1, -4), (-14.5, 12.8, 5), (-10.3, -12.9, -6), (-12.4, -13.1, 3), (-14.6, -12.7, -8))): barrier(R, f'barrier_{i}', x, z, y)
-    for i, (x, z) in enumerate(((-9.6, 1.0), (-11.8, 1.3), (-11.9, -4.4), (-9.7, -4.7))): R.prop(f'cone_{i}', 'cone', 'polymer', 4.3, [0, .16, 0], [bx((.42, .04, .42), (0, .02, 0)), cy(.11, .35, (0, .215, 0)), cy(.05, .34, (0, .57, 0))], (x, ROAD + .01, z), quat('y', 20 * i))
+META = dict(replaces=['pavement', 'kerb', 'road'], sound=dict(lo=[FAR, ROAD, -END], hi=[FX, 10.0, END], faces=['brick', 'brick', 'concrete', None, None, None], relief=.3))
 
 
 def build():
-    R = Room(); ground(R); terrace(R); opposite(R); furniture(R); loose(R); return R
+    R = Room(); ground(R); passage(R); terrace(R); opposite(R); things.build(R); return R

@@ -1,5 +1,6 @@
 import type { FrameInput, PersonView, RoomSpec, ScarView, ShardDef, WorldDefs } from '../render/frame';
 import { STRIDE } from '../render/frame';
+import { join, type Area, type Spawn } from '../world/area';
 import materialsText from '../../../spec/materials.json?raw';
 import roomText from '../../../spec/room.json?raw';
 import { VIEW, type Ask, type Cast, type Deed, type FromWorker, type Move, type Reply, type Setup, type ToWorker, type ViewName } from './protocol';
@@ -32,14 +33,14 @@ export class Game {
   private waiting: { yes: (r: Reply) => void; no: (e: Error) => void } | null = null;
   private last: ArrayBuffer | null = null;
 
-  private constructor(private readonly worker: Worker, readonly room: RoomSpec, readonly people: readonly Cast[], readonly step: number, readonly props: number[], readonly segments: number[][]) {
+  private constructor(private readonly worker: Worker, readonly room: RoomSpec, readonly areas: readonly Area[], readonly people: readonly Cast[], readonly step: number, readonly props: number[], readonly segments: number[][]) {
     this.kinds = GUNS.map((g) => ({ id: g.id, parts: g.parts.map((p) => p.node) }));
     // The renderer loads the guns that are named here before it opens. So far everyone holds a pistol.
     this.guns = this.kinds.slice(0, 1);
     this.gunSounds = [...new Map(GUNS.flatMap((g) => g.sounds).map((s) => [s.id, s])).values()].sort((a, b) => a.id - b.id);
     this.builds = people.map((p, id) => ({ id, ...(JSON.parse(p.def) as Build) }));
     this.world = {
-      materials: JSON.parse(materialsText), room, bodyMeshes: room.props.map((p) => p.mesh), people: people.map((p) => p.id),
+      materials: JSON.parse(materialsText), room, ...(areas.length && { areas }), bodyMeshes: [room, ...areas].flatMap((r) => r.props.map((p) => p.mesh)), people: people.map((p) => p.id),
       guns: this.guns, shardDefs: this.shapes,
     };
     worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
@@ -49,19 +50,19 @@ export class Game {
     };
   }
 
-  static async start(base: string, spots: readonly Spot[] | null, settle = 1.2, brain: string | null = null): Promise<Game> {
+  static async start(base: string, spots: readonly Spot[] | null, settle = 1.2, brain: string | null = null, areas: readonly Area[] = []): Promise<Game> {
     const room = JSON.parse(roomText) as RoomSpec & { spawns: { shooter: Spawn; people: Spawn[] } };
-    const { shooter, people } = room.spawns;
+    const { shooter, people } = areas.findLast((a) => a.spawns)?.spawns ?? room.spawns;
     const all: readonly Spot[] = spots ?? [{ id: 'shooter', at: shooter.pos, yaw: shooter.yaw, armed: 15 }, ...people.slice(0, 4).map((s, i) => ({ id: `p0${i + 1}`, at: s.pos, yaw: s.yaw }))];
     const cast = all.map(({ id, at = [0, 0, 0], yaw = 0, limp, armed, untaught }): Cast => ({ id, def: personFile(id), x: at[0], y: at[1], z: at[2], yaw, limp, armed, untaught }));
     const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-    const setup: Setup = { wasm: new URL(`${base}sim.wasm`, document.baseURI).href, materials: materialsText, room: roomText, people: cast, brain: brain && new URL(brain, document.baseURI).href, soft: new URL(`${base}people/soft/`, document.baseURI).href, settle };
+    const setup: Setup = { wasm: new URL(`${base}sim.wasm`, document.baseURI).href, materials: materialsText, room: areas.length ? JSON.stringify(join(room, areas)) : roomText, people: cast, brain: brain && new URL(brain, document.baseURI).href, soft: new URL(`${base}people/soft/`, document.baseURI).href, settle };
     const ready = await new Promise<{ step: number; props: number[]; segments: number[][] }>((yes, no) => {
       worker.onmessage = ({ data }: MessageEvent<FromWorker>) => { if ('ready' in data) yes(data.ready); else if ('failed' in data) no(new Error(data.failed)); };
       worker.onerror = (e) => no(new Error(e.message));
       worker.postMessage({ setup } satisfies ToWorker);
     });
-    return new Game(worker, room, cast, ready.step, ready.props, ready.segments);
+    return new Game(worker, room, areas, cast, ready.step, ready.props, ready.segments);
   }
 
   close(): void { this.worker.terminate(); }
@@ -121,4 +122,3 @@ const specs = import.meta.glob<GunFile>('../../../spec/{pistol,carbine,shotgun}.
 const GUNS = ['pistol', 'carbine', 'shotgun'].flatMap((id) => specs[`../../../spec/${id}.json`] ?? []);
 interface GunFile { id: string; parts: { node: string }[]; sounds: { id: number; name: string }[] }
 interface Build { height: number; mass: number; sex: 'm' | 'f' }
-interface Spawn { pos: [number, number, number]; yaw: number }
