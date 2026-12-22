@@ -60,7 +60,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   const matId = new Map(world.materials.map((m, i) => [m.id, i]));
   const id = (m: unknown) => matId.get(String(m)) ?? 0;
   const batches: Batch[] = [];
-  const [roomArt, propArt, light] = await Promise.all([loadGlb(`${base}room/room.glb`), loadGlb(`${base}room/props.glb`), loadBake(`${base}room/light/`)]);
+  const [roomArt, light, ...propArt] = await Promise.all([loadGlb(`${base}room/room.glb`), loadBake(`${base}room/light/`), loadGlb(`${base}room/props.glb`), ...(world.areas ?? []).map((a) => loadGlb(`${a.base}props.glb`))]);
   await ready;
   const textured = (root: THREE.Object3D | null) => !!root && meshes(root).some((m) => m.geometry.hasAttribute('uv'));
 
@@ -131,7 +131,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     ]);
   };
   for (const name of new Set(world.bodyMeshes)) {
-    const p = props.get(name), mat = p?.mat ?? 'steel', node = propArt?.getObjectByName(name);
+    const p = props.get(name), mat = p?.mat ?? 'steel', node = propArt.map((a) => a?.getObjectByName(name)).find(Boolean);
     const stand = propGeometry(p?.shapes ?? []);
     capsuleOf.set(name, capsule(stand));
     if (node && textured(node)) register([`body:${name}`], node, id(mat), Kind.Prop, () => Cls.Std);
