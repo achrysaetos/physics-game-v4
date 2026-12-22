@@ -10,7 +10,7 @@
 vec3 powder(int mat) {
   switch (mat) {
     case MAT_BRICK: return vec3(0.52, 0.235, 0.15);
-    case MAT_PLASTER: return vec3(0.76, 0.73, 0.67);
+    case MAT_PLASTER: return vec3(0.87, 0.855, 0.82);
     case MAT_DRYWALL: return vec3(0.80, 0.785, 0.75);
     case MAT_PINE: case MAT_PLY: return vec3(0.68, 0.51, 0.32);
     case MAT_TILE: return vec3(0.72, 0.60, 0.51);
