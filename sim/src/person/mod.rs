@@ -7,6 +7,7 @@ pub mod handle;
 pub mod escape;
 pub mod instinct;
 pub mod stagger;
+pub mod footing;
 pub mod mind;
 pub mod hands;
 pub mod harm;
