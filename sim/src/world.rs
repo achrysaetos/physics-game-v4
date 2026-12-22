@@ -54,6 +54,8 @@ pub struct World {
     parked: Vec<Pair>,
     pub people: Vec<Person>,
     pub guns: Vec<Gun>,
+    /// How far points are from the metal of each kind of gun, for skin that touches it.
+    pub fields: Vec<Option<std::sync::Arc<crate::gun::field::Field>>>,
     pub rounds: Vec<LooseRound>,
     pub mags: Vec<LooseMag>,
     /// Bodies that pass through each other for now: a hand and what it is closed round, a magazine at its well.
@@ -104,7 +106,7 @@ impl World {
         let mut w = World {
             tick: 0, rates: Rates::at(6000.0), gravity: v3(0.0, -G, 0.0), mats: Arc::new(mats),
             kin: vec![], bodies: vec![], colliders: vec![], joints: vec![], holds: vec![], pairs: vec![], parked: vec![], people: vec![],
-            guns: vec![], rounds: vec![], mags: vec![], apart: vec![],
+            guns: vec![], fields: vec![], rounds: vec![], mags: vec![], apart: vec![],
             bangs: vec![], events: vec![], record_events: true, rng: Rng::new(1), active: vec![], awake: vec![], awake_joints: vec![],
             statics: Arc::new(Grid::default()), sleepers: Arc::new(Grid::default()), movers: Arc::new(Grid::default()), tracking: false,
             grid_dirty: true, sleep_dirty: true, next_group: 1,
@@ -112,6 +114,14 @@ impl World {
         };
         w.add_body(0.0, V3::ZERO, M3::ZERO, V3::ZERO, Q::IDENTITY, Tag::Static);
         w
+    }
+
+    /// Learns how far points are from a kind of gun: the bytes of its `.field` file.
+    pub fn know(&mut self, kind: usize, field: &[u8]) -> bool {
+        let Some(f) = crate::gun::field::Field::read(field) else { return false };
+        if self.fields.len() <= kind { self.fields.resize(kind + 1, None); }
+        self.fields[kind] = Some(Arc::new(f));
+        true
     }
 
     pub fn time(&self) -> f64 { self.tick as f64 * self.rates.h }
@@ -738,6 +748,7 @@ impl World {
             for x in [k.x.x, k.x.y, k.x.z, k.q.x, k.q.y, k.q.z, k.q.w, k.v.x, k.v.y, k.v.z, k.w.x, k.w.y, k.w.z] { eat(x); }
         }
         for s in self.people.iter().filter_map(|p| p.soft.as_ref()) { s.eat(&mut eat); }
+        for f in self.people.iter().filter_map(|p| p.flesh.as_ref()) { f.eat(&mut eat); }
         h
     }
 }

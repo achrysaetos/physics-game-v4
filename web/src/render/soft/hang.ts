@@ -5,28 +5,41 @@ import hangFs from './hang.frag.glsl?raw';
 
 /** Vertices a row of the result, and how many rows of `uHang` that takes. */
 const WIDE = 2048, DEEP = 2;
-/** Nodes a person may have. */
-const NODES = 4096;
+/** Nodes a row of `uNodes`. */
+const NODES = 2048;
 
-/** How one drawn mesh hangs on the cage of its garment: eight nodes and weights a vertex. */
+/** How one drawn mesh hangs on the cage of its garment, or on the flesh under it: eight nodes and weights a vertex. */
 interface Sheet { mesh: string; vertices: number; first: number; node: Uint16Array; weight: Uint8Array }
-export type Hang = readonly Sheet[];
+/** What a person's meshes hang on, and how many nodes that is. */
+export interface Hang { sheets: readonly Sheet[]; nodes: number }
 
-/** Reads `people/soft/<id>.hang`, written by assets/people/build/soft.py. */
+/** Reads `people/soft/<id>.hang` and `.flesh`, written by soft.py and give.py in assets/people/build. The simulation sends the nodes of the clothes first. */
 export async function loadHang(url: string): Promise<Hang | null> {
+  const [cloth, flesh] = await Promise.all([open<{ sheets: { mesh: string; count: number; vertices: number }[] }>(`${url}.hang`), open<{ flesh: { count: number; hide: number }; vertices: number }>(`${url}.flesh`)]);
+  if (!cloth) return null;
+  let nodes = 0;
+  const sheets = cloth.head.sheets.map((s, k): Sheet => {
+    const first = nodes;
+    nodes += s.count;
+    return { mesh: s.mesh, vertices: s.vertices, first, node: cloth.halves(`${k}.node`), weight: cloth.bytes(`${k}.weight`) };
+  });
+  if (!flesh) return { sheets, nodes };
+  const { vertices, flesh: { count, hide } } = flesh.head, node = new Uint16Array(vertices * 8), weight = new Uint8Array(vertices * 8);
+  const on = flesh.halves('skin.node'), share = flesh.bytes('skin.share');
+  flesh.halves('skin.at').forEach((v, i) => { node.set(on.subarray(i * 4, i * 4 + 4), v * 8); weight.set(share.subarray(i * 4, i * 4 + 4), v * 8); });
+  sheets.push({ mesh: 'skin', vertices, first: nodes, node, weight });
+  return { sheets, nodes: nodes + count + hide };
+}
+
+async function open<H>(url: string) {
   const r = await fetch(url).catch(() => null);
   if (!r?.ok) return null;
   const b = await r.arrayBuffer(), text = new TextDecoder();
   if (b.byteLength < 8 || text.decode(new Uint8Array(b, 0, 4)) !== 'SOFT') return null;
   const n = new DataView(b).getUint32(4, true);
-  const head = JSON.parse(text.decode(new Uint8Array(b, 8, n))) as { sheets: { mesh: string; count: number; vertices: number }[]; places: Record<string, [number, number]> };
-  let first = 0;
-  return head.sheets.map((s, k) => {
-    const [at, len] = head.places[`${k}.node`]!, [from, size] = head.places[`${k}.weight`]!;
-    const sheet = { mesh: s.mesh, vertices: s.vertices, first, node: new Uint16Array(b, 8 + n + at, len), weight: new Uint8Array(b, 8 + n + from, size) };
-    first += s.count;
-    return sheet;
-  });
+  const head = JSON.parse(text.decode(new Uint8Array(b, 8, n))) as H & { places: Record<string, [number, number]> };
+  const place = (name: string) => { const [at, len] = head.places[name]!; return [b, 8 + n + at, len] as const; };
+  return { head, halves: (name: string) => new Uint16Array(...place(name)), bytes: (name: string) => new Uint8Array(...place(name)) };
 }
 
 /** Side of the tile assets/people/build/crease.py makes, m. */
@@ -51,6 +64,8 @@ export function tiles(g: THREE.BufferGeometry): readonly [number, number] {
 export class Drapery {
   readonly uniforms = { uSoft: u<THREE.Texture | null>(null), uSoftTurn: u<THREE.Texture | null>(null), uSoftWas: u<THREE.Texture | null>(null) };
   private readonly rows: { hang: number; person: number; first: number; count: number }[] = [];
+  /** Where in `nodes` each person's begin, how many there is room for, and how many the last picture had. */
+  private readonly room: { from: number; size: number; full: number }[] = [];
   private readonly binds = new Map<Sheet, number>();
   private readonly bindings: Sheet[] = [];
   private readonly on: { value: number }[] = [];
@@ -63,7 +78,8 @@ export class Drapery {
   private seen = false;
 
   /** A place for one person's mesh. Returns what its material needs. */
-  add(person: number, sheet: Sheet): { row: number; on: { value: number } } {
+  add(person: number, hung: Hang, sheet: Sheet): { row: number; on: { value: number } } {
+    this.room[person] ??= { from: this.room.reduce((n, r) => n + (r?.size ?? 0), 0), size: hung.nodes, full: 0 };
     let hang = this.binds.get(sheet);
     if (hang === undefined) { hang = this.deep; this.binds.set(sheet, hang); this.bindings.push(sheet); this.deep += Math.ceil(sheet.vertices / WIDE) * DEEP; }
     const row = this.rows.length;
@@ -72,21 +88,22 @@ export class Drapery {
   }
 
   clear(): void {
-    this.rows.length = this.bindings.length = this.on.length = 0; this.binds.clear(); this.deep = 0; this.seen = false;
+    this.rows.length = this.bindings.length = this.on.length = this.room.length = 0; this.binds.clear(); this.deep = 0; this.seen = false;
     this.now?.dispose(); this.was?.dispose(); this.nodeTexture?.dispose();
     this.pass = this.now = this.was = this.nodeTexture = null;
   }
 
-  private build(people: number): void {
+  private build(): void {
     const hang = new Uint32Array(WIDE * Math.max(this.deep, 1) * 4);
     for (const s of this.bindings) {
       const from = this.binds.get(s)! * WIDE * 4;
       for (let i = 0; i < s.node.length; i++) hang[from + i] = s.node[i]! | (s.weight[i]! << 16);
     }
     const rows = new Int32Array(this.rows.length * 4);
-    this.rows.forEach((r, i) => rows.set([r.hang, r.person, r.first, r.count], i * 4));
-    this.nodes = new Uint32Array(NODES * people * 4);
-    this.nodeTexture = whole(new THREE.DataTexture(this.nodes, NODES, people, THREE.RGBAIntegerFormat, THREE.UnsignedIntType), 'RGBA32UI');
+    this.rows.forEach((r, i) => rows.set([r.hang, r.person, this.room[r.person]!.from + r.first, r.count], i * 4));
+    const deep = Math.ceil(this.room.reduce((n, r) => n + (r?.size ?? 0), 0) / NODES);
+    this.nodes = new Uint32Array(NODES * deep * 4);
+    this.nodeTexture = whole(new THREE.DataTexture(this.nodes, NODES, deep, THREE.RGBAIntegerFormat, THREE.UnsignedIntType), 'RGBA32UI');
     const uniforms = {
       uHang: u(whole(new THREE.DataTexture(hang, WIDE, Math.max(this.deep, 1), THREE.RGBAIntegerFormat, THREE.UnsignedIntType), 'RGBA32UI')),
       uRows: u(whole(new THREE.DataTexture(rows, this.rows.length, 1, THREE.RGBAIntegerFormat, THREE.IntType), 'RGBA32I')), uNodes: u(this.nodeTexture),
@@ -98,17 +115,17 @@ export class Drapery {
 
   update(renderer: THREE.WebGLRenderer, people: readonly PersonView[], frozen: boolean): void {
     if (!this.rows.length) return;
-    if (!this.pass) this.build(people.length);
+    if (!this.pass) this.build();
     let any = false;
     people.forEach((p, i) => {
-      const s = p.soft, on = this.on[i];
-      if (!on) return;
-      const lively = !!s?.length;
-      if (!lively && on.value) this.nodes.fill(0, i * NODES * 4, (i + 1) * NODES * 4);
-      any ||= lively || on.value > 0;
-      on.value = lively ? 1 : 0;
-      if (!s?.length) return;
-      this.nodes.set(new Uint32Array(s.buffer, s.byteOffset, s.length), i * NODES * 4);
+      const s = p.soft, on = this.on[i], room = this.room[i];
+      if (!on || !room) return;
+      const full = Math.min((s?.length ?? 0) >> 2, room.size), from = room.from * 4;
+      if (s && full) this.nodes.set(new Uint32Array(s.buffer, s.byteOffset, full * 4), from);
+      if (full < room.full) this.nodes.fill(0, from + full * 4, from + room.full * 4);
+      any ||= full > 0 || on.value > 0;
+      on.value = full ? 1 : 0;
+      room.full = full;
     });
     const { uSoft, uSoftTurn, uSoftWas } = this.uniforms;
     if (any && !(frozen && this.seen)) {

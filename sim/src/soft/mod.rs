@@ -1,6 +1,7 @@
 //! Soft things on hard bones: clothes that lag, swing, slap and drape. See README.md.
 pub mod bones;
 pub mod cage;
+pub mod flesh;
 pub mod lanes;
 pub mod layer;
 
@@ -97,12 +98,10 @@ fn solids(p: &Person, w: &World) -> (Vec<Solid>, Vec<Solid>) {
 }
 
 pub fn step(w: &mut World) {
-    if w.tick % BRISK != 0 { return; }
     let mut people = std::mem::take(&mut w.people);
     for p in people.iter_mut() {
-        let Some(mut s) = p.soft.take() else { continue };
-        s.advance(p, w);
-        p.soft = Some(s);
+        if w.tick % BRISK == 0 { if let Some(mut s) = p.soft.take() { s.advance(p, w); p.soft = Some(s); } }
+        if let Some(mut f) = p.flesh.take() { f.advance(p, w); p.flesh = Some(f); }
     }
     w.people = people;
 }
@@ -239,12 +238,32 @@ fn lump(w: &World, body: u32) -> Lump {
     Lump::new(place(c.bc).into(), half, planes.iter().map(|&(n, d)| { let n = c.local.rotation * n; (n.into(), (d + n.dot(c.local.translation)) as f32) }).collect())
 }
 
+/// Every node of a person's clothes and skin, their number first: what `SOFT` in the view has for each.
+pub fn show(p: &Person, w: &World, o: &mut Vec<f32>) {
+    let at = o.len();
+    let Some(s) = &p.soft else { return o.push(0.0) };
+    s.show(p, w, o);
+    if let Some(f) = &p.flesh { o[at] += f.show(p, w, o) as f32; }
+}
+
+/// Reads a person's `.cage` or `.flesh` file.
 pub fn dress(w: &mut World, person: usize, file: &[u8]) -> bool {
-    let Some(mut cage) = Cage::read(file) else { return false };
+    let Some(mut cage) = Cage::read(file) else { return give(w, person, file) };
     let p = &w.people[person];
     let lumps: Vec<Lump> = (0..SEGS).map(|s| lump(w, p.seg[s])).collect();
     let twin = w.people.iter().filter_map(|p| p.soft.as_ref()).find(|s| s.cage.person == cage.person).map(|s| s.cage.clone());
     let cage = twin.unwrap_or_else(|| { cage.trim(|s, at| lumps[s].apart(at - p.def.joint(s).into())); Arc::new(cage) });
     w.people[person].soft = Some(Box::new(Soft::new(cage, lumps)));
+    true
+}
+
+fn give(w: &mut World, person: usize, file: &[u8]) -> bool {
+    let twin = w.people.iter().filter_map(|p| p.flesh.as_ref()).map(|f| f.give.clone()).find(|g| g.person == w.people[person].def.id);
+    let Some(g) = twin.or_else(|| {
+        let (mut g, def) = (flesh::Give::read(file)?, &w.people[person].def);
+        if let Some(h) = &mut g.hide { h.fit(&[0, 1].map(|s| def.hand(s).fingers.map(|f| f.map(|p| p + def.joint([crate::person::HAND_L, crate::person::HAND_R][s]))))); }
+        Some(Arc::new(g))
+    }) else { return false };
+    w.people[person].flesh = Some(Box::new(flesh::Flesh::new(g)));
     true
 }

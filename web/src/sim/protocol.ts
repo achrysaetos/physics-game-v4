@@ -19,8 +19,10 @@ export interface Setup {
   people: readonly Cast[];
   /** Weights of the balance controller, when there are any. */
   brain: string | null;
-  /** Folder of the clothes' cages, `<id>.cage`; without one the clothes stay as skinned. */
+  /** Folder of the clothes' cages, `<id>.cage`, and of what flesh hangs on, `<id>.flesh`; without one both stay as skinned. */
   soft: string | null;
+  /** The shape of each kind of gun, for skin that closes on it. */
+  fields: readonly string[];
   /** Seconds the room gets to come to rest before it is shown. */
   settle: number;
 }

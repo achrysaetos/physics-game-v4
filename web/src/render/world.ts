@@ -174,7 +174,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
 
   const specs = await Promise.all(world.people.map(personSpec));
   const art = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadGlb(`${base}people/${p}.glb`)] as const)));
-  const hangs = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadHang(`${base}people/soft/${p}.hang`)] as const)));
+  const hangs = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadHang(`${base}people/soft/${p}`)] as const)));
   const creases = await loadTexture(`${base}people/tex/crease.webp`, false);
   drapery.clear();
   const blood = new Map<number, BloodMesh[]>(), films: Loaded['films'] = [], folds: Loaded['folds'] = [];
@@ -208,8 +208,8 @@ function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, 
     if (material.userData.clear) { films.push({ geometry: g, person }); return []; }
     const surface: Surface = { ...surfaceOf(material, id(cls === Cls.Skin ? 'skin' : 'cloth'), cls), ...detail(material) };
     if (cls !== Cls.Eye && cls !== Cls.Hair) { surface.bleeds = true; blood.push({ geometry: g, skin: cls === Cls.Skin }); }
-    const sheet = hang?.find((s) => s.mesh === m.name && s.vertices === g.getAttribute('position').count);
-    if (sheet && creases) surface.soft = { ...drapery.add(person, sheet), crease: creases, tiles: tiles(g) };
+    const sheet = hang?.sheets.find((s) => s.mesh === m.name && s.vertices === g.getAttribute('position').count);
+    if (hang && sheet && creases) surface.soft = { ...drapery.add(person, hang, sheet), ...(cls === Cls.Skin ? {} : { cloth: { crease: creases, tiles: tiles(g) } }) };
     const drive = m.userData.drive as FoldDrive | undefined;
     if (drive) {
       const weights: number[] = new Array(16).fill(0);

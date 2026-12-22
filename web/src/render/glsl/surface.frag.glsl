@@ -60,6 +60,8 @@ uniform vec3 uDetailInfo;    // repeats per uv, strength
 //BLEED
 #ifdef SOFT
 in vec2 vCrease;
+#endif
+#ifdef CREASED
 uniform sampler2D uCrease;   // cloth pushed together along u: slopes, height
 uniform vec2 uCreaseScale;   // tiles per uv
 #endif
@@ -91,7 +93,7 @@ mat3 cotangentFrame(vec3 n, vec3 p, vec2 uv) {
   return mat3(t * m, s * m, n);
 }
 
-#ifdef SOFT
+#ifdef CREASED
 /** Slope along u and v, and depth, of the creases that cloth too long for its place makes. */
 vec3 creases(vec3 n, vec3 p, vec2 uv) {
   float much = length(vCrease);
@@ -159,6 +161,10 @@ void main() {
 #endif
   s.rough *= orm.g; s.metal *= orm.b;
 #endif
+#if defined(SOFT) && !defined(CREASED)
+  // Skin pressed on something hard loses its blood.
+  s.albedo *= mix(vec3(1.0), vec3(1.10, 1.22, 1.24), min(vCrease.x * 1.6, 1.0));
+#endif
   float angle = 0.0;
 #ifdef HAS_UV
   mat3 tbn = cotangentFrame(ng, vPos, vUv);
@@ -183,7 +189,7 @@ void main() {
     s.ao *= 1.0 - 0.5 * deep; s.albedo *= 1.0 - deep * vec3(0.22, 0.30, 0.32);
   }
   #endif
-  #ifdef SOFT
+  #ifdef CREASED
   vec3 crease = creases(normalize(vNormalLocal), vLocal, vUv);
   nt = vec3(nt.xy - crease.xy * nt.z, nt.z);
   s.ao *= 1.0 - 0.4 * saturate(crease.z);

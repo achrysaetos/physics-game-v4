@@ -53,7 +53,7 @@ export interface Surface {
   morph?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
   /** Blend targets of clothes: eight weights for the left half, eight for the right; normals follow positions in the texture. */
   /** Its place in the textures of `Drapery`. */
-  soft?: { row: number; on: THREE.IUniform<number>; crease: THREE.Texture; tiles: readonly [number, number] };
+  soft?: { row: number; on: THREE.IUniform<number>; cloth?: { crease: THREE.Texture; tiles: readonly [number, number] } };
   folds?: { texture: THREE.Texture; rows: number; weights: THREE.IUniform<number[]> };
   /** Clothes and skin of a person, which wounds and blood show on. */
   bleeds?: boolean;
@@ -125,7 +125,7 @@ export class SurfaceFactory {
     if (placement.kind === 'static') { defines.STATIC = ''; defines.MARKS_WORLD = ''; }
     if (placement.kind === 'instanced') { defines.INSTANCED = ''; if (placement.marks) defines.MARKS_BODY = ''; }
     if (placement.kind === 'slotted') { defines.INSTANCED = ''; defines.SLOTTED = ''; }
-    if (placement.kind === 'skinned') { defines.SKINNED = ''; if (s.morph) defines.MORPH = ''; if (s.folds) defines.FOLDS = ''; if (s.soft) defines.SOFT = ''; }
+    if (placement.kind === 'skinned') { defines.SKINNED = ''; if (s.morph) defines.MORPH = ''; if (s.folds) defines.FOLDS = ''; if (s.soft) defines.SOFT = ''; if (s.soft?.cloth) defines.CREASED = ''; }
     const vertexOnly = { ...defines };
     if (placement.kind === 'slotted' && placement.object !== Kind.Prop) defines.WALLED = '';
     if (s.normalMap && has('uv')) defines.NORMALMAP = '';
@@ -150,7 +150,8 @@ export class SurfaceFactory {
       uBase: base, uPerson: u(person), uKind: u(placement.kind === 'instanced' || placement.kind === 'slotted' ? placement.object : 0),
       uIndex: u(placement.kind === 'static' ? placement.id ?? 0 : 0), ...this.blood,
       ...(s.folds ? { uFolds: u(s.folds.texture), uFoldRows: u(s.folds.rows), uFoldWeight: s.folds.weights } : {}),
-      ...(s.soft ? { uSoftRow: u(s.soft.row), uSoftOn: s.soft.on, uCrease: u(s.soft.crease), uCreaseScale: u(new THREE.Vector2(...s.soft.tiles)) } : {}),
+      ...(s.soft ? { uSoftRow: u(s.soft.row), uSoftOn: s.soft.on } : {}),
+      ...(s.soft?.cloth ? { uCrease: u(s.soft.cloth.crease), uCreaseScale: u(new THREE.Vector2(...s.soft.cloth.tiles)) } : {}),
       uMorph: u(s.morph?.texture ?? null), uMorphRows: u(s.morph?.rows ?? 0), uMorphWeight: s.morph?.weights ?? u([0, 0, 0, 0, 0, 0, 0, 0]),
       ...(s.cutPlane ? { uCut: s.cutPlane, uCutWith: s.cutPlane } : s.cut ? { uCut: this.cutPlanes[s.cut], uCutWith: this.cutPlanes[s.cutWith ?? s.cut] } : {}),
     };
