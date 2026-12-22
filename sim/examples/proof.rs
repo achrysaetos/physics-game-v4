@@ -1,5 +1,5 @@
 //! proof POLICY OUT [part ...]: puts all five people through the balance tests in the game's own world, films
-//! them and prints what was measured. Parts: shoves, quiet, life, falls, hurt. Films show one person; WHO=p02 picks who.
+//! them and prints what was measured. Parts: shoves, quiet, life, falls, hurt, walls. Films show one person; WHO=p02 picks who.
 use sim::film::*;
 use sim::math::*;
 use sim::person::{self, *};
@@ -30,7 +30,9 @@ enum Cue {
 use Cue::*;
 
 #[derive(Clone)]
-struct Scene { name: String, who: String, secs: f64, cues: Vec<(f64, Cue)>, from: f64, yaw: f64 }
+struct Scene { name: String, who: String, secs: f64, cues: Vec<(f64, Cue)>, from: f64, yaw: f64,
+    /// Direction to a wall, as for shoves, and its distance from the middle of the body.
+    wall: Option<(f64, f64)> }
 
 #[derive(Default, Clone, Debug)]
 struct Out { sway: f64, slip: f64, react: f64, steps: u32, fell: f64, head: f64, moved: f64, knee: f64, shake: f64, speed: V3, path: f64, off: f64, lying: f64, hip: f64 }
@@ -43,6 +45,7 @@ fn run(pol: &Option<Brain>, s: &Scene, film: bool) -> (Out, Vec<Vec<u8>>) {
     w.record_events = false;
     let c = w.mat("concrete");
     w.add_static_box(v3(20.0, 0.1, 20.0), v3(0.0, -0.1, 0.0), Q::IDENTITY, c);
+    if let Some((from, d)) = s.wall { let (a, r) = (from + s.yaw, d + 0.1); w.add_static_box(v3(2.0, 1.4, 0.1), v3(sin(a) * r, 1.4, cos(a) * r), rot_y(a), c); }
     let id = person::spawn(&mut w, Arc::new(def), V3::ZERO, s.yaw);
     w.people[id].set_brain(pol.clone());
     let first = s.cues.iter().find(|c| matches!(c.1, Shove(..) | Weaken(..) | Fade(..))).map_or(s.secs, |c| c.0);
@@ -78,6 +81,13 @@ fn run(pol: &Option<Brain>, s: &Scene, film: bool) -> (Out, Vec<Vec<u8>>) {
             f.look = v3(c.x, 0.8, c.z);
             f.eye = f.look + v3(3.6, 1.0, 2.6);
             f.begin();
+            if let Some((from, d)) = s.wall {
+                let a = from + s.yaw;
+                let (n, u) = (v3(sin(a), 0.0, cos(a)) * d, v3(cos(a), 0.0, -sin(a)));
+                let mut strip = |a: V3, b: V3, side: V3| for t in [[a - side, b - side, b + side], [a - side, b + side, a + side]] { f.tri(t, [0.45, 0.47, 0.52], false, 1.0); };
+                for i in -4..=4 { let x = n + u * (i as f64 * 0.5); strip(x, x + v3(0.0, 2.2, 0.0), u * 0.012); }
+                for i in 0..5 { let y = v3(0.0, 0.55 * i as f64, 0.0); strip(n - u * 2.0 + y, n + u * 2.0 + y, v3(0.0, 0.012, 0.0)); }
+            }
             f.person(&w, &w.people[id], &tris);
             for &(end, force, seg) in &pushes { if t < end + 0.1 { let at = w.origin(w.people[id].seg[seg]) + v3(0.0, 0.1, 0.0); let d = force.normalize(); f.arrow(at - d * 0.85, d * 0.6, [0.9, 0.1, 0.1]); } }
             frames.push(f.frame().to_vec());
@@ -178,7 +188,7 @@ fn main() {
     let star = std::env::var("WHO").unwrap_or("p01".into());
     let part = |s: &str| a.len() < 4 || a[3..].iter().any(|x| x == s);
     let people = ["p01", "p02", "p03", "p04", "p05"];
-    let scene = |name: &str, who: &str, secs: f64, from: f64, cues: Vec<(f64, Cue)>| Scene { name: name.into(), who: who.into(), secs, cues, from, yaw: 0.0 };
+    let scene = |name: &str, who: &str, secs: f64, from: f64, cues: Vec<(f64, Cue)>| Scene { name: name.into(), who: who.into(), secs, cues, from, yaw: 0.0, wall: None };
     std::fs::create_dir_all(&a[2]).unwrap();
     let mm = |x: f64| x * 1000.0;
 
@@ -239,6 +249,17 @@ fn main() {
             scene("left leg gone", who, 7.0, 0.7, vec![(1.0, Weaken(LEFT_LEG, 0.0))]),
             scene("left thigh weak", who, 7.0, 0.7, vec![(1.0, Weaken(14..15, 0.15))]),
             scene("leg lost walking", who, 7.0, 0.7, vec![(1.0, Walk(1.2, 0.0)), (2.8, Weaken(LEFT_LEG, 0.05)), (4.0, Walk(0.0, 0.0))]),
+        ]), 3, 12);
+    }
+    if part("walls") {
+        let by = |name: &str, who: &str, secs: f64, wall: (f64, f64), cues| Scene { wall: Some(wall), ..scene(name, who, secs, 0.7, cues) };
+        table("walls", each(&|who| vec![
+            by("fades, wall behind", who, 8.0, (PI, 0.22), vec![(1.0, Fade(0.0, 3.0))]),
+            by("legs go, behind", who, 8.0, (PI, 0.30), vec![(1.0, Weaken(13..21, 0.12))]),
+            by("legs go, left", who, 8.0, (PI / 2.0, 0.40), vec![(1.0, Weaken(13..21, 0.12))]),
+            by("left leg, behind", who, 8.0, (PI, 0.45), vec![(1.0, Weaken(LEFT_LEG, 0.0))]),
+            by("shoved into it", who, 8.0, (PI, 0.60), vec![(1.0, Shove(0.0, 110.0, 0.15, CHEST))]),
+            by("limp, in front", who, 8.0, (0.0, 0.35), vec![(1.0, Fade(0.0, 1.0))]),
         ]), 3, 12);
     }
 }
