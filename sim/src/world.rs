@@ -131,7 +131,7 @@ impl World {
             ii: rot * inv * rot.transpose(), rot, f: V3::ZERO, t: V3::ZERO,
         });
         self.bodies.push(Body {
-            m, inertia, inv_inertia: inv, com, tag, awake: dynamic, can_sleep: true, still: 0.0, was: (V3::ZERO, Q::IDENTITY), group: 0,
+            m, inertia, inv_inertia: inv, com, tag, awake: dynamic, can_sleep: true, still: 0.0, slow: false, was: (V3::ZERO, Q::IDENTITY), group: 0,
             colliders: vec![], alive: true, lin_damp: 0.0, ang_damp: 0.0,
         });
         self.sleep_dirty = true;
@@ -146,7 +146,7 @@ impl World {
         let verts = shape.as_convex_polyhedron().map(|c| Arc::new(c.points().to_vec()));
         let planes = shape.as_convex_polyhedron().map(|c| Arc::new(c.faces().iter().map(|f| (f.normal, f.normal.dot(c.points()[c.vertices_adj_to_face()[f.first_vertex_or_edge as usize] as usize]))).collect::<Vec<_>>()));
         let bb = shape.compute_local_aabb();
-        self.colliders.push(Collider { body, shape, local, mat, layer, mask, round: None, half, verts, bc: bb.center(), bh: bb.half_extents(), fibre: V3::ZERO, planes, ghost: false, alive: true });
+        self.colliders.push(Collider { body, shape, local, mat, layer, mask, round: None, half, verts, bc: bb.center(), bh: bb.half_extents(), fibre: V3::ZERO, planes, firm: 1.0, ghost: false, alive: true });
         let id = (self.colliders.len() - 1) as u32;
         self.bodies[body as usize].colliders.push(id);
         if body == 0 { self.grid_dirty = true } else { self.sleep_dirty = true }
@@ -608,9 +608,11 @@ impl World {
             // Flesh creeps and small limbs tremble a little on their joint limits; metal must be stiller.
             let (far, twist) = if let Tag::Segment { .. } = bd.tag { (0.002f64, 2.0e-4) } else { (0.0012, 3.0e-5) };
             let quiet = bd.can_sleep && (k.x - bd.was.0).length_squared() < far * far && turned < twist;
-            if quiet { bd.still += dt } else { bd.still = 0.0; bd.was = (k.x, k.q); }
+            if quiet { bd.still += dt } else { bd.slow = bd.still >= 0.5; bd.still = 0.0; bd.was = (k.x, k.q); }
+            // Slack flesh swallows a small tremble instead of handing it on from joint to joint.
+            if let Tag::Segment { .. } = bd.tag { let d = if quiet && bd.still > 0.1 { 8.0 } else { 0.0 }; bd.lin_damp = d; bd.ang_damp = d; }
             let r = find(&mut root, b) as usize;
-            if !heavy[r] || bd.m > 0.05 { least[r] = least[r].min(bd.still); }
+            if !heavy[r] || bd.m > 0.05 { least[r] = least[r].min(bd.still + if bd.slow { 0.5 } else { 0.0 }); }
         }
         let mut done: Vec<u32> = vec![];
         for r in 0..n { if least[r].is_finite() && least[r] > 0.5 { done.push(r as u32); } }

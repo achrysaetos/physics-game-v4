@@ -1,5 +1,5 @@
 //! What a person does with a pistol: hold it, shoot it, feed it, clear it, drop it. Every number is measured on the gun.
-use gunmech::{Magazine, Pistol, Round, Spec};
+use gunmech::{AnyMagazine, Magazine, Mechanism, Pistol, Round, Spec};
 use sim::gun;
 use sim::math::*;
 use sim::person::{self, shooter::{self, Act, Order}, *};
@@ -18,7 +18,7 @@ impl Range {
         let s = Arc::new(Spec::pistol());
         let mech = Pistol::new(s.clone(), 1).with_magazine(Magazine::loaded(&s, rounds, 1)).with_chambered(Round::live(0.3)).with_hammer_cocked();
         let g = gun::add(&mut w, mech, v3(0.0, 1.5, 0.5), Q::IDENTITY);
-        gun::add_magazine(&mut w, s.clone(), Magazine::loaded(&s, 16, 5), v3(1.0, 0.5, 0.0), Q::IDENTITY);
+        gun::add_magazine(&mut w, AnyMagazine::loaded(0, 16, 5), v3(1.0, 0.5, 0.0), Q::IDENTITY);
         let order = Order::at(v3(0.0, 1.45, 7.0), 1.0);
         shooter::arm(&mut w, me, g, &[0], order);
         let mut r = Range { w, me, g, order };
@@ -101,7 +101,7 @@ fn a_fast_pair_climbs_and_comes_back() {
 fn shoots_dry_and_reloads() {
     let mut r = Range::new(1);
     r.shoot(&[0.2, 0.5], 1.0, |_, _| {});
-    assert!(r.w.guns[0].fired == 2 && r.w.guns[0].mech.slide_locked());
+    assert!(r.w.guns[0].fired == 2 && r.w.guns[0].mech.locked_open());
     r.ask(Act::Ready);
     let took = r.done(4.0);
     println!("reloaded in {took:.2} s");

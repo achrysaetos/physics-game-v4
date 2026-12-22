@@ -1,5 +1,6 @@
 //! Aiming: where the bore should point now, how the gun is held out toward the target, what the eyes correct, and the
 //! small errors a living body never loses.
+use crate::gun::gunmech::Mechanism;
 use super::handle::On;
 use super::hands::*;
 use super::shooter::*;

@@ -26,7 +26,7 @@ struct Shot {
 }
 
 /// Squeeze over 60 ms, then let go.
-fn shoot(rig: &mut Rig, seconds: f64) -> Shot {
+fn shoot(rig: &mut Rig<Pistol>, seconds: f64) -> Shot {
     let mut s = Shot::default();
     let mut at = 0.0;
     rig.run(seconds, |r, o, t| {
@@ -52,7 +52,7 @@ fn shoot(rig: &mut Rig, seconds: f64) -> Shot {
     s
 }
 
-fn string(hold: Hold, seed: u64) -> (usize, Rig, Vec<Shot>) {
+fn string(hold: Hold, seed: u64) -> (usize, Rig<Pistol>, Vec<Shot>) {
     let mut rig = Rig::new(ready(16, seed), hold);
     rig.run(0.05, |_, _, _| {});
     let mut shots = Vec::new();
@@ -62,7 +62,7 @@ fn string(hold: Hold, seed: u64) -> (usize, Rig, Vec<Shot>) {
             break;
         }
         shots.push(s);
-        if rig.gun.slide_locked() || !rig.gun.in_battery() || rig.gun.chambered().is_none_or(|r| r.spent) {
+        if rig.gun.locked_open() || !rig.gun.in_battery() || rig.gun.chambered().is_none_or(|r| r.spent) {
             break;
         }
     }
@@ -92,7 +92,7 @@ fn full_magazine_runs_to_slide_lock() {
         for hold in [Hold::FIRM, Hold::RELAXED] {
             let (n, rig, shots) = string(hold, seed);
             assert_eq!(n, 17, "seed {seed}");
-            assert!(rig.gun.slide_locked(), "seed {seed} did not lock open");
+            assert!(rig.gun.locked_open(), "seed {seed} did not lock open");
             assert_eq!(rig.gun.rounds().count(), 0);
             assert!(shots.iter().all(|s| s.thrown.len() == 1 && s.thrown[0].0.spent), "every shot throws its own case");
             assert!(shots.iter().all(|s| s.thrown[0].1.x < -0.5), "cases leave to the right");
@@ -126,7 +126,7 @@ fn momentum_of_gun_balances_bullet_and_gas() {
     rig.gravity = DVec3::ZERO;
     rig.run(0.01, |_, _, _| {});
     let s = rig.gun.spec.clone();
-    let centre = |r: &Rig| r.pos + r.rot * r.gun.mass_props().com;
+    let centre = |r: &Rig<Pistol>| r.pos + r.rot * r.gun.mass_props().com;
     let mut was = centre(&rig);
     let mut out: Option<Muzzle> = None;
     let mut pushed = DVec3::ZERO;
@@ -189,7 +189,7 @@ fn a_clamped_gun_passes_on_every_newton_second() {
 
 #[test]
 fn a_loose_hold_jams_and_a_firm_one_does_not() {
-    let jams = |hold: Hold| (1..=8).filter(|&seed| !string(hold, seed).1.gun.slide_locked()).count();
+    let jams = |hold: Hold| (1..=8).filter(|&seed| !string(hold, seed).1.gun.locked_open()).count();
     assert_eq!(jams(Hold::FIRM), 0);
     let limp = jams(Hold::LIMP);
     assert!(limp >= 6, "only {limp} of 8 limp magazines jammed");
@@ -214,7 +214,7 @@ fn a_loose_hold_robs_the_slide() {
 }
 
 fn trail(gun: &Pistol) -> Vec<u64> {
-    let mut v: Vec<u64> = Part::ALL.iter().filter_map(|&p| gun.part_pose(p)).flat_map(|(p, q)| [p.x, p.y, p.z, q.x, q.y, q.z, q.w]).map(f64::to_bits).collect();
+    let mut v: Vec<u64> = Pistol::PARTS.iter().filter_map(|&p| gun.part_pose(p)).flat_map(|(p, q)| [p.x, p.y, p.z, q.x, q.y, q.z, q.w]).map(f64::to_bits).collect();
     v.extend(gun.rounds().flat_map(|(_, p, q)| [p.x, p.y, p.z, q.x]).map(f64::to_bits));
     v
 }
@@ -289,7 +289,7 @@ fn a_held_trigger_fires_once_and_resets_on_release() {
 }
 
 /// Pull the slide back by hand against its spring, then let it go.
-fn rack(rig: &mut Rig) {
+fn rack(rig: &mut Rig<Pistol>) {
     let grab = DVec3::new(0.0, 0.004, -0.045);
     rig.run(0.25, |r, _, _| {
         let (z, v) = r.gun.slide();
@@ -325,7 +325,7 @@ fn racking_loads_the_chamber_and_throws_a_live_round() {
 #[test]
 fn reload_from_lock() {
     let (_, mut rig, _) = string(Hold::FIRM, 2);
-    assert!(rig.gun.slide_locked());
+    assert!(rig.gun.locked_open());
     let s = rig.gun.spec.clone();
 
     let mut fell = None;
@@ -339,7 +339,7 @@ fn reload_from_lock() {
     let fell = fell.expect("the magazine drops free");
     assert_eq!(fell.what.count(), 0);
     assert!(fell.vel.dot(s.magazine.axis) > 0.3, "{:?}", fell.vel);
-    assert!(rig.gun.magazine().is_none() && rig.gun.slide_locked());
+    assert!(rig.gun.magazine().is_none() && rig.gun.locked_open());
 
     let deep = s.magazine.well_length - 0.006;
     let full = Magazine::loaded(&s, 16, 7);
@@ -355,12 +355,12 @@ fn reload_from_lock() {
     rig.touch.magazine = DVec3::ZERO;
     rig.run(0.05, |_, _, _| {});
     assert!(latched && rig.gun.magazine_travel().unwrap().2, "{:?}", rig.gun.magazine_travel());
-    assert!(rig.gun.slide_locked(), "still open");
+    assert!(rig.gun.locked_open(), "still open");
 
     rig.touch.slide_stop = 35.0;
     rig.run(0.2, |_, _, _| {});
     rig.touch.slide_stop = 0.0;
-    assert!(rig.gun.in_battery() && !rig.gun.slide_locked());
+    assert!(rig.gun.in_battery() && !rig.gun.locked_open());
     assert_eq!(rig.gun.chambered().map(|r| r.spent), Some(false));
     assert_eq!(rig.gun.magazine().unwrap().count(), 15);
     assert!(shoot(&mut rig, 0.2).fired.is_some());
@@ -474,12 +474,14 @@ fn the_spec_lists_the_parts_and_sounds_the_code_uses() {
     let s = spec();
     let j = Json::parse(PISTOL_JSON);
     let texts = |list: &str, key: &str| -> Vec<String> { j.list(list).iter().map(|e| e.text(key).to_string()).collect() };
-    assert_eq!(texts("parts", "id"), Part::ALL.iter().map(|p| p.name()).collect::<Vec<_>>());
-    assert_eq!(texts("sounds", "name"), Hit::ALL.iter().map(|h| h.name()).collect::<Vec<_>>());
-    assert_eq!(texts("sounds", "part"), Hit::ALL.iter().map(|h| h.part().name()).collect::<Vec<_>>());
+    assert_eq!(texts("parts", "id"), Pistol::PARTS.iter().map(|p| p.name()).collect::<Vec<_>>());
+    for e in j.list("sounds") {
+        let hit = Hit::ALL[e.num("id") as usize];
+        assert_eq!((hit.name(), hit.part().name()), (e.text("name"), e.text("part")));
+    }
 
     let gun = Pistol::new(s.clone(), 1).with_magazine(Magazine::empty(&s));
-    for (e, &part) in j.list("parts").iter().zip(Part::ALL) {
+    for (e, &part) in j.list("parts").iter().zip(Pistol::PARTS) {
         if e.has("origin") {
             let o = e.nums("origin");
             let at = gun.part_pose(part).unwrap().0;

@@ -1,6 +1,7 @@
 //! One cartridge or empty case. Planar in the gun's fore-aft plane until the
 //! ejector hits it, a full 3D body after that.
 
+use crate::core::{Inputs, Loose};
 use crate::events::{Hit, Hits, H};
 use crate::spec::Cartridge;
 use glam::{DMat3, DQuat, DVec2, DVec3};
@@ -69,6 +70,8 @@ pub(crate) struct Cart {
     /// Which column of the magazine it stands in, -1 or 1.
     pub side: f64,
     pub x: f64,
+    /// How far the nose points to the left, for a round on its way to the bore's line.
+    pub yaw: f64,
     pub c: DVec2,
     pub a: DVec2,
     pub v: DVec2,
@@ -110,6 +113,7 @@ impl Cart {
             com: 0.0,
             side,
             x: 0.0,
+            yaw: 0.0,
             c: head,
             a,
             v: DVec2::ZERO,
@@ -199,14 +203,21 @@ impl Cart {
         let roll = DQuat::from_rotation_z(self.round.roll);
         match &self.fly {
             Some(f) => (f.pos - f.rot * DVec3::new(0.0, 0.0, self.com), f.rot * roll),
-            None => (at_x(self.x, self.head()), pitch(self.a) * roll),
+            None => (at_x(self.x - self.yaw * self.com, self.head()), DQuat::from_rotation_y(self.yaw) * pitch(self.a) * roll),
         }
+    }
+
+    /// Hand a flying cartridge over to the world outside.
+    pub fn leave(&self, inp: &Inputs) -> Loose<Round> {
+        let f = self.fly.unwrap();
+        let (pos, rot) = self.pose();
+        Loose { what: self.round, pos, rot, vel: inp.lin + inp.ang.cross(f.pos) + f.vel, ang: inp.ang + f.ang }
     }
 
     pub fn take_off(&mut self) {
         self.fly = Some(Flight {
             pos: at_x(self.x, self.c),
-            rot: pitch(self.a),
+            rot: DQuat::from_rotation_y(self.yaw) * pitch(self.a),
             vel: at_x(0.0, self.v),
             ang: DVec3::new(-self.w, 0.0, 0.0),
             time: 0.0,
@@ -214,10 +225,10 @@ impl Cart {
     }
 }
 
-/// Coulomb friction, viscous below a crawl so that it never overshoots.
+/// Coulomb friction, viscous below a crawl. Eight of them on one body still do not overshoot.
 #[inline(always)]
 pub(crate) fn slip(v: f64, limit: f64, meff: f64) -> f64 {
-    let c = (limit / 0.01).min(0.4 * meff / H);
+    let c = (limit / 0.01).min(0.22 * meff / H);
     (c * v).clamp(-limit, limit)
 }
 
@@ -234,8 +245,12 @@ pub(crate) fn radius(s: &Cartridge, spent: bool, t: f64) -> f64 {
     if t <= s.case_length {
         if t > s.rim_t && t < s.groove_z {
             s.groove_r
+        } else if t <= s.shoulder_z {
+            s.body_r + (s.shoulder_r - s.body_r) * (t / s.shoulder_z)
+        } else if t < s.neck_z {
+            s.shoulder_r + (s.mouth_r - s.shoulder_r) * (t - s.shoulder_z) / (s.neck_z - s.shoulder_z)
         } else {
-            s.body_r + (s.mouth_r - s.body_r) * (t / s.case_length)
+            s.mouth_r
         }
     } else if spent {
         0.0

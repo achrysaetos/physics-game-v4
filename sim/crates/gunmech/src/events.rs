@@ -4,7 +4,7 @@ use glam::DVec3;
 
 macro_rules! hits {
     ($($id:ident = $name:literal, $part:ident, $k:literal, $e:literal, $v:literal;)*) => {
-        /// Contact id. The discriminant is the `id` in `spec/pistol.json` under `sounds`.
+        /// Contact id. The discriminant is the `id` under `sounds` in every gun's spec.
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]
         #[repr(u8)]
         pub enum Hit { $($id),* }
@@ -58,11 +58,39 @@ hits! {
     RoundRattle = "rounds_rattle", Magazine, 4.0e6, 0.25, 0.35;
     SearTab = "trigger_bar_sear", TriggerBar, 3.0e7, 0.0, 0.1;
     BarHammer = "trigger_bar_hammer", TriggerBar, 3.0e7, 0.0, 0.1;
+    CarrierHome = "carrier_battery", Carrier, 2.5e8, 0.18, 0.1;
+    CamPin = "bolt_cam", Bolt, 6.0e7, 0.15, 0.25;
+    CarrierBolt = "carrier_bolt", Carrier, 1.5e8, 0.2, 0.2;
+    BoltLugs = "bolt_lugs", Bolt, 8.0e8, 0.2, 0.2;
+    BoltHome = "bolt_home", Bolt, 2.0e8, 0.15, 0.2;
+    BoltTurn = "bolt_turn", Bolt, 4.0e7, 0.1, 0.4;
+    BoltGuide = "bolt_guide", Bolt, 4.0e7, 0.1, 0.5;
+    PistonCarrier = "piston_carrier", Piston, 1.2e8, 0.35, 0.2;
+    PistonRear = "piston_rear_stop", Piston, 8.0e7, 0.2, 0.2;
+    PistonHome = "piston_front_stop", Piston, 8.0e7, 0.2, 0.15;
+    GasVent = "gas_vent", Piston, 1.0, 0.0, 0.0;
+    BufferCarrier = "buffer_carrier", Buffer, 1.0e8, 0.3, 0.15;
+    BufferRear = "buffer_rear_stop", Buffer, 1.6e6, 0.25, 0.05;
+    BufferWeight = "buffer_weights", Buffer, 8.0e6, 0.15, 0.3;
+    HammerDisc = "hammer_disconnector", Disconnector, 3.0e7, 0.1, 0.1;
+    DiscRest = "disconnector_rest", Disconnector, 2.0e7, 0.1, 0.2;
+    Safety = "safety_stop", Safety, 2.0e7, 0.1, 0.03;
+    BoltCatch = "bolt_on_catch", BoltCatch, 8.0e7, 0.2, 0.05;
+    CatchUp = "bolt_catch_up", BoltCatch, 2.0e7, 0.2, 0.15;
+    CatchDown = "bolt_catch_down", BoltCatch, 2.0e7, 0.2, 0.1;
+    FollowerCatch = "follower_bolt_catch", Follower, 4.0e6, 0.2, 0.1;
+    HandleFront = "handle_front_stop", Handle, 4.0e7, 0.2, 0.05;
+    HandleRear = "handle_rear_stop", Handle, 4.0e7, 0.2, 0.05;
+    HandleCarrier = "handle_carrier", Handle, 3.0e7, 0.2, 0.1;
+    HandleLatch = "handle_latch", HandleLatch, 2.0e7, 0.15, 0.05;
+    CoverLatch = "cover_latch", Cover, 1.0e7, 0.1, 0.0;
+    CoverOpen = "cover_open", Cover, 5.0e6, 0.3, 0.05;
+    EjectorStop = "ejector_stop", Ejector, 1.0e7, 0.2, 0.4;
 }
 
 macro_rules! parts {
     ($($id:ident = $name:literal),* $(,)?) => {
-        /// Index into `parts` of `spec/pistol.json` and of the `guns[i]` view after the frame.
+        /// Every part any gun has. A gun lists its own in `PARTS`, in the order of `parts` in its spec.
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]
         #[repr(u8)]
         pub enum Part { $($id),* }
@@ -79,6 +107,9 @@ parts! {
     Trigger = "trigger", TriggerBar = "trigger_bar", FiringPin = "firing_pin", Extractor = "extractor",
     Ejector = "ejector", SlideStop = "slide_stop", Decocker = "decocker", MagCatch = "mag_catch",
     Magazine = "magazine", Follower = "follower", MagSpring = "mag_spring",
+    Carrier = "carrier", Bolt = "bolt", Buffer = "buffer", BufferSpring = "buffer_spring",
+    Piston = "piston", PistonSpring = "piston_spring", Safety = "safety", BoltCatch = "bolt_catch",
+    Handle = "handle", HandleLatch = "handle_latch", Cover = "cover",
 }
 
 #[derive(Clone, Copy, Debug)]

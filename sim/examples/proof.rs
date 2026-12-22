@@ -2,7 +2,6 @@
 //! them and prints what was measured. Parts: shoves, quiet, life, falls, hurt. Films show one person; WHO=p02 picks who.
 use sim::film::*;
 use sim::math::*;
-use sim::person::policy::Policy;
 use sim::person::{self, *};
 use sim::world::*;
 use std::io::Write;
@@ -36,7 +35,7 @@ struct Scene { name: String, who: String, secs: f64, cues: Vec<(f64, Cue)>, from
 #[derive(Default, Clone, Debug)]
 struct Out { sway: f64, slip: f64, react: f64, steps: u32, fell: f64, head: f64, moved: f64, knee: f64, shake: f64, speed: V3, path: f64, off: f64, lying: f64, hip: f64 }
 
-fn run(pol: &Option<Arc<Policy>>, s: &Scene, film: bool) -> (Out, Vec<Vec<u8>>) {
+fn run(pol: &Option<Brain>, s: &Scene, film: bool) -> (Out, Vec<Vec<u8>>) {
     let def: PersonDef = serde_json::from_slice(&std::fs::read(format!("{}/../spec/people/{}.json", env!("CARGO_MANIFEST_DIR"), s.who)).unwrap()).unwrap();
     let tris: Vec<Vec<[usize; 3]>> = (0..SEGS).map(|i| faces(&def.hulls[NAMES[i]].iter().map(|p| arr(*p)).collect::<Vec<_>>())).collect();
     let mut w = World::new(serde_json::from_str(include_str!("../../spec/materials.json")).unwrap());
@@ -45,7 +44,7 @@ fn run(pol: &Option<Arc<Policy>>, s: &Scene, film: bool) -> (Out, Vec<Vec<u8>>) 
     let c = w.mat("concrete");
     w.add_static_box(v3(20.0, 0.1, 20.0), v3(0.0, -0.1, 0.0), Q::IDENTITY, c);
     let id = person::spawn(&mut w, Arc::new(def), V3::ZERO, s.yaw);
-    w.people[id].policy = pol.clone();
+    w.people[id].set_brain(pol.clone());
     let first = s.cues.iter().find(|c| matches!(c.1, Shove(..) | Weaken(..) | Fade(..))).map_or(s.secs, |c| c.0);
     let (mut ahead, mut left, mut rate, mut fade, mut pushes) = (0.0, 0.0, 0.0, None, vec![]);
     let mut f = Film::new(CW, CH, V3::ZERO, V3::ZERO, 0.55);
@@ -59,7 +58,7 @@ fn run(pol: &Option<Arc<Policy>>, s: &Scene, film: bool) -> (Out, Vec<Vec<u8>>) 
         let t = i as f64 / HZ;
         while next < s.cues.len() && s.cues[next].0 <= t {
             match s.cues[next].1.clone() {
-                Walk(a, l) => { ahead = a; left = l; }
+                Walk(a, l) => { ahead = a; left = l; if a == 0.0 && l == 0.0 { let (c, v) = w.people[id].com(&w); w.people[id].cmd.anchor = [c.x + 0.35 * v.x, c.z + 0.35 * v.z]; } }
                 Turn(r) => rate = r,
                 Crouch(c) => w.people[id].cmd.crouch = c,
                 Shove(from, j, dur, seg) => { let d = from + s.yaw; pushes.push((t + dur, v3(-sin(d), 0.0, -cos(d)) * (j / dur), seg)); }
@@ -159,7 +158,7 @@ fn show(path: &str, reel: &[Vec<Vec<u8>>], cols: usize, stills: usize) {
 }
 
 /// Runs every scene on all cores, filming those `film` picks. Results keep their order.
-fn all(pol: &Option<Arc<Policy>>, scenes: &[Scene], film: impl Fn(&Scene) -> bool + Sync) -> Vec<(Out, Vec<Vec<u8>>)> {
+fn all(pol: &Option<Brain>, scenes: &[Scene], film: impl Fn(&Scene) -> bool + Sync) -> Vec<(Out, Vec<Vec<u8>>)> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let out = std::sync::Mutex::new(vec![(Out::default(), vec![]); scenes.len()]);
     std::thread::scope(|s| for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
@@ -175,7 +174,7 @@ fn all(pol: &Option<Arc<Policy>>, scenes: &[Scene], film: impl Fn(&Scene) -> boo
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let pol = if a[1] == "-" { None } else { Some(Arc::new(Policy::read(&std::fs::read(&a[1]).unwrap()).unwrap())) };
+    let pol = if a[1] == "-" { None } else { Some(Brain::read(&std::fs::read(&a[1]).unwrap()).unwrap()) };
     let star = std::env::var("WHO").unwrap_or("p01".into());
     let part = |s: &str| a.len() < 4 || a[3..].iter().any(|x| x == s);
     let people = ["p01", "p02", "p03", "p04", "p05"];

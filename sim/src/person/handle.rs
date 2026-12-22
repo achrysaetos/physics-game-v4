@@ -1,5 +1,6 @@
 //! What hands do to a gun besides holding it out: reload, rack, check, clear, let go, take up. Each drill is a row of
 //! steps, and every step ends on what the hands and eyes find, not on a clock.
+use crate::gun::gunmech::Mechanism;
 use super::hands::*;
 use super::shooter::*;
 use super::*;
@@ -186,7 +187,7 @@ impl Shooter {
         let Some(g) = self.gun else { return };
         if !self.jobs.is_empty() && act != Act::Drop { return; }
         let gun = &w.guns[g].mech;
-        let stuck = !gun.slide_locked() && !(gun.in_battery() && gun.chambered().is_some_and(|r| !r.spent)) && gun.magazine().is_some_and(|m| m.count() > 0);
+        let stuck = !gun.locked_open() && !(gun.in_battery() && gun.chambered().is_some_and(|r| !r.spent)) && gun.magazine_count() > 0;
         let act = if act == Act::Ready { if stuck { Act::Clear } else { Act::Reload } } else { act };
         if act == Act::Reload && self.pouch.is_empty() { return; }
         let row: &[Step] = match act {
@@ -360,8 +361,8 @@ impl Shooter {
         let able = p.tone * p.harm.grip(w.tick, w.rates.h)[0];
         if able < 0.2 { self.jobs.retain(|j| matches!(j, Step::Drop | Step::Rise)); }
         if self.jobs.is_empty() && self.hands[1].on == On::Gun && self.hands[0].on == On::Nothing && able > 0.4 && !p.instinct.as_ref().is_some_and(|d| d.at_work(0)) { self.jobs.push_back(Step::Regrip); self.job_t = 0.0; }
-        let spec = w.guns[g].mech.spec.clone();
-        let m = &spec.magazine;
+        let well = w.guns[g].mech.well().expect("a gun with a magazine").clone();
+        let m = &well;
         let mouth = m.well_length + 0.013;
         if self.hands[1].on == On::Gun { self.hands[1].to = self.grasps.gun[1].1; }
         self.job_t += dt;
@@ -374,7 +375,7 @@ impl Shooter {
             Some(Step::Fetch) => {
                 let held = matches!(self.hands[0].on, On::Mag(_));
                 if self.hands[0].on == On::Gun { self.hands[0].grip = 0.0; }
-                let gone = w.guns[g].mech.magazine().is_none();
+                let gone = !w.guns[g].mech.has_magazine();
                 if !gone && self.aim.work.x > 0.2 { self.thumb[0] = 32.0; }
                 if held {
                     // Draw it clear of the pouch.
@@ -436,13 +437,13 @@ impl Shooter {
                 let home = w.guns[g].mech.magazine_travel().is_some_and(|m| m.2);
                 let mech = &w.guns[g].mech;
                 // A knock can let the slide go by itself. See where it ends up first.
-                let still = mech.slide_locked() || mech.in_battery() || t > 0.25;
+                let still = mech.locked_open() || mech.in_battery() || t > 0.25;
                 if home && still || t > 0.7 {
                     self.hands[0].on = On::Nothing;
                     self.hands[0].grip = 0.0;
                     let gun = &w.guns[g];
                     if !home { self.instead(&[Step::Tap, Step::Regrip]); }
-                    else if !gun.mech.slide_locked() && gun.mech.chambered().is_none() { self.instead(&[Step::Reach, Step::Pull, Step::LetGo, Step::Regrip]); }
+                    else if !gun.mech.locked_open() && gun.mech.chambered().is_none() { self.instead(&[Step::Reach, Step::Pull, Step::LetGo, Step::Regrip]); }
                     else { self.next(); }
                 }
             }
@@ -463,7 +464,7 @@ impl Shooter {
             }
             Some(Step::Reach) => {
                 if matches!(self.hands[0].on, On::Gun | On::Mag(_)) { self.hands[0].grip = 0.0; return; }
-                let slide = Pose::from_parts(V3::Z * w.guns[g].mech.slide().0, Q::IDENTITY);
+                let slide = Pose::from_parts(V3::Z * w.guns[g].mech.worked().0, Q::IDENTITY);
                 let at = calm * slide * self.grasps.slide.0;
                 self.gaze = Some(gun.transform_point(v3(0.0, 0.0, 0.0)));
                 if self.hands[0].on == On::Nothing {
@@ -478,7 +479,7 @@ impl Shooter {
                         self.hands[0].on = On::Slide;
                         self.hands[0].grip = 1.0;
                         self.hands[0].to = self.grasps.slide.1;
-                        self.hands[0].anchor = gun.inverse_transform_point(hand.transform_point(self.shape[0].grip)) - V3::Z * w.guns[g].mech.slide().0;
+                        self.hands[0].anchor = gun.inverse_transform_point(hand.transform_point(self.shape[0].grip)) - V3::Z * w.guns[g].mech.worked().0;
                     }
                 } else {
                     self.hands[0].goal = at;
@@ -487,7 +488,7 @@ impl Shooter {
             }
             Some(Step::Pull | Step::Peek) => {
                 if t < 1.5 * dt { self.deep = 0.0; }
-                let back = -w.guns[g].mech.slide().0;
+                let back = -w.guns[g].mech.worked().0;
                 let peek = self.jobs.front() == Some(&Step::Peek);
                 // All the way back for a round, or a finger's breadth to look, held there against the spring by feel.
                 if peek {
@@ -508,7 +509,7 @@ impl Shooter {
             }
             Some(Step::Regrip) => {
                 let gun = &w.guns[g];
-                if gun.mech.slide_locked() && gun.mech.magazine().is_some_and(|m| m.count() > 0) { self.thumb[1] = 45.0; }
+                if gun.mech.locked_open() && gun.mech.magazine_count() > 0 { self.thumb[1] = 45.0; }
                 match self.hands[0].on {
                     On::Gun => if self.hands[0].squeeze > 0.6 || t > 1.0 { self.next(); },
                     On::Nothing => {
@@ -588,7 +589,7 @@ impl Shooter {
         let f = &mut self.finger;
         f.force = 0.0;
         if f.on {
-            let t = &gun.mech.spec.trigger;
+            let t = gun.mech.trigger();
             let (pad, v) = gun.mech.trigger_pad();
             let gone = t.pivot.z + t.pad_r * sin(t.pad_phase) - pad.z;
             f.force = (9.0e3 * (f.want - gone) + 9.0 * v.z).clamp(0.0, 70.0 * strong / self.order.firm.max(0.05));
@@ -611,7 +612,7 @@ impl Shooter {
         let gun = &mut w.guns[g];
         let s = self.hands[0].squeeze;
         let force = if self.hands[0].on == On::Slide {
-            let (z, v) = gun.mech.slide();
+            let (z, v) = gun.mech.worked();
             let e = at - V3::Z * z - self.hands[0].anchor;
             let f = v3(6.0e3 * e.x + 40.0 * rel.x, 6.0e3 * e.y + 40.0 * rel.y, 2.4e4 * e.z + 60.0 * (rel.z - v));
             let lim = 210.0 * s;
@@ -622,7 +623,7 @@ impl Shooter {
             gun.touch.slide = Some((f, at));
             f
         } else {
-            let m = &gun.mech.spec.magazine;
+            let m = gun.mech.well().expect("a gun with a magazine");
             let tap = self.jobs.front() == Some(&Step::Tap);
             let seat = if tap { self.grasps.palm.0 } else { self.grasps.mag.0 };
             let deep = (gq.inv_mul(&(hand * seat.inverse())).translation - m.origin).dot(m.axis);

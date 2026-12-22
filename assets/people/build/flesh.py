@@ -200,6 +200,9 @@ def build(form, neck_drop=0.075, budget=26000):
         a, b = form.J[f"hand_{s}"], form.J[f"farm_{s}"]
         up = (v - a) @ A.unit(b - a) * (form.W[f"farm_{s}"][used] + form.W[f"hand_{s}"][used] > .5)
         v -= nv * (.0055 * smooth(up, .018, .045))[:, None]
+    # and the shoulders give way where a collar covers them
+    k = form.k
+    v -= nv * (.0065 * smooth(abs(v[:, 0]), .060 * k, .078 * k) * smooth(form.J["neck"][1] + .055 * k - v[:, 1], 0, .02) * (form.W["head"][used] < .5) * (abs(v[:, 0]) < .2 * k))[:, None]
     S1, q1 = catmull(q, len(v))
     S2, q2 = catmull(q1, S1.shape[0])
     uv1, uv2 = split_uv(uv0), split_uv(split_uv(uv0))

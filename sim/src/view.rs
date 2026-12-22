@@ -1,7 +1,7 @@
 //! What the outside sees of a world, as flat arrays. Layouts are in docs/CONTRACTS.md and web/src/render/frame.ts.
 use crate::body::Tag;
 use crate::damage::{Look, Mark3};
-use crate::gun::gunmech::Part;
+use crate::gun::gunmech::{AnyGun, Mechanism, Part};
 use crate::math::*;
 use crate::person::SEGS;
 use crate::world::*;
@@ -45,8 +45,9 @@ fn vec(o: &mut Vec<f32>, v: V3) { put(o, &[v.x, v.y, v.z]); }
 /// What stands for a gun part that is not there.
 const GONE: [f32; 7] = [0.0; 7];
 
-fn round(o: &mut Vec<f32>, spent: bool, x: V3, q: Q, heat: f64) {
-    o.push(spent as u32 as f32);
+/// `kind` as in `AnyGun::kind`.
+fn round(o: &mut Vec<f32>, kind: usize, spent: bool, x: V3, q: Q, heat: f64) {
+    o.push((2 * kind + spent as usize) as f32);
     pose(o, x, q);
     o.push(heat as f32);
 }
@@ -65,7 +66,7 @@ impl Views {
                 Tag::Round(k) => {
                     let r = &w.rounds[k as usize];
                     let (x, q) = r.head(w);
-                    round(&mut of[id::ROUNDS], r.spent, x, q, r.heat(w.time()));
+                    round(&mut of[id::ROUNDS], r.kind as usize, r.spent, x, q, r.heat(w.time()));
                 }
                 _ => {}
             }
@@ -84,24 +85,26 @@ impl Views {
         for g in &w.guns {
             let at = g.pose(w);
             let o = &mut of[id::GUNS];
-            o.extend([0.0, 1.0 + Part::ALL.len() as f32]);
+            let (kind, parts) = (g.mech.kind(), g.mech.parts());
+            o.extend([kind as f32, 1.0 + parts.len() as f32]);
             pose(o, at.translation, at.rotation);
-            for part in Part::ALL {
+            for part in parts {
                 match g.mech.part_pose(*part) { Some((x, q)) => pose(o, at.transform_point(x), at.rotation * q), None => o.extend(GONE) }
             }
-            for (r, x, q) in g.mech.rounds() { round(&mut of[id::ROUNDS], r.spent, at.transform_point(x), at.rotation * q, r.heat); }
+            for (r, x, q) in g.mech.cartridges() { round(&mut of[id::ROUNDS], kind, r.spent, at.transform_point(x), at.rotation * q, r.heat); }
         }
         for m in &w.mags {
             if !w.bodies[m.body as usize].alive { continue; }
             let (o, q) = (w.origin(m.body), w.kin[m.body as usize].q);
-            let own = [(Part::Magazine, (V3::ZERO, Q::IDENTITY)), (Part::Follower, m.mag.follower_pose(&m.spec)), (Part::MagSpring, (m.spec.magazine.axis * 0.1130, Q::IDENTITY))];
+            let own = [(Part::Magazine, (V3::ZERO, Q::IDENTITY)), (Part::Follower, m.mag.follower_pose()), (Part::MagSpring, m.mag.spring_pose())];
             let g = &mut of[id::GUNS];
-            g.extend([0.0, 1.0 + Part::ALL.len() as f32]);
+            let (kind, parts) = (m.mag.kind(), AnyGun::parts_of(m.mag.kind()));
+            g.extend([kind as f32, 1.0 + parts.len() as f32]);
             g.extend(GONE);
-            for part in Part::ALL {
+            for part in parts {
                 match own.iter().find(|p| p.0 == *part) { Some((_, (x, r))) => pose(g, o + q * *x, q * *r), None => g.extend(GONE) }
             }
-            for (r, x, a) in m.mag.rounds(&m.spec) { round(&mut of[id::ROUNDS], r.spent, o + q * x, q * a, r.heat); }
+            for (r, x, a) in m.mag.rounds() { round(&mut of[id::ROUNDS], kind, r.spent, o + q * x, q * a, r.heat); }
         }
         for f in &w.damage.flying {
             // Inside a wall it is out of sight.

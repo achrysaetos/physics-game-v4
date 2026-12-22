@@ -6,7 +6,7 @@ use crate::damage;
 use crate::events::*;
 use crate::math::*;
 use crate::world::*;
-use gunmech::{Inputs, Loose, Magazine, Muzzle, Output, Pistol, Spec};
+use gunmech::{AnyGun, AnyMagazine, Cartridge, Inputs, Loose, Mechanism, Muzzle, Output};
 use parry3d_f64::shape::SharedShape;
 use serde::Deserialize;
 use std::sync::Arc;
@@ -22,9 +22,9 @@ const MOUTH: f64 = 0.013;
 struct BoxDef { centre: [f64; 3], half: [f64; 3], pitch: f64 }
 
 #[derive(Clone, Debug, Deserialize)]
-struct Hulls { frame: Vec<BoxDef>, slide: Vec<BoxDef>, hammer: Vec<BoxDef>, magazine: Vec<BoxDef> }
+struct Hulls { frame: Vec<BoxDef>, slide: Vec<BoxDef>, hammer: Vec<BoxDef>, magazine: Vec<BoxDef>, loose_magazine: Vec<BoxDef> }
 
-/// Points on the gun where hands act, gun axes.
+/// Points on the gun where hands act, gun axes, named after the inputs they serve.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Grips {
     pub web: [f64; 3],
@@ -34,7 +34,12 @@ pub struct Grips {
     pub slide_grab: [[f64; 3]; 2],
     pub slide_stop_thumb: [f64; 3],
     pub mag_catch_thumb: [f64; 3],
+    /// The pistol alone has a hammer that a thumb can reach.
+    #[serde(default)]
     pub hammer_spur: [f64; 3],
+    /// Under the fore-end, and the middle of the butt, where the gun has them.
+    pub fore_end: Option<[f64; 3]>,
+    pub butt: Option<[f64; 3]>,
     pub magazine_base: [f64; 3],
 }
 
@@ -46,13 +51,16 @@ struct Outline { grips: Grips, hulls: Hulls }
 pub struct Block { pub at: Pose, pub half: V3 }
 
 #[derive(Clone, Debug)]
-pub struct Shape { pub grips: Grips, pub frame: Vec<Block>, pub slide: Vec<Block>, pub hammer: Vec<Block>, pub magazine: Vec<Block> }
+pub struct Shape { pub grips: Grips, pub frame: Vec<Block>, pub slide: Vec<Block>, pub hammer: Vec<Block>, pub magazine: Vec<Block>, pub loose_magazine: Vec<Block> }
 
 impl Shape {
-    pub fn pistol() -> Self {
-        let o: Outline = serde_json::from_str(gunmech::PISTOL_JSON).expect("pistol.json");
+    pub fn pistol() -> Self { Shape::of(0) }
+
+    /// `kind` as in `AnyGun::kind`.
+    pub fn of(kind: usize) -> Self {
+        let o: Outline = serde_json::from_str(gunmech::JSON[kind]).expect("spec of a gun");
         let blocks = |v: &[BoxDef]| v.iter().map(|b| Block { at: Pose::from_parts(arr(b.centre), rot_x(-b.pitch)), half: arr(b.half) }).collect();
-        Shape { frame: blocks(&o.hulls.frame), slide: blocks(&o.hulls.slide), hammer: blocks(&o.hulls.hammer), magazine: blocks(&o.hulls.magazine), grips: o.grips }
+        Shape { frame: blocks(&o.hulls.frame), slide: blocks(&o.hulls.slide), hammer: blocks(&o.hulls.hammer), magazine: blocks(&o.hulls.magazine), loose_magazine: blocks(&o.hulls.loose_magazine), grips: o.grips }
     }
 }
 
@@ -76,7 +84,7 @@ impl Touch {
 #[derive(Clone)]
 pub struct Gun {
     pub body: u32,
-    pub mech: Pistol,
+    pub mech: AnyGun,
     pub touch: Touch,
     pub shape: Arc<Shape>,
     slide: Vec<u32>,
@@ -92,7 +100,7 @@ pub struct Gun {
 
 /// A cartridge or case out in the world.
 #[derive(Clone, Copy, Debug)]
-pub struct LooseRound { pub body: u32, pub spent: bool, pub dent: f64, heat: f64, born: f64, roll: f64 }
+pub struct LooseRound { pub body: u32, pub kind: u8, pub spent: bool, pub dent: f64, heat: f64, born: f64, roll: f64 }
 
 impl LooseRound {
     /// Head centre and the way it points, +Z to the mouth.
@@ -107,34 +115,35 @@ impl LooseRound {
 
 /// A magazine outside a gun. Its body's authoring frame is the magazine's own.
 #[derive(Clone)]
-pub struct LooseMag { pub body: u32, pub mag: Magazine, pub spec: Arc<Spec> }
+pub struct LooseMag { pub body: u32, pub mag: AnyMagazine }
 
 /// A bullet and its gas at the muzzle, world axes.
 #[derive(Clone, Copy, Debug)]
 pub struct Shot { pub tick: u64, pub at: Muzzle }
 
-pub fn add(w: &mut World, mech: Pistol, pos: V3, q: Q) -> usize {
-    let shape = match w.guns.first() { Some(g) => g.shape.clone(), None => Arc::new(Shape::pistol()) };
+pub fn add(w: &mut World, mech: impl Into<AnyGun>, pos: V3, q: Q) -> usize {
+    let mech: AnyGun = mech.into();
+    let kind = mech.kind();
+    let shape = match w.guns.iter().find(|g| g.mech.kind() == kind) { Some(g) => g.shape.clone(), None => Arc::new(Shape::of(kind)) };
     let (steel, polymer) = (w.mat("steel"), w.mat("polymer"));
     let p = mech.mass_props();
     let body = w.add_body(p.mass, p.com, p.inertia, pos, q, Tag::Gun(w.guns.len() as u32));
     let mut put = |blocks: &[Block], mat: u16, dz: f64| -> Vec<u32> {
         blocks.iter().map(|b| w.add_collider(body, SharedShape::cuboid(b.half.x, b.half.y, b.half.z), Pose::from_parts(b.at.translation + V3::Z * dz, b.at.rotation), mat, L_GUN, u32::MAX)).collect()
     };
-    let slide_at = mech.slide().0;
+    let slide_at = mech.worked().0;
     let frame = put(&shape.frame, steel, 0.0);
     let slide = put(&shape.slide, steel, slide_at);
     put(&shape.hammer, steel, 0.0);
     let base = put(&shape.magazine, polymer, 0.0);
     w.colliders[frame[1] as usize].mat = polymer;
-    if mech.magazine().is_none() { for &c in &base { w.colliders[c as usize].alive = false; } }
+    if !mech.has_magazine() { for &c in &base { w.colliders[c as usize].alive = false; } }
     w.guns.push(Gun { body, mech, touch: Touch::default(), shape, slide, base, slide_at, fired: 0, last: None, nose: V3::ZERO, warm: 0.0 });
     w.guns.len() - 1
 }
 
 /// Spawn a round or case with its head centre at `pos`, pointing along +Z of `q`.
-fn add_round(w: &mut World, s: &Spec, l: &Loose<gunmech::Round>, pos: V3, q: Q, vel: V3, ang: V3) -> u32 {
-    let c = &s.cartridge;
+fn add_round(w: &mut World, kind: usize, c: &Cartridge, l: &Loose<gunmech::Round>, pos: V3, q: Q, vel: V3, ang: V3) -> u32 {
     let r = l.what;
     let (m, com, across, along, long, mouth) = if r.spent { (c.case_mass, c.com_case, c.it_case, c.ia_case, c.case_length, c.mouth_r) } else { (c.bullet_mass + c.case_mass + c.powder_mass, c.com_live, c.it_live, c.ia_live, c.length, 0.8 * c.bullet_r) };
     let h = 0.5 * long;
@@ -148,22 +157,18 @@ fn add_round(w: &mut World, s: &Spec, l: &Loose<gunmech::Round>, pos: V3, q: Q, 
     kin.v = vel;
     kin.w = ang;
     let born = w.time();
-    w.rounds.push(LooseRound { body: b, spent: r.spent, dent: r.dent, heat: r.heat, born, roll: r.roll });
+    w.rounds.push(LooseRound { body: b, kind: kind as u8, spent: r.spent, dent: r.dent, heat: r.heat, born, roll: r.roll });
     b
 }
 
 /// Put a magazine into the world. `pos`, `q` place its reference point.
-pub fn add_magazine(w: &mut World, spec: Arc<Spec>, mag: Magazine, pos: V3, q: Q) -> u32 {
-    let p = mag.mass_props(&spec);
+pub fn add_magazine(w: &mut World, mag: AnyMagazine, pos: V3, q: Q) -> u32 {
+    let p = mag.mass_props();
     let steel = w.mat("steel");
     let b = w.add_body(p.mass, p.com, p.inertia, pos, q, Tag::Magazine(w.mags.len() as u32));
-    let tilt = rot_x(atan2(-spec.magazine.axis.z, -spec.magazine.axis.y));
-    for (y0, y1, z0, z1, x) in [(-0.0005, -0.117, -0.0165, 0.0165, 0.0112), (-0.117, -0.1245, -0.029, 0.027, 0.0126)] {
-        let half = v3(x, 0.5 * (y0 - y1), 0.5 * (z1 - z0));
-        let c = v3(0.0, 0.5 * (y0 + y1), 0.5 * (z0 + z1) + 0.0125);
-        w.add_collider(b, SharedShape::cuboid(half.x, half.y, half.z), Pose::from_parts(tilt * c, tilt), steel, L_GUN, u32::MAX);
-    }
-    w.mags.push(LooseMag { body: b, mag, spec });
+    let blocks = match w.guns.iter().find(|g| g.mech.kind() == mag.kind()) { Some(g) => g.shape.loose_magazine.clone(), None => Shape::of(mag.kind()).loose_magazine };
+    for k in blocks { w.add_collider(b, SharedShape::cuboid(k.half.x, k.half.y, k.half.z), k.at, steel, L_GUN, u32::MAX); }
+    w.mags.push(LooseMag { body: b, mag });
     b
 }
 
@@ -182,8 +187,8 @@ impl Gun {
     /// Where the bore points: a point on its axis at the muzzle, and the direction.
     pub fn bore(&self, w: &World) -> (V3, V3) {
         let p = self.pose(w);
-        let (at, q) = self.mech.part_pose(gunmech::Part::Barrel).unwrap();
-        (p.transform_point(at + q * v3(0.0, 0.0, self.mech.spec.barrel.length)), p.rotation * (q * V3::Z))
+        let (at, dir) = self.mech.muzzle();
+        (p.transform_point(at), p.rotation * dir)
     }
 
     fn step(&mut self, w: &mut World) {
@@ -227,8 +232,11 @@ impl Gun {
         if w.record_events {
             let steel = w.colliders[self.slide[0] as usize].mat;
             let o = w.origin(self.body);
+            // `p0` is the part's place in the `parts` of this gun's spec.
+            let parts = self.mech.parts();
             for e in self.mech.events() {
-                w.events.push(Event::new(GUN_PART, w.tick, self.body, 0, steel, steel, o + k.rot * e.pos, V3::Y, [e.hit.part() as u8 as f64, e.energy, e.speed, e.hit as u8 as f64]));
+                let part = parts.iter().position(|p| *p == e.hit.part()).unwrap_or(0);
+                w.events.push(Event::new(GUN_PART, w.tick, self.body, 0, steel, steel, o + k.rot * e.pos, V3::Y, [part as f64, e.energy, e.speed, e.hit as u8 as f64]));
             }
         }
         self.leave(w, out);
@@ -239,7 +247,7 @@ impl Gun {
     fn reweigh(&mut self, w: &mut World, lin: V3) {
         let b = self.body as usize;
         let p = self.mech.mass_props();
-        let dz = self.mech.slide().0 - self.slide_at;
+        let dz = self.mech.worked().0 - self.slide_at;
         let bd = &mut w.bodies[b];
         let by = p.com - bd.com;
         if by == V3::ZERO && dz == 0.0 && p.mass == bd.m { return; }
@@ -280,13 +288,14 @@ impl Gun {
             let m = Muzzle { pos: at.transform_point(m.pos), dir: q * m.dir, vel: q * m.vel, ..m };
             self.fired += 1;
             self.last = Some(Shot { tick: w.tick, at: m });
-            w.fire(&damage::Muzzle { kind: failure::Kind::Nine, gun: 0, dt: m.dt, pos: m.pos, dir: m.dir, vel: m.vel, gas_mass: m.gas_mass, gas_pressure: m.gas_pressure, gas_temperature: m.gas_temperature });
+            let kind = [failure::Kind::Nine, failure::Kind::FiveFiveSix][self.mech.kind()];
+            w.fire(&damage::Muzzle { kind, gun: self.mech.kind() as u32, dt: m.dt, pos: m.pos, dir: m.dir, vel: m.vel, gas_mass: m.gas_mass, gas_pressure: m.gas_pressure, gas_temperature: m.gas_temperature });
         }
         for l in &out.rounds {
-            add_round(w, &self.mech.spec, l, at.transform_point(l.pos), (q * l.rot).normalize(), q * l.vel, q * l.ang);
+            add_round(w, self.mech.kind(), self.mech.cartridge(), l, at.transform_point(l.pos), (q * l.rot).normalize(), q * l.vel, q * l.ang);
         }
         if let Some(l) = out.magazine {
-            let b = add_magazine(w, self.mech.spec.clone(), l.what, at.transform_point(l.pos), (q * l.rot).normalize());
+            let b = add_magazine(w, l.what, at.transform_point(l.pos), (q * l.rot).normalize());
             let k = &mut w.kin[b as usize];
             k.v = q * l.vel;
             k.w = q * l.ang;
@@ -299,7 +308,7 @@ impl Gun {
     /// line, and radians of tilt.
     pub fn line_up(&self, w: &World, mag: u32) -> (f64, f64, f64) {
         let rel = self.pose(w).inv_mul(&Pose::from_parts(w.origin(mag), w.kin[mag as usize].q));
-        let m = &self.mech.spec.magazine;
+        let Some(m) = self.mech.well() else { return (f64::MAX, 0.0, 0.0) };
         let off = rel.translation - m.origin;
         let deep = off.dot(m.axis);
         (deep, (off - m.axis * deep).length(), qlog(rel.rotation).length())
@@ -308,7 +317,7 @@ impl Gun {
     /// The well guides a magazine whose top has found the mouth, and takes it in. True once it is in the gun.
     /// The flare of the mouth turns a magazine that comes in a little off toward the middle.
     fn funnel(&self, w: &mut World, mag: u32, deep: f64) {
-        let m = &self.mech.spec.magazine;
+        let Some(m) = self.mech.well() else { return };
         let at = self.pose(w);
         let rel = at.inv_mul(&Pose::from_parts(w.origin(mag), w.kin[mag as usize].q));
         let off = rel.translation - m.origin;
@@ -341,10 +350,10 @@ impl Gun {
 
     pub fn guide(&mut self, w: &mut World, i: usize) -> bool {
         let body = w.mags[i].body;
-        let m = self.mech.spec.magazine.clone();
+        let Some(m) = self.mech.well().filter(|_| self.mech.kind() == w.mags[i].mag.kind()).cloned() else { return false };
         let (deep, aside, tilt) = self.line_up(w, body);
         if deep > m.well_length + MOUTH + 0.004 || deep < 0.0 { w.let_meet(self.body, body); return false; }
-        if self.mech.magazine().is_some() { return false; }
+        if self.mech.has_magazine() { return false; }
         if !w.parted(self.body, body) {
             // Its lips are inside the flare of the mouth, or it knocks against the grip like any two things.
             if deep < m.well_length || aside > m.mouth_tolerance * 1.3 || tilt > m.angle_tolerance * 1.3 { return false; }
@@ -357,7 +366,7 @@ impl Gun {
         let kb = &w.kin[self.body as usize];
         let vel = at.rotation.conjugate() * (w.point_vel(body, w.origin(body)) - (kb.v + kb.w.cross(w.origin(body) - kb.x)));
         let keep = w.mags[i].mag.clone();
-        if self.mech.insert_magazine(keep, rel.translation, rel.rotation, vel).is_err() { return false; }
+        if self.mech.offer(keep, rel.translation, rel.rotation, vel).is_err() { return false; }
         // Both now move as one; what the magazine carried goes into the gun.
         let (mv, mm) = (w.kin[body as usize].v, w.bodies[body as usize].m);
         let c = w.kin[body as usize].x;

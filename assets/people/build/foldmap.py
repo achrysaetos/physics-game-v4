@@ -25,10 +25,47 @@ def wearing(garment, pos):
     return T.Garment([T.Piece(p.name, p.flat, p.wrap, pos[p.name], p.pin, p.info) for p in garment.pieces], garment.seams)
 
 
-def targets(form, Wb, kind, d, cloth, sew, grid, n, W):
+def open_pinches(P, N, grid, t, rounds=14):
+    """Relaxes the places where the thinned mesh folds back on itself, which would show as torn black slits."""
+    u, idx = np.unique(grid, return_inverse=True)
+    x, q = np.zeros((len(u), 3)), idx[t]
+    x[idx] = P
+    e = np.unique(np.sort(np.vstack([q[:, [0, 1]], q[:, [1, 2]], q[:, [2, 0]]]), 1), axis=0)
+    e = e[e[:, 0] != e[:, 1]]
+    deg = np.maximum(np.bincount(e.ravel(), minlength=len(x)), 1)[:, None]
+    touched = np.zeros(len(x))
+    def around(a, reduce=np.add, start=0.0):
+        s = np.full(a.shape, start)
+        reduce.at(s, e[:, 0], a[e[:, 1]])
+        reduce.at(s, e[:, 1], a[e[:, 0]])
+        return s
+    for _ in range(rounds):
+        f = np.cross(x[q[:, 1]] - x[q[:, 0]], x[q[:, 2]] - x[q[:, 0]])
+        vn = np.zeros_like(x)
+        for k in range(3):
+            np.add.at(vn, q[:, k], f)
+        vn, fu = A.unit(vn), A.unit(f)
+        low = np.ones(len(x))
+        for k in range(3):
+            np.minimum.at(low, q[:, k], (fu * vn[q[:, k]]).sum(1))
+        w = T.smooth(-low, -.62, .05)
+        w = np.maximum(w, .7 * around(w, np.maximum))
+        touched = np.maximum(touched, w)
+        x += (.65 * w)[:, None] * (around(x) / deg - x)
+    f = np.cross(x[q[:, 1]] - x[q[:, 0]], x[q[:, 2]] - x[q[:, 0]])
+    vn = np.zeros_like(x)
+    for k in range(3):
+        np.add.at(vn, q[:, k], f)
+    vn = A.unit(vn)
+    vn *= np.sign(np.median((vn[idx] * N).sum(1)))
+    b = np.clip(1.3 * touched, 0, 1)[idx][:, None]
+    return x[idx], A.unit(N * (1 - b) + vn[idx] * b)
+
+
+def targets(form, Wb, kind, d, cloth, sew, grid, n, W, tris):
     """{key: (offsets, normal offsets)} in rest space for a finished mesh.
 
-    d: garments by name; cloth: what Person.cloth says; sew: garments to sheets; grid: grid point of every mesh vertex; W: its joint weights."""
+    d: garments by name; cloth: what Person.cloth says; sew: garments to sheets; grid: grid point of every mesh vertex; W: its joint weights; tris: its triangles."""
     main = d["shirt" if kind == "top" else "legs"]
     i, w = Wt.top4(W)
     base = S.grid_points(sew(d))[0][grid]
@@ -41,6 +78,7 @@ def targets(form, Wb, kind, d, cloth, sew, grid, n, W):
         if "collar" in d:
             e["collar"] = wearing(d["collar"], {"collar": carried_collar(form, Wb, main, g, d["collar"], local)})
         P, N = (a[grid] for a in S.grid_points(sew(e)))
+        P, N = open_pinches(P, N, grid, tris)
         M, t = F.blend(i, w, *Wt.pose(form, local))
         dp = np.linalg.solve(M, (P - t)[..., None])[..., 0] - base
         l = np.linalg.norm(dp, axis=1, keepdims=True)
