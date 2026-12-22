@@ -156,6 +156,6 @@ def render(name, cd, w=960, h=540, exr=False):
 
 
 if __name__ == '__main__':
-    # scene.py [spp] [width] camera...
-    a = sys.argv[1:]; build(props='--bare' not in a); a = [x for x in a if x != '--bare']; settings(int(a[0])); w = int(a[1]); C = cameras()
-    for k in a[2:]: render('r_' + k, C[k], w, w * 9 // 16)
+    # scene.py [--bare] [--exr] [spp] [width] camera...      --exr also keeps the linear picture
+    a = sys.argv[1:]; build(props='--bare' not in a); exr = '--exr' in a; a = [x for x in a if x[:2] != '--']; settings(int(a[0])); w = int(a[1]); C = cameras()
+    for k in a[2:]: render('r_' + k, C[k], w, w * 9 // 16, exr)

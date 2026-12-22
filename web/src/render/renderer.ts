@@ -58,7 +58,7 @@ export interface Renderer {
 const TILE = 24;
 /** Light of this temperature comes out neutral. Above the sun's own, so that the sun stays warm. */
 const WHITE = 6300;
-const DEBUG: Record<DebugView, number> = { albedo: 1, normal: 2, rough: 3, irradiance: 4, ao: 5, sun: 6, ssr: 7, velocity: 9, air: 10, flash: 11 };
+const DEBUG: Record<Exclude<DebugView, 'linear'>, number> = { albedo: 1, normal: 2, rough: 3, irradiance: 4, ao: 5, sun: 6, ssr: 7, velocity: 9, air: 10, flash: 11 };
 
 /** `compress: false` keeps pictures as they came, for machines where packing them takes longer than drawing them. */
 export function createRenderer(canvas: HTMLCanvasElement, assetsBase: string, setup: { compress?: boolean } = {}): Renderer {
@@ -168,7 +168,7 @@ class ShopRenderer implements Renderer {
       motion: new Pass('motion-blur', glsl(motionFs), { ...all, uSource: t(), uTiles: t(), uShutter: u(0.5) }),
       down: new Pass('bloom-down', glsl(bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
       up: new Pass('bloom-up', glsl(bloomUpFs), { ...all, uSource: t(), uWeight: u(0.5) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
-      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, uSource: t(), uBloom: t(), uGrain: u(0.012), uSquashed: u(0), uWhite: u(new THREE.Vector3(1 / white.r, 1 / white.g, 1 / white.b)) }),
+      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, uSource: t(), uBloom: t(), uGrain: u(0.012), uSquashed: u(0), uLinear: u(0), uWhite: u(new THREE.Vector3(1 / white.r, 1 / white.g, 1 / white.b)) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
     this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
@@ -302,7 +302,8 @@ class ShopRenderer implements Renderer {
     this.view.uniforms.uTime!.value = frame.time;
     const paused = frame.paused === true, still = this.view.still && paused && !this.reset;
     if (paused) this.prev = null;
-    this.debug.value = options.debug ? DEBUG[options.debug] : 0;
+    this.debug.value = options.debug && options.debug !== 'linear' ? DEBUG[options.debug] : 0;
+    this.pass.tone.material.uniforms.uLinear!.value = options.debug === 'linear' ? 1 : 0;
     this.cuts(options);
 
     this.marks.update(frame.marks, frame.scars);
