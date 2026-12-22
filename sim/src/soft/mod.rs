@@ -9,17 +9,17 @@ use crate::math::*;
 use crate::person::{Person, CHEST, PELVIS, SEGS};
 use crate::world::World;
 use bones::{fold_weights, Skeleton};
-use cage::{Cage, Sheet};
+use cage::{draped, Cage, Sheet};
 use lanes::*;
 use layer::*;
 use parry3d_f64::bounding_volume::Aabb;
 use std::sync::Arc;
 
-/// Base steps between two steps of the cloth, at ordinary times and while a jolt runs through it.
-const EASY: u64 = 20;
+/// Base steps between two looks at whether the cloth has to move on, and the most it ever waits.
 const BRISK: u64 = 5;
-/// How long a jolt keeps it brisk, s.
-const JOLT: f64 = 0.06;
+const EASY: u64 = 60;
+/// It moves on before the body, or the cloth itself, has strayed this far from the straight line it was last seen on, m.
+const ASTRAY: f32 = 0.0007;
 /// Speed against its own running mean that rouses a sleeper, m/s, and the change of lean that does, m/s2.
 const STIR: f32 = 0.10;
 const TILT: f32 = 0.6;
@@ -40,17 +40,18 @@ pub struct Soft {
     calm: f64,
     /// How long the body has lain still, s.
     idle: f64,
-    brisk: u64,
-    /// Running mean of every segment's speed, and the lean the cloth went to sleep under.
+    /// How long the cloth can go straight on by its own doing, s.
+    due: f32,
+    /// Running mean of every segment's speed; speed and turn at the last step; the lean the cloth went to sleep under.
     mean: [F3; SEGS],
-    before: [F3; SEGS],
+    before: [[F3; 2]; SEGS],
     lean: F3,
 }
 
 impl Soft {
     pub fn new(cage: Arc<Cage>, lumps: Vec<Lump>) -> Soft {
         let layers = Arc::new(cage.sheets.iter().map(Layer::still).collect());
-        Soft { cage, layers, lumps: Arc::new(lumps), asleep: true, last: 0, fresh: false, calm: 0.0, idle: 0.0, brisk: 0, mean: [F3::ZERO; SEGS], before: [F3::ZERO; SEGS], lean: F3::ZERO }
+        Soft { cage, layers, lumps: Arc::new(lumps), asleep: true, last: 0, fresh: false, calm: 0.0, idle: 0.0, due: 0.0, mean: [F3::ZERO; SEGS], before: [[F3::ZERO; 2]; SEGS], lean: F3::ZERO }
     }
 }
 
@@ -60,6 +61,8 @@ fn lean(p: &Person, w: &World) -> F3 {
     let trunk = (up(PELVIS) + up(CHEST)).normalize_or(V3::Y);
     F3::from(w.gravity - trunk * w.gravity.dot(trunk).min(0.0))
 }
+
+thread_local! { static DESK: std::cell::RefCell<Desk> = Default::default(); }
 
 /// Boxes a person's clothes may touch, and those that hang on the belt over them.
 fn solids(p: &Person, w: &World) -> (Vec<Solid>, Vec<Solid>) {
@@ -104,11 +107,11 @@ impl Soft {
     fn advance(&mut self, p: &Person, w: &World) {
         let h = w.rates.h;
         let span = BRISK as f64 * h;
-        let mut stir = 0.0f32;
+        let (mut stir, mut astray) = (0.0f32, 0.0f32);
+        let now: [[F3; 2]; SEGS] = std::array::from_fn(|s| { let k = &w.kin[p.seg[s] as usize]; [k.v.into(), k.w.into()] });
         for s in 0..SEGS {
-            let v = F3::from(w.kin[p.seg[s] as usize].v);
-            if (v - self.before[s]).square() > (250.0 * span as f32).powi(2) { self.brisk = w.tick + (JOLT / h) as u64; }
-            self.before[s] = v;
+            let v = now[s][0];
+            astray = astray.max((v - self.before[s][0]).square() + 0.01 * (now[s][1] - self.before[s][1]).square());
             self.mean[s] += (v - self.mean[s]) * (span / 0.05) as f32;
             stir = stir.max((v - self.mean[s]).square());
         }
@@ -120,14 +123,15 @@ impl Soft {
             for (l, s) in Arc::make_mut(&mut self.layers).iter_mut().zip(&cage.sheets) {
                 l.wake(s, &bones.frames, &s.drive.as_ref().map_or(Default::default(), |d| fold_weights(d, &bones.turns)));
             }
-            (self.asleep, self.fresh, self.last, self.calm) = (false, true, w.tick, 0.0);
+            (self.asleep, self.fresh, self.last, self.calm, self.due, self.before) = (false, true, w.tick, 0.0, 0.0, now);
             return;
         }
         let passed = w.tick - self.last;
-        if passed < if w.tick < self.brisk { BRISK } else { EASY } { return; }
         let dt = passed as f64 * h;
+        if passed < EASY && dt < self.due as f64 && astray.sqrt() * (dt as f32) < ASTRAY { return; }
+        self.before = now;
         self.idle = if stir < 0.25 * STIR * STIR { self.idle + dt } else { 0.0 };
-        let bones = Skeleton::of(p, w);
+        let bones = Skeleton::of(p, w); 
         let (solids, worn) = solids(p, w);
         let cage = self.cage.clone();
         let layers = Arc::make_mut(&mut self.layers);
@@ -137,13 +141,16 @@ impl Soft {
             Flesh { lump, centre: frame.point(lump.centre), frame, vel: k.v.into(), spin: k.w.into(), over: if matches!(s, PELVIS | 14 | 18) { 0.014 } else { 0.004 } }
         }).collect();
         let ease = (self.idle / EASE) as f32;
-        let (mut fastest, mut desk) = (0.0f32, Desk::default());
+        let (mut fastest, mut change) = (0.0f32, 0.0f32);
         let folds: Vec<_> = cage.sheets.iter().map(|s| s.drive.as_ref().map_or(Default::default(), |d| fold_weights(d, &bones.turns))).collect();
         let under = cage.sheets.iter().position(|s| s.name == "legs").map_or(Default::default(), |k| folds[k]);
         for (k, (l, s)) in layers.iter_mut().zip(&cage.sheets).enumerate() {
             let m = Moment { bones: &bones.frames, folds: folds[k], under, lean, dt: dt as f32, haste: HASTE * (-ease).exp() + 4.0 * stir.sqrt(), torn: TORN + ease * ease, solids: &solids, worn: &worn, flesh: &flesh, flip: (w.tick / BRISK) & 1 == 0, fresh: self.fresh };
-            fastest = fastest.max(l.step(s, &m, &mut desk));
+            let pulse = DESK.with_borrow_mut(|desk| l.step(s, &m, desk));
+            (fastest, change) = (fastest.max(pulse.fastest), change.max(pulse.change));
         }
+        // Some nodes change their speed far more than most.
+        self.due = (2.0 * ASTRAY * dt as f32 / (3.0 * change.sqrt()).max(1e-6)).sqrt().min(1.5 * self.due.max(dt as f32));
         self.fresh = false;
         self.last = w.tick;
         self.calm = if fastest < (0.03 + 0.02 * ease).powi(2) && stir < 0.5 * STIR * STIR { self.calm + dt } else { 0.0 };
@@ -193,6 +200,10 @@ impl Soft {
             }
         }
     }
+
+    pub fn cage(&self) -> &Cage { &self.cage }
+    /// Whether it rests, and base steps since the last of its own.
+    pub fn pace(&self, tick: u64) -> (bool, u64) { (self.asleep, tick - self.last) }
 
     /// How it is doing, for the test pictures.
     pub fn tell(&self) -> String {
@@ -247,10 +258,7 @@ fn lump(w: &World, body: u32) -> Lump {
     let b = &w.bodies[body as usize];
     let Some((c, planes)) = b.colliders.iter().map(|&c| &w.colliders[c as usize]).find_map(|c| Some((c, c.planes.as_ref()?))) else { return Lump::default() };
     let place = |p: V3| c.local.rotation * p + c.local.translation;
-    Lump {
-        centre: place(c.bc).into(), reach: c.bh.length() as f32 + 0.02,
-        planes: planes.iter().map(|&(n, d)| { let n = c.local.rotation * n; (n.into(), (d + n.dot(c.local.translation)) as f32) }).collect(),
-    }
+    Lump::new(place(c.bc).into(), c.bh.length() as f32 + 0.02, planes.iter().map(|&(n, d)| { let n = c.local.rotation * n; (n.into(), (d + n.dot(c.local.translation)) as f32) }).collect())
 }
 
 pub fn dress(w: &mut World, person: usize, file: &[u8]) -> bool {
