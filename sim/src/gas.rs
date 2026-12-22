@@ -726,7 +726,7 @@ impl Gas {
             if bend > 0.6 { f *= 0.6 / bend; }
             c.spread = c.spread.carried(&(M3::IDENTITY + f));
             // Fine mixing, by the eddies too small to follow and by its own way through the air.
-            c.spread.grow(2.0 * dt * (3e-5 + s.mix * s.share + 0.014 * slip * small + if wide > 0.0 { 0.02 * wild * small * libm::cbrt(small / wide).min(1.0) } else { 0.0 }));
+            c.spread.grow(2.0 * dt * (3e-5 + 0.5 * s.mix * s.share + 0.014 * slip * small + if wide > 0.0 { 0.008 * wild * small * libm::cbrt(small / wide).min(1.0) } else { 0.0 }));
             if c.fuel > 0.0 && c.age > c.lights {
                 let burnt = c.fuel * (1.0 - exp(-dt / c.burns));
                 c.fuel -= burnt;
