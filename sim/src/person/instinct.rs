@@ -445,7 +445,9 @@ impl Instinct {
             Mood::Run => {
                 let mut stop = self.down || legs < 0.35;
                 if let Some((d, left)) = self.way.next(at) {
-                    let v = ((1.1 + 0.5 * self.fear) * legs * (1.0 - 0.5 * sore)).min(0.5 + 1.3 * left);
+                    // There is room to run in the open.
+                    let v = if w.outside(at).is_some() { 1.4 + 0.8 * self.fear } else { 1.1 + 0.5 * self.fear };
+                    let v = (v * legs * (1.0 - 0.5 * sore)).min(0.5 + 1.3 * left);
                     let turn = yaw_near(atan2(d.x, d.z), p.cmd.heading);
                     p.cmd.heading = ease(p.cmd.heading, turn, 4.0);
                     // Nobody gets up speed before facing about.
@@ -681,7 +683,7 @@ impl Instinct {
                 let d = (v * 0.5 + v3(lean.x, 0.0, lean.z)).normalize_or_zero();
                 let across = ck.q * V3::X * s;
                 let to = sh + v * 0.12 + d * 0.32 + v3(across.x, 0.0, across.z) * 0.10;
-                (v3(to.x, p.balance.floor + 0.02, to.z), -V3::Y, 1.6, V3::ZERO, 0.3, 0.0)
+                (v3(to.x, ground_at(p, w, to) + 0.02, to.z), -V3::Y, 1.6, V3::ZERO, 0.3, 0.0)
             }
             Task::Brace => {
                 let x = self.arm[i].prop.as_mut().unwrap();
@@ -824,6 +826,8 @@ pub fn look_about(w: &mut World) {
     if w.tick % every != 0 || w.people.len() < 2 { return; }
     let heads: Vec<V3> = w.people.iter().map(|p| w.origin(p.seg[HEAD])).collect();
     let guns: Vec<(usize, V3, V3)> = w.people.iter().filter_map(|q| q.shooter.as_ref()?.gun.map(|g| { let b = w.guns[g].body; (q.id as usize, w.origin(b), w.kin[b as usize].q * V3::Z) })).collect();
+    // A room is no longer than this; down a street a gun is noticed from further off.
+    let far = if w.out.is_some() { 16.0 } else { 9.0 };
     let mut all = vec![];
     for p in &w.people {
         let aimed = if p.shooter.is_some() || p.harm.awake < 0.5 { None } else {
@@ -831,7 +835,7 @@ pub fn look_about(w: &mut World) {
             guns.iter().find(|&&(who, at, d)| {
                 let to = chest - at;
                 let l = to.length();
-                who != p.id as usize && to.dot(d) > 0.0 && l < 9.0 && d.cross(to / l).length() < 0.10 + 0.25 / l && seen(w, at + d * 0.3, me)
+                who != p.id as usize && to.dot(d) > 0.0 && l < far && d.cross(to / l).length() < 0.10 + 0.25 / l && seen(w, at + d * 0.3, me)
             }).map(|g| g.1)
         };
         all.push((heads.iter().enumerate().filter(|(i, _)| *i != p.id as usize).map(|h| *h.1).collect::<Vec<_>>(), aimed));

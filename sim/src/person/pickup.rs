@@ -40,7 +40,7 @@ impl Shooter {
         let hull = &w.colliders[w.bodies[p.seg[HANDS[i]] as usize].colliders[0] as usize].shape;
         let low = hull.compute_aabb(&at).mins.y;
         at.translation = grip - at.rotation * s.grip;
-        at.translation.y = at.translation.y.max(p.balance.floor + 0.004 - low);
+        at.translation.y = at.translation.y.max(ground_at(p, w, grip) + 0.004 - low);
         gun.inv_mul(&at)
     }
 
