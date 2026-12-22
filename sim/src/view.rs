@@ -1,6 +1,7 @@
 //! What the outside sees of a world, as flat arrays. Layouts are in docs/CONTRACTS.md and web/src/render/frame.ts.
 use crate::body::Tag;
 use crate::damage::{Look, Mark3};
+use crate::gun::gunmech::Part;
 use crate::math::*;
 use crate::person::SEGS;
 use crate::world::*;
@@ -14,6 +15,8 @@ pub mod id {
     pub const FACE: usize = 3;
     /// 9 each: person, then the 8 of `PersonView.wounds`.
     pub const WOUNDS: usize = 4;
+    /// For every gun, then every magazine outside one: which gun it is, how many poses follow, then 7 for the frame and
+    /// each part. Zeros for what is not there.
     pub const GUNS: usize = 5;
     pub const ROUNDS: usize = 6;
     pub const BULLETS: usize = 7;
@@ -39,6 +42,15 @@ fn pose(o: &mut Vec<f32>, x: V3, q: Q) { for v in [x.x, x.y, x.z, q.x, q.y, q.z,
 fn put(o: &mut Vec<f32>, v: &[f64]) { for x in v { o.push(*x as f32); } }
 fn vec(o: &mut Vec<f32>, v: V3) { put(o, &[v.x, v.y, v.z]); }
 
+/// What stands for a gun part that is not there.
+const GONE: [f32; 7] = [0.0; 7];
+
+fn round(o: &mut Vec<f32>, spent: bool, x: V3, q: Q, heat: f64) {
+    o.push(spent as u32 as f32);
+    pose(o, x, q);
+    o.push(heat as f32);
+}
+
 impl Views {
     /// `since` is the tick of the last frame shown. Flash light and events are moved out of the world.
     pub fn fill(&mut self, w: &mut World, since: u64) {
@@ -50,24 +62,46 @@ impl Views {
             if !b.alive { continue; }
             match b.tag {
                 Tag::Prop(d) => { of[id::BODIES].push(d as f32); pose(&mut of[id::BODIES], w.origin(i as u32), w.kin[i].q); of[id::IDS].push(i as f32); }
-                Tag::Round(k) => { of[id::ROUNDS].push((k % 6) as f32); pose(&mut of[id::ROUNDS], w.origin(i as u32), w.kin[i].q); of[id::ROUNDS].push(0.0); }
+                Tag::Round(k) => {
+                    let r = &w.rounds[k as usize];
+                    let (x, q) = r.head(w);
+                    round(&mut of[id::ROUNDS], r.spent, x, q, r.heat(w.time()));
+                }
                 _ => {}
             }
         }
         for p in &w.people {
             for s in 0..SEGS { pose(&mut of[id::BONES], w.origin(p.seg[s]), w.kin[p.seg[s] as usize].q); }
-            let grip = p.harm.grip(w.tick, h);
-            for hand in 0..2 { for f in 0..5 {
-                let rest = [0.18, 0.24, 0.30, 0.34, 0.38][f];
-                of[id::FINGERS].push((rest + 0.10 * (1.0 - p.tone * grip[hand])) as f32);
-            } }
-            put(&mut of[id::FACE], &p.harm.face());
+            for finger in p.fingers().iter().flatten() { put(&mut of[id::FINGERS], finger); }
+            put(&mut of[id::FACE], &p.face());
             for o in &p.harm.openings {
                 of[id::WOUNDS].push(p.id as f32);
                 of[id::WOUNDS].push(o.seg as f32);
                 vec(&mut of[id::WOUNDS], o.at);
                 put(&mut of[id::WOUNDS], &[o.radius, o.lost, (w.tick - o.born) as f64 * h, o.seed]);
             }
+        }
+        for g in &w.guns {
+            let at = g.pose(w);
+            let o = &mut of[id::GUNS];
+            o.extend([0.0, 1.0 + Part::ALL.len() as f32]);
+            pose(o, at.translation, at.rotation);
+            for part in Part::ALL {
+                match g.mech.part_pose(*part) { Some((x, q)) => pose(o, at.transform_point(x), at.rotation * q), None => o.extend(GONE) }
+            }
+            for (r, x, q) in g.mech.rounds() { round(&mut of[id::ROUNDS], r.spent, at.transform_point(x), at.rotation * q, r.heat); }
+        }
+        for m in &w.mags {
+            if !w.bodies[m.body as usize].alive { continue; }
+            let (o, q) = (w.origin(m.body), w.kin[m.body as usize].q);
+            let own = [(Part::Magazine, (V3::ZERO, Q::IDENTITY)), (Part::Follower, m.mag.follower_pose(&m.spec)), (Part::MagSpring, (m.spec.magazine.axis * 0.1130, Q::IDENTITY))];
+            let g = &mut of[id::GUNS];
+            g.extend([0.0, 1.0 + Part::ALL.len() as f32]);
+            g.extend(GONE);
+            for part in Part::ALL {
+                match own.iter().find(|p| p.0 == *part) { Some((_, (x, r))) => pose(g, o + q * *x, q * *r), None => g.extend(GONE) }
+            }
+            for (r, x, a) in m.mag.rounds(&m.spec) { round(&mut of[id::ROUNDS], r.spent, o + q * x, q * a, r.heat); }
         }
         for f in &w.damage.flying {
             // Inside a wall it is out of sight.

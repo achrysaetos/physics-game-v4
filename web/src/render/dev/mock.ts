@@ -1,7 +1,7 @@
 import materials from '../../../../spec/materials.json';
 import roomJson from '../../../../spec/room.json';
 import { GRAIN, SEGMENTS, type CameraState, type FrameInput, type OverlayItems, type PersonView, type RoomSpec, type ScarView, type WorldDefs } from '../frame';
-import type { PersonSpec } from '../people';
+import { bends, type PersonSpec } from '../people';
 import poses from '../../../../assets/people/poses.json';
 import { gunDefs } from './guns';
 
@@ -66,7 +66,7 @@ function posed(person: string): PersonView {
     const v = rot(turn, [...bones.slice(o, o + 3)]), q = mul(turn, [...bones.slice(o + 3, o + 7)] as Q);
     bones.set([v[0] + x, v[1], v[2] + z, ...q], o);
   }
-  return { bones, fingers: new Float32Array(p.fingers), face: new Float32Array(p.face) };
+  return { bones, fingers: bends(p.fingers), face: new Float32Array(p.face) };
 }
 /** Real scars and glass from `tools/damage`, when the page has loaded them. */
 export const fixture: { scars: ScarView[]; glass: Float32Array; gun: { index: number; view: Float32Array; rounds: number[] } | null } = { scars: [], glass: new Float32Array(0), gun: null };
@@ -76,7 +76,7 @@ export function mockFrame(time: number, dt: number): FrameInput {
   const bodies = new Float32Array(room.props.length * 8);
   room.props.forEach((p, i) => bodies.set([i, ...p.pos, ...p.quat], i * 8));
   const people: PersonView[] = [];
-  const add = (bones: Float32Array, curl = 0.35, face: number[] = [0.12, 0, 0, 0, 0, 0]) => people.push({ bones, fingers: new Float32Array(10).fill(curl), face: new Float32Array(face) });
+  const add = (bones: Float32Array, curl = 0.35, face: number[] = [0.12, 0, 0, 0, 0, 0]) => people.push({ bones, fingers: bends(new Array<number>(10).fill(curl)), face: new Float32Array(face) });
   const sway = Math.sin(time * 1.3) * 0.012, down = ax(0, 0, 1, -0.62), downR = ax(0, 0, 1, 0.62);
   // Aiming: both arms swung forward and in from the rest pose.
   add(pose(spawns.shooter.pos, spawns.shooter.yaw, { 1: ax(1, 0, 0, 0.05), 7: mul(ax(0, 1, 0, -1.25), ax(0, 0, 1, 0.72)), 8: ax(0, 1, 0, -0.35), 11: mul(ax(0, 1, 0, 1.25), ax(0, 0, 1, -0.72)), 12: ax(0, 1, 0, 0.35) }, rest(CAST[0]!)), 0.8);

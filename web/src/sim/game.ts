@@ -8,7 +8,7 @@ const files = import.meta.glob<string>('../../../spec/people/*.json', { query: '
 const personFile = (id: string) => files[`../../../spec/people/${id}.json`] ?? '';
 const AIR = { nx: 48, ny: 13, nz: 30 };
 
-export interface Spot { id: string; at?: readonly [number, number, number]; yaw?: number; limp?: boolean }
+export interface Spot { id: string; at?: readonly [number, number, number]; yaw?: number; limp?: boolean; /** Rounds in the pistol in hand. */ armed?: number }
 export interface Moment { frame: FrameInput; tick: number; head: number; oldest: number; passed: number; ids: Float32Array; overlay: Float32Array | null; cost: number }
 
 /** The learned balance controller, when one has been put in place. */
@@ -23,6 +23,8 @@ export class Game {
   readonly gunSounds: GunFile['sounds'];
   readonly builds: (Build & { id: number })[];
   private readonly shapes: ShardDef[] = [];
+  private readonly kinds: WorldDefs['guns'];
+  private readonly guns: WorldDefs['guns'][number][];
   private readonly scars = new Map<number, ScarView>();
   private scarList: ScarView[] = [];
   private spare: ArrayBuffer | null = null;
@@ -32,11 +34,13 @@ export class Game {
 
   private constructor(private readonly worker: Worker, readonly room: RoomSpec, readonly people: readonly Cast[], readonly step: number, readonly props: number[], readonly segments: number[][]) {
     const pistol = JSON.parse(pistolText) as GunFile;
+    this.kinds = [{ id: pistol.id, parts: pistol.parts.map((p) => p.node) }];
+    this.guns = [...this.kinds];
     this.gunSounds = pistol.sounds;
     this.builds = people.map((p, id) => ({ id, ...(JSON.parse(p.def) as Build) }));
     this.world = {
       materials: JSON.parse(materialsText), room, bodyMeshes: room.props.map((p) => p.mesh), people: people.map((p) => p.id),
-      guns: [{ id: pistol.id, parts: pistol.parts.map((p) => p.node) }], shardDefs: this.shapes,
+      guns: this.guns, shardDefs: this.shapes,
     };
     worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
       const w = this.waiting;
@@ -47,8 +51,9 @@ export class Game {
 
   static async start(base: string, spots: readonly Spot[] | null, settle = 1.2, brain: string | null = null): Promise<Game> {
     const room = JSON.parse(roomText) as RoomSpec & { spawns: { shooter: Spawn; people: Spawn[] } };
-    const cast: Cast[] = (spots ?? [{ id: 'p01', at: room.spawns.shooter.pos, yaw: room.spawns.shooter.yaw }, ...room.spawns.people.slice(0, 1).map((s, i) => ({ id: `p0${i + 2}`, at: s.pos, yaw: s.yaw }))])
-      .map((s) => ({ id: s.id, def: personFile(s.id), x: s.at?.[0] ?? 0, y: s.at?.[1] ?? 0, z: s.at?.[2] ?? 0, yaw: s.yaw ?? 0, ...(s.limp ? { limp: true } : {}) }));
+    const { shooter, people } = room.spawns;
+    const all: readonly Spot[] = spots ?? [{ id: 'p01', at: shooter.pos, yaw: shooter.yaw, armed: 15 }, ...people.slice(0, 1).map((s, i) => ({ id: `p0${i + 2}`, at: s.pos, yaw: s.yaw }))];
+    const cast = all.map(({ id, at = [0, 0, 0], yaw = 0, limp, armed }): Cast => ({ id, def: personFile(id), x: at[0], y: at[1], z: at[2], yaw, limp, armed }));
     const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
     const setup: Setup = { wasm: new URL(`${base}sim.wasm`, document.baseURI).href, materials: materialsText, room: roomText, people: cast, brain: brain && new URL(brain, document.baseURI).href, settle };
     const ready = await new Promise<{ step: number; props: number[]; segments: number[][] }>((yes, no) => {
@@ -86,12 +91,19 @@ export class Game {
     const people = this.world.people.map((_, i): PersonView => {
       const mine: number[] = [];
       for (let k = 0; k < wounds.length; k += 9) if (wounds[k] === i) mine.push(...wounds.subarray(k + 1, k + 9));
-      return { bones: bones.subarray(i * 154, i * 154 + 154), fingers: fingers.subarray(i * 10, i * 10 + 10), face: face.subarray(i * 6, i * 6 + 6), wounds: new Float32Array(mine) };
+      return { bones: bones.subarray(i * 154, i * 154 + 154), fingers: fingers.subarray(i * 30, i * 30 + 30), face: face.subarray(i * 6, i * 6 + 6), wounds: new Float32Array(mine) };
     });
-    const width = 7 * (1 + this.world.guns[0]!.parts.length);
+    // A magazine on the floor counts as a gun of which nothing else is there, so the list of guns grows with them.
+    const held: Float32Array[] = [];
+    for (let i = 0; i < guns.length;) {
+      const n = guns[i + 1]! * 7;
+      this.guns[held.length] = this.kinds[guns[i]!]!;
+      held.push(guns.subarray(i + 2, i + 2 + n));
+      i += 2 + n;
+    }
     const frame: FrameInput = {
       time: r.tick * this.step, dt: Math.max(0, r.passed) * this.step, paused: r.passed === 0, world: this.world, bodies: view('bodies'), people,
-      guns: Array.from({ length: Math.floor(guns.length / width) }, (_, i) => guns.subarray(i * width, (i + 1) * width)),
+      guns: held,
       rounds: view('rounds'), bullets: view('bullets'), shards: view('shards'), marks: view('marks'), scars: this.scarList, grains: view('grains'), light: view('light'), events: view('events'),
       air: haze.length ? { ...AIR, density: Uint8Array.from(haze, (h) => Math.min(255, h * 127.5)) } : null, panes: view('panes'),
     };

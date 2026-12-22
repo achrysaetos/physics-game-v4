@@ -70,6 +70,13 @@ export function createRenderer(canvas: HTMLCanvasElement, assetsBase: string, se
 
 function blank(): THREE.Texture { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true; return t; }
 
+function join(list: readonly Float32Array[]): Float32Array {
+  const all = new Float32Array(list.reduce((n, a) => n + a.length, 0));
+  let n = 0;
+  for (const a of list) { all.set(a, n); n += a.length; }
+  return all;
+}
+
 class ShopRenderer implements Renderer {
   readonly three: THREE.WebGLRenderer;
   private readonly view = new View();
@@ -126,7 +133,7 @@ class ShopRenderer implements Renderer {
   private reset = true;
   private lastTime = NaN;
   private lastEv = 0;
-  private prev: { bodies: Float32Array; rounds: Float32Array; shards: Float32Array; scars: Float32Array; guns: Float32Array[] } | null = null;
+  private prev: { bodies: Float32Array; rounds: Float32Array; shards: Float32Array; scars: Float32Array; guns: Float32Array } | null = null;
   private giDirty = true;
   private mirrorsDirty = true;
 
@@ -455,7 +462,11 @@ class ShopRenderer implements Renderer {
     const scars = this.scars.poses, before = prev?.scars.length === scars.length ? prev.scars : null;
     this.scars.setBase(p.add(scars.length / 7, () => Scars.KEY, scars, before, 7, 0, () => 0, (i) => Math.max(f.scars![i]!.body, 0)));
     this.bullets(f);
-    f.guns.forEach((g, i) => p.add(g.length / 7, (k) => `gun:${w.guns[i]!.id}:${k}`, g, prev?.guns[i] ?? null, 7, 0, (k) => p.squeeze(`gun:${w.guns[i]!.id}:${k}`, g), (k) => i * 64 + k));
+    // All guns together, because copies of a part are one draw.
+    const guns = join(f.guns), row = f.guns.flatMap((g, i) => Array.from({ length: g.length / 7 }, (_, k) => [i, k] as const));
+    const key = ([i, k]: readonly [number, number]) => `gun:${w.guns[i]!.id}:${k}`;
+    p.add(row.length, (r) => (guns.subarray(r * 7 + 3, r * 7 + 7).some((v) => v !== 0) ? key(row[r]!) : ''), guns, prev && prev.guns.length === guns.length ? prev.guns : null, 7, 0,
+      (r) => p.squeeze(key(row[r]!), f.guns[row[r]![0]]!), (r) => row[r]![0] * 64 + row[r]![1]);
     p.end();
   }
   private bullets(f: FrameInput): void {
@@ -471,7 +482,7 @@ class ShopRenderer implements Renderer {
     this.poses.add(n, (i) => (seen(i) ? `bullet:${B[i * S + 7]! > 0.3 ? 'spent' : 'whole'}:${Math.round(B[i * S + 6]! * 1e4)}` : ''), pose, was, 7, 0, () => 0);
   }
   private remember(f: FrameInput): void {
-    this.prev = { bodies: f.bodies.slice(), rounds: f.rounds.slice(), shards: f.shards.slice(), scars: this.scars.poses.slice(), guns: f.guns.map((g) => g.slice()) };
+    this.prev = { bodies: f.bodies.slice(), rounds: f.rounds.slice(), shards: f.shards.slice(), scars: this.scars.poses.slice(), guns: join(f.guns) };
   }
 
   capture(frame: FrameInput, camera: CameraState, options: RenderOptions & { samples?: number } = {}): void {
