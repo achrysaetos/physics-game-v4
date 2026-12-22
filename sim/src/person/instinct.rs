@@ -212,8 +212,8 @@ impl Instinct {
             // Someone with a wall at the back leans on it instead of folding.
             let leans = self.mood == Mood::Wall && p.drives.wall[2] < 0.45;
             let pang = p.mien.pang(tick, h) * awake;
-            let k = if leans { -0.15 } else { 1.0 + 0.45 * self.failing(w) + 0.35 * pang };
             let at = self.sore.map(|s| s.0);
+            let k = if leans { -0.15 } else { 1.0 + if at.map_or(false, |a| a.on_leg()) { -0.4 } else { 0.45 } * self.failing(w) + 0.35 * pang };
             let cowers = at.is_none() && self.mood == Mood::Hide && self.fear > 0.2 && !self.down;
             let fold = if at.is_some() { Some(self.fold.map(|b| b * k)) } else if cowers { Some(cower(self.fear)) } else { None };
             p.push = if self.mood == Mood::Wall && !self.down { 0.6 } else { 0.0 };
