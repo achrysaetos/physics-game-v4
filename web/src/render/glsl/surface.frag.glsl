@@ -230,7 +230,6 @@ void main() {
 #endif
 
   vec3 params = vec3(s.coat, 0.0, 0.0);
-  float nap = 1.0;
 #ifdef BLOOD
   bleed(s, int(vExtra.y), cls == CLASS_SKIN);
 #endif
@@ -273,7 +272,7 @@ void main() {
     params.y = fract(atan(dot(t, b[1]), dot(t, b[0])) / PI + 1.0);
     params.z = uAniso;
   }
-  if (cls == CLASS_CLOTH) params.x = uSheen * nap;
+  if (cls == CLASS_CLOTH) params.x = uSheen;
 #ifdef HAS_UV
   if (cls == CLASS_EYE) {
     // Iris and pupil lie dry behind the cornea, which is drawn on its own. Only the white is wet here.

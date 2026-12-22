@@ -30,9 +30,10 @@ vec3 agx(vec3 v) {
 }
 // Holds back large bright areas, as a printer burns in a window: where the light is a stop above white paper in the shade it is
 // drawn in to a quarter. It goes by the light and not by the brightness, so a dark thing in the sun stays as dark beside the floor.
-float held(vec3 c) {
-  const float KNEE = 1.0, SLOPE = 0.26;
-  float y = log2(max(luma(c), 1e-4)), own = 0.0, lo = 1e3, hi = -1e3;
+const float KNEE = 1.0, SLOPE = 0.26;
+float over(float light) { return min(log2(1.0 + exp2(3.0 * (light - KNEE))) / 3.0, 3.6); }   // whatever outshines plaster in the sun is a light, and stays one
+float held(float c) {
+  float y = log2(max(c, 1e-4)), own = 0.0, lo = 1e3, hi = -1e3;
   for (int i = 0; i < 5; i++) {
     vec2 d = i == 0 ? vec2(0.0) : i < 3 ? vec2(float(i * 2 - 3), 0.0) : vec2(0.0, float(i * 2 - 7));
     float a = log2(paper(textureLod(gAlbedo, vUv + d * uRes.zw, 0.0).rgb));
@@ -46,9 +47,9 @@ float held(vec3 c) {
     float k = g.x * g.y * exp(-sq((a.x - clamp(a.x, lo, hi)) / 1.1)); sum += a * k; w += k;
   }
   sum /= w;
-  float over = min(log2(1.0 + exp2(3.0 * (sum.x - KNEE))) / 3.0, 3.6);   // whatever outshines plaster in the sun is a light, and stays one
+  float much = over(sum.x);
   // The film's own shoulder flattens what is left of the detail up there, so it is given a little more.
-  return exp2(-(1.0 - SLOPE) * over + 0.6 * clamp(y - sum.x - sum.y, -1.0, 1.0) * min(over / 3.0, 1.0));
+  return exp2(-(1.0 - SLOPE) * much + 0.6 * clamp(y - sum.x - sum.y, -1.0, 1.0) * min(much / 3.0, 1.0));
 }
 vec3 srgb(vec3 c) { return mix(12.92 * c, 1.055 * pow(max(c, vec3(1e-6)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
 void main() {
@@ -56,7 +57,11 @@ void main() {
   if (uLinear > 0.5) { o = vec4((log2(max(c, 1e-6)) + 10.0) / 16.0, 1.0); return; }
   if (uDebug == 0) {
     vec3 seen = c; c = mix(c, textureLod(uBloom, vUv, 0.0).rgb * 0.5, 0.05);
-    c *= held(seen);
+    vec4 air = airborne(vUv); float all = max(luma(seen), 1e-4), share = saturate(luma(air.rgb) / all), hold = held(behind(all, air));
+    // Smoke is held back by the light that falls on it. What outshines smoke in the sun is flame, and is let burn out a little.
+    float lit = log2(max(luma(air.rgb), 1e-6) / max(air.a, 1e-4));
+    hold = mix(hold, exp2(-(1.0 - SLOPE) * (over(lit) - 1.5 * smoothstep(4.6, 8.0, lit))), share);
+    c *= hold;
     vec2 q = (vUv - 0.5) * vec2(uOutSize.x / uOutSize.y, 1.0);
     c *= 1.0 / sq(1.0 + 0.10 * dot(q, q));
     c = srgb(agx(max(uWhite * c, vec3(0.0))));

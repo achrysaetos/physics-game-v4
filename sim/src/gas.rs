@@ -726,7 +726,7 @@ impl Gas {
             if bend > 0.6 { f *= 0.6 / bend; }
             c.spread = c.spread.carried(&(M3::IDENTITY + f));
             // Fine mixing, by the eddies too small to follow and by its own way through the air.
-            c.spread.grow(2.0 * dt * (3e-5 + s.mix * s.share + 0.014 * slip * small + if wide > 0.0 { 0.02 * wild * small * libm::cbrt(small / wide).min(1.0) } else { 0.0 }));
+            c.spread.grow(2.0 * dt * (3e-5 + 0.5 * s.mix * s.share + 0.014 * slip * small + if wide > 0.0 { 0.008 * wild * small * libm::cbrt(small / wide).min(1.0) } else { 0.0 }));
             if c.fuel > 0.0 && c.age > c.lights {
                 let burnt = c.fuel * (1.0 - exp(-dt / c.burns));
                 c.fuel -= burnt;
@@ -898,15 +898,16 @@ pub fn vent(w: &mut World, at: V3, out: V3, v: V3, gun: u32) {
     let g = &mut w.gas;
     let mut rng = g.rng;
     let much = [1.5e-4, 3.0e-4, 6e-4][gun.min(2) as usize];
-    for _ in 0..4 {
-        let dir = (out + toss(&mut rng) * 0.22).normalize();
+    for _ in 0..6 {
+        let dir = (out + toss(&mut rng) * 0.3).normalize();
         let size = rng.range(0.004, 0.008);
-        let mut e = Eddy { at: at + dir * size, way: Way { dir, start: rng.range(9.0, 24.0), reach: rng.range(0.03, 0.055), gone: 0.0 }, spin: toss(&mut rng) * rng.range(0.3, 0.7), size, widens: 0.16, push: 0.0, shed: 0.02, left: 1.2, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.0 };
+        let mut e = Eddy { at: at + dir * size, way: Way { dir, start: 22.0 * rng.range(0.2, 1.0).powi(3), reach: rng.range(0.012, 0.045), gone: 0.0 }, spin: toss(&mut rng) * rng.range(0.3, 0.7), size, widens: 0.16, push: 0.0, shed: 0.02, left: 1.2, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.5 };
         e.ready();
-        for _ in 0..9 {
-            let off = v3(rng.normal(), rng.normal(), rng.normal()) * (0.5 * size);
-            let mut c = Cloud::new(e.at + off, v + dir * (e.way.start * rng.range(0.3, 1.0)), Sym::round(size * rng.range(0.25, 0.5)), much / 36.0 * rng.range(0.4, 1.6), SMOKE);
+        for _ in 0..14 {
+            let off = v3(rng.normal(), rng.normal(), rng.normal()) * (0.6 * size);
+            let mut c = Cloud::new(e.at + off, v + dir * (e.way.start * rng.range(0.3, 1.0)), Sym::round(size * rng.range(0.15, 0.4)), much / 84.0 * rng.range(0.4, 1.6), SMOKE);
             c.lift = 0.14;
+            c.riot = riot(3e-4);
             g.add(w.tick, c);
         }
         if g.eddies.len() < EDDIES { g.eddies.push(e); }

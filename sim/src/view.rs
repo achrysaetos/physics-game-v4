@@ -249,6 +249,8 @@ pub fn overlay(o: &mut Vec<f32>, w: &World) {
         let (c, v) = p.com(w);
         line(c, v3(c.x, p.balance.floor, c.z), 4.0);
         line(c, c + v * 0.25, 4.0);
+        // The hidden help the player's own shooter gets, 1 cm for 3 N or 2 N·m.
+        if let Some(s) = &p.steady { line(c, c + s.push / 300.0, 0.0); line(c, c + s.turn / 200.0, 0.0); }
     }
     for &i in &w.active {
         let p = &w.pairs[i as usize];

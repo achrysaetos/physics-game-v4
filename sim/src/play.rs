@@ -28,6 +28,8 @@ pub mod input {
     pub const DROP: u32 = 5;
     /// person, body of a gun, or 0 for the nearest.
     pub const FETCH: u32 = 10;
+    /// person, 1 to help him keep his balance a little, 0 to leave him to himself.
+    pub const STEADY: u32 = 11;
     /// body, point, strength in newtons.
     pub const GRAB: u32 = 6;
     /// point.
@@ -134,6 +136,7 @@ fn apply(w: &mut World, i: Input) {
             s.ask(&w.people[a[0] as usize], w, match i.kind { input::RELOAD => Act::Ready, input::DROP if s.gun.is_some() => Act::Drop, input::DROP => Act::Fetch(0), _ => Act::Fetch(a[1] as u32) });
             w.people[a[0] as usize].shooter = Some(s);
         }
+        input::STEADY => if let Some(q) = w.people.get_mut(a[0] as usize) { q.steady = (a[1] > 0.5).then(Default::default); },
         input::GRAB => {
             let b = a[0] as u32;
             if b == 0 || b as usize >= w.bodies.len() { return; }
