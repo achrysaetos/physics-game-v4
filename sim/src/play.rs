@@ -84,7 +84,7 @@ impl Play {
                 if self.world.tick % every == 0 {
                     let mut k = self.world.clone();
                     k.events.clear();
-                    k.damage.glow.clear();
+                    k.gas.glow.clear();
                     self.keys.push_back(k);
                     if self.keys.len() > KEYS { self.keys.pop_front(); }
                 }
@@ -105,7 +105,7 @@ impl Play {
         }
         while self.world.tick < tick { self.run(1); }
         self.world.events.clear();
-        self.world.damage.glow.clear();
+        self.world.gas.glow.clear();
         self.seen = self.world.tick;
     }
 }
