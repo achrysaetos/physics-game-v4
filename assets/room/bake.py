@@ -93,12 +93,23 @@ def smooth(e, ok, P, N):
     print('texel noise, median and worst tenth', np.percentile(rough[ok], [50, 90]).round(3)); at = np.clip(np.log2(np.maximum(g, 1e-3) / .08), 0, 3.999); i = at.astype(int); f = (at - i)[..., None]; o = np.stack(out); y, x = np.indices(i.shape); return o[i, y, x] * (1 - f) + o[i + 1, y, x] * f
 
 
+def buried(P, N, ok):
+    """Texels of faces that lie against another solid. They are seen only where a wall is cut away from the camera, and light creeping through the joint would leave them black with bright rims."""
+    at = np.flatnonzero(ok); hit = np.zeros(len(at), bool)
+    for q in (P[ok] + N[ok] * .012, P[ok] + N[ok] * .026):      # two depths, for joints up to the thickness of a coat of plaster
+        for s in LY.spec(LY.build())['solids']:
+            if s['shape'] != 'box': continue
+            h = np.array(s['size']) / 2 - .003; M = LY.qmat(s.get('quat') or (0, 0, 0, 1)); r = np.abs(M) @ h; ax = np.argmin(r); near = np.flatnonzero(np.abs(q[:, ax] - s['pos'][ax]) < r[ax]); near = near[(np.abs(q[near] - s['pos']) < r).all(1)]
+            if len(near): hit[near] |= (np.abs((q[near] - s['pos']) @ M) < h).all(1)
+    out = np.zeros(ok.shape, bool); out.flat[at[hit]] = True; return out
+
+
 def light_map(st):
     groups, uv1, density, img, ob, mats = st; import lightmap; raw = f'{TMP}/map.npz'
     if 'finish' in sys.argv: z = np.load(raw); a, b = z['sky'].astype(np.float32), z['bounce'].astype(np.float32)
     else: a = bake(ob, img, True, 64); b = bake(ob, img, False, 224); np.savez_compressed(raw, sky=a.astype(np.float16), bounce=b.astype(np.float16))
     P, N = guide(ob, img, 'POSITION'), guide(ob, img, 'NORMAL') * 2 - 1; N /= np.maximum(np.linalg.norm(N, axis=-1, keepdims=True), 1e-6)
-    ok = (a + b).sum(-1) > 3e-3; print('texels lit', ok.mean()); e = smooth(a, ok, P, N) + smooth(b, ok, P, N)
+    ok = (a + b).sum(-1) > 3e-3; print('texels lit', ok.mean()); hid = buried(P, N, ok) & ((a + b).sum(-1) < .35 * np.median((a + b).sum(-1)[ok])); ok &= ~hid; print('hidden faces', hid.mean()); e = smooth(a, ok, P, N) + smooth(b, ok, P, N)
     e, ok2 = spread(e, ok, 6); e = denoise(np.where(ok2[..., None], e, np.median(e[ok], 0))); write(f'{OUT}/lightmap.exr', e); return dict(file='lightmap.exr', size=lightmap.SIZE, texelsPerMetre=round(density, 1))
 
 

@@ -38,13 +38,14 @@ class Art:
     def take(self, *ids): self.done.update(ids); return [self.S[i] for i in ids]
     def like(self, pre): r = [s for i, s in self.S.items() if i.startswith(pre) and i not in self.done]; self.done.update(s['id'] for s in r); return r
 
-    def box(self, cut, look, size, pos, q=None, bevel=.002, seg=1, div=(1, 1, 1), skip=(), faces=None, tint=1.0, grain=None, seed=None, weight=1.0, warp=None):
-        """A rounded box. faces maps (axis, sign) to another look, or None to leave the face out."""
+    def box(self, cut, look, size, pos, q=None, bevel=.002, seg=1, div=(1, 1, 1), skip=(), faces=None, tint=1.0, grain=None, seed=None, weight=1.0, warp=None, fine=None):
+        """A rounded box. faces maps (axis, sign) to another look, to (look, tint), or None to leave the face out. fine=(axis, k) gives the light k times the texels along that axis: for thin pieces with daylight on one side and the room on the other."""
         M = np.eye(3) if q is None else LY.qmat(q); pos = V(*pos); h = np.array(size, float) / 2; rs = np.random.default_rng(int(abs(pos @ V(7919, 104729, 1299709)) * 100) % 2**32 if seed is None else seed); faces = faces or {}
         g = int(np.argmax(h)) if grain is None else grain; t = np.array(tint, float) * np.ones(3)
         for ax, sg, P, N, T, shp in rbox(size, bevel, seg, div, skip):
             lk = faces.get((ax, sg), look)
             if lk is None: continue
+            lk, tn = lk if isinstance(lk, tuple) else (lk, t)
             if warp is not None: P = P + warp(P)
             m = LOOKS[lk]; W = P @ M.T + pos; o = [i for i in range(3) if i != ax]
             if m['plane']: uv = plane_uv(m['plane'], W)
@@ -54,7 +55,8 @@ class Art:
                 if lk == 'ply_edge': w = int(np.argmin(h)) if int(np.argmin(h)) != ax else w; gg = [i for i in o if i != w][0]
                 uv = np.stack([(P[:, gg] + rs.uniform(0, 2)) / m['rep'][0], (P[:, w] + (rs.uniform(0, 2) if lk != 'ply_edge' else h[w] + rs.integers(0, 6) * .012)) / m['rep'][1]], 1)
             else: uv = flat_uv(W if q is None else P, ax, m['rep'], rs.uniform(0, 3, 2) if q is not None or lk in ('plaster_edge', 'gypsum', 'galvanised', 'plastic', 'metal_plain', 'mineral_wool') else (0, 0))
-            self.b.add(cut, lk, W, N @ M.T, uv, T, P[:, o] if weight else W[:, [0, 2]], 0, t, weight)
+            luv = P[:, o] * [fine[1] if fine and i == fine[0] else 1 for i in o]
+            self.b.add(cut, lk, W, N @ M.T, uv, T, luv if weight else W[:, [0, 2]], 0, V(*tn), weight)
 
     def solid(self, s, look, **kw): self.done.add(s['id']); self.box(s['cut'], look, s['size'], s['pos'], None if np.allclose(s['quat'], LY.Q0) else s['quat'], **kw)
 
@@ -184,15 +186,19 @@ def masonry(a):
     for i, s in enumerate(pl): a.solid(s, 'plaster_s', bevel=.0012, faces={(0, 1): 'plaster_edge', (0, -1): 'plaster_edge', (1, 1): 'plaster_edge', (2, 1): None, (1, -1): None})
     for s in a.like('east_brick_'): a.solid(s, 'ext_brick', bevel=0, faces={(1, 1): 'core_brick', (1, -1): None if s['pos'][1] - s['size'][1] / 2 < .1 else 'plaster_edge', (2, 1): 'plaster_edge', (2, -1): 'plaster_edge'}, weight=.35)
     for s in a.like('east_plaster_'): a.solid(s, 'plaster_e', bevel=.0015, faces={(0, 1): None, (1, 1): 'plaster_edge', (1, -1): None if s['pos'][1] - s['size'][1] / 2 < .1 else 'plaster_edge', (2, 1): 'plaster_edge', (2, -1): 'plaster_edge'})
-    for s in a.like('west_pier_plaster_') + a.like('west_head_plaster') + a.like('west_stall_plaster_'): a.solid(s, 'plaster_w', bevel=.004, faces={(0, -1): None, (1, 1): 'plaster_edge', (1, -1): 'plaster_edge' if s['id'] == 'west_head_plaster' else None, (2, 1): 'plaster_edge', (2, -1): 'plaster_edge'}, tint=1.0)
-    cream = V(1.12, 1.10, 1.02)
-    for s in a.like('west_pier_'): a.solid(s, 'ext_brick', bevel=.003, faces={(0, 1): None, (1, 1): None, (1, -1): None, (2, 1): 'plaster_edge', (2, -1): 'plaster_edge'}, weight=.5, tint=1.0)
+    painted = ('plaster_edge', (1.10, 1.13, 1.13))      # the reveals have the wall's paint on them
+    for s in a.like('west_pier_plaster_') + a.like('west_head_plaster') + a.like('west_stall_plaster_'): a.solid(s, 'plaster_w', bevel=.004, faces={(0, -1): None, (1, 1): 'plaster_edge', (1, -1): painted if s['id'] == 'west_head_plaster' else None, (2, 1): painted, (2, -1): painted}, tint=1.0)
+    for s in a.like('west_pier_'): a.solid(s, 'ext_brick', bevel=.003, faces={(0, 1): None, (1, 1): None, (1, -1): None, (2, 1): painted, (2, -1): painted}, weight=.5, tint=1.0, fine=(0, 2))
     for s in a.like('west_stall_'): a.solid(s, 'ext_brick', bevel=.003, faces={(0, 1): None, (1, -1): None, (2, 1): None, (2, -1): None}, weight=.4)
     a.solid(*a.take('west_parapet'), look='ext_brick', bevel=.002, faces={(1, 1): 'core_brick', (1, -1): None}, weight=.4); a.solid(*a.take('west_lintel'), look='concrete_cast', bevel=.006, weight=.4)
-    for s in a.like('west_sill_') + a.take('west_door_step'): a.solid(s, 'concrete_cast', bevel=.006, seg=2, weight=.6)
+    for s in a.like('west_sill_') + a.take('west_door_step'): a.solid(s, 'concrete_cast', bevel=.006, seg=2, weight=.6, fine=(0, 4 if 'step' in s['id'] else 1))
     for s in a.like('west_board_'): a.solid(s, 'cream_painted', bevel=.006, seg=2, grain=2)
-    for s in a.like('west_frame_'): a.wood(s, look='cream_painted', bevel=.004, jitter=.03, faces={(0, -1): 'frame_painted'})
-    for s in a.like('west_door_') + a.like('west_leaf_stile') + a.like('west_leaf_top') + a.like('west_leaf_mid') + a.like('west_leaf_bottom') + a.like('west_leaf_panel'): a.wood(s, look='cream_painted' if 'leaf' not in s['id'] else 'frame_painted', bevel=.0035, jitter=.03, faces={(0, -1): 'frame_painted'})
+    for s in a.like('west_frame_'): a.wood(s, look='cream_painted', bevel=.004, jitter=.03, faces={(0, -1): 'frame_painted'}, fine=(0, 3))
+    for s in a.like('west_door_') + a.like('west_leaf_stile') + a.like('west_leaf_top') + a.like('west_leaf_mid') + a.like('west_leaf_bottom') + a.like('west_leaf_panel'): a.wood(s, look='cream_painted' if 'leaf' not in s['id'] else 'frame_painted', bevel=.0035 if 'leaf' not in s['id'] else .0014, jitter=.03, faces={(0, -1): 'frame_painted'}, fine=(0, 4))
+    # stops outside the leaf and a brush along its foot keep the draught out, and the daylight
+    for size, pos in (((.014, 2.05, .016), (-6.1345, 1.045, -.792)), ((.014, 2.05, .016), (-6.1345, 1.045, .092)), ((.014, .016, .868), (-6.1345, 2.062, -.35))): a.box('west', 'frame_painted', size, pos, bevel=.002, weight=.5, fine=(0, 4))
+    a.box('west', 'aluminium', (.0045, .024, .884), (-6.0787, .052, -.35), bevel=.0012, grain=2, weight=.6); a.box('west', 'plastic', (.0042, .021, .880), (-6.0787, .0305, -.35), bevel=0, tint=(.035, .034, .032), weight=.6)
+    for z in (-.74, -.35, .04): a.screw_head('west', (-6.0764, .053, z), (1, 0, 0), .0030)
     # glazing beads either side of every pane, putty outside
     for p in a.R.panes:
         if p.get('look') != 'shop_glass': continue
@@ -202,7 +208,11 @@ def masonry(a):
     # door furniture
     s, = a.take('west_leaf_handle'); br = (.62, .44, .20); z = s['pos'][2]
     a.box('west', 'metal_plain', (.004, .30, .05), (-6.079, 1.10, z), bevel=.0015, tint=br); a.sweep('west', 'metal_plain', [(-6.079, 1.19, z), (-6.045, 1.19, z), (-6.036, 1.17, z), (-6.034, 1.10, z), (-6.036, 1.03, z), (-6.045, 1.01, z), (-6.079, 1.01, z)], .0085, tint=br, n=12)
-    a.turn('west', 'metal_plain', [(0, .006), (.009, .006), (.012, .003), (.012, 0)], (-6.0775, 1.225, z), LY.align_y((1, 0, 0)), n=20, tint=br); a.box('west', 'metal_plain', (.006, .046, .255), (-6.079, .84, -.35), bevel=.002, tint=br)
+    a.turn('west', 'metal_plain', [(0, .006), (.009, .006), (.012, .003), (.012, 0)], (-6.0775, 1.225, z), LY.align_y((1, 0, 0)), n=20, tint=br)
+    # letter plate: a frame, a flap hung in it that never quite closes, two screws
+    a.box('west', 'metal_plain', (.0022, .076, .300), (-6.0800, .80, -.35), bevel=.0009, tint=br)
+    a.box('west', 'metal_plain', (.0024, .046, .236), (-6.0768, .7985, -.35), q=LY.quat((0, 0, 1), 3.2), bevel=.0010, tint=V(*br) * .92); a.sweep('west', 'metal_plain', [(-6.0782, .8235, -.472), (-6.0782, .8235, -.228)], .0033, n=10, tint=br)
+    for z1 in (-.488, -.212): a.turn('west', 'metal_plain', [(0, .0019), (.0024, .0017), (.0043, .0004), (.0043, 0)], (-6.0789, .80, z1), LY.align_y((1, 0, 0)), n=14, tint=V(*br) * .8)
     for y in (.30, 1.05, 1.86): a.sweep('west', 'metal_plain', [(-6.0745, y - .05, -.7985), (-6.0745, y + .05, -.7985)], .0062, tint=(.35, .31, .22), n=12)
     # a turned-off neon frame bracket and a strip of tape left on the glass bar
     for z0, z1, y in ((.9, 1.05, 2.345), (2.5, 2.62, 2.345)): a.box('west', 'plastic', (.0004, .024, z1 - z0), (-6.0747, y, (z0 + z1) / 2), bevel=0, tint=(.66, .52, .28), weight=.4)
@@ -311,12 +321,12 @@ def landing(a):
         for sx in (-1, 1):
             for sz in (-1, 1): a.turn(None, 'metal_plain', [(0, .0085), (.0045, .0085), (.0062, .007), (.0065, .0015), (.0095, .0012), (.0095, 0)], (x + sx * .034, y + .003, z + sz * .024), n=6, tint=(.42, .40, .36), weight=.2)
     # fire door
-    for s in a.like('fire_frame_'): a.solid(s, 'railing', bevel=.003, seg=2, tint=(1.15, 1.25, 1.4))
+    for s in a.like('fire_frame_'): a.solid(s, 'railing', bevel=.003, seg=2, tint=(1.15, 1.25, 1.4), fine=(0, 3))
     for w, h_, y, z in ((.006, 2.03, 2.04, -3.4165), (.006, 2.03, 2.04, -2.4835), (.94, .006, 3.0515, -2.95), (.94, .012, 1.030, -2.95)): a.box('east', 'plastic', (.012, h_, w), (6.034, y, z), bevel=0, tint=(.035, .035, .037), weight=.3)      # smoke seal, which also keeps the daylight out
-    a.solid(*a.take('fire_threshold'), look='galvanised', bevel=.002); a.take('fire_core')
+    a.solid(*a.take('fire_threshold'), look='galvanised', bevel=.002, fine=(0, 4)); a.take('fire_core')
     a.solid(*a.take('fire_skin_in'), look='fire_door', bevel=.0006, weight=1.2, tint=1.0); a.solid(*a.take('fire_skin_out'), look='railing', bevel=.0006, weight=.2)
     x0, z0, z1, y0, y1 = 6.004, -3.415, -2.485, 1.032, 3.05
-    for z in (z0, z1): a.box('east', 'railing', (.046, y1 - y0, .0012), (6.029, (y0 + y1) / 2, z + (.0006 if z < -3 else -.0006)), bevel=.0003, weight=.3, tint=(1.15, 1.25, 1.4))
+    for z in (z0, z1): a.box('east', 'railing', (.046, y1 - y0, .0012), (6.029, (y0 + y1) / 2, z + (.0006 if z < -3 else -.0006)), bevel=.0003, weight=.3, tint=(1.15, 1.25, 1.4), fine=(0, 10))
     pb, m0, m1 = a.take('fire_pushbar', 'fire_pushbar_m0', 'fire_pushbar_m1'); py = pb['pos'][1]; steel = (.62, .62, .61)
     a.box('east', 'metal_plain', (.026, .046, pb['size'][2] + .02), (5.945, py, pb['pos'][2]), bevel=.009, seg=3, tint=steel, div=(1, 1, 3)); a.box('east', 'plastic', (.030, .062, pb['size'][2] + .02), (5.984, py, pb['pos'][2]), bevel=.004, seg=2, tint=(.11, .115, .12))
     for m in (m0, m1): a.box('east', 'plastic', m['size'], m['pos'], bevel=.012, seg=3, tint=(.10, .105, .11)); a.screw_head('east', m['pos'] + V(-m['size'][0] / 2 - .0002, .035, 0), (-1, 0, 0)); a.screw_head('east', m['pos'] + V(-m['size'][0] / 2 - .0002, -.035, 0), (-1, 0, 0))
@@ -363,10 +373,11 @@ def fittings(a):
     for i in ('skirting_new_e', 'skirting_new_s'): s, = a.take(i); a.solid(s, 'primed', bevel=.005, seg=2)
     white, slot = (.74, .73, .69), (.03, .03, .032)
     for s in a.like('socket_'):
-        e = s['cut'] == 'east'; c, z = s['pos'], None; a.solid(s, 'plastic', bevel=.003, seg=2, tint=white); q = lambda u, y, w, hh, d, tnt, b=.0008: a.box(s['cut'], 'plastic', (d, hh, w) if e else (w, hh, d), c + (V(-.005, y, u) if e else V(u, y, -.005)), bevel=b, tint=tnt, weight=.3)
-        for u in (-.036, .036): q(u, .020, .0065, .009, .0006, slot, 0); q(u - .011, -.004, .007, .0045, .0006, slot, 0); q(u + .011, -.004, .007, .0045, .0006, slot, 0)
-        for u in (-.012, .012): q(u, .026, .012, .017, .006, white)
-        for u in (-.060, .060): a.screw_head(s['cut'], c + (V(-.0052, 0, u) if e else V(u, 0, -.0052)), (-1, 0, 0) if e else (0, 0, -1), .0034, (.55, .5, .35))
+        e = s['cut'] == 'east'; c = s['pos']; out = lambda u, y, d: c + (V(-d, y, u) if e else V(u, y, -d)); q = lambda u, y, w, hh, d, off, tnt, b=.0008, turn=0, **k: a.box(s['cut'], 'plastic', (d, hh, w) if e else (w, hh, d), out(u, y, off), LY.quat((0, 0, -1) if e else (1, 0, 0), turn) if turn else None, bevel=b, tint=tnt, weight=.6, **k)
+        q(0, 0, .146, .086, .0095, .0002, white, .0036, seg=3)      # its face stands 5 mm off the middle of the solid
+        for u in (-.036, .036): q(u, .020, .0065, .009, .0006, .0049, slot, 0); q(u - .011, -.004, .007, .0045, .0006, .0049, slot, 0); q(u + .011, -.004, .007, .0045, .0006, .0049, slot, 0)
+        for u, on in ((-.012, 1), (.012, -1)): q(u, .026, .0136, .0186, .0004, .0050, slot, 0); q(u, .026, .0118, .0168, .0050, .0052, white, .0010, on * 7.0); q(u, .0312, .0070, .0016, .0004, .0079 - .0006 * on, (.42, .035, .025), 0, on * 7.0)
+        for u in (-.0602, .0602): a.turn(s['cut'], 'plastic', [(0, 0), (.0049, 0)], out(u, 0, .0050), LY.align_y((-1, 0, 0) if e else (0, 0, -1)), n=14, tint=slot, weight=.3); a.turn(s['cut'], 'metal_plain', [(0, .0012), (.0026, .0011), (.0037, .0003), (.0037, -.001)], out(u, 0, .0050), LY.align_y((-1, 0, 0) if e else (0, 0, -1)), n=14, tint=(.62, .56, .36), weight=.4)
     # chases: conduit and a sunk box with tails
     for cx, yb in ((-3.92, .40), (3.18, .33)):
         a.box('south', 'plaster_edge', (.046, 3.2125 - yb, .002), (cx, (3.2125 + yb) / 2, ZS + .0175), bevel=0, skip=[(2, 1), (0, 1), (0, -1), (1, 1), (1, -1)]); a.sweep('south', 'plastic', [(cx + .002 * math.sin(k), y, ZS + .0085) for k, y in enumerate(np.linspace(yb + .11, 3.20, 12))], .0080, n=14, tint=(.68, .68, .65), weight=.5)

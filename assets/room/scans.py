@@ -3,7 +3,7 @@ caches the mesh in /tmp/room/build/scans, and writes collision shapes measured o
 import json, math, os, sys
 import bpy
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 import layout as LY
 
 DL, HERE = '/tmp/dl/room/models', os.path.dirname(os.path.abspath(__file__)); CACHE = '/tmp/room/build/scans'; TEX = os.path.join(LY.REPO, 'web', 'public', 'assets', 'room', 'tex')
@@ -57,6 +57,35 @@ def textures(mat, name, size):
     sv(o, 'o', 80); return alpha
 
 
+def dress(key):
+    """Changes to a scan's pictures, once, after textures(): English print on the extinguisher, softer grain on the ladder, which low sun made look like bark."""
+    f = lambda s: f'{TEX}/p_{key}_{s}.webp'; r = np.random.default_rng(5); face = lambda n, b=True: ImageFont.truetype(f'/usr/share/fonts/truetype/dejavu/DejaVuSans{"-Bold" if b else ""}.ttf', n)
+    def worn(im, at, layer, keep=.93, cell=5):
+        """Lays print on a picture and wears it with specks of `cell` texels."""
+        w, h = layer.size; n = np.asarray(Image.fromarray((r.random((h // cell + 2, w // cell + 2)) * 255).astype(np.uint8)).resize((w, h), Image.BICUBIC), float) / 255; a = np.asarray(layer).copy(); a[..., 3] = (a[..., 3] * np.clip((keep - n) * 9, .12, 1)).astype(np.uint8); im.paste(Image.fromarray(a), at, Image.fromarray(a))
+    if key == 'stepladder':
+        n = np.asarray(Image.open(f('n')).convert('RGB').filter(ImageFilter.GaussianBlur(.7)), float) / 127.5 - 1; n[..., :2] *= .38; n[..., 2] = np.sqrt(np.clip(1 - (n[..., :2] ** 2).sum(-1), 0, 1)); Image.fromarray(((n + 1) * 127.5 + .5).astype(np.uint8)).save(f('n'), quality=84, method=5)
+    if key == 'extinguisher0':
+        im = Image.open(f('d')).convert('RGB').resize((1024, 1024), Image.LANCZOS)
+        box = (8, 8, 330, 136); red = im.crop((8, 150, 330, 162)).resize((322, 128)).filter(ImageFilter.GaussianBlur(5)); im.paste(red, box[:2]); L = Image.new('RGBA', (322, 128)); d = ImageDraw.Draw(L); white = (222, 216, 204, 255)
+        for y in (9, 113): d.rectangle((14, y, 308, y + 4), fill=white)
+        d.text((161, 44), 'FIRE', font=face(44), fill=white, anchor='mm'); d.text((161, 87), 'EXTINGUISHER', font=face(30), fill=white, anchor='mm'); worn(im, box[:2], L, .90)
+        x0, y0, x1, y1 = 196, 598, 434, 690; L = Image.new('RGBA', (x1 - x0, y1 - y0), (226, 225, 219, 255)); d = ImageDraw.Draw(L); w, h = L.size; d.rectangle((0, 0, w, 11), fill=(196, 96, 32, 255)); d.rectangle((80, 0, 158, h), fill=(24, 40, 118, 255)); d.text((119, 14), 'POWDER', font=face(15), fill=(240, 240, 236, 255), anchor='mm'); d.text((119, 44), '3 kg', font=face(24), fill=(240, 240, 236, 255), anchor='mm'); d.text((119, 74), 'BS EN 3', font=face(11), fill=(240, 240, 236, 255), anchor='mm')
+        for k in range(8): d.rectangle((6, 18 + k * 9, 6 + r.integers(48, 68), 21 + k * 9), fill=(70, 70, 74, 255))
+        for k, c in enumerate('ABC'): d.ellipse((164 + k * 24, 18, 184 + k * 24, 38), outline=(176, 30, 26, 255), width=2); d.text((174 + k * 24, 28), c, font=face(13), fill=(40, 40, 44, 255), anchor='mm')
+        for k in range(4): d.rectangle((164, 50 + k * 10, 164 + r.integers(44, 68), 53 + k * 10), fill=(70, 70, 74, 255))
+        worn(im, (x0, y0), L, 1.05, 7); im.save(f('d'), quality=82, method=5)
+    if key == 'extinguisher2':
+        im = Image.open(f('d')).convert('RGBA').resize((512, 512), Image.LANCZOS); al = im.getchannel('A'); im = im.convert('RGB'); red, ink, pen = (178, 52, 46), (66, 64, 66), (38, 44, 88); L = Image.new('RGBA', (214, 296)); d = ImageDraw.Draw(L); paper = im.crop((280, 210, 494, 440)).resize((214, 296)); im.paste(paper, (20, 22))
+        d.rectangle((3, 3, 210, 292), outline=red, width=5); d.rectangle((3, 3, 210, 40), fill=red); d.text((107, 15), 'FIRE EXTINGUISHER', font=face(15), fill=(236, 232, 224), anchor='mm'); d.text((107, 31), 'SERVICE RECORD', font=face(12), fill=(236, 232, 224), anchor='mm')
+        for x, s in ((10, 'DATE'), (74, 'SIGNED'), (152, 'RESULT')): d.text((x, 47), s, font=face(11), fill=ink)
+        for y in range(62, 290, 22): d.line((6, y, 208, y), fill=ink, width=1)
+        for x in (70, 148): d.line((x, 42, x, 290), fill=ink, width=1)
+        for k, s in enumerate(('11/02/21', '09/03/22', '14/02/23', '20/02/24', '18/03/25', '02/03/26')):
+            y = 74 + 22 * k; d.text((11, y - 6), s, font=face(11, False), fill=pen); x = np.linspace(80, 136, 26); d.line([(a, y + 5 * np.sin(j * 1.35 + k * .7) * r.uniform(.4, 1)) for j, a in enumerate(x)], fill=pen, width=2); d.text((162, y - 7), 'OK', font=face(12, False), fill=pen)
+        worn(im, (20, 22), L, 1.02, 6); im.putalpha(al); im.save(f('d'), quality=82, method=5)
+
+
 def cut(P, how):
     if how == 'cyl': lo, hi = P.min(0), P.max(0); r = max(hi[0] - lo[0], hi[2] - lo[2]) / 2; c = (lo + hi) / 2; return [{'cyl': [round(r, 4), round((hi[1] - lo[1]) / 2, 4)], 'pos': c.round(4).tolist()}]
     ax = 'xyz'.index(how[0]); e = [-9, *how[1], 9]; out = []
@@ -76,7 +105,7 @@ def main():
         if name in ('stepladder', 'stool', 'work_lamp', 'parked_car'): off[[0, 2]] = 0 if name != 'work_lamp' else -np.array([1.0, 0])
         rec = {}
         for i, (m, parts) in enumerate(G.items()):
-            key = name if len(G) == 1 else f'{name}{i}'; al = textures(parts[0][4], key, size if i == 0 else 256); o = np.cumsum([0] + [len(p[0]) for p in parts]); P = np.concatenate([p[0] for p in parts]) @ R.T * sc + off; rec[key] = dict(P=P, N=np.concatenate([p[1] for p in parts]) @ R.T, UV=np.concatenate([p[2] for p in parts]), T=np.concatenate([p[3] + k for p, k in zip(parts, o)])); meta[key] = bool(al)
+            key = name if len(G) == 1 else f'{name}{i}'; al = textures(parts[0][4], key, size if i == 0 else 256); dress(key); o = np.cumsum([0] + [len(p[0]) for p in parts]); P = np.concatenate([p[0] for p in parts]) @ R.T * sc + off; rec[key] = dict(P=P, N=np.concatenate([p[1] for p in parts]) @ R.T, UV=np.concatenate([p[2] for p in parts]), T=np.concatenate([p[3] + k for p, k in zip(parts, o)])); meta[key] = bool(al)
         np.savez_compressed(f'{CACHE}/{name}.npz', keys=list(rec), **{f'{k}/{a}': v for k, d in rec.items() for a, v in d.items()}); P = allP + off
         if how: shapes[name] = cut(P, how)
         print(name, sum(len(d['T']) for d in rec.values()), 'tris', P.min(0).round(3), P.max(0).round(3), list(rec), flush=True)
