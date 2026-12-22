@@ -51,6 +51,9 @@ fn play(brain: &Brain, run: usize, secs: f64) -> Vec<String> {
             let feet = [FOOT_L, FOOT_R].map(|s| w.origin(p.seg[s]));
             println!("{:.1} at {:.2} {:.2} hips {:.2} wants {:.2} {:.2} low {:.2} facing {:.2} hips {:.2} feet {:.2} {:.2} {:.2}, {:.2} {:.2} {:.2} {}", f as f64 / 60.0 - 2.0, c.x, c.z, w.origin(p.seg[0]).y, p.cmd.vel[0], p.cmd.vel[1], p.cmd.crouch, p.cmd.heading, yaw_of(w.kin[p.seg[0] as usize].q), feet[0].x, feet[0].y, feet[0].z, feet[1].x, feet[1].y, feet[1].z, touching(w, p).join(", "));
         }
+        if std::env::var("MOODS").is_ok() && f >= 120 && f % 30 == 0 {
+            println!("run {run:2} {:.1} s {}", f as f64 / 60.0 - 2.0, g.world.people.iter().enumerate().skip(1).map(|(i, p)| format!("{} {} low {:.2} hips {:.2} went {:.1}", PEOPLE[i].0, p.instinct.as_ref().map_or(String::new(), |x| x.tell(p, &g.world).split("fear ").last().unwrap().split_whitespace().take(2).collect::<Vec<_>>().join(" ")), p.cmd.crouch, g.world.origin(p.seg[0]).y / p.leg, { let d = p.com(&g.world).0 - from[i]; d.x.hypot(d.z) })).collect::<Vec<_>>().join(" | "));
+        }
         for (i, p) in g.world.people.iter().enumerate() {
             let t = f as f64 / 60.0 - 2.0;
             for what in touching(&g.world, p) { if touched[i].iter().rev().take(6).all(|x: &(f64, String)| x.1 != what) { touched[i].push((t, what)); } }

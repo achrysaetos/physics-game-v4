@@ -143,10 +143,21 @@ def hulls(F, J):
     return {seg: H[seg] for seg in fit.SEGMENTS}
 
 
-def hand_frame(J, fingers, s):
-    """Palm normal (out of the palm), grip axis (little finger side to thumb side) and curl axis of each finger."""
+def parting(q, wrist, f, k):
+    """The joints of finger `f` with the first of them where it parts from the next finger: `fit.knuckle` undone."""
+    q = np.array(q, float)
+    if f in fit.KNUCKLE:
+        back = np.asarray(wrist) - q[0]
+        q[0] -= back / np.linalg.norm(back) * fit.KNUCKLE[f] * k
+    return q
+
+
+def hand_frame(J, fingers, s, k=1.0):
+    """Palm normal (out of the palm), grip axis (little finger side to thumb side) and curl axis of each finger.
+
+    A grip lies across the place where the fingers part, not across the knuckles behind it."""
     w = J[f"hand_{s}"]
-    f = fingers[s]
+    f = {name: parting(q, w, name, k) for name, q in fingers[s].items()}
     across = f["index"][0] - f["little"][0]
     across /= np.linalg.norm(across)
     along = f["middle"][0] - w
@@ -177,7 +188,7 @@ def write(pid):
              hulls={n: r3(H[n]) for n in fit.SEGMENTS}, eyes=r3(eyes))
     if "vest" in LOOKS[pid]: d["armor"] = ["abdomen", "thorax", "chest"]
     for s in "lr":
-        n, across, grip, axes = hand_frame(J, fingers, s)
+        n, across, grip, axes = hand_frame(J, fingers, s, p["height"] / 1.80)
         d[f"grip_{s}"] = r3(grip)
         d[f"palm_{s}"] = r3(n)
         d[f"grip_axis_{s}"] = r3(across)
