@@ -328,8 +328,8 @@ impl Instinct {
             Mood::Run => {
                 let mut stop = self.down || legs < 0.35;
                 if let Some((d, left)) = self.way.next(at) {
-                    let v = ((1.5 + 1.3 * self.fear) * legs).min(0.5 + 1.3 * left);
-                    p.cmd.vel = [d.x * v, d.z * v];
+                    let v = ((1.1 + 0.5 * self.fear) * legs).min(0.5 + 1.3 * left);
+                    p.cmd.vel = [ease(p.cmd.vel[0], d.x * v, 2.5), ease(p.cmd.vel[1], d.z * v, 2.5)];
                     let turn = yaw_near(atan2(d.x, d.z), p.cmd.heading);
                     p.cmd.heading = ease(p.cmd.heading, turn, 6.0);
                     p.cmd.crouch = ease(p.cmd.crouch, 0.12 + 0.25 * (1.0 - self.bold), 1.5);
@@ -340,7 +340,7 @@ impl Instinct {
             }
             Mood::Hide => {
                 p.cmd.vel = [0.0; 2];
-                p.cmd.crouch = ease(p.cmd.crouch, if self.fear > 0.2 { (0.35 + 0.8 * self.fear).min(1.0) } else { 0.0 }, 2.2);
+                p.cmd.crouch = ease(p.cmd.crouch, if self.fear > 0.2 { (0.3 + 0.5 * self.fear).min(0.7) } else { 0.0 }, 1.5);
                 // The bold keep an eye on the danger, the others turn from it.
                 if let Some(t) = self.threat {
                     let d = (t - at) * if self.bold > 0.45 { 1.0 } else { -1.0 };

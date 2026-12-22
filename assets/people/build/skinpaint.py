@@ -175,15 +175,15 @@ def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=
         lean = np.clip(1 - c[..., 0] / r, 0, 1) ** .7
         return lean * (c[..., 2] < field)
     b = G["beard"] * beard * (1 - ll) * (1 - mouth)
-    dots = follicles(1 / .00095, .23, seed + 60, np.clip(b * 1.3, 0, .9)) + follicles(1 / .0013, .18, seed + 61, np.clip(b * 1.3, 0, .9))
+    dots = follicles(1 / .00105, .31, seed + 60, np.clip(b * 1.1, 0, .85)) + follicles(1 / .0014, .25, seed + 61, np.clip(b * 1.3, 0, .9))
     dots = np.clip(dots, 0, 1)
     col = col * np.exp(-b[..., None] * np.array([.34, .27, .19]) * 1.25)
-    col = col * (1 - .72 * dots[..., None]) + hr * .72 * dots[..., None]
+    col = col * (1 - .80 * dots[..., None]) + hr * .80 * dots[..., None]
     height += 6e-5 * dots
     sc = G["scalp"] * scalp_dark
     roots = follicles(1 / .0011, .40, seed + 70, sc) * sc
     comb = 1 + .35 * A.noise(p * [1, .35, 1], 900, seed + 71, 2)
-    root = np.clip(hr * .75 * comb[..., None] + .07 * col, 0, .5)
+    root = np.clip(hr * .75 * comb[..., None] + .03 * col, 0, .5)
     col = col * (1 - .94 * sc[..., None]) + root * .94 * sc[..., None]
     col = col * (1 - .7 * roots[..., None]) + hr * roots[..., None] * .7
     # shade of the brow's roots

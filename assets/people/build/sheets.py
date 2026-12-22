@@ -319,7 +319,11 @@ def occlusion(points, normals, meshes, reach=0.05, rays=40, seed=1):
         o = org[i].tolist()
         acc = 0.0
         for d in l.tolist():
-            hit = bvh.ray_cast(o, d, reach)[3]
-            acc += 1.0 if hit is None else (hit / reach) ** 1.0 * .85
+            _, m, _, hit = bvh.ray_cast(o, d, reach)
+            # the coarse mesh cuts corners, so its own back close above a point is not cover
+            if hit is None or (hit < .012 and m[0] * d[0] + m[1] * d[1] + m[2] * d[2] > 0):
+                acc += 1.0
+            else:
+                acc += hit / reach * .85
         out[i] = acc / rays
     return out

@@ -30,12 +30,17 @@ def hidden(inner, outer, rim=.030):
 def only(part, keep):
     """A mesh part with just the triangles kept, and no vertices left over."""
     used, t = np.unique(part["t"][keep], return_inverse=True)
-    return part | {k: part[k][used] for k in ("v", "n", "uv", "W")} | dict(t=t.reshape(-1, 3), fold={k: (a[used], b[used]) for k, (a, b) in part["fold"].items()})
+    out = part | {k: part[k][used] for k in ("v", "n", "uv", "W")} | dict(t=t.reshape(-1, 3))
+    if "fold" in part:
+        out["fold"] = {k: (a[used], b[used]) for k, (a, b) in part["fold"].items()}
+    return out
 
 
 def under_hem(inner, outer, give=.009, rim=.11):
     """Trousers under a loose hem: they slim beneath it, and what no movement of the hem can bare is dropped."""
+    if inner.get("slimmed"):
+        return inner
     under = covered(inner, outer, .10)
     inside = apart(inner["v"], ~under) * under
     v = inner["v"] - inner["n"] * (give * smooth(inside, .004, .030))[:, None]
-    return only(inner | dict(v=v), ~(inside > rim)[inner["t"]].all(1))
+    return only(inner | dict(v=v, slimmed=True), ~(inside > rim)[inner["t"]].all(1))

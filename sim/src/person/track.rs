@@ -114,6 +114,41 @@ pub fn asked(k: &Wish, root: V3, yaw: f64, o: &mut [f32]) {
     for (o, x) in o.iter_mut().zip([v.x, v.z, sin(e), cos(e), k.crouch, d.x * 2.0, d.z * 2.0, k.busy as u8 as f64, w.x, w.z, near, k.down as u8 as f64, k.held[0] * 0.25, k.held[1] * 0.25]) { *o = x as f32; }
 }
 
+/// Whether a body counts as on the floor, by its pelvis height over leg length: once down, until well up again.
+pub fn floored(was: bool, high: f64) -> bool { high < if was { 0.75 } else { 0.4 } }
+
+fn twin(s: usize) -> usize { match s { 6..=9 | 14..=17 => s + 4, 10..=13 | 18..=21 => s - 4, _ => s } }
+
+/// For each active axis, which one is its mirror image and with what sign.
+pub fn mirror_axes(act: &[(usize, usize)]) -> Vec<(usize, f32)> {
+    act.iter().map(|&(j, k)| { let t = twin(j + 1); (act.iter().position(|&x| x == (t - 1, k)).unwrap(), if t == j + 1 && k > 0 { -1.0 } else { 1.0 }) }).collect()
+}
+
+/// Index and sign that turn a controller's inputs, and its outputs, into their left-right mirror image.
+pub fn mirrors(act: &[(usize, usize)]) -> (Vec<(usize, f32)>, Vec<(usize, f32)>) {
+    let joints = mirror_axes(act);
+    let mut o: Vec<(usize, f32)> = vec![(0, 1.0)];
+    // Directions flip across, spins flip along.
+    let vec = |o: &mut Vec<(usize, f32)>, src: usize, spin: bool| for i in 0..3 { o.push((src + i, if (i == 0) != spin { -1.0 } else { 1.0 })); };
+    for k in 0..8 { vec(&mut o, 1 + 3 * k, k == 2); }
+    for _ in 0..2 { let at = o.len(); for &(i, s) in &joints { o.push((at + i, s)); } }
+    let at = o.len();
+    for i in [2, 3, 0, 1, 5, 4, 7, 6, 8] { o.push((at + i, 1.0)); }
+    let at = o.len();
+    for i in [1, 0, 3, 2] { vec(&mut o, at + 3 * i, false); }
+    debug_assert_eq!(o.len(), FELT);
+    for _ in 0..2 { let at = o.len(); for &(i, s) in &joints { o.push((at + i, s)); } }
+    let at = o.len();
+    for j in 0..JOINTS { o.push((at + twin(j + 1) - 1, 1.0)); }
+    let at = o.len();
+    for i in 0..4 { o.push((at + i, 1.0)); }
+    debug_assert_eq!(o.len(), SELF);
+    for (i, s) in [(0, -1.0), (1, 1.0), (2, -1.0), (3, 1.0), (4, 1.0), (5, -1.0), (6, 1.0), (7, 1.0), (8, -1.0), (9, 1.0), (10, 1.0), (11, 1.0), (13, 1.0), (12, 1.0)] { o.push((SELF + i, s)); }
+    let mut a = joints;
+    for i in 0..OUT - ACTS { a.push((ACTS + i, 1.0)); }
+    (o, a)
+}
+
 /// Three networks. The will turns senses and wishes into a nudge in the space of skills; the habits say which
 /// skill usually follows from the senses alone; the body turns senses and skill into muscle targets.
 #[derive(Clone, Debug, PartialEq)]
@@ -196,7 +231,7 @@ impl Life {
         known(&want, &lag, &f(&p.rest_c), &f(&p.scale), &strength, p.def.height as f32, p.def.mass as f32, p.vigor as f32, p.tone as f32, &mut o[FELT..SELF]);
         let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { p.cmd.vel } else { [0.0; 2] };
         let high = (s.o[0].y - s.floor) / p.leg;
-        self.down = if self.down { high < 0.75 } else { high < 0.4 };
+        self.down = floored(self.down, high);
         asked(&Wish { vel, heading: p.cmd.heading, crouch: p.cmd.crouch, anchor: p.cmd.anchor, busy, wall: p.drives.wall, down: self.down, held: p.drives.carried }, *root, *yaw, &mut o[SELF..]);
         for x in &mut o { *x = x.clamp(-10.0, 10.0); }
         let a = self.net.decide(&o);

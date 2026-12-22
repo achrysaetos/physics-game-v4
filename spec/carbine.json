@@ -38,7 +38,7 @@
     "strike_r": 0.0335, "cock": 0.7, "max": 1.0, "hook_r": 0.0095, "hook_depth": 0.0009, "friction": 0.012, "torque0": 0.42, "rate": 0.42
   },
   "trigger": {
-    "mass": 0.026, "inertia": 5.2e-06, "pivot": [0, -0.04, -0.1045], "pad_r": 0.03, "pad_phase": 0.22, "bar_r": 0.0175, "max": 0.17,
+    "mass": 0.026, "inertia": 5.2e-06, "pivot": [0, -0.04, -0.1045], "pad_r": 0.03, "pad_phase": -0.08, "bar_r": 0.0175, "max": 0.17,
     "spring0": 0.34, "spring_rate": 0.7, "friction": 0.012
   },
   "sear": {
@@ -62,10 +62,10 @@
     "mass": 0.0019, "x": 0.0032, "y": -0.0015, "proud": 0.0034, "travel": 0.0038, "spring0": 44.0, "rate": 4200.0, "r": 0.0013
   },
   "bolt_catch": {
-    "mass": 0.0085, "z": -0.0838, "low": -0.0116, "lift": 0.0046, "spring": 2.4, "x": 0.0072, "mu": 0.2, "reach": 0.0006, "thumb": [0.0175, -0.016, -0.0838]
+    "mass": 0.0085, "z": -0.0838, "low": -0.0116, "lift": 0.0046, "spring": 2.4, "x": 0.0072, "mu": 0.2, "reach": 0.0006, "pivot": [0.0182, -0.0195, -0.0838], "thumb": [0.0185, -0.0135, -0.0838]
   },
   "mag_catch": {
-    "mass": 0.0075, "z": -0.0285, "y": -0.0475, "travel": 0.0032, "overlap": 0.0022, "spring0": 9.0, "rate": 2100.0
+    "mass": 0.0075, "z": -0.0865, "y": -0.0475, "travel": 0.0032, "overlap": 0.0022, "spring0": 9.0, "rate": 2100.0
   },
   "handle": {
     "mass": 0.043, "travel": 0.0935, "gap": 0.0012, "friction": 1.6, "y": 0.0222, "z_grab": -0.2035, "z_latch": -0.199, "latch_x": 0.013,
@@ -99,7 +99,7 @@
     "primer_force": 520, "primer_energy": 0.07, "primer_depth": 0.0005
   },
   "frame": {
-    "mass": 2.31, "com": [0, -0.0065, -0.012], "inertia": [0.098, 0.096, 0.0034], "web": [0, -0.058, -0.151], "grip_axis": [0, -0.92388, -0.38268],
+    "mass": 2.31, "com": [0, -0.0065, -0.012], "inertia": [0.098, 0.096, 0.0034], "web": [0, -0.052, -0.174], "grip_axis": [0, -0.92388, -0.38268],
     "grip_width": 0.03
   },
   "parts": [
@@ -117,8 +117,8 @@
     {"id": "trigger", "index": 11, "node": "trigger", "mass": 0.026, "motion": "turns about x", "origin": [0.0, -0.04, -0.1045], "travel": [0.0, 0.17], "unit": "rad"},
     {"id": "disconnector", "index": 12, "node": "disconnector", "mass": 0.0075, "motion": "turns about x on the trigger's pin", "origin": [0.0, -0.04, -0.1045], "travel": [0.0, 0.17], "unit": "rad", "on": "trigger"},
     {"id": "safety", "index": 13, "node": "safety", "mass": 0.012, "motion": "turns about x, 0 safe", "origin": [0.0, -0.0365, -0.1225], "travel": [0.0, 1.5708], "unit": "rad"},
-    {"id": "bolt_catch", "index": 14, "node": "bolt_catch", "mass": 0.0085, "motion": "rocks about z, its arm rising along y", "origin": [0.0072, -0.0116, -0.0838], "travel": [0.0, 0.0046], "unit": "m"},
-    {"id": "mag_catch", "index": 15, "node": "mag_catch", "mass": 0.0075, "motion": "slides along x", "origin": [0.0, -0.0475, -0.0285], "travel": [0.0, 0.0032], "unit": "m"},
+    {"id": "bolt_catch", "index": 14, "node": "bolt_catch", "mass": 0.0085, "motion": "rocks about z, its arm rising along y", "origin": [0.0182, -0.0195, -0.0838], "travel": [0.0, 0.0046], "unit": "m"},
+    {"id": "mag_catch", "index": 15, "node": "mag_catch", "mass": 0.0075, "motion": "slides along x", "origin": [0.0, -0.0475, -0.0865], "travel": [0.0, 0.0032], "unit": "m"},
     {"id": "handle", "index": 16, "node": "handle", "mass": 0.043, "motion": "slides along z", "origin": [0.0, 0.0222, 0.0], "travel": [-0.0935, 0.0], "unit": "m"},
     {"id": "handle_latch", "index": 17, "node": "handle_latch", "mass": 0, "motion": "turns about y on the handle", "origin": [0.013, 0.0222, -0.199], "travel": [0.0, 0.22], "unit": "rad", "on": "handle"},
     {"id": "cover", "index": 18, "node": "cover", "mass": 0.014, "motion": "turns about z", "origin": [-0.0162, -0.0098, -0.044], "travel": [0.0, 2.75], "unit": "rad"},
@@ -185,15 +185,15 @@
   ],
   "grips": {
     "note": "Points on the surface of the gun where hands, shoulder and eye go, gun axes. Named after the inputs they serve: slide is the charging handle, slide_stop the bolt catch, decocker the safety.",
-    "web": [0, -0.058, -0.151],
-    "palm": [0, -0.092, -0.158],
-    "front_strap": [0, -0.083, -0.1255],
-    "trigger_pad": [0, -0.0693, -0.0979],
-    "trigger_guard_front": [0, -0.062, -0.079],
+    "web": [0, -0.052, -0.174],
+    "palm": [0, -0.088, -0.189],
+    "front_strap": [0, -0.083, -0.146],
+    "trigger_pad": [0, -0.0699, -0.1069],
+    "trigger_guard_front": [0, -0.066, -0.0885],
     "slide_grab": [[0.0215, 0.0222, -0.2035], [-0.0215, 0.0222, -0.2035]],
-    "slide_stop_thumb": [0.0175, -0.016, -0.0838],
-    "decocker_thumb": [0.0195, -0.0365, -0.139],
-    "mag_catch_thumb": [-0.0185, -0.0475, -0.0285],
+    "slide_stop_thumb": [0.0185, -0.0135, -0.0838],
+    "decocker_thumb": [0.0175, -0.0365, -0.138],
+    "mag_catch_thumb": [-0.0185, -0.0475, -0.0865],
     "magazine_base": [0, -0.186, -0.0165],
     "fore_end": [0, -0.0245, 0.175],
     "butt": [0, -0.035, -0.432],
@@ -206,14 +206,14 @@
       {"centre": [0.0, 0.006, -0.092], "half": [0.0158, 0.0275, 0.112], "pitch": 0},
       {"centre": [0.0, -0.035, -0.095], "half": [0.0125, 0.0175, 0.095], "pitch": 0},
       {"centre": [0.0, -0.052, -0.0445], "half": [0.0148, 0.0235, 0.0385], "pitch": 0},
-      {"centre": [0.0, -0.092, -0.158], "half": [0.0145, 0.048, 0.0185], "pitch": -0.3927},
-      {"centre": [0.0, -0.0785, -0.102], "half": [0.0055, 0.0022, 0.028], "pitch": 0},
+      {"centre": [0.0, -0.094, -0.171], "half": [0.0145, 0.046, 0.0195], "pitch": -0.3927},
+      {"centre": [0.0, -0.0785, -0.114], "half": [0.0055, 0.0022, 0.027], "pitch": 0},
       {"centre": [0.0, 0.004, 0.158], "half": [0.0225, 0.0305, 0.138], "pitch": 0},
       {"centre": [0.0, 0.0, 0.357], "half": [0.0095, 0.0095, 0.061], "pitch": 0},
       {"centre": [0.0, 0.01, 0.247], "half": [0.013, 0.026, 0.012], "pitch": 0},
       {"centre": [0.0, 0.0, -0.288], "half": [0.0165, 0.0165, 0.085], "pitch": 0},
       {"centre": [0.0, -0.027, -0.392], "half": [0.0165, 0.052, 0.038], "pitch": 0},
-      {"centre": [0.0, 0.052, -0.046], "half": [0.0165, 0.0185, 0.0315], "pitch": 0},
+      {"centre": [0.0, 0.057, -0.046], "half": [0.0165, 0.0235, 0.0315], "pitch": 0},
       {"centre": [0.0, 0.052, -0.168], "half": [0.0085, 0.0165, 0.0065], "pitch": 0},
       {"centre": [0.0, 0.052, 0.268], "half": [0.0085, 0.0165, 0.0065], "pitch": 0}
     ],

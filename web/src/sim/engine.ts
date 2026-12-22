@@ -1,5 +1,5 @@
 import type { DamageMesh, ScarView, ShardDef } from '../render/frame';
-import { VIEW, type Ask, type Cue, type Deed, type Reply, type Setup } from './protocol';
+import { DO, VIEW, type Ask, type Cue, type Deed, type Reply, type Setup } from './protocol';
 
 interface Exports {
   memory: WebAssembly.Memory;
@@ -61,7 +61,7 @@ export class Engine {
     this.step = x.sim_dt(world);
     for (const p of s.people) {
       const i = this.lend(text(p.def), (d, n) => x.sim_add_person(world, d, n, 0, p.x, p.y, p.z, p.yaw));
-      if (brain && !this.lend(brain, (b, n) => x.sim_person_brain(world, i, b, n))) throw new Error('unreadable balance controller');
+      if (brain && !p.untaught && !this.lend(brain, (b, n) => x.sim_person_brain(world, i, b, n))) throw new Error('unreadable balance controller');
       if (p.limp) x.sim_person_tone(world, i, 0);
       if (p.armed !== undefined) x.sim_arm(world, i, p.armed, 0);
     }
@@ -94,6 +94,7 @@ export class Engine {
   /** Turns a point given relative to a segment, world directions, into one in the world. */
   private place(d: Deed, on: NonNullable<Cue['on']>): Deed {
     const out = [...d] as [number, ...number[]];
+    if (d[0] === DO.shove || d[0] === DO.grab) out[1] = this.x.play_body(this.play, on.person, on.segment);
     for (let k = 0; k < 3; k++) out[2 + k] = (out[2 + k] ?? 0) + this.x.play_where(this.play, on.person, on.segment, k);
     return out;
   }

@@ -36,6 +36,11 @@ class Form:
         R = np.array(rings)
         if R[0, COLS // 4, 0] < 0:
             R = np.concatenate([R[:, :1], R[:, :0:-1]], 1)
+        # the side straps pull in the cloth that bags out under the arm
+        waist = abs(self.ys - self.y1 + .40 * self.k) < .02
+        taut = R[waist].mean(0) * [1.03, 1]
+        arm = (abs(np.sin(np.arange(COLS) / COLS * 2 * np.pi)) ** 3)[None, :, None] * smooth(self.ys - self.y1, -.42 * self.k, -.36 * self.k)[:, None, None]
+        R = np.where(abs(R) > abs(taut), R + (taut - R) * arm * [1, 0], R)
         R = nd.gaussian_filter1d(nd.gaussian_filter1d(R, 2.0, axis=0, mode="nearest"), 3, axis=1, mode="wrap")
         self.R = R
         self.L = np.linalg.norm(np.diff(np.concatenate([R, R[:, :1]], 1), axis=1), axis=-1).sum(1)
@@ -178,7 +183,7 @@ def paint(c, dye=(.020, .021, .023), webbing=(.026, .027, .029), dirt=.3, seed=3
     c.stitch(((x + 10.019) % .038) - .019, yb, web * (abs(yb - .019) < .0105), thread, pitch=.0024, width=.0007, lift=.0002)
     pale = np.exp(-(e / .0018) ** 2) * (pan + side + strap)
     c.color = c.color * (1 + .8 * pale * np.clip(A.noise(q, 60, seed + 6, 3) + .3, 0, 1))[..., None]
-    wipe = np.clip(A.noise(np.stack([x * 38, y * 22, c.id * 1.3], -1), 1.0, seed + 8, 5, .62) - .12, 0, 1) * 1.2
+    wipe = c.wiped(seed + 8) * .6
     c.dust(dirt * (wipe * (.4 + .6 * smooth(-y, .15, .5)) + .4 * pale) * out, (.34, .31, .27))
     return c
 

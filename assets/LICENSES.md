@@ -69,3 +69,21 @@ Painted textures in `web/public/assets/room/tex/` mix several of these scans. `a
 | spray_paint_bottles | https://polyhaven.com/a/spray_paint_bottles | CC0 1.0 | room prop: spray can |
 | clipboard | https://polyhaven.com/a/clipboard | CC0 1.0 | room prop: clipboard |
 | urban_street_04 | https://polyhaven.com/a/urban_street_04 | CC0 1.0 | room: street, skylight |
+
+## People
+
+Every picture on the people is painted by `assets/people/build/` from these. Hair, stubble, seams, creases and folds are generated.
+
+| Name | Source | License | Used for |
+|---|---|---|---|
+| MakeHuman hm08 base mesh, shape targets, default rig and weights | https://github.com/makehumancommunity/mpfb2 (data as packaged in https://pypi.org/project/anny/ 0.6.2) | CC0 1.0 | people: bodies |
+| Face Units by Mika Suominen | https://static.makehumancommunity.org/assets/assetpacks/index.html | CC0 1.0 | people: faces, eyelids, mouth |
+| MakeHuman system assets: skin and eye photographs | https://files2.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip | CC0 1.0 | people: skin colour, iris |
+| denim_fabric_04 | https://polyhaven.com/a/denim_fabric_04 | CC0 1.0 | people: jeans |
+| stretch_poplin | https://polyhaven.com/a/stretch_poplin | CC0 1.0 | people: shirts |
+| jogging_melange | https://polyhaven.com/a/jogging_melange | CC0 1.0 | people: sweatshirts |
+| rough_linen | https://polyhaven.com/a/rough_linen | CC0 1.0 | people: canvas, twill, vest nylon |
+| jersey_melange | https://polyhaven.com/a/jersey_melange | CC0 1.0 | people: flannel close-up |
+| knitted_fleece | https://polyhaven.com/a/knitted_fleece | CC0 1.0 | people: fleece close-up |
+| brown_leather | https://polyhaven.com/a/brown_leather | CC0 1.0 | people: boots |
+| fabric_leather_01 | https://polyhaven.com/a/fabric_leather_01 | CC0 1.0 | people: boots, belts |
