@@ -2,7 +2,6 @@ import type { FrameInput, PersonView, RoomSpec, ScarView, ShardDef, WorldDefs } 
 import { STRIDE } from '../render/frame';
 import materialsText from '../../../spec/materials.json?raw';
 import roomText from '../../../spec/room.json?raw';
-import pistolText from '../../../spec/pistol.json?raw';
 import { VIEW, type Ask, type Cast, type Deed, type FromWorker, type Move, type Reply, type Setup, type ToWorker, type ViewName } from './protocol';
 
 const files = import.meta.glob<string>('../../../spec/people/*.json', { query: '?raw', import: 'default', eager: true });
@@ -34,10 +33,10 @@ export class Game {
   private last: ArrayBuffer | null = null;
 
   private constructor(private readonly worker: Worker, readonly room: RoomSpec, readonly people: readonly Cast[], readonly step: number, readonly props: number[], readonly segments: number[][]) {
-    const pistol = JSON.parse(pistolText) as GunFile;
-    this.kinds = [{ id: pistol.id, parts: pistol.parts.map((p) => p.node) }];
-    this.guns = [...this.kinds];
-    this.gunSounds = pistol.sounds;
+    this.kinds = GUNS.map((g) => ({ id: g.id, parts: g.parts.map((p) => p.node) }));
+    // The renderer loads the guns that are named here before it opens. So far everyone holds a pistol.
+    this.guns = this.kinds.slice(0, 1);
+    this.gunSounds = [...new Map(GUNS.flatMap((g) => g.sounds).map((s) => [s.id, s])).values()].sort((a, b) => a.id - b.id);
     this.builds = people.map((p, id) => ({ id, ...(JSON.parse(p.def) as Build) }));
     this.world = {
       materials: JSON.parse(materialsText), room, bodyMeshes: room.props.map((p) => p.mesh), people: people.map((p) => p.id),
@@ -106,12 +105,15 @@ export class Game {
     const frame: FrameInput = {
       time: r.tick * this.step, dt: Math.max(0, r.passed) * this.step, paused: r.passed === 0, world: this.world, bodies: view('bodies'), people,
       guns: held,
-      rounds: view('rounds'), bullets: view('bullets'), shards: view('shards'), marks: view('marks'), scars: this.scarList, grains: view('grains'), light: view('light'), events: view('events'),
-      air: haze.length ? { ...AIR, density: Uint8Array.from(haze, (h) => Math.min(255, h * 127.5)) } : null, panes: view('panes'),
+      rounds: view('rounds'), bullets: view('bullets'), shards: view('shards'), marks: view('marks'), scars: this.scarList, grains: view('grains'), light: view('light'), clouds: view('clouds'), glow: view('glow'), events: view('events'),
+      air: haze.length ? { ...AIR, density: haze } : null, panes: view('panes'),
     };
     return { frame, tick: r.tick, head: r.head, oldest: r.oldest, passed: r.passed, ids: view('ids'), overlay: r.overlay, cost: r.cost };
   }
 }
+/** The guns in the order of their kinds in the simulation. Contacts have the same numbers in all of them. */
+const specs = import.meta.glob<GunFile>('../../../spec/{pistol,carbine,shotgun}.json', { import: 'default', eager: true });
+const GUNS = ['pistol', 'carbine', 'shotgun'].flatMap((id) => specs[`../../../spec/${id}.json`] ?? []);
 interface GunFile { id: string; parts: { node: string }[]; sounds: { id: number; name: string }[] }
 interface Build { height: number; mass: number; sex: 'm' | 'f' }
 interface Spawn { pos: [number, number, number]; yaw: number }

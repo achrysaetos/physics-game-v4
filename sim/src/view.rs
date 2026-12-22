@@ -6,7 +6,7 @@ use crate::math::*;
 use crate::person::SEGS;
 use crate::world::*;
 
-pub const COUNT: usize = 16;
+pub const COUNT: usize = 18;
 /// Index of each array in `Views::of`.
 pub mod id {
     pub const BODIES: usize = 0;
@@ -30,6 +30,10 @@ pub mod id {
     pub const AIR: usize = 14;
     /// Who lies where for picking: one body id for each row of BODIES.
     pub const IDS: usize = 15;
+    /// Small clouds of smoke and dust, 11 each: middle, covariance xx yy zz xy xz yz, extinction area, material or -1 for smoke.
+    pub const CLOUDS: usize = 16;
+    /// Hot gas and sparks seen since the last frame, 11 each: middle, covariance, joules of light, kelvin.
+    pub const GLOW: usize = 17;
 }
 
 /// While the crack front runs the pane is drawn as one sheet; after that every shard is drawn on its own.
@@ -140,19 +144,38 @@ impl Views {
             vec(&mut of[id::GRAINS], s.now(w));
             put(&mut of[id::GRAINS], &[s.size, s.opacity, (s.kind + 16 * s.mat as u32) as f64, s.heat, s.seed]);
         }
-        for (p, seed) in w.wisps.parcels() {
-            vec(&mut of[id::GRAINS], p.at);
-            put(&mut of[id::GRAINS], &[p.radius, p.thick, crate::specks::WISP as f64, 0.0, seed]);
+        // What moved while the shutter was open is smeared along its way.
+        let open = 0.5 * (w.tick - since.min(w.tick)) as f64 * h;
+        for c in &w.gas.clouds {
+            let mut s = c.spread;
+            let way = c.v * open.min(((w.tick - c.first) as f64 + 1.0) * h);
+            s.along(way.clamp_length_max(0.35), 1.0 / 12.0);
+            vec(&mut of[id::CLOUDS], c.now(w));
+            put(&mut of[id::CLOUDS], &s.0);
+            put(&mut of[id::CLOUDS], &[c.area, if c.of == crate::gas::SMOKE { -1.0 } else { c.of as f64 }]);
         }
-        // Light of one flash within one frame is one entry.
-        let mut last = u32::MAX;
-        for g in w.damage.glow.drain(..) {
+        // All the burning gas of one shot as one lamp. The share of a glow that eyes see grows about as the seventh power
+        // of its temperature.
+        for (id, dir) in w.gas.flashes.clone() {
+            let (mut at, mut joules, mut seen, mut far) = (V3::ZERO, 0.0, 0.0, 0.0);
+            for g in w.gas.glow.iter().filter(|g| g.id == id) {
+                let k = g.joules * (g.kelvin / 2000.0).powi(7);
+                at += g.at * k;
+                far += (g.at.length_squared() + g.spread.trace()) * k;
+                joules += g.joules;
+                seen += k;
+            }
+            if joules <= 0.0 { continue; }
+            let at = at / seen;
             let l = &mut of[id::LIGHT];
-            if g.id == last { let n = l.len(); l[n - 2] += g.joules as f32; continue; }
-            last = g.id;
-            vec(l, g.pos);
-            vec(l, g.dir);
-            put(l, &[g.joules, g.kelvin]);
+            vec(l, at);
+            vec(l, dir);
+            put(l, &[joules, 2000.0 * pow(seen / joules, 1.0 / 7.0), ((far / seen - at.length_squared()).max(0.0) / 3.0).sqrt()]);
+        }
+        for g in w.gas.glow.drain(..) {
+            vec(&mut of[id::GLOW], g.at);
+            put(&mut of[id::GLOW], &g.spread.0);
+            put(&mut of[id::GLOW], &[g.joules, g.kelvin]);
         }
         for e in w.events.drain(..) { of[id::EVENTS].extend(e.pack(since, h)); }
         let now = w.time();

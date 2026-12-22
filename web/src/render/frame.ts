@@ -14,7 +14,7 @@ export type Segment = (typeof SEGMENTS)[number];
 
 export const STRIDE = {
   bodies: 8, bones: 7, pose: 7, rounds: 9, bullets: 8, shards: 8,
-  marks: 14, grains: 8, light: 8, events: 16, panes: 8, wounds: 12,
+  marks: 14, grains: 8, light: 9, events: 16, panes: 8, wounds: 12, clouds: 11, glow: 11,
 } as const;
 
 /** Broken material is geometry (`scars`); only what lies on a surface is a mark. */
@@ -29,9 +29,9 @@ export const PERSON_MARK_BASE = 100000;
 
 /**
  * `grains[].kind` is one of these + 16 * the row of spec/materials.json it came from. The first six are
- * the failure crate's `GrainKind`. `size` is a radius in metres, `heat` 0 cold to 1 glowing.
+ * the failure crate's `GrainKind`; dust and sparks come as `clouds` and `glow` instead. `size` is a radius in metres, `heat` 0 cold to 1 glowing.
  */
-export const GRAIN = { dust: 0, crumb: 1, splinter: 2, spark: 3, fibre: 4, mist: 5, smoke: 6, wisp: 7 } as const;
+export const GRAIN = { dust: 0, crumb: 1, splinter: 2, spark: 3, fibre: 4, mist: 5 } as const;
 
 /** What a vertex of broken material shows: the failure crate's `Layer`. */
 export const LAYER = {
@@ -63,10 +63,9 @@ export type GunView = Float32Array;
 
 export interface AirGrid {
   nx: number; ny: number; nz: number;
-  /** x fastest, then y, then z. 255 is an extinction of `AIR_FULL` per metre. */
-  density: Uint8Array;
+  /** Extinction per metre; x fastest, then y, then z. */
+  density: Float32Array;
 }
-export const AIR_FULL = 2.0;
 
 export interface FrameInput {
   /** World time in simulated seconds. */
@@ -92,12 +91,13 @@ export interface FrameInput {
    */
   scars?: readonly ScarView[];
   grains: Float32Array;
-  /** Flash light given off since the last frame. This alone lights the room; the muzzle event only shapes the gas. */
+  /** Smoke and dust as Gaussian clouds: middle, covariance xx yy zz xy xz yz in m2, extinction area in m2, row of spec/materials.json or -1 for gun smoke. */
+  clouds: Float32Array;
+  /** Hot gas and sparks since the last frame: middle, covariance, joules given off as heat glow, kelvin. */
+  glow: Float32Array;
+  /** The same gas as one lamp for each shot, to light the room: middle, way of the bore, joules, kelvin, how far it spreads (m, standard deviation). */
   light: Float32Array;
-  /**
-   * The renderer reads only `muzzle`: position, normal = the way the bore points, p0 the gun kind (0 pistol, 1 rifle, 2 shotgun; it sets the bore),
-   * p1 the pressure left at the muzzle in Pa and p2 the mass of gas in kg, for the shape of the plume.
-   */
+  /** The renderer reads none of these. */
   events: Float32Array;
   air: AirGrid | null;
   /** Per pane, 8 each: state 0 whole, 1 crazed, 2 gone; impact u, v (m from the pane centre); seed; seconds since crazing; mean width of a die (0 means 8 mm); spare x2. */

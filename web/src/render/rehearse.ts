@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { EVENT, GRAIN, MARK, SEGMENTS, type CameraState, type FrameInput, type OverlayItems, type RoomSpec, type ScarView, type ShardDef, type WorldDefs } from './frame';
+import { GRAIN, MARK, SEGMENTS, type CameraState, type FrameInput, type OverlayItems, type RoomSpec, type ScarView, type ShardDef, type WorldDefs } from './frame';
 import type { PersonSpec } from './people';
 import type { Batch } from './surfaces';
 
@@ -53,11 +53,11 @@ export function rehearsal(world: WorldDefs, specs: readonly (PersonSpec | null)[
     rounds: row(12, (i) => [i, -0.5 + i * 0.05, 1.2, 0.5, ...still, 0.9]), bullets: row(6, (i) => [0.2, 1 + i * 0.1, 0.5, 1, 0, 0, [0.009, 0.0056, 0.0084][i % 3]!, i % 2]),
     shards: row(shardDefs.length, (i) => [i, 0.5, 0.8, 0.2 * i, ...still]),
     marks: row(Object.keys(MARK).length, (i) => [Object.values(MARK)[i]!, i % 2 ? 0 : -1, 0.1 * i, 0, 0.5, 0, 1, 0, 1, 0, 0, 0.02, 0.005, 0.3]), scars,
-    grains: row(Object.keys(GRAIN).length, (i) => [0, 1.5, 0.1 * i, 0.03, 0.4, i, i === GRAIN.spark ? 1 : 0, 0.5]),
-    light: new Float32Array([...muzzle, 1, 0, 0, 1, 2900]), events: new Float32Array([EVENT.muzzle, dt / 2, 0, 0, 6, 6, ...muzzle, 1, 0, 0, 0, 2.6e7, 3.8e-4, 360]),
-    air: { nx: 2, ny: 2, nz: 2, density: new Uint8Array(8).fill(20) }, panes: row(R.panes.length, (i) => [i % 2, 0, 0, 3, 0.01, 0, 0, 0]),
+    grains: row(Object.keys(GRAIN).length, (i) => [0, 1.5, 0.1 * i, 0.03, 0.4, i, 0, 0.5]),
+    light: new Float32Array([...muzzle, 1, 0, 0, 1, 2400, 0.03]), clouds: new Float32Array([...muzzle, 4e-4, 4e-4, 4e-4, 0, 0, 0, 1e-3, -1, ...muzzle, 4e-4, 4e-4, 4e-4, 0, 0, 0, 1e-3, 3]), glow: new Float32Array([...muzzle, 1e-3, 1e-4, 1e-4, 0, 0, 0, 0.1, 2300, ...muzzle, 1, 1e-9, 1e-9, 0, 0, 0, 0.1, 2300]), events: new Float32Array(0),
+    air: { nx: 2, ny: 2, nz: 2, density: new Float32Array(8).fill(0.15) }, panes: row(R.panes.length, (i) => [i % 2, 0, 0, 3, 0.01, 0, 0, 0]),
   };
-  const none = new Float32Array(0), after: FrameInput = { ...base, time: T + dt, light: none, events: none, shards: none, scars: [], marks: none, rounds: none, bullets: none, grains: none, air: null, panes: new Float32Array(R.panes.length * 8), people: people.map((p) => ({ bones: p.bones, fingers: p.fingers, face: p.face })) };
+  const none = new Float32Array(0), after: FrameInput = { ...base, time: T + dt, light: none, clouds: none, glow: none, events: none, shards: none, scars: [], marks: none, rounds: none, bullets: none, grains: none, air: null, panes: new Float32Array(R.panes.length * 8), people: people.map((p) => ({ bones: p.bones, fingers: p.fingers, face: p.face })) };
   return {
     world: fake, frames: [base, after],
     camera: { position: [3, 6, 14], target: [0, 1, 0], fovY: 0.7, fStop: 2 },

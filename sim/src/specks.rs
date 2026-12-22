@@ -1,19 +1,14 @@
-//! Everything too small to be a rigid body: crumbs, splinters, sparks, fibres, drops, and puffs of dust and
-//! smoke. Solid specks fly in straight stretches between looked-up hits and lie still for ever after.
-//! Puffs ride the air and thin out into the room's haze.
+//! Everything too small to be a rigid body: crumbs, splinters, sparks, fibres and drops. They fly in straight
+//! stretches between looked-up hits and lie still for ever after.
 use crate::body::Tag;
-use crate::damage::{Muzzle, PERSON_MARK};
+use crate::damage::PERSON_MARK;
 use crate::math::*;
 use crate::world::*;
 
-pub const DUST: u32 = 0;
 pub const CRUMB: u32 = 1;
 pub const SPARK: u32 = 3;
 pub const FIBRE: u32 = 4;
 pub const BLOOD: u32 = 5;
-pub const SMOKE: u32 = 6;
-/// A bead of a smoke thread, see `wisps`.
-pub const WISP: u32 = 7;
 const MOST: usize = 24_000;
 
 #[derive(Clone, Copy, Debug)]
@@ -24,7 +19,6 @@ pub struct Speck {
     pub vel: V3,
     pub size: f64,
     pub mass: f64,
-    /// Optical depth through the middle of a puff.
     pub opacity: f64,
     pub heat: f64,
     pub seed: f64,
@@ -44,7 +38,7 @@ impl Speck {
     pub fn from_grain(g: &failure::Grain, rng: &mut failure::Rng) -> Self {
         Speck::new(g.kind as u32, g.material as u16, g.pos, g.vel, g.size, g.mass, g.opacity, g.heat, rng.f())
     }
-    fn puff(&self) -> bool { self.kind == DUST || self.kind == SMOKE || (self.kind == BLOOD && self.size < 0.4e-3) }
+    fn mist(&self) -> bool { self.kind == BLOOD && self.size < 0.4e-3 }
     pub fn resting(&self) -> bool { self.on != FLYING }
     pub fn now(&self, w: &World) -> V3 {
         match self.on {
@@ -60,7 +54,7 @@ pub struct Specks {
     pub all: Vec<Speck>,
     /// Indices of those still moving.
     moving: Vec<u32>,
-    /// Places left by puffs that have thinned out.
+    /// Places left by drops that have landed.
     free: Vec<u32>,
 }
 
@@ -87,7 +81,7 @@ impl Specks {
             let i = self.moving[k] as usize;
             if self.all[i].next > w.tick { k += 1; continue; }
             let s = &mut self.all[i];
-            let keep = if s.puff() { drift(s, w) } else { fall(s, w) };
+            let keep = if s.mist() { drift(s, w) } else { fall(s, w) };
             if keep { k += 1; continue; }
             if !s.resting() { s.size = 0.0; self.free.push(i as u32); }
             self.moving.swap_remove(k);
@@ -173,90 +167,16 @@ pub fn place(w: &World, body: u32, p: V3, n: V3) -> (Option<i32>, V3, V3) {
     }
 }
 
-/// Puffs lose their own motion to the air, spread, and thin. False once too thin to see.
+/// Fine droplets stop within a hand's width, then sink. False once they land.
 fn drift(s: &mut Speck, w: &mut World) -> bool {
-    let h = w.rates.h;
-    let dt = (w.tick - s.born) as f64 * h;
+    let dt = (w.tick - s.born) as f64 * w.rates.h;
     s.pos += s.vel * dt;
     s.born = w.tick;
-    if s.kind == BLOOD {
-        // Fine droplets stop within a hand's width, then sink.
-        let wind = w.air.at(s.pos);
-        let k = 18e-6 * 9.0 / (2.0 * 1060.0 * s.size * s.size);
-        s.vel = wind + (s.vel - wind) * exp(-k * dt) + w.gravity * ((1.0 - exp(-k * dt)) / k);
-        if let Some((n, body)) = s.hit.take() { return splash(s, w, n, body); }
-        plan(s, w);
-        s.next = s.next.min(w.tick + 48);
-        return true;
-    }
-    let v = (s.vel - w.air.at(s.pos)).length();
-    // A jet widens by a fifth of the way it travels, a hot one faster; still air spreads it slowly.
-    let was = s.size;
-    let slow = if s.kind == SMOKE { 0.0011 } else { 0.0016 };
-    s.size = (s.size * s.size + 4.0 * slow * dt).sqrt() + if s.kind == SMOKE { 0.3 } else { 0.2 } * v * dt;
-    s.opacity *= (was / s.size).powi(2);
-    s.heat *= exp(-dt / 0.5);
-    let lift = if s.kind == SMOKE { 0.05 + 0.9 * s.heat } else { -0.012 };
-    let wind = w.air.at(s.pos) + v3(0.0, lift, 0.0);
-    // Entrained air slows the puff in proportion to how far it has swept.
-    let slow = 1.0 / (1.0 + v * dt * 0.9 / was.max(0.004));
-    s.vel = wind + (s.vel - wind) * slow;
-    // Once wider than a hand it goes over, little by little, to the haze that the air itself carries.
-    let area = 0.9 * s.opacity * s.size * s.size;
-    if s.opacity < 0.003 || s.size > 0.3 {
-        w.air.soak(s.pos, area, s.size);
-        return false;
-    }
-    if s.size > 0.08 {
-        let part = 1.0 - exp(-dt * 3.0);
-        w.air.soak(s.pos, area * part, s.size);
-        s.opacity *= 1.0 - part;
-    }
-    let step = ((0.02 / (s.vel.length() + 0.05)).clamp(h, 1.0 / 90.0) / h).round().max(1.0);
-    let d = s.vel * (step * h);
-    let len = d.length();
-    if len > 1e-6 {
-        if let Some(r) = w.cast(s.pos, d / len, len + 0.3 * s.size, |_, _| true) {
-            let vn = s.vel.dot(r.normal);
-            if vn < 0.0 { s.vel -= r.normal * vn; }
-        }
-    }
-    s.next = w.tick + step as u64;
+    let wind = w.air.at(s.pos);
+    let k = 18e-6 * 9.0 / (2.0 * 1060.0 * s.size * s.size);
+    s.vel = wind + (s.vel - wind) * exp(-k * dt) + w.gravity * ((1.0 - exp(-k * dt)) / k);
+    if let Some((n, body)) = s.hit.take() { return splash(s, w, n, body); }
+    plan(s, w);
+    s.next = s.next.min(w.tick + 48);
     true
-}
-
-/// Smoke from a muzzle, and the dust its blast lifts from surfaces nearby.
-pub fn muzzle(w: &mut World, m: &Muzzle) {
-    let tick = w.tick;
-    let gas = m.gas_mass / 0.35e-3;
-    let mut rng = Rng::new(w.rng.next());
-    let (a, b) = tangents(m.dir);
-    let puffs = (72.0 * gas.powf(0.5)).round().min(130.0) as usize;
-    for i in 0..puffs {
-        let u = (i as f64 + rng.f()) / puffs as f64;
-        // The fast core goes ahead, the middle rolls up into a ragged cloud, and the last of it only seeps out.
-        let side = (a * rng.normal() + b * rng.normal()) * (0.22 + 0.45 * u);
-        let v = (m.dir + side) * (110.0 * (1.0 - u).powi(2) + 1.5 + 9.0 * rng.f()) * rng.range(0.4, 1.2) * gas.powf(0.25);
-        let size = rng.range(0.006, 0.014);
-        // Extinction area of one puff, m2: some milligrams of soot and metal vapour shared by them all.
-        let area = 0.38e-4 * rng.range(0.2, 1.8);
-        let s = Speck::new(SMOKE, 0, m.pos + m.dir * (0.005 + 0.06 * rng.f() * (1.0 - u)), v, size, 1e-6, area / (0.9 * size * size), rng.range(0.2, 0.6), rng.f());
-        w.specks.add(tick, s);
-    }
-    // Overpressure falls off as one over distance; what counts for dust is the brief wind behind the front.
-    let reach = 2.2 * gas.powf(0.4);
-    let mut lifted = vec![];
-    for _ in 0..(90.0 * gas.powf(0.5)).min(220.0) as usize {
-        let d = v3(rng.normal(), rng.normal(), rng.normal()).normalize_or_zero() + m.dir * 0.4;
-        let d = d.normalize_or_zero();
-        let Some(r) = w.cast(m.pos, d, reach, |_, _| true) else { continue };
-        if matches!(w.bodies[r.body as usize].tag, Tag::Segment { .. } | Tag::Gun(_)) || r.normal.length_squared() < 0.5 { continue; }
-        let gust = (0.35 / r.t.max(0.12)).powi(2) * gas;
-        if gust < 0.02 { continue; }
-        let p = m.pos + d * r.t;
-        let along = (d - r.normal * d.dot(r.normal)).normalize_or_zero();
-        let up = r.normal.y.max(0.15);
-        lifted.push(Speck::new(DUST, w.colliders[r.collider as usize].mat, p + r.normal * 0.004, along * (2.6 * gust.sqrt() * rng.range(0.4, 1.3)) + r.normal * (0.9 * gust.sqrt() * rng.f()), rng.range(0.012, 0.03), 1e-6, (0.22 * up * gust.sqrt() * rng.range(0.4, 1.0)).min(0.35), 0.0, rng.f()));
-    }
-    for s in lifted { w.specks.add(tick, s); }
 }

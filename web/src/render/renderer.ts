@@ -30,6 +30,7 @@ import { Blood } from './blood';
 import { GpuClock } from './clock';
 import { Flash } from './flash';
 import { Glass } from './glass';
+import { Lenses } from './lenses';
 import { ProbeGi } from './gi';
 import { MarkTable } from './marks';
 import { Meter } from './meter';
@@ -46,6 +47,7 @@ import { TexturePress } from './press';
 import { SunShadow, draw } from './sun';
 import { clearFilm, Kind, SurfaceFactory, type Batch } from './surfaces';
 import { FINEST, Governor, PICTURE, sharpness, type Tier } from './quality';
+import { Veil } from './veil';
 import { View } from './view';
 import { levelsOf, pickLevel } from './lod';
 import { loadWorld, ROUND_STEPS, type Leaning } from './world';
@@ -140,7 +142,9 @@ class ShopRenderer implements Renderer {
   private readonly tex: Record<'gAlbedo' | 'gNormal' | 'gMotion' | 'gIndirect' | 'gParams' | 'gDepth' | 'uAo' | 'uSun' | 'uRaw' | 'uLit' | 'uSsr' | 'uOcclusion' | 'uAir', THREE.IUniform<THREE.Texture | null>>;
   private readonly flash: Flash;
   private readonly haze: Air;
+  private readonly veil: Veil;
   private readonly glass: Glass;
+  private readonly lenses = new Lenses();
   private readonly occluders: Occluders;
   private readonly shards: Shards;
   private readonly scars: Scars;
@@ -195,12 +199,13 @@ class ShopRenderer implements Renderer {
     };
     const t = () => u<THREE.Texture | null>(null);
     this.tex = { gAlbedo: t(), gNormal: t(), gMotion: t(), gIndirect: t(), gParams: t(), gDepth: t(), uAo: t(), uSun: t(), uRaw: t(), uLit: t(), uSsr: t(), uOcclusion: t(), uAir: t() };
-    this.flash = new Flash(this.lightU, this.tex, this.out);
+    this.flash = new Flash();
     this.gi = new ProbeGi(this.lightU, this.flash.uniforms);
     this.lightU.uFlashGi!.value = this.gi.flash.texture;
 
     this.factory = new SurfaceFactory(this.shared, this.sun.casterUniforms, this.flash.casterUniforms, this.blood.uniforms, this.press);
     this.haze = new Air(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.out);
+    this.veil = new Veil({ ...this.lightU, ...this.flash.uniforms, ...this.haze.box, ...this.haze.lens }, this.tex, this.out, this.sun.dir);
     this.glass = new Glass(this.lightU, this.tex, this.flash.uniforms, this.probesU, this.sun);
     this.occluders = new Occluders(this.lightU, this.tex);
     this.lightU.uSunGlass!.value = this.glass.map.texture;
@@ -248,6 +253,7 @@ class ShopRenderer implements Renderer {
       this.near?.dispose(); this.near = target(Math.ceil(width / 16), Math.ceil(height / 16), [{ format: THREE.RedFormat }]);
       this.around = target(this.bloom[3]!.width, this.bloom[3]!.height, [{ format: THREE.RGFormat, filter: THREE.NearestFilter }]);
       this.out.value.set(width, height);
+      this.veil.resize(width, height);
       this.reset = true;
     }
     this.retier();
@@ -331,6 +337,7 @@ class ShopRenderer implements Renderer {
       this.skeletons.setPeople(loaded.specs);
       this.leaning = loaded.leaning;
       this.films = loaded.films.map((f) => clearFilm(f.geometry, f.person, { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU }));
+      this.lenses.set(loaded.lenses, { ...this.lightU, ...this.tex, ...this.flash.uniforms, ...this.probesU });
       this.blood.setPeople(loaded.specs, loaded.blood);
       this.occluders.setWorld(loaded.specs, loaded.capsules);
       this.press.release();
@@ -440,8 +447,10 @@ class ShopRenderer implements Renderer {
     this.flash.update(frame, this.view.uniforms.uExposure!.value, shutter);
     this.lightU.uFlashOn!.value = this.flash.lit ? 1 : 0;
     this.haze.update(frame, this.view.camera.position, options.haze ?? 1);
+    this.veil.update(frame, this.view.camera.position, this.view.uniforms.uExposure!.value, this.flash.open);
     this.glass.update(frame, this.view.camera.position);
     this.rafts.update(frame, this.view.camera.position);
+    const lenses = this.lenses.update(frame);
     this.lens(options);
 
     clock.mark('sun map');
@@ -468,7 +477,7 @@ class ShopRenderer implements Renderer {
     clock.mark('composite');
     this.pass.composite.run(r, this.hdr);
     clock.mark('glass, dust');
-    if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.shards.glass(), this.rafts.mesh, this.glass.mesh, ...this.haze.grains]);
+    if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.shards.glass(), ...lenses, this.rafts.mesh, this.glass.mesh, this.haze.grains]);
 
     clock.mark('anti-aliasing');
     const [now, last] = this.history;
@@ -492,6 +501,7 @@ class ShopRenderer implements Renderer {
   private async rehearse(world: WorldDefs, specs: Parameters<typeof rehearsal>[1]): Promise<void> {
     const r = this.three, play = rehearsal(world, specs, this.fixed, (i) => this.poses.batchesOf(`body:${world.bodyMeshes[i]}`)), cam = this.view.camera;
     const builds: Promise<unknown>[] = Object.values(this.pass).map((p) => p.compile(r));
+    builds.push(this.veil.compile(r, cam));
     for (const pick of [(b: Batch) => b.gbuffer, (b: Batch) => b.sun, (b: Batch) => b.cube]) {
       this.scene.children = this.batches.flatMap((b) => { const m = pick(b); if (!m) return []; b.mesh.material = m; return [b.mesh]; });
       builds.push(r.compileAsync(this.scene, cam));
@@ -591,7 +601,8 @@ class ShopRenderer implements Renderer {
         m.uTiles!.value = this.tiles[1].texture; into(this.pass.motion);
       }
       if (now === seen) into(this.pass.copy);
-      this.over(last, [this.haze.motes, this.flash.plume, this.flash.embers]);
+      this.over(last, [this.haze.motes]);
+      this.veil.draw(r, this.view.camera, last, shutter);
     }
     this.clock.mark('glow');
     let from = now;
