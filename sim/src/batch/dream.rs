@@ -6,7 +6,7 @@ use super::nn::*;
 use super::simd::*;
 use super::tape::*;
 use crate::math::{rot_y, v3, yaw_of, Rng, Q as Quat};
-use crate::person::{track::{ACTS, ASK, FELT, NEAR, OUT, SELF}, NAMES};
+use crate::person::{track::{sink, ACTS, ASK, FELT, NEAR, OUT, SELF}, NAMES};
 use std::ops::Range;
 
 const A: usize = ACTS;
@@ -760,6 +760,7 @@ impl Task {
         let f = |k: usize| { let mut o = F::ZERO; for l in 0..L { o.set(l, rows[l][k]); } o };
         let (loose, trunk, rest) = stance(cl);
         let mut k = Task { loose, trunk: t.vals(&trunk), rest: t.vals(&rest), tallest: vec![], spin: [0, 1, 2].map(|j| cl.place[j][2].unwrap()), plain: vec![], wall: t.put(&[f(WALL), F::ZERO, f(WALL + 1)]), near: t.all(NEAR as f32, 1), gap: t.put(&[f(WALL + 2)]), down: t.put(&[f(DOWN)]), held: t.put(&[f(STILL.start + 26), f(STILL.start + 27)]), low: (0..L).map(|l| rows[l][DOWN] > 0.5).collect(), vel: vec![], face: vec![], crouch: vec![], spot: vec![], still: vec![], moving: vec![], tall: vec![], slack: vec![], bow: vec![], busy: t.put(&[f(BUSY).min(F::ONE)]), free: t.put(&[{ let mut b = F::ZERO; for l in 0..L { b.set(l, (rows[l][BUSY] < 1.5) as u32 as f32); } b }]) };
+        let sunk: [f32; L] = std::array::from_fn(|l| sink(rows[l][STILL.start + 24] as f64) as f32);
         for h in 0..span {
             if h == 0 || when.contains(&h) {
                 for l in 0..L { if when[l] == h {
@@ -771,6 +772,7 @@ impl Task {
                         _ => a[l][3] = if a[l][3] > 0.0 { 0.0 } else { r.f().sqrt() as f32 },
                     }
                 } }
+                for l in 0..L { a[l][3] = a[l][3].max(sunk[l]); }
                 let g = |f: &dyn Fn(usize) -> f32| { let mut x = F::ZERO; for l in 0..L { x.set(l, f(l)); } x };
                 let halt = |l: usize| a[l][0] == 0.0 && a[l][1] == 0.0;
                 k.vel.push(t.put(&[g(&|l| a[l][0]), F::ZERO, g(&|l| a[l][1])]));

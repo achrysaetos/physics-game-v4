@@ -48,7 +48,6 @@ fn run(pol: &Option<Brain>, s: &Scene, film: bool) -> (Out, Vec<Vec<u8>>) {
     if let Some((from, d)) = s.wall { let (a, r) = (from + s.yaw, d + 0.1); w.add_static_box(v3(2.0, 1.4, 0.1), v3(sin(a) * r, 1.4, cos(a) * r), rot_y(a), c); }
     let id = person::spawn(&mut w, Arc::new(def), V3::ZERO, s.yaw);
     w.people[id].set_brain(pol.clone());
-    if let Some(l) = &mut w.people[id].life { l.rises = std::env::var("RISES").is_ok(); }
     let first = s.cues.iter().find(|c| matches!(c.1, Shove(..) | Weaken(..) | Fade(..))).map_or(s.secs, |c| c.0);
     let (mut ahead, mut left, mut rate, mut fade, mut pushes) = (0.0, 0.0, 0.0, None, vec![]);
     let mut f = Film::new(CW, CH, V3::ZERO, V3::ZERO, 0.55);

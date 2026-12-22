@@ -771,7 +771,7 @@ impl Lane {
         let dv = v3(sn.com_v.x, 0.0, sn.com_v.z) - want;
         let ey = wrap(k.heading - self.yaw[h]);
         let ew = sn.w.y - (2.5 * ey).clamp(-2.2, 2.2);
-        let tall = HIP * (1.0 - CROUCH * k.crouch) * s.leg as f64;
+        let tall = HIP * (1.0 - CROUCH * k.crouch.max(track::sink(b.tone.get(l) as f64))) * s.leg as f64;
         let eh = sn.o[0].y - tall;
         let x = |a: f64| crate::math::exp(-a);
         let lean = 1.0 - (sn.chest * V3::Y).y;
@@ -859,7 +859,7 @@ impl Lane {
             let k = &self.ask;
             obs[n..].fill(0.0);
             let wall = self.wall.map_or([0.0, 0.0, track::NEAR], |(n, d)| [-n.x, -n.z, n.dot(root) - d]);
-            track::asked(&track::Wish { vel: k.vel, heading: k.heading, crouch: k.crouch, anchor: k.anchor, busy: self.busy != Busy::No, wall, down: self.down.is_some(), held: self.held.map(|x| x as f64) }, root, yaw, &mut obs[n..n + ASK]);
+            track::asked(&track::Wish { vel: k.vel, heading: k.heading, crouch: k.crouch.max(track::sink(b.tone.get(l) as f64)), anchor: k.anchor, busy: self.busy != Busy::No, wall, down: self.down.is_some(), held: self.held.map(|x| x as f64) }, root, yaw, &mut obs[n..n + ASK]);
         } else { for k in AHEAD {
             let f = &g.tracks[self.track].f[self.at + k];
             let (p, y) = self.goal(f);
