@@ -70,7 +70,7 @@ impl Material {
             Brick => p(1900.0, bulk(1900.0, 95.0, 0.30, 0.30), F::Masonry, 15.0, true, 0.004),
             Plaster => p(1300.0, bulk(1300.0, 50.0, 0.40, 0.30), F::Masonry, 13.0, false, 0.002),
             Drywall => p(700.0, bulk(700.0, 13.0, 0.40, 0.55), F::Board, 7.5, false, 0.004),
-            Pine => p(510.0, bulk(510.0, 24.0, 0.52, 0.10), F::Timber, 16.0, false, 0.004),
+            Pine => p(510.0, bulk(510.0, 16.0, 0.42, 0.30), F::Timber, 16.0, false, 0.004),
             Plywood => p(600.0, bulk(600.0, 26.0, 0.42, 0.20), F::Timber, 16.0, false, 0.005),
             Steel => p(7850.0, Resist::Plate { rel: 1.0 }, F::Metal, 15.0, true, 0.04),
             Aluminium => p(2700.0, Resist::Plate { rel: 0.42 }, F::Metal, 13.0, true, 0.03),

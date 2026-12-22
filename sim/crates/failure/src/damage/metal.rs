@@ -55,8 +55,8 @@ impl Dish {
     }
     pub(super) fn build(&self, _seed: u32, rng: &mut Rng, hole: Option<&[DVec3]>, out: &mut Mesh) -> Vec<DVec2> {
         let flakes = RimNoise::new(rng, 1.0);
-        let start = hole.map_or(0.0, |h| h[0].truncate().length());
-        let flake = |i: usize| (self.flake * (1.0 + 0.30 * flakes.at(m::TAU * i as f64 / N as f64))).clamp(start * 1.05, self.radius * 0.97);
+        let start = hole.map_or(0.0, |h| h.iter().map(|p| p.truncate().length()).fold(0.0, f64::max));
+        let flake = |i: usize| (self.flake * (1.0 + 0.30 * flakes.at(m::TAU * i as f64 / N as f64))).min(self.radius * 0.97).max(start * 1.05);
         let point = |i: usize, r: f64| self.draw(ang(i) * r).extend(self.height(r));
         let circle = |k: f64| -> Vec<DVec3> { (0..N).map(|i| point(i, k)).collect() };
         let mut prev = out.ring(&circle(self.radius), Layer::Face, 1.0);
@@ -208,6 +208,7 @@ impl Job<'_, '_> {
         };
         let thin = 1.0 - m::smooth(0.3, 1.2, t / cal);
         let radius = m::mix(1.7 * cal, 3.4 * cal, thin) * if depth < 0.4e-3 { 0.8 } else { 1.0 };
+        let radius = self.made.scar.bore.map_or(radius, |b| radius.max(1.7 * b.entry.max_element()));
         let hard_nose = self.cx.before.kind == Kind::FiveFiveSix;
         let contact = if through { r * 1.05 } else { r * if hard_nose { 1.2 } else { 1.45 } };
         let s = if self.cx.skipped || self.cx.sin < 0.6 { self.stretch() - 1.0 } else { 0.0 };

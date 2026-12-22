@@ -163,6 +163,7 @@ pub fn hit(bullet: &Bullet, h: &Hit, probe: &dyn Fn(DVec3, DVec3) -> Option<Exit
     let near = probe(inside, -n).unwrap_or(Exit { dist: far.dist * sin, normal: -n });
     let (path, thick) = (far.dist.max(1e-5), near.dist.max(1e-5));
     let before = bullet.energy();
+    let out_at = inside + dir * far.dist + far.normal * 1e-6;
 
     let along = if h.grain.length_squared() > 0.25 { h.grain } else { DVec3::Y.cross(n) };
     let frame = Frame::on(h.point, n, along);
@@ -189,7 +190,7 @@ pub fn hit(bullet: &Bullet, h: &Hit, probe: &dyn Fn(DVec3, DVec3) -> Option<Exit
                     let out = lean(dir, -n, 0.25 * ratio * (m::PI * 0.5 - beta), rng, 0.03 * ratio);
                     turn_over(&mut b, dir, n, ratio, rng);
                     b.vel = out * v;
-                    b.pos = h.point + dir * path;
+                    b.pos = out_at;
                     Outcome::Through { path }
                 } else {
                     splash(&mut b, &mut fragments, dir, n, beta, speed, rng)
@@ -201,7 +202,7 @@ pub fn hit(bullet: &Bullet, h: &Hit, probe: &dyn Fn(DVec3, DVec3) -> Option<Exit
                 if before > need {
                     b.flatten(0.5 * need / before);
                     b.vel = dir * speed * m::sqrt(1.0 - need / before);
-                    b.pos = h.point + dir * path;
+                    b.pos = out_at;
                     turn_over(&mut b, dir, n, 0.5 * need / before, rng);
                     Outcome::Through { path }
                 } else {
@@ -220,6 +221,9 @@ pub fn hit(bullet: &Bullet, h: &Hit, probe: &dyn Fn(DVec3, DVec3) -> Option<Exit
                 turn_over(&mut b, dir, n, lost.min(1.0) * med.yaw.max(0.15), rng);
                 b.vel = dir * speed;
                 let r = march(&mut b, &med, path, edges, |_| {});
+                if r.through {
+                    b.pos = out_at;
+                }
                 shed(&b, r.shed, h.point + dir * r.shed_at, &mut fragments, r.through, rng);
                 if r.through {
                     let loss = 1.0 - b.vel.length() / speed;
@@ -244,6 +248,16 @@ pub fn hit(bullet: &Bullet, h: &Hit, probe: &dyn Fn(DVec3, DVec3) -> Option<Exit
         }
     };
 
+    if let Outcome::Through { .. } = outcome {
+        // A bullet that only just got out still has to be leaving.
+        for f in fragments.iter_mut().chain([&mut b]) {
+            let v = f.vel.length();
+            let short = 0.25 * v - f.vel.dot(far.normal);
+            if short > 0.0 {
+                f.vel = (f.vel + far.normal * short).normalize_or(far.normal) * v;
+            }
+        }
+    }
     let depth = match outcome {
         Outcome::Embedded { depth } | Outcome::Dropped { depth } => depth,
         Outcome::Through { path } => path,
@@ -256,7 +270,7 @@ pub fn hit(bullet: &Bullet, h: &Hit, probe: &dyn Fn(DVec3, DVec3) -> Option<Exit
         hit: &h,
         family: props.family,
         frame,
-        exit: matches!(outcome, Outcome::Through { .. }).then(|| Frame::on(h.point + dir * path, far.normal, frame.u)),
+        exit: matches!(outcome, Outcome::Through { .. }).then(|| Frame::on(out_at, far.normal, frame.u)),
         back: (thick < 0.5).then_some(back),
         before: bullet,
         after: &b,
@@ -327,7 +341,7 @@ fn turn_over(b: &mut Bullet, dir: DVec3, n: DVec3, share: f64, rng: &mut Rng) {
     let v = b.vel.length().max(1.0);
     b.yaw_dir = (kick - dir * kick.dot(dir)).try_normalize().unwrap_or(b.yaw_dir);
     b.yaw = (b.yaw + 0.10 * size * share).min(2.0);
-    b.yaw_rate += size * share * 55.0 * v;
+    b.yaw_rate += size * share * 200.0 * v;
 }
 
 fn ricochet(b: &mut Bullet, dir: DVec3, n: DVec3, beta: f64, h: &Hit, rng: &mut Rng) -> f64 {

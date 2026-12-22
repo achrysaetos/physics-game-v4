@@ -42,7 +42,7 @@ impl Kind {
     pub const fn load(self) -> Load {
         match self {
             Kind::Nine => Load { mass: 8.0e-3, calibre: 9.01e-3, length: 15.2e-3, twist: 0.250, muzzle: 360.0, yield_pa: 120e6, plate_k: 4.4, overturn: 2100.0, nose: 1.0 },
-            Kind::FiveFiveSix => Load { mass: 4.0e-3, calibre: 5.69e-3, length: 23.0e-3, twist: 0.178, muzzle: 900.0, yield_pa: 260e6, plate_k: 2.2, overturn: 1100.0, nose: 0.55 },
+            Kind::FiveFiveSix => Load { mass: 4.0e-3, calibre: 5.69e-3, length: 23.0e-3, twist: 0.178, muzzle: 900.0, yield_pa: 230e6, plate_k: 2.2, overturn: 1100.0, nose: 0.75 },
             Kind::Buck => Load { mass: 3.5e-3, calibre: 8.38e-3, length: 8.38e-3, twist: f64::INFINITY, muzzle: 400.0, yield_pa: 45e6, plate_k: 6.0, overturn: 0.0, nose: 1.25 },
             Kind::Wad => Load { mass: 2.6e-3, calibre: 18.5e-3, length: 40.0e-3, twist: f64::INFINITY, muzzle: 390.0, yield_pa: 4e6, plate_k: 40.0, overturn: 60.0, nose: 2.5 },
             Kind::LeadFragment => Load { mass: 1.0e-3, calibre: 5.5e-3, length: 6.0e-3, twist: f64::INFINITY, muzzle: 0.0, yield_pa: 40e6, plate_k: 6.0, overturn: 900.0, nose: 1.6 },
@@ -104,7 +104,7 @@ impl Default for Air {
 impl Bullet {
     pub fn fired(kind: Kind, pos: DVec3, vel: DVec3, rng: &mut Rng) -> Bullet {
         let l = kind.load();
-        let d = vel.normalize();
+        let d = vel.normalize_or(DVec3::X);
         let turn = rng.unit2();
         let a = perp(d);
         Bullet {
@@ -197,7 +197,7 @@ impl Bullet {
             _ => 1.0,
         };
         let s = m::sin(self.yaw);
-        let side = 0.82 * self.calibre * self.length * s * (0.9 + 0.5 * m::smooth(0.7, 1.3, mach));
+        let side = 0.82 * self.calibre * self.length * s * s * (0.9 + 0.5 * m::smooth(0.7, 1.3, mach));
         let cda = cd0 * nose * m::fabs(m::cos(self.yaw)) * (1.0 + 0.8 * self.deform) + side;
         let k = 0.5 * air.density * cda / self.mass;
         // Implicit in speed, so a light wad cannot be thrown backward by a long step.
@@ -209,7 +209,7 @@ impl Bullet {
             let it = self.mass * (len * len / 12.0 + dia * dia / 16.0);
             let ix = self.mass * dia * dia / 8.0;
             let gyro = 0.5 * ix * self.spin / it;
-            let over = 0.5 * air.density * v * v * nose * len * 2.0 / it;
+            let over = 0.5 * air.density * v * v * nose * dia * 2.6 / it;
             let stiff = gyro * gyro - over;
             let damp = 0.5 * air.density * v * nose * len * len * 6.0 / it;
             // Two substeps keep the nutation of a fast-spinning bullet inside the stable range.

@@ -71,7 +71,8 @@ pub fn march(b: &mut Bullet, med: &Medium, length: f64, edges: Option<Edges>, mu
         b.fold_yaw();
         yaw_x = b.yaw_rate;
         // Side force pushes the way the nose leans, and far less once it travels base first.
-        let bend = 0.62 * force * s * if c > 0.0 { c } else { 0.3 * c } * dx / (b.mass * v * v);
+        let bend = 1.7 * force * s * if c > 0.0 { c } else { 0.3 * c } * dx / (b.mass * v * v);
+        let bend = bend.min(0.06);
         let d1 = tilt(d, b.yaw_dir, bend);
         b.yaw_dir = tilt(b.yaw_dir, -d, bend);
         d = d1;
@@ -88,7 +89,8 @@ pub fn march(b: &mut Bullet, med: &Medium, length: f64, edges: Option<Edges>, mu
                 out.shed_at += lost * x;
                 out.shed += lost;
                 b.mass -= lost;
-                b.length = load.length * m::mix(0.45, 1.0, b.mass / load.mass);
+                b.flatten(1.4 * lost / m0);
+                b.length = b.length.min(load.length * m::mix(0.45, 1.0, b.mass / load.mass));
             }
         }
         v = v1;
