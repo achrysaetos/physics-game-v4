@@ -2,7 +2,7 @@
 name = "damage-fixture"
 version = "0.1.0"
 edition = "2021"
-description = "Writes real scars and glass from the failure crate for the renderer's workbench"
+description = "Writes a shattered pane from the failure crate for the renderer's workbench"
 
 [dependencies]
 failure = { path = "../../../sim/crates/failure" }

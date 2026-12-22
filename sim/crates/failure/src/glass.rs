@@ -69,11 +69,11 @@ impl PaneSpec {
 pub struct Dice {
     pub seed: u32,
     pub pitch: f64,
-    /// The first strike. Dice shrink and lie radially round it.
+    /// The strike that broke it. Dice shrink and lie radially round it.
     pub origin: DVec2,
     pub squeeze: f64,
     pub reach: f64,
-    /// The side of the pane the first bullet left by, 1 for +n or -1. The hole opens out that way.
+    /// The side of the pane the bullet left by, 1 for +n or -1. The hole opens out that way.
     pub way: f64,
 }
 
@@ -450,8 +450,10 @@ impl Pane {
     pub fn settled(&self) -> bool {
         self.whole() || (self.quiet > 900 && self.time - self.strikes.last().map_or(0.0, |s| s.time) > 0.01)
     }
+    /// Tempered glass cracks once, from the first strike. In a window every strike cracks the shard it lands on.
     fn dice(&self) -> Dice {
-        let (origin, way) = self.strikes.first().map_or((DVec2::ZERO, 1.0), |s| (s.at, s.way));
+        let from = if self.spec.tempered() { self.strikes.first() } else { self.strikes.last() };
+        let (origin, way) = from.map_or((DVec2::ZERO, 1.0), |s| (s.at, s.way));
         Dice { seed: self.seed, pitch: self.spec.dice_size(), origin, squeeze: 0.55, reach: 0.09, way }
     }
     /// Radius the first crack front has reached.
@@ -619,7 +621,7 @@ impl Pane {
         let t0 = self.time;
         let force = m::smooth(5.0, 160.0, energy);
         let size = m::sqrt(poly_area(whole));
-        let full = (4.0 + 4.0 * force + rng.range(-0.5, 1.5)) as usize;
+        let full = (5.5 + 4.0 * force + rng.range(-0.5, 1.5)) as usize;
         let turn = rng.f();
         let angles: Vec<f64> = (0..full).map(|i| m::TAU * (i as f64 + turn + rng.range(-0.27, 0.27)) / full as f64).collect();
         let dir = |a: f64| DVec2::new(m::cos(a), m::sin(a));

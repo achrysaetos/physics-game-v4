@@ -96,8 +96,46 @@ fn glass_partition_crazes_hangs_and_drops() {
     let live = w.debris.chips.iter().filter(|c| c.alive).count();
     println!("starts {first:.3} half {half:.3}, {live} pieces, {} specks, {} awake", w.specks.live().count(), w.debris.moving());
     assert!(first > 0.02 && half > first && half < 2.0);
+    // It stands in a channel on the floor and one on the wall. The top and the far end are free, so nothing may stay up there.
+    let p = &w.damage.panes.last().unwrap().pane;
+    let left: Vec<_> = (0..p.shards.len()).filter(|&k| p.is_standing(k)).map(|k| p.shards[k].centre).collect();
+    println!("{} dice left in the channels", left.len());
+    assert!(left.iter().all(|c| c.x < -0.8 || c.y < -1.0), "dice hang in the air: {left:?}");
     let low = w.debris.chips.iter().filter(|c| c.alive && c.on.map_or(true, |b| b == 0)).map(|c| c.x.y).fold(f64::INFINITY, f64::min);
     assert!(low > -0.02, "glass fell through the floor: {low}");
+}
+
+#[test]
+fn a_holed_cement_sack_trickles_out_one_small_heap() {
+    use sim::damage::MARK_SPILL;
+    let mut w = shop();
+    w.fire(&muzzle(v3(3.2, 1.10, -0.8), v3(4.55, 0.10, -2.85)));
+    run(&mut w, 0.05);
+    let heaps = |w: &World| w.damage.marks.iter().filter(|m| m.kind == MARK_SPILL).map(|m| (m.pos, m.size)).collect::<Vec<_>>();
+    let young = heaps(&w);
+    assert_eq!(young.len(), 1);
+    let (mut most, mut early) = (0, 0.0);
+    for k in 0..40 {
+        run(&mut w, 0.05);
+        most = most.max(w.specks.live().count());
+        if k == 4 { early = heaps(&w)[0].1; }
+    }
+    let old = heaps(&w);
+    println!("heap {early} then {old:?}, {most} specks");
+    assert_eq!(old.len(), 1);
+    assert_eq!(old[0].0, young[0].0, "the heap grows where it began");
+    assert!(old[0].0.y.abs() < 0.01 && old[0].1 > early && early > young[0].1, "a heap on the floor that grows");
+    assert!(most < 1500, "{most} specks from one bullet hole");
+}
+
+#[test]
+fn a_broken_wall_tile_drops_its_pieces() {
+    let mut w = shop();
+    w.fire(&muzzle(v3(1.0, 1.35, -1.4), v3(1.20, 1.26, -3.738)));
+    run(&mut w, 1.5);
+    let large: Vec<f64> = w.debris.chips.iter().filter(|c| c.alive && c.reach > 0.02).map(|c| c.pose(&w, 0.0).0.y).collect();
+    println!("{large:.2?}");
+    assert!(large.len() > 1 && large.iter().all(|&y| y < 0.35), "a piece hangs on the wall: {large:.2?}");
 }
 
 #[test]

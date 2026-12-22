@@ -162,6 +162,10 @@ impl World {
     fn edges(&self, c: u32, at: V3, h: &mut Hit) {
         if !stony(self.colliders[c as usize].mat) || h.material == Stuff::Tile { return; }
         let f = Frame::on(at, h.normal, V3::Y.cross(h.normal));
+        for (d, along) in [(f.u, f.v), (f.v, f.u)] {
+            let bevel = |d: V3| self.ray_out(c, at - h.normal * 1e-3, d).is_some_and(|(t, n)| t < 0.03 && (0.1..0.98).contains(&n.dot(h.normal)));
+            if bevel(d) && bevel(-d) { h.arris = along; }
+        }
         let mut n = 0;
         for d in [f.u, -f.u, f.v, -f.v] {
             // Past a bevel, if the edge was given one.
@@ -200,12 +204,12 @@ pub fn frame_in(f: &Frame, x: V3, q: Q) -> Frame { let r = q.inverse(); Frame { 
 impl Damage {
     pub fn idle(&self) -> bool { self.flying.is_empty() && self.leaks.is_empty() && self.panes.iter().all(|p| p.pane.settled()) }
 
-    pub fn add_pane(&mut self, w: &World, id: usize, collider: u32) {
+    pub fn add_pane(&mut self, w: &World, id: usize, collider: u32, held: [bool; 4]) {
         let c = &w.colliders[collider as usize];
         let h = c.half.expect("a pane is a box");
         let q = c.local.rotation;
         let frame = Frame { o: c.local.translation, u: q * V3::X, v: q * V3::Y, n: q * V3::Z };
-        let spec = PaneSpec::new(frame, h.truncate() * 2.0, h.z * 2.0, stuff(c.mat));
+        let spec = PaneSpec { held, ..PaneSpec::new(frame, h.truncate() * 2.0, h.z * 2.0, stuff(c.mat)) };
         self.panes.push(Sheet { pane: Arc::new(Pane::new(spec, 7919 * (id as u32 + 1))), collider, defs: vec![], standing: vec![], crazed_at: 0.0, crazed: 0.0, told: false });
     }
 

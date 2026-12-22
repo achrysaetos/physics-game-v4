@@ -85,7 +85,7 @@ Each segment's joint connects it to its parent at the segment's proximal joint c
 | `guns[i]` | 7 × (1 + parts) | pose of the frame, then of each part in the order of `parts` in the gun's spec. A part with rotation 0,0,0,0 is not there; a magazine outside a gun is a row of its own with nothing but the magazine, and keeps that row, empty, once it is in a gun |
 | `rounds` | 9 | `kind, px..qw, heat` for every cartridge and case, in the gun, magazine or on the floor. kind 0 live 9 mm, 1 empty 9 mm, 2 live 5.56, 3 empty 5.56, 4 live 12 ga, 5 empty 12 ga |
 | `bullets` | 8 | `px,py,pz, vx,vy,vz, caliber, deform` in flight |
-| `shards` | 8 | `def, pose` pieces broken off things; `shardDefs[def]` has material and mesh |
+| `shards` | 8 | `def, pose` pieces broken off things; `shardDefs[def]` is described under "Broken things" |
 | `marks` | 14 | `kind, body(-1 static), px,py,pz, nx,ny,nz, tx,ty,tz, size, depth, seed` what lies on a surface for good: 6 a blood drop or pool, 7 a blood smear. `size` is a radius, `depth` the thickness of the film. 8 is a rub, where a body or a heavy prop slid or pressed (`sim/src/rub.rs`): `t` the way it went, `size` half its width, `depth` how much came off or on, 0..1, and the whole part of `seed` says what of: `& 3` is 0 dusty floor, 1 plaster, 2 wood, `+ 4` when it only pressed. 10 is the heap of powder that runs out of a sack, `size` its radius, `depth` its height (9 is taken by the cuts the renderer makes from `scars`). Broken material is geometry, in `scars` |
 | `folds` | 8 | `def, left_x, left_y, left_z, flap0..3` a cardboard box that has given (`sim/src/carton.rs`): the share left of its width, height and depth, and how far each flap has been bent outwards from where it was, radians. A box as it was made has no row |
 | `grains` | 8 | `px,py,pz, size, opacity, kind, heat, seed` spall, splinters and crumbs small enough to be particles |
@@ -94,6 +94,27 @@ Each segment's joint connects it to its parent at the segment's proximal joint c
 | `light` | 9 per flash | `px,py,pz, dx,dy,dz, energy_J, temperature_K, spread_m` all the glow of one shot since the last frame as one lamp, to light the room by |
 | `air` | grid | coarse 3D density of dust and smoke over the room, `nx,ny,nz` cells, one float each, extinction per metre |
 | `events` | 16 | see below, everything since the last poll |
+
+## Broken things
+
+A hit makes one **scar** for good and any number of loose **shards**. The simulation describes each once, as a list of floats (`view::scar` and `view::def` in `sim/src/view.rs`). `web/src/sim/engine.ts` reads them into `ScarView` and `ShardDef` (`web/src/render/frame.ts`). A frame is 12 numbers: origin, u, v, n. A mesh is in the frame of its hit: x along u, y along v, z out of the face.
+
+| List | In order |
+|---|---|
+| scar | material, prop or -1 for the room, entry frame, core, 1 when it goes through, number of cuts, the cuts, mesh |
+| core | seed, mean radius of the break, radius of the bullet's pit, lead 0..1, powder 0..1, raggedness m, number of strata, then `look, depth it ends at` for each, from the face down |
+| cut | frame, how deep the break goes behind that face, number of corners, `u, v` for each. The entry face comes first. The far face comes last when the scar goes through. Any others are faces round a corner that broke off too |
+| mesh | vertices, positions, normals, layers, amounts, number of `sky` values, those, indices |
+| def | material, then 0 and a mesh, or 1 and a raft of tempered glass (centre u, v, thickness, die pitch, strike u, v, seed, outline). After a mesh comes 0, or 1 and where it broke off: prop or -1, the frame of the hit there, the piece's own axes in that frame |
+
+- `sky` has one value a vertex: three bytes, 127 is zero, for the way light still gets in, as long as the share of it that does.
+- A **layer** says what a vertex shows. The list is `failure::Layer`, `LAYER` in `frame.ts` and the defines in `layers.glsl`, and the three must agree. `crushed` in wood is fibre pressed flat and black. `dent` is bent metal, where the renderer works out what paint is left and where the bullet splashed. `stretched` is plastic, skin or rubber drawn thin.
+- A **look** is a row of `spec/materials.json`, or 24 the base coat under finishing plaster, 25 tile adhesive, 26 cement powder.
+- Scars, and pieces that still wear their old face, take their texture, tint and baked light from the surface that is **drawn** there (`skin.ts`). It may lie up to 70 mm behind the simulation's solid and up to 30 mm in front of it, or 80 mm for a loose prop.
+- A shard of window glass has the frame of its pane, moved to the hole, as the place it broke off. It goes on showing the dirt that was painted there.
+- A sack is a prop whose id starts with `cement_bag` (paper, runs out by the hole) or `rubble_bag` (polythene).
+
+What a scar adds to the G-buffer: `oIndirect.a` is 2 + the normal of the face it was made in, on a 15 × 15 octahedral grid, so that baked light can be turned to the broken face. `params.y` of an ordinary surface is the share of the sun that its own relief takes away.
 
 ## Events
 
@@ -138,7 +159,7 @@ A long shop unit, 12 × 7.5 × 3.2 m, seen half-way through a renovation.
 { "size": [12, 3.2, 7.5],
   "sun": { "dir": "unit vector the light travels along", "lux": 62000, "kelvin": 4300 },
   "solids": [ { "id": "", "mat": "concrete", "shape": "box|hull", "size": [], "pos": [centre], "quat": [], "points": [], "thick": "sheet thickness if a sheet", "cut": "west|east|north|south|ceiling|partition|null", "grain": [x,y,z] } ],
-  "panes":  [ { "id": "", "mat": "glass_tempered|glass_annealed", "pos": [], "quat": [], "size": [w,h,t] } ],
+  "panes":  [ { "id": "", "mat": "glass_tempered|glass_annealed", "pos": [], "quat": [], "size": [w,h,t], "held": [-w, +w, bottom, top: which edges sit in a frame, all four if left out] } ],
   "props":  [ { "id": "", "mesh": "node name in props.glb", "mat": "", "mass": 0, "com": [], "shapes": [ { "box": [hx,hy,hz], "pos": [], "quat": [] }, { "cyl": [r, half_height] }, { "hull": [[...]] } ], "pos": [], "quat": [] } ],
   "spawns": { "shooter": { "pos": [], "yaw": 0 }, "people": [ { "pos": [], "yaw": 0 } ] } }
 ```
