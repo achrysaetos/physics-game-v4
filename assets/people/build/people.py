@@ -67,6 +67,9 @@ class Person:
         top = G.top(self.form, under=legs, **lk["top"]["drape"])
         return legs, top
 
+    def kind(self, name):
+        return "loose" if name == "top" and not self.look["top"]["drape"].get("tucked", True) else name
+
     def cloth(self, kind):
         """Garment, fabric and the solids it hangs over, as the fold simulation needs them."""
         legs, top = self.drape()
@@ -86,7 +89,8 @@ def ambient(sheets, meshes, reach=.05, rays=32):
         R, Q = s.pos.shape[:2]
         sr, sc = (2 if R > 24 else 1), (2 if Q > 24 else 1)
         a = S.occlusion(s.pos[::sr, ::sc].reshape(-1, 3), s.nrm[::sr, ::sc].reshape(-1, 3), meshes, reach, rays)
-        a = a.reshape(len(range(0, R, sr)), -1)
+        # never black: cloth moves, and a shadow painted under a collar must not show as a burn when the collar shifts
+        a = (a + .40 * (1 - a) ** 2).reshape(len(range(0, R, sr)), -1)
         g = np.meshgrid(np.arange(R) / sr, np.arange(Q) / sc, indexing="ij")
         out.append(map_coordinates(a, g, order=1, mode="nearest"))
     return out
@@ -136,10 +140,10 @@ def clothes_stage(P):
     js, jg, ji = sew["legs"](worn["legs"])
     ss, sg, si = sew["top"](top)
     around = scene_meshes(P, js + ss)
-    Fo.ahead(f, P.id, {k: P.cloth(k)[:2] for k in ("legs", "top")})
+    Fo.ahead(f, P.id, {P.kind(k): P.cloth(k)[:2] for k in ("legs", "top")})
     for name, sheets, groups, info, look, rules in (
             ("legs", js, jg, ji, lk["legs"], [(lambda n: True, "leg", True)]),
-            ("top", ss, sg, si, lk["top"], [(lambda n: n.startswith(("front", "back")), "trunk", True), (lambda n: n.startswith("sleeve"), "sleeve", True), (lambda n: n.startswith("collar"), "collar", False)])):
+            ("top", ss, sg, si, lk["top"], [(lambda n: n.startswith(("front", "back")), "loose" if P.kind("top") == "loose" else "trunk", True), (lambda n: n.startswith("sleeve"), "sleeve", True), (lambda n: n.startswith("collar"), "collar", False)])):
         t0 = time.time()
         width = Cl.pack(groups)
         low = S.low(sheets, width)
@@ -152,9 +156,9 @@ def clothes_stage(P):
         im = P.images(name, d)
         W = sheet_weights(P, sheets, low, rules)
         m = d["mesh"]
-        fold = Fm.targets(f, P.Wb, name, worn[name], P.cloth(name), lambda g, k=name: sew[k](g)[0], low["grid"][m["src"]], m["N"], W[m["src"]], m["T"])
+        fold = Fm.targets(f, P.Wb, P.kind(name), worn[name], P.cloth(name), lambda g, k=name: sew[k](g)[0], low["grid"][m["src"]], m["N"], W[m["src"]], m["T"])
         part = dict(name=name, material=look["material"], v=m["P"], n=m["N"], uv=m["UV"], t=m["T"], W=W[m["src"]], images=im, extras=look.get("extras", {}) | detail(look, width),
-                    fold=fold, drive=Fm.drive(f, name))
+                    fold=fold, drive=Fm.drive(f, P.kind(name)))
         parts = [part]
         if name == "top" and "vest" in lk:
             import vest
@@ -167,7 +171,8 @@ def clothes_stage(P):
 
 
 def layer_stage(P):
-    """Trousers give way under a shirt worn loose."""
+    """What lies beneath gives way: a T-shirt under the shirt, trousers under a shirt worn loose."""
+    P.put("under", [layers.under_hem(p, P.get("top")[0], .012, .015) for p in P.get("under")])
     if P.look["top"]["drape"].get("tucked", True):
         return
     P.put("legs", [layers.under_hem(p, P.get("top")[0]) for p in P.get("legs")])
