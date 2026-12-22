@@ -3,7 +3,7 @@
 //
 // node tools/shot.mjs --serve [port] keeps one browser open. Runs then only cost the frames themselves:
 //   curl -G localhost:5990/shot --data-urlencode out=/tmp/a.png --data-urlencode "q=view=wide" -d w=900 -d h=600
-// Add -d fresh=1 after changing code.
+// Add -d fresh=1 after changing code, and assets=<url> to it to try other art.
 import { createServer } from 'vite';
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
@@ -35,14 +35,14 @@ async function studio() {
   });
   page.on('pageerror', (e) => fail(new Error(`page: ${e.message}\n${e.stack?.slice(0, 1200)}`)));
   return {
-    async shoot(out, query, w, h, fresh) {
+    async shoot(out, query, w, h, fresh, assets = '') {
       log = []; seen = new Set();
       const t0 = Date.now(), broke = new Promise((_, no) => { fail = no; }); broke.catch(() => {});
       try {
         await page.setViewportSize({ width: w, height: h });
         if (fresh || !open) {
           server.moduleGraph.invalidateAll();
-          await page.goto(`${server.resolvedUrls.local[0]}render.html`, { waitUntil: 'commit' });
+          await page.goto(`${server.resolvedUrls.local[0]}render.html${assets && `?assets=${assets}`}`, { waitUntil: 'commit' });
           open = true;
         }
         await Promise.race([broke, page.waitForFunction(() => window.shoot, null, { timeout: 60_000 })]);
@@ -68,7 +68,7 @@ if (first === '--serve') {
   http.createServer((req, res) => {
     const p = new URL(req.url, 'http://x').searchParams;
     if (req.url.startsWith('/stop')) { res.end('bye\n'); void s.close().then(() => process.exit(0)); return; }
-    queue = queue.then(async () => res.end(await s.shoot(p.get('out') ?? '/tmp/shot.png', p.get('q') ?? '', Number(p.get('w') ?? 800), Number(p.get('h') ?? 560), p.has('fresh'))));
+    queue = queue.then(async () => res.end(await s.shoot(p.get('out') ?? '/tmp/shot.png', p.get('q') ?? '', Number(p.get('w') ?? 800), Number(p.get('h') ?? 560), p.has('fresh'), p.get('assets') ?? '')));
   }).listen(Number(query || 5990), '127.0.0.1');
 } else {
   const log = await s.shoot(first, query, +w, +h, true);

@@ -5,7 +5,7 @@ interface Shot { name: string; png: string }
 declare global { interface Window { shoot: (query: string) => Promise<Shot[]> } }
 
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
-const renderer = createRenderer(canvas, './assets/');
+const renderer = createRenderer(canvas, new URLSearchParams(location.search).get('assets') ?? './assets/');
 const camera = (name: string): CameraState => views[name] ?? views.wide!;
 
 /** Reads what `tools/damage` wrote: every array in the JSON is [byte offset, length] in the .bin beside it. */

@@ -29,7 +29,7 @@ export class Air {
   private look = new Float32Array(0);
 
   constructor(light: Uniforms, tex: Uniforms, flash: Uniforms, outSize: THREE.IUniform<THREE.Vector2>) {
-    this.box = { uAirMin: u(new THREE.Vector3()), uAirSize: u(new THREE.Vector3(1, 1, 1)), uAirGrid: this.grid, uAirFull: u(AIR_FULL), uHaze: u(0.011) };
+    this.box = { uAirMin: u(new THREE.Vector3()), uAirSize: u(new THREE.Vector3(1, 1, 1)), uAirGrid: this.grid, uAirFull: u(AIR_FULL), uHaze: u(0.007) };
     const all = { ...light, ...tex, ...flash, ...this.box, ...this.lens, uOutSize: outSize };
     this.pass = new Pass('air', glsl(lightChunk, mediumChunk, airFs), all);
     const add = { glslVersion: THREE.GLSL3, uniforms: all, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor } as const;

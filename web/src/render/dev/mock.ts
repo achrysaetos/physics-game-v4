@@ -117,7 +117,24 @@ const orbit = (target: [number, number, number], az: number, el: number, dist: n
   const a = (az * Math.PI) / 180, e = (el * Math.PI) / 180;
   return { target, position: [target[0] + dist * Math.cos(e) * Math.sin(a), target[1] + dist * Math.sin(e), target[2] + dist * Math.cos(e) * Math.cos(a)], fovY: (fovDeg * Math.PI) / 180, fStop };
 };
+const at = (position: [number, number, number], target: [number, number, number], fovDeg: number): CameraState => ({ position, target, fovY: (fovDeg * Math.PI) / 180, fStop: 0 });
+const ref = (sx: number, sz: number): CameraState => {
+  const e = (35 * Math.PI) / 180, a = (42 * Math.PI) / 180, d = 25.5;
+  return at([d * sx * Math.cos(e) * Math.cos(a), 0.75 + d * Math.sin(e), d * sz * Math.cos(e) * Math.sin(a)], [0, 0.75, 0], 20);
+};
 export const views: Record<string, CameraState> = {
+  // The room art's own path-traced reference cameras (assets/room/scene.py).
+  r_bench: at([3.2, 2.0, 0.15], [4.75, 0.92, 1.38], 24),
+  r_studs: at([3.6, 2.0, -0.6], [1.6, 1.25, 1.65], 32),
+  r_tiling: at([3.3, 2.0, -1.0], [2.0, 1.15, -3.72], 30),
+  r_brick: at([-0.6, 1.9, -0.6], [-2.4, 1.1, -3.7], 34),
+  r_column: at([-3.0, 1.0, 0.6], [-1.2, 0.35, -0.9], 22),
+  r_east: at([2.4, 1.5, 0.1], [6, 0.8, 0.35], 40),
+  r_stair: at([1.3, 2.1, -0.2], [4.2, 0.8, -2.9], 34),
+  r_door: at([3.9, 2.4, -1.2], [6.0, 1.95, -2.95], 34),
+  r_windows: at([-1.2, 2.0, 1.1], [-6.0, 1.3, 1.2], 48),
+  r_floor: at([-1.2, 1.7, 1.9], [0.4, 0, 0.5], 30),
+  r_sw: ref(-1, 1), r_se: ref(1, 1), r_nw: ref(-1, -1), r_ne: ref(1, -1),
   wide: orbit([0, 0.9, 0], 28, 32, 26, 20),
   east: orbit([3.5, 0.9, 0], -52, 26, 20, 14),
   west: orbit([-2, 0.9, 0], 125, 28, 22, 17),

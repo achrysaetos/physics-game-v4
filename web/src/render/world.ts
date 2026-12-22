@@ -46,11 +46,18 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   })));
   const cut = (group: CutGroup | null, mat: string): Pick<Surface, 'cut' | 'cutMap'> => { const cutMap = group ? cores.get(mat) : undefined; return { cut: group, ...(cutMap ? { cutMap } : {}) }; };
 
+  const details = new Map(await Promise.all(['concrete', 'brick', 'plaster', 'paper'].map(async (n) => [n, await loadTexture(`${base}room/tex/detail_${n}.webp`, false)] as const)));
+  /** `extras.detail` on a material: map name, repeats across uv in u and v, strength. */
+  const detail = (m: THREE.Material): Pick<Surface, 'detail'> => {
+    const d = m.userData.detail as [string, number, number, number] | undefined, map = d && details.get(d[0]);
+    return map ? { detail: { map, repeat: [d[1], d[2]], strength: d[3] } } : {};
+  };
+
   if (roomArt && textured(roomArt)) {
     for (const m of meshes(roomArt)) {
       if (extra(m, 'pane')) continue;
       const material = Array.isArray(m.material) ? m.material[0]! : m.material;
-      const b = factory.batch(m.geometry, { ...surfaceOf(material, id(extra(m, 'mat')), Cls.Std), ...cut(cutOf(extra(m, 'cut')), String(extra(m, 'mat'))) }, { kind: 'static' });
+      const b = factory.batch(m.geometry, { ...surfaceOf(material, id(extra(m, 'mat')), Cls.Std), ...detail(material), ...cut(cutOf(extra(m, 'cut')), String(extra(m, 'mat'))) }, { kind: 'static' });
       b.mesh.matrix.copy(m.matrixWorld); b.mesh.matrixWorld.copy(m.matrixWorld);
       batches.push(b);
     }
@@ -62,7 +69,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   const register = (key: string, node: THREE.Object3D, mat: number, object: Kind, cls: (n: string) => Cls) => {
     poses.register(key, meshes(node).map((m) => {
       const material = Array.isArray(m.material) ? m.material[0]! : m.material;
-      return factory.batch(instanced(bake(m, node)), surfaceOf(material, mat, cls(material.name)), { kind: 'instanced', object, marks: object === Kind.Prop });
+      return factory.batch(instanced(bake(m, node)), { ...surfaceOf(material, mat, cls(material.name)), ...detail(material) }, { kind: 'instanced', object, marks: object === Kind.Prop });
     }));
   };
   for (const name of new Set(world.bodyMeshes)) {
