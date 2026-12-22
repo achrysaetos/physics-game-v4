@@ -6,6 +6,10 @@ use super::lanes::*;
 const FRICTION: f32 = 0.45;
 /// Share of an error in length or depth made good in one step.
 const MEND: f32 = 0.35;
+/// Cloth drawn out to more than this, squared, is caught on the wrong side of something and passes through it to its place.
+pub const TORN: f32 = 3.0;
+/// And no faster than this on a body at rest, m/s, or cloth in a place too tight for it never comes to rest itself.
+pub const HASTE: f32 = 0.4;
 /// Cloth whose ends come nearer than this share of the way they hang at rest gives way sideways instead, and the share of that made good in one step.
 const SLACK: f32 = 0.95;
 const PRESS: f32 = 0.6;
@@ -34,6 +38,16 @@ pub struct Solid {
 /// How far beside a worn thing the cloth is still held down by it, m.
 const HEM: f32 = 0.02;
 
+/// The hull of one body segment in its own frame, for cloth that has strayed from the patch of skin it was cut for.
+#[derive(Default)]
+pub struct Lump { pub centre: F3, pub reach: f32, pub planes: Vec<(F3, f32)> }
+/// The same where it is now.
+pub struct Flesh<'a> { pub lump: &'a Lump, pub frame: Frame, pub centre: F3, pub vel: F3, pub spin: F3, /** Trousers over it, m. */ pub over: f32 }
+/// How far cloth may slide over its patch or hang off it before the rest of the body matters, m.
+const STRAY: f32 = 0.012;
+/// How far a patch gives way as the bones it hangs on turn against each other, m.
+const BENT: f32 = 0.6;
+
 /// What every node of a person's sheets shares during one step.
 pub struct Moment<'a> {
     pub bones: &'a [Frame],
@@ -43,7 +57,12 @@ pub struct Moment<'a> {
     /// Gravity beyond what the rest shape already hangs under.
     pub lean: F3,
     pub dt: f32,
+    /// Greatest speed at which an error is made good, m/s.
+    pub haste: f32,
+    /// `TORN`, or more over a body that has long been at rest.
+    pub torn: f32,
     pub solids: &'a [Solid],
+    pub flesh: &'a [Flesh<'a>],
     /// Which way the edges are swept, so that no end of a chain is favoured.
     pub flip: bool,
     /// First step after a rest: take on the body's speed.
@@ -70,16 +89,18 @@ impl Layer {
 
     pub fn wake(&mut self, s: &Sheet, bones: &[Frame], folds: &[[f32; TARGETS]; 2]) {
         for i in 0..s.held {
-            let b = Frame::blend(bones, &s.bone[i], &s.weight[i]);
+            let b = Frame::blend(bones, &s.by[i], &s.by_weight[i]);
             self.aim[i] = b.point(draped(s, i, folds));
-            self.at[i] = self.aim[i] + b.turn(self.at[i]);
+            let b = Frame::blend(bones, &s.bone[i], &s.weight[i]);
+            self.at[i] = b.point(draped(s, i, folds) + self.at[i]);
             self.vel[i] = F3::ZERO;
         }
     }
 
-    pub fn sleep(&mut self, s: &Sheet, bones: &[Frame]) {
+    pub fn sleep(&mut self, s: &Sheet, bones: &[Frame], folds: &[[f32; TARGETS]; 2]) {
         for i in 0..s.held {
-            self.at[i] = Frame::blend(bones, &s.bone[i], &s.weight[i]).undo(self.at[i] - self.aim[i]);
+            let b = Frame::blend(bones, &s.bone[i], &s.weight[i]);
+            self.at[i] = b.undo(self.at[i] - b.point(draped(s, i, folds)));
             self.vel[i] = F3::ZERO;
         }
     }
@@ -94,7 +115,7 @@ impl Layer {
         desk.clear();
         limit.clear();
         for i in 0..held {
-            let b = Frame::blend(m.bones, &s.bone[i], &s.weight[i]);
+            let b = Frame::blend(m.bones, &s.by[i], &s.by_weight[i]);
             let goal = b.point(draped(s, i, &m.folds));
             let with = (goal - aim[i]) * rate;
             aim[i] = goal;
@@ -109,9 +130,12 @@ impl Layer {
             let off = at[i] - goal;
             let back = &s.back[i];
             let c = if back.same { b } else { Frame::blend(m.bones, &back.bone, &back.weight) };
-            let normal = c.turn(back.normal).unit();
+            let normal = c.turn(back.normal);
+            // Where the body folds under it, its patch is no cylinder any more.
+            let bent = if back.arm { 0.0 } else { (0.98 - normal.square().sqrt()).max(0.0) * BENT };
+            let normal = normal.unit();
             let centre = c.point(back.folds.as_ref().map_or(back.at, |f| folded(back.at, &f[..], &m.under))) - normal * back.radius;
-            desk.push(Node { with, off, push: m.lean - off * s.grip[i] - (vel[i] - with) * s.loss[i], out: normal, centre, axis: c.turn(back.axis), free: 1.0 });
+            desk.push(Node { with, off, push: m.lean - off * s.grip[i] - (vel[i] - with) * s.loss[i], out: normal, centre, axis: c.turn(back.axis).unit(), bent, free: 1.0, lost: false });
         }
         let desk = &mut desk[..held];
         for ([i, j], ([k, c], (l, h))) in s.pair.iter().zip(s.pull.iter().zip(s.length.iter().zip(&s.chord))) {
@@ -122,7 +146,7 @@ impl Layer {
             desk[j].push -= f;
             // Where the pose itself draws the skinned shape out, the cloth may be as long as that.
             let own = (aim[j] - aim[i]).square();
-            limit.push([(l * l).max(own), h * h * SLACK * SLACK]);
+            limit.push([(l * l).max(own), h * h * SLACK * SLACK, *l]);
         }
         for i in 0..n {
             let d = &desk[i];
@@ -138,25 +162,65 @@ impl Layer {
             let r = at[j] - at[i];
             let d2 = r.square();
             // Half the squared length grows by r.v, so no root is needed.
+            if d2 > m.torn * limit[k][0] { desk[i].lost = true; desk[j].lost = true; }
             let (spare, grows) = ((limit[k][0] - d2) * 0.5 * rate, (vel[j] - vel[i]).dot(r));
-            let mut excess = grows - if spare < 0.0 { spare * MEND } else { spare };
+            let mut excess = grows - if spare < 0.0 { (spare * MEND).max(-m.haste * limit[k][2]) } else { spare };
             if excess <= 0.0 {
                 excess = grows + (d2 - limit[k][1]) * 0.5 * rate * PRESS;
                 if d2 >= limit[k][1] || excess >= 0.0 { continue; }
                 excess *= PRESS;
             }
             let (a, b) = (desk[i].free, desk[j].free);
-            let f = r * (excess / (d2 * (a + b).max(1.0)));
+            let f = r * (excess / (d2.max(0.25 * limit[k][1]) * (a + b).max(1.0)));
             vel[i] += f * a;
             vel[j] -= f * b;
         }
         let mut fastest = 0.0f32;
         for i in 0..n {
             let d = &desk[i];
+            if d.lost {
+                let l = d.off.len();
+                vel[i] = d.with - d.off * ((0.2 * l * rate).min(1.5) / l.max(1e-6));
+                fastest = 1.0;
+                continue;
+            }
             let w = at[i] - d.centre;
-            let w = w - d.axis * d.axis.dot(w);
+            let along = d.axis.dot(w);
+            let w = w - d.axis * along;
             let r = w.len().max(1e-4);
-            bound(&mut vel[i], d.with, w * (1.0 / r), r - s.back[i].radius - s.back[i].room, rate);
+            let (gap, slid) = (r - s.back[i].radius, (along.abs() - STRAY).max(0.0) + d.bent);
+            // Deep inside, the way out is the side it came from.
+            let way = if gap < 0.0 { (w * (1.0 / s.back[i].radius) - d.out * (gap / s.back[i].radius)).unit() } else { w * (1.0 / r) };
+            bound(&mut vel[i], d.with, way, gap - s.back[i].room + slid, rate, m.haste);
+            if slid > 0.0 || gap > STRAY {
+                let mut held_by = if gap - s.back[i].room + slid < 0.0 { way } else { F3::ZERO };
+                for (k, f) in m.flesh.iter().enumerate() {
+                    if s.back[i].near >> k & 1 == 0 { continue; }
+                    let p = at[i] - f.centre;
+                    if p.square() > f.lump.reach * f.lump.reach { continue; }
+                    let q = f.frame.back(at[i] - f.frame.o);
+                    let own = f.frame.back(d.out);
+                    let (mut out, mut most, mut best, mut gap) = (F3::ZERO, f32::MIN, f32::MIN, 0.0);
+                    for (n, d) in &f.lump.planes {
+                        let x = n.dot(q) - d;
+                        most = most.max(x);
+                        // Deep inside, the way out is the side it came from.
+                        let fit = x + 0.05 * n.dot(own);
+                        if fit > best { (best, out, gap) = (fit, *n, x); }
+                    }
+                    let over = if s.top { f.over } else { 0.004 };
+                    if most >= over { continue; }
+                    let (u, with) = (f.frame.turn(out), f.vel + f.spin.cross(at[i] - f.frame.o));
+                    // Cloth caught between two parts of the body goes with them.
+                    if u.dot(held_by) < -0.1 {
+                        let l = d.off.len();
+                        vel[i] = (with + d.with) * 0.5 - d.off * ((0.1 * l * rate).min(0.5 * m.haste) / l.max(1e-6));
+                        break;
+                    }
+                    held_by += u;
+                    bound(&mut vel[i], with, u, gap - over, rate, m.haste);
+                }
+            }
             for b in m.solids {
                 let p = b.frame.back(at[i] - b.frame.o).array();
                 if b.worn {
@@ -170,13 +234,13 @@ impl Layer {
                         near = near.max(a.min(c));
                         far = far.min(a.max(c));
                     }
-                    if near < far { bound(&mut vel[i], b.vel + b.spin.cross(at[i] - b.frame.o), -d.out, near - 0.002, rate); }
+                    if near < far { bound(&mut vel[i], b.vel + b.spin.cross(at[i] - b.frame.o), -d.out, near - 0.002, rate, m.haste); }
                     continue;
                 }
                 let q: [f32; 3] = std::array::from_fn(|k| p[k].abs() - b.half[k]);
                 let k = if q[0] >= q[1] && q[0] >= q[2] { 0 } else if q[1] >= q[2] { 1 } else { 2 };
                 if q[k] > 0.05 || q[(k + 1) % 3] > 0.0 || q[(k + 2) % 3] > 0.0 { continue; }
-                bound(&mut vel[i], b.vel + b.spin.cross(at[i] - b.frame.o), b.frame.m[k] * p[k].signum(), q[k] - 0.0015, rate);
+                bound(&mut vel[i], b.vel + b.spin.cross(at[i] - b.frame.o), b.frame.m[k] * p[k].signum(), q[k] - 0.0015, rate, m.haste);
             }
             let rel = vel[i] - d.with;
             let v2 = rel.square();
@@ -189,17 +253,17 @@ impl Layer {
 
 /// What one step works out, kept only to spare the allocator.
 #[derive(Default)]
-pub struct Desk { node: Vec<Node>, limit: Vec<[f32; 2]> }
+pub struct Desk { node: Vec<Node>, limit: Vec<[f32; 3]> }
 
 #[derive(Clone, Copy, Default)]
-struct Node { with: F3, off: F3, push: F3, out: F3, centre: F3, axis: F3, free: f32 }
+struct Node { with: F3, off: F3, push: F3, out: F3, centre: F3, axis: F3, bent: f32, free: f32, lost: bool }
 
 /// Keeps a point `gap` away from a surface that moves at `with` and faces along `u` from going through it, and rubs it.
 #[inline(always)]
-fn bound(v: &mut F3, with: F3, u: F3, gap: f32, rate: f32) {
+fn bound(v: &mut F3, with: F3, u: F3, gap: f32, rate: f32, haste: f32) {
     let rel = *v - with;
     let toward = rel.dot(u);
-    let least = -gap * rate * if gap < 0.0 { MEND } else { 1.0 };
+    let least = if gap < 0.0 { (-gap * rate * MEND).min(haste) } else { -gap * rate };
     if toward >= least { return; }
     let push = least - toward;
     let slip = rel - u * toward;

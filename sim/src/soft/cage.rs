@@ -8,6 +8,16 @@ pub const TARGETS: usize = 8;
 /// Segments, finger joints, eyes, then the helpers that spread roll and knee bend.
 pub const BONES: usize = SEGS + 30 + 2 + 8;
 
+/// What cloth over this bone can come to lie on. An arm on the belly presses the shirt flat and is left out.
+fn near(b: u32) -> u32 {
+    let s = match b { 0..=21 => b, 22..=36 => 9, 37..=51 => 13, 52 | 53 => 5, _ => [7, 8, 14, 15, 11, 12, 18, 19][b as usize - 54] };
+    let of: &[u32] = match s { 7..=9 => &[7, 8, 9], 11..=13 => &[11, 12, 13], 14 => &[0, 1, 14, 15], 18 => &[0, 1, 18, 19], 15..=17 => &[14, 15, 16, 17], 19..=21 => &[18, 19, 20, 21], _ => &[0, 1, 2, 3, 4, 6, 10, 14, 18] };
+    of.iter().map(|b| 1 << b).sum()
+}
+
+/// Upper arms to fingers of both sides, with their helpers.
+fn arm(b: u32) -> bool { matches!(b, 7..=9 | 11..=13 | 22..=51 | 54 | 55 | 58 | 59) }
+
 /// The body, or the trousers, behind a node: a point of it with its own weights, and the cylinder that fits it there.
 pub struct Back {
     pub at: F3,
@@ -22,15 +32,24 @@ pub struct Back {
     pub folds: Option<Box<[F3; TARGETS]>>,
     /// Its weights are the node's own, near enough.
     pub same: bool,
+    /// Part of an arm, which is round however it bends.
+    pub arm: bool,
+    /// Segments, as bits, that may get in its way.
+    pub near: u32,
 }
 
 /// One layer of soft stuff over the bones: a garment, or skin. All arrays but the edges have one entry a node, in rest space.
 pub struct Sheet {
     pub name: String,
+    /// Worn over the trousers, if low enough.
+    pub top: bool,
     pub rest: Vec<F3>,
     pub normal: Vec<F3>,
     pub bone: Vec<[u32; 4]>,
     pub weight: Vec<[f32; 4]>,
+    /// The bones it is held by, which for a cuff leave out the hand.
+    pub by: Vec<[u32; 4]>,
+    pub by_weight: Vec<[f32; 4]>,
     pub back: Vec<Back>,
     /// Nodes that move, and those plus the ones they pull on. The rest go with the skin and nobody asks where they are.
     pub free: usize,
@@ -89,15 +108,15 @@ impl Cage {
             let folds = (0..h.count * TARGETS).map(|i| folds[(i % TARGETS) * h.count + i / TARGETS]).collect();
             let [at, normal, axis] = [points("back")?, points("back_normal")?, points("axis")?];
             let (bone, weight, moved, radius, room) = (quads("back_bone")?, floats4("back_weight")?, points("back_folds")?, floats("radius")?, floats("room")?);
-            let (own_bone, own_weight) = (quads("bone")?, floats4("weight")?);
+            let (own_bone, own_weight) = (quads("by")?, floats4("by_weight")?);
             let dressed = words(k, "back_moved")?;
             let back = (0..h.count).map(|i| {
                 let share = |b: u32, j: &[u32; 4], w: &[f32; 4]| (0..4).filter(|&k| j[k] == b).map(|k| w[k]).sum::<f32>();
                 let apart: f32 = own_bone[i].iter().chain(&bone[i]).map(|&b| (share(b, &own_bone[i], &own_weight[i]) - share(b, &bone[i], &weight[i])).abs()).sum();
-                Back { same: apart < 0.12, at: at[i], normal: normal[i], axis: axis[i], radius: radius[i], room: room[i], bone: bone[i], weight: weight[i], folds: dressed.iter().position(|&d| d as usize == i).map(|p| Box::new(std::array::from_fn(|t| moved[p * TARGETS + t]))) }
+                Back { near: near(bone[i][0]), arm: bone[i].iter().zip(&weight[i]).filter(|(b, _)| arm(**b)).map(|(_, w)| w).sum::<f32>() > 0.5, same: apart < 0.12, at: at[i], normal: normal[i], axis: axis[i], radius: radius[i], room: room[i], bone: bone[i], weight: weight[i], folds: dressed.iter().position(|&d| d as usize == i).map(|p| Box::new(std::array::from_fn(|t| moved[p * TARGETS + t]))) }
             }).collect();
             let mut s = Sheet {
-                name: h.name.clone(), rest: points("rest")?, normal: points("normal")?, bone: quads("bone")?, weight: floats4("weight")?, back,
+                name: h.name.clone(), top: h.name == "top", rest: points("rest")?, normal: points("normal")?, bone: quads("bone")?, weight: floats4("weight")?, by: quads("by")?, by_weight: floats4("by_weight")?, back,
                 grip: floats("grip")?, loss: floats("loss")?, free: h.free, held: h.held,
                 drag: (0.5 * 1.2 * 1.3 / h.rho) as f32,
                 pair: words(k, "pair")?.chunks_exact(2).map(|c| [c[0], c[1]]).collect(), length: floats("length")?, chord: floats("chord")?, pull: floats("pull")?.iter().map(|k| [*k, 0.6 * k.sqrt()]).collect(),

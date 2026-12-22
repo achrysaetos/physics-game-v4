@@ -19,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = f"{HERE}/../../../web/public/assets/people/soft"
 RAW = "/tmp/people/soft"
 HABIT = .1
+HAND = {i for i, b in enumerate(Wt.JOINTS) if 22 <= i < 52 or b.startswith("hand")}
 # areal density kg/m2, bending rigidity N m
 FABRIC = {"shirting": (.16, 1.1e-5), "twill": (.24, 2.2e-5), "denim": (.42, 6e-5), "canvas": (.34, 7e-5), "jersey": (.18, 6e-6), "fleece": (.32, 3e-5)}
 REACH = 8           # cage nodes a drawn vertex hangs on
@@ -46,7 +47,7 @@ def mesh(pid, name):
                 folds=[f(f"p{k}", 3).astype(float) * reach for k in range(len(m["targets"]))], drive=m["drive"], material=m["material"])
 
 
-def cloud(v, t, w, folds=(), h=.003):
+def cloud(v, t, w, folds=(), h=.003, clear=.001):
     """Points spread over a surface, with everything that says where they go when the body moves."""
     P = v[t]
     n = unit(np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]))
@@ -64,12 +65,12 @@ def cloud(v, t, w, folds=(), h=.003):
     off = np.zeros((len(tri), TARGETS, 3), np.float32)
     for k, f in enumerate(folds):
         off[:, k] = mix(f)
-    return Cloud(mix(v), n[tri], mix(w).astype(np.float32), off, np.full(len(tri), len(folds) > 0))
+    return Cloud(mix(v), n[tri], mix(w).astype(np.float32), off, np.full(len(tri), len(folds) > 0), np.full(len(tri), clear))
 
 
 class Cloud:
     def __init__(self, *parts):
-        self.p, self.n, self.w, self.folds, self.dressed = parts
+        self.p, self.n, self.w, self.folds, self.dressed, self.clear = parts
 
     def __add__(self, o):
         return self if o is None else Cloud(*(np.concatenate(x) for x in zip(vars(self).values(), vars(o).values())))
@@ -248,9 +249,9 @@ def cage(pid, name, m, solid, cover, tucked, fabric):
         normal[k] = unit(nk + .3 * normal[k])
     room = gap[nodes]
     # the drawn cloth between nodes dips lower than they do; a node stops where the lowest of its patch would touch
-    over = solid.dressed[inn]
-    dip = np.array([np.quantile(gap[label == k], .05 if over[k] else .3) for k in range(n)])
-    room = np.maximum(room - np.maximum(dip - np.where(over, .007, .001), 0), 0)
+    over, clear = solid.dressed[inn], solid.clear[inn]
+    dip = np.array([np.quantile(gap[label == k], .05 if clear[k] > .002 else .3) for k in range(n)])
+    room = np.maximum(room - np.maximum(dip - clear, 0), 0)
     # what holds it: the collar or the belt, a vest over it, trousers over a tucked tail, and friction where it lies on the skin
     rims = s.v[s.rim]
     top_y = np.quantile(rims[:, 1], .5) if name == "legs" else None
@@ -290,15 +291,21 @@ def cage(pid, name, m, solid, cover, tucked, fabric):
     a, b = pairs.T
     pull = (.5 * (c2[a] + c2[b]) + bend / rho * (np.pi / (2 * length)) ** 2) * 8 / (deg[a] + deg[b]) / length ** 2
     # the shape it hangs in is only a habit; what keeps cloth together is its length
-    pull *= HABIT
+    pull *= np.where(cuff[a] & cuff[b] & (name == "top"), 1, HABIT)
+    pull = np.minimum(pull, 3000)                                   # what steps of 3 ms can follow
     folds = np.zeros((TARGETS, n, 3))
     for k, f in enumerate(m["folds"]):
         folds[k] = f[s.source][nodes]
     hangs = bind(m, s, nodes, far)
     bone, weight = Wt.top4(solid.w[inn])
     own = np.argsort(-W[nodes], 1)
-    # a cuff slides on the wrist; it is not torn open by the hand that bends
-    bone[cuff], weight[cuff] = J[nodes][cuff], W[nodes][cuff]
+    # a cuff is buttoned round the end of the forearm; it is not torn open by the hand that bends
+    by, by_weight = np.take_along_axis(J[nodes], own, 1), np.take_along_axis(W[nodes], own, 1)
+    for side in "lr":
+        hand = np.isin(by, [i for i, b in enumerate(bones) if b.endswith(f"_{side}") and i in HAND])
+        by = np.where(hand & cuff[:, None], list(bones).index(f"twist_farm_{side}"), by)
+    bone[cuff], weight[cuff] = by[cuff], by_weight[cuff]
+    hold[cuff] = np.maximum(hold[cuff], .4)
     moved = np.flatnonzero(over)
     print(f"{pid} {name}: {len(s.v)} vertices, {n} nodes ({rim} on rims, {free} free, {held - free} beside them), {len(pairs)} edges, spacing {np.median(length)*100:.1f} cm, "
           f"gap {np.quantile(gap[nodes], [.1, .5, .9]).round(3)}, room {np.quantile(room, [.1, .5, .9]).round(3)}, wave {np.sqrt(np.quantile(c2, [.1, .9])).round(1)} m/s, degree {deg.min()}..{deg.max()}", flush=True)
@@ -306,7 +313,7 @@ def cage(pid, name, m, solid, cover, tucked, fabric):
                 arrays=dict(rest=x, normal=normal, axis=axis, radius=radius, room=room,
                             back=P[inn], back_normal=facing, back_bone=bone, back_weight=weight, back_moved=moved, back_folds=solid.folds[inn[moved]].reshape(-1, 3),
                             grip=(2 * np.pi * 9) ** 2 * hold + (2 * np.pi * .7) ** 2, loss=70 * hold + 2.5, tri=tri,
-                            bone=np.take_along_axis(J[nodes], own, 1), weight=np.take_along_axis(W[nodes], own, 1), folds=folds.reshape(-1, 3), pair=pairs, length=length, chord=chord, pull=pull)), hangs, dict(sheet=s, nodes=nodes, tri=tri)
+                            bone=np.take_along_axis(J[nodes], own, 1), weight=np.take_along_axis(W[nodes], own, 1), by=by, by_weight=by_weight, folds=folds.reshape(-1, 3), pair=pairs, length=length, chord=chord, pull=pull)), hangs, dict(sheet=s, nodes=nodes, tri=tri)
 
 
 def bind(m, s, nodes, far):
@@ -363,14 +370,14 @@ def person(pid):
     names = [n for n in json.load(open(f"{RAW}/{pid}/list.json"))["bones"]]
     assert names == Wt.JOINTS
     skin = cloud(form.v[:B.N_BODY], fit.TRIS, Wt.body(form))
-    part = lambda n, folds=False: (lambda m: m and cloud(m["v"], m["t"], dense(m), m["folds"] if folds else ()))(mesh(pid, n))
+    part = lambda n, clear, folds=False: (lambda m: m and cloud(m["v"], m["t"], dense(m), m["folds"] if folds else (), clear=clear))(mesh(pid, n))
     legs, top = mesh(pid, "legs"), mesh(pid, "top")
     drape = {n: looks.LOOKS[pid][n]["drape"] for n in ("top", "legs")}
-    out = [cage(pid, "top", top, skin + part("under") + part("legs", True), part("vest"), drape["top"].get("tucked", True), drape["top"].get("fabric", "shirting")),
-           cage(pid, "legs", legs, skin + part("boots"), None, False, drape["legs"].get("fabric", "denim"))]
+    out = [cage(pid, "top", top, skin + part("under", .001) + part("legs", .007, True), part("vest", 0), drape["top"].get("tucked", True), drape["top"].get("fabric", "shirting")),
+           cage(pid, "legs", legs, skin + part("boots", .006), None, False, drape["legs"].get("fabric", "denim"))]
     os.makedirs(OUT, exist_ok=True)
     head, arrays, hangs, hung = dict(person=pid, sheets=[]), {}, dict(person=pid, sheets=[]), {}
-    kind = dict(bone=np.uint32, back_bone=np.uint32, back_moved=np.uint32, pair=np.uint32, tri=np.uint32)
+    kind = dict(bone=np.uint32, by=np.uint32, back_bone=np.uint32, back_moved=np.uint32, pair=np.uint32, tri=np.uint32)
     for k, (g, (o, w), _) in enumerate(out):
         a = g.pop("arrays")
         head["sheets"].append(g)
