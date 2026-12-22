@@ -204,12 +204,12 @@ pub fn frame_in(f: &Frame, x: V3, q: Q) -> Frame { let r = q.inverse(); Frame { 
 impl Damage {
     pub fn idle(&self) -> bool { self.flying.is_empty() && self.leaks.is_empty() && self.panes.iter().all(|p| p.pane.settled()) }
 
-    pub fn add_pane(&mut self, w: &World, id: usize, collider: u32) {
+    pub fn add_pane(&mut self, w: &World, id: usize, collider: u32, held: [bool; 4]) {
         let c = &w.colliders[collider as usize];
         let h = c.half.expect("a pane is a box");
         let q = c.local.rotation;
         let frame = Frame { o: c.local.translation, u: q * V3::X, v: q * V3::Y, n: q * V3::Z };
-        let spec = PaneSpec::new(frame, h.truncate() * 2.0, h.z * 2.0, stuff(c.mat));
+        let spec = PaneSpec { held, ..PaneSpec::new(frame, h.truncate() * 2.0, h.z * 2.0, stuff(c.mat)) };
         self.panes.push(Sheet { pane: Arc::new(Pane::new(spec, 7919 * (id as u32 + 1))), collider, defs: vec![], standing: vec![], crazed_at: 0.0, crazed: 0.0, told: false });
     }
 

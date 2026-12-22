@@ -159,7 +159,7 @@ A long shop unit, 12 × 7.5 × 3.2 m, seen half-way through a renovation.
 { "size": [12, 3.2, 7.5],
   "sun": { "dir": "unit vector the light travels along", "lux": 62000, "kelvin": 4300 },
   "solids": [ { "id": "", "mat": "concrete", "shape": "box|hull", "size": [], "pos": [centre], "quat": [], "points": [], "thick": "sheet thickness if a sheet", "cut": "west|east|north|south|ceiling|partition|null", "grain": [x,y,z] } ],
-  "panes":  [ { "id": "", "mat": "glass_tempered|glass_annealed", "pos": [], "quat": [], "size": [w,h,t] } ],
+  "panes":  [ { "id": "", "mat": "glass_tempered|glass_annealed", "pos": [], "quat": [], "size": [w,h,t], "held": [-w, +w, bottom, top: which edges sit in a frame, all four if left out] } ],
   "props":  [ { "id": "", "mesh": "node name in props.glb", "mat": "", "mass": 0, "com": [], "shapes": [ { "box": [hx,hy,hz], "pos": [], "quat": [] }, { "cyl": [r, half_height] }, { "hull": [[...]] } ], "pos": [], "quat": [] } ],
   "spawns": { "shooter": { "pos": [], "yaw": 0 }, "people": [ { "pos": [], "yaw": 0 } ] } }
 ```

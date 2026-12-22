@@ -96,6 +96,11 @@ fn glass_partition_crazes_hangs_and_drops() {
     let live = w.debris.chips.iter().filter(|c| c.alive).count();
     println!("starts {first:.3} half {half:.3}, {live} pieces, {} specks, {} awake", w.specks.live().count(), w.debris.moving());
     assert!(first > 0.02 && half > first && half < 2.0);
+    // It stands in a channel on the floor and one on the wall. The top and the far end are free, so nothing may stay up there.
+    let p = &w.damage.panes.last().unwrap().pane;
+    let left: Vec<_> = (0..p.shards.len()).filter(|&k| p.is_standing(k)).map(|k| p.shards[k].centre).collect();
+    println!("{} dice left in the channels", left.len());
+    assert!(left.iter().all(|c| c.x < -0.8 || c.y < -1.0), "dice hang in the air: {left:?}");
     let low = w.debris.chips.iter().filter(|c| c.alive && c.on.map_or(true, |b| b == 0)).map(|c| c.x.y).fold(f64::INFINITY, f64::min);
     assert!(low > -0.02, "glass fell through the floor: {low}");
 }

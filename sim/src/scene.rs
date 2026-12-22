@@ -36,7 +36,7 @@ pub struct Solid {
 }
 
 #[derive(Deserialize, Clone, Debug)]
-pub struct Pane { pub id: String, pub mat: String, pub pos: [f64; 3], #[serde(default = "unit")] pub quat: [f64; 4], pub size: [f64; 3] }
+pub struct Pane { pub id: String, pub mat: String, pub pos: [f64; 3], #[serde(default = "unit")] pub quat: [f64; 4], pub size: [f64; 3], #[serde(default = "framed")] pub held: [bool; 4] }
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Prop {
@@ -78,6 +78,7 @@ pub struct Spawn { pub pos: Vec<f64>, #[serde(default)] pub yaw: f64 }
 pub struct Spawns { pub shooter: Spawn, #[serde(default)] pub people: Vec<Spawn> }
 
 fn unit() -> [f64; 4] { [0.0, 0.0, 0.0, 1.0] }
+fn framed() -> [bool; 4] { [true; 4] }
 pub fn quat(q: [f64; 4]) -> Q { Q::from_xyzw(q[0], q[1], q[2], q[3]).normalize() }
 
 /// Collider ids of what was placed, in file order, so ballistics and breakage can find them.
@@ -108,7 +109,7 @@ pub fn load(w: &mut World, room: &Room) -> Placed {
     for (i, p) in room.panes.iter().enumerate() {
         let m = w.mat(&p.mat);
         let c = w.add_static_box(arr(p.size) * 0.5, arr(p.pos), quat(p.quat), m);
-        damage.add_pane(w, i, c);
+        damage.add_pane(w, i, c, p.held);
         out.panes.push(c);
     }
     w.damage = damage;

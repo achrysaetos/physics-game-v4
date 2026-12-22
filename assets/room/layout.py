@@ -419,7 +419,7 @@ def partition(R):
 
 def glass_partition(R):
     x, z0, z1 = -3.0, 1.73, 3.73
-    R.pane('partition_glass', 'glass_tempered', (x, .015 + 1.2, (z0 + z1) / 2), 2.0, 2.4, .010, look='clear_glass')
+    R.pane('partition_glass', 'glass_tempered', (x, .015 + 1.2, (z0 + z1) / 2), 2.0, 2.4, .010, look='clear_glass', held=[True, False, True, False])
     g, t, h = .0085, .003, .040
     A = dict(look='aluminium', thick=t)
     R.box('glass_channel_f_base', 'aluminium', (x - g - t, 0, z0 - .01), (x + g + t, t, ZS), **A)
@@ -736,7 +736,7 @@ def _r(v):
 
 def spec(R):
     keep_s = ('id', 'mat', 'shape', 'size', 'pos', 'quat', 'points', 'thick', 'cut', 'grain', 'hollow', 'look', 'core')
-    keep_n = ('id', 'mat', 'pos', 'quat', 'size', 'cut')
+    keep_n = ('id', 'mat', 'pos', 'quat', 'size', 'held', 'cut')
     keep_p = ('id', 'mesh', 'mat', 'mass', 'com', 'shapes', 'pos', 'quat', 'carton')
     pick = lambda d, ks: {k: _r(d[k]) for k in ks if k in d}
     return {'size': [L, H, W], 'sun': {'dir': _r(sun_dir()), 'lux': SUN_LUX, 'kelvin': SUN_K},
