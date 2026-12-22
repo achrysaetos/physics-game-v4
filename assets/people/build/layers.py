@@ -36,11 +36,27 @@ def only(part, keep):
     return out
 
 
-def under_hem(inner, outer, give=.009, rim=.11):
-    """Trousers under a loose hem: they slim beneath it, and what no movement of the hem can bare is dropped."""
-    if inner.get("slimmed"):
-        return inner
+def under_hem(inner, outer, give=.020, rim=.11, ramp=.054):
+    """Trousers under a loose hem: they slim beneath it, into the skin if need be since
+    neither shows, and what no movement of the hem can bare is dropped."""
     under = covered(inner, outer, .10)
     inside = apart(inner["v"], ~under) * under
-    v = inner["v"] - inner["n"] * (give * smooth(inside, .004, .030))[:, None]
-    return only(inner | dict(v=v, slimmed=True), ~(inside > rim)[inner["t"]].all(1))
+    s = smooth(inside, .002, ramp)[:, None].astype(np.float32)
+    out = inner | dict(v=inner["v"] - inner["n"] * give * s)
+    if "fold" in inner:
+        out["fold"] = {k: (dp * (1 - s), dn * (1 - s)) for k, (dp, dn) in inner["fold"].items()}
+    return only(out, ~(inside > rim)[inner["t"]].all(1))
+
+
+def ride(part, who, on, near=.008, far=.030):
+    """Where vertices `who` lie close over vertices `on` they move as those do, so a collar never sinks into the shirt."""
+    who, on = np.flatnonzero(who), np.flatnonzero(on)
+    d, i = cKDTree(part["v"][on]).query(part["v"][who], k=6)
+    w = 1 / (d + .002) ** 2
+    w = (w / w.sum(1, keepdims=True))[..., None]
+    s = 1 - smooth(d[:, :1], near, far)
+    def carry(a):
+        out = a.copy()
+        out[who] = (1 - s) * a[who] + s * (a[on][i] * w).sum(1)
+        return out
+    return part | dict(W=carry(part["W"]), fold={k: (carry(dp), carry(dn)) for k, (dp, dn) in part["fold"].items()})

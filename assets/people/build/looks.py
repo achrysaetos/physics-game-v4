@@ -79,7 +79,7 @@ LOOKS = {
     ),
     # dark green knit, brown trousers, grey hair and beard
     "p05": dict(
-        skin=dict(photo=CAUC_OLD, paint=dict(tone=(.440, .262, .182), beard=.9, hair=(.20, .19, .18), dirt=.35, age=.95, seed=61, freckle=.8, scalp_dark=.75)),
+        skin=dict(photo=CAUC_OLD, paint=dict(tone=(.440, .262, .182), beard=.9, hair=(.20, .19, .18), dirt=.35, age=.95, seed=61, freckle=.8, scalp_dark=1.0)),
         eyes=dict(colour=(.120, .150, .170), inner=(.150, .130, .080), seed=9, bloodshot=.7),
         hair=dict(style="short", colour=(.095, .083, .073), grey=.72, seed=61, tune=dict(top=.025, front=.029, lift=(12, 10)), beard=dict(length=.0120, count=2300), brows=dict(count=260, thick=1.1, length=.0105)),
         belt=False,

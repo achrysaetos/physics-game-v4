@@ -159,6 +159,9 @@ def clothes_stage(P):
         fold = Fm.targets(f, P.Wb, P.kind(name), worn[name], P.cloth(name), lambda g, k=name: sew[k](g)[0], low["grid"][m["src"]], m["N"], W[m["src"]], m["T"])
         part = dict(name=name, material=look["material"], v=m["P"], n=m["N"], uv=m["UV"], t=m["T"], W=W[m["src"]], images=im, extras=look.get("extras", {}) | detail(look, width),
                     fold=fold, drive=Fm.drive(f, P.kind(name)))
+        piece = np.array([s.piece for s in sheets])[low["sheet"]][m["src"]]
+        if (piece == "collar").any():
+            part = layers.ride(part, piece == "collar", np.char.startswith(piece, "front") | np.char.startswith(piece, "back"))
         parts = [part]
         if name == "top" and "vest" in lk:
             import vest
@@ -167,15 +170,17 @@ def clothes_stage(P):
             part = layers.only(part, keep)
             parts = [part, worn_over]
         P.put(name, parts)
+        if name == "legs":
+            P.put("legs_cut", parts)
         print(f"{name}: {len(low['t'])} triangles, atlas {width:.2f} m, {width / c.size * 1e3:.2f} mm a pixel, {time.time() - t0:.0f} s", flush=True)
 
 
 def layer_stage(P):
     """What lies beneath gives way: a T-shirt under the shirt, trousers under a shirt worn loose."""
-    P.put("under", [layers.under_hem(p, P.get("top")[0], .012, .015) for p in P.get("under")])
+    P.put("under", [layers.under_hem(p, P.get("top")[0], .012, .008, .010) for p in P.get("under_cut")])
     if P.look["top"]["drape"].get("tucked", True):
         return
-    P.put("legs", [layers.under_hem(p, P.get("top")[0]) for p in P.get("legs")])
+    P.put("legs", [layers.under_hem(p, P.get("top")[0]) for p in P.get("legs_cut")])
 
 
 def detail(look, width):
@@ -236,7 +241,7 @@ def hair_stage(P):
 
 def under_stage(P):
     import under
-    P.put("under", [under.build(P, **P.look["under"])] if "under" in P.look else [])
+    P.put("under_cut", [under.build(P, **P.look["under"])] if "under" in P.look else [])
 
 
 def eyes_stage(P):
