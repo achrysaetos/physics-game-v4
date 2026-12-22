@@ -4,7 +4,7 @@ A half-renovated shop, a gun, and people who balance on their own muscles. One s
 
 [![A man backs away from the gun and is hit in the shoulder](docs/media/shoulder-hit.gif)](docs/media/shoulder-hit.mp4)
 
-*One trigger pull, ten metres away. Every picture on this page leads to its film, and all of them come from the current build. GitHub may ask you to download a film before it plays.*
+*One trigger pull, ten metres away. Click a moving picture for its film, most of them with sound; GitHub may want to download it before it plays. All of them were made with the current build.*
 
 It can be played, but it is not finished. [What falls short](#what-falls-short) says where.
 
@@ -85,7 +85,7 @@ The [brief](docs/BRIEF.md) sets seven tests. This is how the build stands agains
 
 ### 6. With the picture off
 
-**Partly passes.** In blind trials that compared clips by measurement, the gun was named right 9 times out of 9 and the size of the room 10 out of 10. What the bullet hit was right 17 times out of 27, because bench, tile and concrete are taken for each other. Nobody has judged it by ear yet.
+**Partly passes.** In blind trials that compared clips by measurement, the gun was named right 9 times out of 9 and the size of the room 10 out of 10, both before the last repairs to the sound. What the bullet hit was right 17 times out of 27 after them, because bench, tile and concrete are taken for each other. Nobody has judged it by ear yet.
 
 ### 7. Ten bodies and 500 cases at 60 pictures a second
 
