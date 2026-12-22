@@ -68,7 +68,7 @@ fn main() {
     }
     let mut on: Vec<Option<(usize, usize)>> = vec![None; acts.len()];
     for a in take["acts"].as_array().unwrap_or(&vec![]) {
-        let kind = match a["do"].as_str().unwrap() { "walk" => 1, "aim" => 2, "trigger" => 3, "reload" => 4, "drop" => 5, "steady" => 11, "shot" => 100, x => panic!("{x}?") };
+        let kind = match a["do"].as_str().unwrap() { "walk" => 1, "aim" => 2, "trigger" => 3, "reload" => 4, "drop" => 5, "shot" => 100, x => panic!("{x}?") };
         let (at, sits) = (&a["at"], a["at"]["who"].is_u64());
         let p = if sits { &at["off"] } else { at };
         let mut args = vec![of(&a["who"])];

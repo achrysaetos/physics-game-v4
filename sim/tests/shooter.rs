@@ -17,6 +17,7 @@ impl Range {
         w.add_static_box(v3(6.0, 0.1, 6.0), v3(0.0, -0.1, 0.0), Q::IDENTITY, c);
         let def: PersonDef = serde_json::from_slice(&std::fs::read(format!("{}/../spec/people/{who}.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
         let me = person::spawn(&mut w, Arc::new(def), V3::ZERO, 0.0);
+        w.people[me].set_brain(Brain::read(&std::fs::read(format!("{}/../web/public/assets/brain.bin", env!("CARGO_MANIFEST_DIR"))).unwrap()));
         let s = Arc::new(Spec::pistol());
         let mech = Pistol::new(s.clone(), 1).with_magazine(Magazine::loaded(&s, rounds, 1)).with_chambered(Round::live(0.3)).with_hammer_cocked();
         let g = gun::add(&mut w, mech, v3(0.0, 1.5, 0.5), Q::IDENTITY);
@@ -108,9 +109,11 @@ impl Range {
 fn holds_the_gun_on_the_target() {
     let mut r = Range::new(16);
     let mut worst = 0.0f64;
-    r.run(2.0, |r| { let (y, q) = r.off(); worst = worst.max(y.abs()).max(q.abs()); });
+    // From where he was put he first has to come to rest.
+    r.run(1.0, |_| {});
+    r.run(3.0, |r| { let (y, q) = r.off(); worst = worst.max(y.abs()).max(q.abs()); });
     println!("never more than {worst:.2} degrees off");
-    assert!(worst < 1.2);
+    assert!(worst < 0.7);
 }
 
 #[test]
@@ -138,7 +141,7 @@ fn a_fast_pair_climbs_and_comes_back() {
     assert_eq!(shots.len(), 2);
     assert!((shots[1] - shots[0] - 0.2).abs() < 0.03);
     assert!(peak > 6.0 && peak < 20.0);
-    assert!(second.abs() < 3.0 && r.off().1.abs() < 1.5);
+    assert!(second.abs() < 3.0 && r.off().1.abs() < 1.0);
 }
 
 #[test]
