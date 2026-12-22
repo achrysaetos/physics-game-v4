@@ -166,33 +166,43 @@ pub fn mirrors(act: &[(usize, usize)]) -> (Vec<(usize, f32)>, Vec<(usize, f32)>)
     (o, a)
 }
 
-/// Three networks. The will turns senses and wishes into a nudge in the space of skills; the habits say which
-/// skill usually follows from the senses alone; the body turns senses and skill into muscle targets.
+/// What turns senses and wishes into muscle targets.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Skills { will: Policy, habits: Policy, body: Policy }
+pub enum Skills {
+    /// The will nudges in a space of skills; the habits say which skill usually follows from the senses alone; the body turns senses and skill into targets.
+    Three { will: Policy, habits: Policy, body: Policy },
+    /// One network that learned from those three.
+    One(Policy),
+}
 
 impl Skills {
-    /// `PGS1`, then three times a byte count and a network as `Policy` reads it. Little endian.
+    /// Either `PGS1`, then three times a byte count and a network as `Policy` reads it, or just one such network. Little endian.
     pub fn read(b: &[u8]) -> Option<Self> {
-        let mut b = b.strip_prefix(b"PGS1")?;
+        let Some(mut b) = b.strip_prefix(b"PGS1") else { return Policy::read(b).filter(|p| p.inputs() == SELF + ASK).map(Skills::One) };
         let mut next = || {
             let n = u32::from_le_bytes(b.get(..4)?.try_into().unwrap()) as usize;
             let p = Policy::read(b.get(4..4 + n)?);
             b = &b[4 + n..];
             p
         };
-        let s = Skills { will: next()?, habits: next()?, body: next()? };
-        (s.will.inputs() == SELF + ASK && s.habits.inputs() == SELF).then_some(s)
+        let (will, habits, body) = (next()?, next()?, next()?);
+        (will.inputs() == SELF + ASK && habits.inputs() == SELF).then_some(Skills::Three { will, habits, body })
     }
 
     /// Muscle orders from `SELF + ASK` inputs.
     pub fn decide(&self, o: &[f32]) -> Vec<f32> {
-        let (mut nudge, mut z, mut out) = (vec![], vec![], vec![]);
-        self.will.eval(o, &mut nudge);
-        self.habits.eval(&o[..SELF], &mut z);
-        let mut x = o[..SELF].to_vec();
-        x.extend(z.iter().zip(&nudge).map(|(a, b)| a + b));
-        self.body.eval(&x, &mut out);
+        let mut out = vec![];
+        match self {
+            Skills::One(p) => p.eval(o, &mut out),
+            Skills::Three { will, habits, body } => {
+                let (mut nudge, mut z) = (vec![], vec![]);
+                will.eval(o, &mut nudge);
+                habits.eval(&o[..SELF], &mut z);
+                let mut x = o[..SELF].to_vec();
+                x.extend(z.iter().zip(&nudge).map(|(a, b)| a + b));
+                body.eval(&x, &mut out);
+            }
+        }
         out
     }
 }
@@ -244,7 +254,7 @@ impl Life {
         o[..FELT].copy_from_slice(felt);
         let of = |f: &dyn Fn(usize, usize) -> f64| -> [f32; ACTS] { std::array::from_fn(|i| f(p.act[i].0, p.act[i].1) as f32) };
         // What the muscles are being told, whoever is telling them.
-        let pull = |m: &super::Muscle, x: V3, k: usize| if m.over_w[k] > 0.5 && m.kp[k] > 0.0 { (x[k] / m.kp[k]).clamp(-0.6, 0.6) } else { 0.0 };
+        let pull = |m: &super::Muscle, x: V3, k: usize| if m.kp[k] > 0.0 { (x[k] / (m.kp[k] * m.stiff[k])).clamp(-0.6, 0.6) } else { 0.0 };
         let want = of(&|j, k| { let m = &p.muscles[j]; m.want[k] + (m.over[k] - m.want[k]) * m.over_w[k] + m.bias[k] + m.jolt[k] + pull(m, m.push, k) });
         let lag = of(&|j, k| { let m = &p.muscles[j]; m.lag[k] + pull(m, m.push_lag, k) });
         let f = |v: &[f64]| -> [f32; ACTS] { std::array::from_fn(|i| v[i] as f32) };

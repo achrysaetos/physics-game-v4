@@ -177,7 +177,6 @@ pub unsafe extern "C" fn sim_arm(host: *mut crate::ffi::Host, person: u32, round
     let full = w.guns[g].mech.well().map_or(0, |m| m.capacity as usize);
     let spares = [1, 2].map(|n| { gun::add_magazine(w, AnyMagazine::loaded(kind as usize, full, seed * 100 + n), at, Q::IDENTITY); w.mags.len() - 1 });
     // The learned body falls within three seconds with a gun held out (tools/stand.py: 0 of 12 stand, the stepping one 12 of 12).
-    if let Some(l) = w.people[person as usize].life.as_mut() { l.unarmed = true; }
     person::shooter::arm(w, person as usize, g, &spares, person::shooter::Order::at(ahead, 0.0));
 }
 

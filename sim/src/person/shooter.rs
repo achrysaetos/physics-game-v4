@@ -356,7 +356,7 @@ impl Shooter {
         // Only a foot that bears weight can turn the body.
         let on = [FOOT_L, FOOT_R].map(|s| p.load[s] + p.load[s + 1]);
         let left = if on[0] + on[1] > 0.05 { on[0] / (on[0] + on[1]) } else { 0.5 };
-        // A learned body knows raised arms and their load, and does all of its own work below the shoulders but the twist.
+        // A learned body knows raised arms and their load, and moves its own hips.
         let learned = p.life.is_some();
         if !learned {
             p.muscles[13].push.z = -left * hips;
@@ -375,11 +375,10 @@ impl Shooter {
                 ax.conjugate() * (at - w.origin(p.seg[j + 1])).cross(v3(0.0, m * G, 0.0))
             });
             let m = &mut p.muscles[j];
-            if !learned {
-                m.stiff = V3::ONE + v3(1.5, 1.5, 3.0) * up;
-                // Bracing stiffens the trunk about its own posture and leaves what balance asks for as it was.
-                m.push = push + V3::Z * chest - (m.stiff - V3::ONE) * m.kp * m.want;
-            }
+            // Bracing stiffens the trunk about its own posture and leaves what balance asks for as it was.
+            let hard = if learned { v3(0.0, 0.0, 3.0) } else { v3(1.5, 1.5, 3.0) } * up;
+            m.stiff = V3::ONE + hard;
+            m.push = if learned { V3::ZERO } else { push } + V3::Z * chest - hard * m.kp * m.want;
             m.bias = v3(up * (0.03 - 0.10 * self.aim.pitch.x), 0.0, twist * z);
         }
     }
