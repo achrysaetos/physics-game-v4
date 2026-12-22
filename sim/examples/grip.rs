@@ -18,7 +18,10 @@ fn main() {
     let shape = w.guns[g].shape.clone();
     let mut curls = [LAX; 2];
     let up = v3(0.0, 0.95106, 0.30902);
-    let hands = grip_pair(&[def.hand(0), def.hand(1)], &shape);
+    let mut hands = grip_pair(&[def.hand(0), def.hand(1)], &shape);
+    // ON=slide|mag|palm shows the left hand on that instead.
+    let all = person::handle::Grasps::new(&[def.hand(0), def.hand(1)], &shape);
+    match std::env::var("ON").as_deref() { Ok("slide") => hands[0] = all.slide, Ok("mag") => hands[0] = all.mag, Ok("palm") => hands[0] = all.palm, _ => {} }
     for side in 0..2 {
         let (at, c) = &hands[side];
         if num(["L", "R"][side], 1.0) == 0.0 { continue; }

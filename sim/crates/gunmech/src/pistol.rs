@@ -71,6 +71,8 @@ pub struct Pistol {
     pub(crate) rise: f64,
     pub(crate) swing: f64,
     pub(crate) sides: Sides,
+    /// The firing pin is in front of its block.
+    pub(crate) pin_past: bool,
     pub(crate) sear_grip: f64,
     pub(crate) stop_grip: f64,
     pub(crate) rail_grip: f64,
@@ -97,6 +99,7 @@ impl Pistol {
             rise: 0.0,
             swing: 0.0,
             sides: Sides { full: Side::Past, half: Side::Past, tab: Side::Behind, lug: Side::Behind, notch: Side::Past, latch: Side::Past },
+            pin_past: false,
             sear_grip: 0.0,
             stop_grip: 0.0,
             rail_grip: 0.0,

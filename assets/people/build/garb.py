@@ -2,6 +2,7 @@
 import hashlib, os, pickle, time
 import numpy as np
 import boots as Bt
+import persons
 import drape as D
 import tailor as T
 import wear as W
@@ -11,8 +12,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def cached(name, key, make):
-    src = b"".join(open(f"{HERE}/{f}", "rb").read() for f in ("tailor.py", "cloth.c", "drape.py", "wear.py", "boots.py", "fit.py", "persons.py"))
-    h = hashlib.md5(src + repr(key).encode()).hexdigest()[:12]
+    src = b"".join(open(f"{HERE}/{f}", "rb").read() for f in ("tailor.py", "cloth.c", "drape.py", "garb.py", "wear.py", "boots.py", "fit.py"))
+    who = {k: v for k, v in persons.PEOPLE[name.split("_")[-1]].items() if k != "face"}
+    h = hashlib.md5(src + repr((who, persons.SOLE, key)).encode()).hexdigest()[:12]
     p = f"{CACHE}/{name}_{h}.pkl"
     if not os.path.exists(p):
         os.makedirs(CACHE, exist_ok=True)
@@ -42,6 +44,17 @@ def stiffness(g, kind):
     return out
 
 
+def wear_in(s, field, seed, push=30.0, rounds=3, keep=.45, limit=.0035, size=11.0):
+    """Creases left by hours of wear: the cloth is pushed about in random patches and partly keeps the bends."""
+    import atlas as A
+    for r in range(rounds):
+        X = s.X.astype(float)
+        f = np.stack([A.noise(X, size * (1 + .5 * r), seed + 10 * r + k, 2) for k in range(3)], 1) * push
+        s.run(field, 9, force=f)
+        s.crease(keep, limit)
+        s.run(field, 7)
+
+
 def legs(form, fabric="denim", seed=3, crease=1.0, **cut):
     """Trousers walked and crouched in, then left to hang over the boots."""
     def make():
@@ -59,6 +72,7 @@ def legs(form, fabric="denim", seed=3, crease=1.0, **cut):
         s.run(w.field(W.leg_pose(*c)), 8)
         s.crease(.40 * crease, .003)
         W.move(s, w, W.leg_pose, c, z, 14, 4)
+        wear_in(s, rest, seed + 40, push=22 * crease, keep=.35, limit=.003, size=9)
         # tug the hems off the boots, then let go
         tug = np.zeros((s.n, 3))
         for p in g.pieces:
@@ -121,6 +135,7 @@ def top(form, fabric="shirting", seed=3, crease=1.0, collar=None, under=None, tu
         W.move(s, w, arms, a, b, 26)
         s.crease(.25 * crease, .003)
         W.move(s, w, arms, b, z, 14)
+        wear_in(s, rest, seed + 40, push=34 * crease)
         s.run(rest, 60)
         s.run(rest, 25, damp=8)
         s.done()

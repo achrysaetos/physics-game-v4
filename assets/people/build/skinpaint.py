@@ -35,14 +35,23 @@ def regions(p, form):
     top = np.interp(az, [0, 10, 18, 30, 45, 62, 74, 84], [.42, .40, .26, -.02, .10, .28, .80, 1.05])
     low = np.interp(az, [0, 40, 70, 90], [-1.25, -1.15, -.70, .1])
     n = A.noise(p, 90, 5, 3)
-    beard = smooth(top - up + n * .05, -.06, .10) * smooth(up - low + n * .10, -.15, .22) * smooth(93 - az, 0, 8)
+    beard = smooth(top - up + n * .10, -.12, .20) * smooth(up - low + n * .14, -.25, .35) * smooth(93 - az, 0, 10)
     line = np.interp(az, [0, 16, 30, 44, 58, 68, 76, 88, 100, 125, 150, 180],
                      [2.18, 2.16, 2.26, 2.12, 1.72, 1.50, .98, 1.32, .92, .20, -.42, -.52])
-    scalp = smooth(up - line + n * .07, -.05, .10)
+    nape = smooth(az, 105, 150)
+    scalp = smooth(up - line + n * .07 + .05 * A.noise(p, 330, 6, 2), -.07 - .10 * nape, .13 + .30 * nape)
     return dict(az=az, up=up, beard=beard, scalp=scalp)
 
 
-def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=0.35, age=0.4, size=Fl.RES, freckle=0.0, scalp_dark=0.8, seed=1):
+def lip_mask(skin):
+    """Painted lips at every fine vertex."""
+    m = np.zeros(len(skin["hi"]))
+    im = A.load(MASKS % "lips")[..., 0]
+    np.maximum.at(m, skin["hi_t"].ravel(), A.sample(im, skin["hi_mh"][..., 0].ravel() * im.shape[1], skin["hi_mh"][..., 1].ravel() * im.shape[0]))
+    return m
+
+
+def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=0.35, age=0.4, size=Fl.RES, freckle=0.0, scalp_dark=1.0, brow=1.0, seed=1):
     """Returns base colour (sRGB), tangent-space-ready height in metres, roughness, and the raster it was painted on."""
     t = skin["hi_t"]
     attrs = np.concatenate([skin["hi"][t], skin["hi_n"][t], skin["hi_mh"]], -1)
@@ -102,13 +111,28 @@ def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=
     col *= np.exp(np.stack([-.03 * red, -.30 * red, -.24 * red], -1))
     melanin = A.noise(p, 28, seed + 3, 4) + .6 * np.clip(A.noise(p, 420, seed + 9, 2) - .55, 0, 1) * 3 * (.4 + freckle * 3)
     col *= np.exp(-np.stack([.05 * melanin, .085 * melanin, .13 * melanin], -1))
+    rng = np.random.default_rng(seed + 90)
+    for _ in range(9):
+        a_, h_ = np.radians(rng.uniform(-75, 75)), rng.uniform(-1.6, 2.0)
+        spot = np.array([np.sin(a_), 0, np.cos(a_)]) * .085 + [0, L["mouth"][1] + h_ * (L["eye"][1] - L["mouth"][1]), L["axis"][2]]
+        off = p - spot
+        off = off - A.unit(spot - L["axis"] * [1, 0, 1] - [0, spot[1], 0]) * (off @ A.unit(spot - L["axis"] * [1, 0, 1] - [0, spot[1], 0]))[..., None]
+        m = head * np.clip(1.5 - np.linalg.norm(off, axis=-1) / rng.uniform(.0006, .0014), 0, 1)
+        col *= np.exp(-m[..., None] * np.array([.5, .9, 1.2]) * rng.uniform(.5, 1.2))
+    vessel = np.exp(-(A.noise(p, 300, seed + 91, 3) / .05) ** 2) * np.clip(red - .25, 0, .6) * head
+    col *= np.exp(-vessel[..., None] * np.array([.05, .45, .35]))
     # veins and tendons on the back of the hand
-    veins = np.zeros(p.shape[:2])
+    veins, tendons = np.zeros(p.shape[:2]), np.zeros(p.shape[:2])
     c = A.noise(np.stack([p[..., 0], p[..., 1] * .45, p[..., 2]], -1), 60, 77, 3)
     for s in "lr":
         near = hand & ((p[..., 0] > 0) == (s == "l"))
         back = smooth(-(n @ hand_normal(form, s)), .3, .8)
         veins += np.exp(-(c / .055) ** 2) * back * near * smooth(np.linalg.norm(p - J[f"hand_{s}"], axis=-1), .0, .02) * (1 - smooth(np.linalg.norm(p - J[f"hand_{s}"], axis=-1), .075, .095))
+        for name in ("index", "middle", "ring", "little"):
+            if name in form.fingers[s]:
+                a_, b_ = J[f"hand_{s}"], form.fingers[s][name][0]
+                t_ = np.clip(((p - a_) @ (b_ - a_)) / ((b_ - a_) @ (b_ - a_)), 0, 1)
+                tendons += np.exp(-(np.linalg.norm(p - a_ - t_[..., None] * (b_ - a_), axis=-1) ** 2 - near_depth(p, a_, b_, t_, hand_normal(form, s)) ** 2).clip(0) / .0019**2) * back * near * smooth(t_, .30, .55) * (1 - smooth(t_, .93, 1.0))
     col *= np.exp(-np.stack([.10 * veins, .03 * veins, .01 * veins], -1))
     # pores and the fine net of skin lines
     cell = A.cells(p, 1 / .00085, seed + 40)
@@ -118,22 +142,32 @@ def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=
     crease = np.exp(-((net[..., 1] - net[..., 0]) / .10) ** 2)
     height = -28e-6 * pore * zone - 11e-6 * crease * (1 + .9 * hand) + 5e-6 * A.noise(p, 2600, 3, 2)
     height += np.clip(fine, -.35, .2) * (1.1e-4 + 1.8e-4 * age) * (1 - G["scalp"]) * (1 - .7 * G["beard"])
-    height += 2.4e-4 * np.clip(curl, -1.4, 0) + 3.2e-4 * nd.gaussian_filter(veins, 2)
+    height += 2.4e-4 * np.clip(curl, -1.4, 0) + 3.2e-4 * nd.gaussian_filter(veins, 2) + 7e-4 * nd.gaussian_filter(tendons, 2)
     # wrinkles that come with age: forehead, crow's feet
-    fore = head * smooth(G["up"], 1.35, 1.5) * (1 - smooth(G["up"], 2.0, 2.2)) * (1 - smooth(G["az"], 28, 48))
-    wave = np.sin((p[..., 1] + .0035 * A.noise(p * [.6, 1, 1], 45, 12, 2) + .10 * p[..., 0] ** 2 / .05) / .0098 * 2 * np.pi)
-    height -= 2.6e-4 * age * fore * np.clip(wave - .55, 0, 1) / .45 * (.6 + .4 * A.noise(p, 60, 13, 1))
+    wave = np.zeros(p.shape[:2])
+    for j, (at, amp, x0, half) in enumerate(((1.50, .7, .004, .042), (1.66, 1.0, -.003, .050), (1.83, .8, .002, .046), (1.97, .45, -.008, .034))):
+        off = (G["up"] - at - .05 * A.noise(p * [1, .3, 1], 42, 12 + j, 3) - .10 * (p[..., 0] / .05) ** 2) * (L["eye"][1] - L["mouth"][1])
+        wave += amp * np.exp(-np.sqrt((off / .0013) ** 2 + .3)) * smooth(1 - abs(p[..., 0] - x0) / half, 0, .5) * (.65 + .6 * A.noise(p, 70, 33 + j, 2))
+    wave = np.clip(wave, 0, 1) * head
+    height -= 2.6e-4 * age * wave
+    # creases under the eyes and from the nose to the corner of the mouth
+    ex, ey = abs(p[..., 0]) - .031 * form.k, p[..., 1] - L["eye"][1]
+    er, et = np.hypot(ex, ey * 1.25), np.arctan2(-ey, ex)
+    bags = np.zeros(p.shape[:2])
+    for at, amp in ((.0170, 1.0), (.0205, .6), (.0145, .5)):
+        bags += amp * np.exp(-((er - at + .0008 * A.noise(p, 90, 51, 2)) / .0007) ** 2) * smooth(et, .35, .9) * (1 - smooth(et, 2.0, 2.7))
+    height -= 1.3e-4 * age * bags * head
     out = np.stack([abs(p[..., 0]) - .049 * form.k, p[..., 1] - L["eye"][1]], -1)
     rr, th = np.linalg.norm(out, axis=-1), np.arctan2(out[..., 1], out[..., 0])
     crow = np.clip(np.cos(th * 11 + .8 * A.noise(p, 120, 14, 2)) - .5, 0, 1) * 2 * smooth(rr, .002, .008) * (1 - smooth(rr, .016, .026)) * (abs(th) < .9) * head
     height -= 2.0e-4 * age * crow
-    col *= np.exp(-.10 * age * (crow + fore * np.clip(wave - .6, 0, 1)))[..., None]
+    col *= np.exp(-age * (.10 * crow + .22 * wave + .10 * bags * head)[..., None] * [.8, 1.1, 1.2])
     col *= np.exp(-.10 * pore * zone - .05 * crease * hand)[..., None]
     # lips: vertical folds, a little more colour
     ll = np.clip(lips, 0, 1)
     fold = np.sin((p[..., 0] + .0006 * A.noise(p, 700, 15, 2)) / .0013 * 2 * np.pi)
     height += ll * 3.5e-5 * fold
-    col *= np.exp(-ll[..., None] * np.array([.00, .10, .06]) * (1 + .4 * fold[..., None]))
+    col *= np.exp(-ll[..., None] * (np.array([.16, .10, .10]) + np.array([.02, .06, .05]) * fold[..., None]))
     # stubble: cut hairs in follicles, plus the shade of the roots under the skin
     hr = np.asarray(hair, float)
     def follicles(density, r, seed2, field):
@@ -141,20 +175,30 @@ def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=
         lean = np.clip(1 - c[..., 0] / r, 0, 1) ** .7
         return lean * (c[..., 2] < field)
     b = G["beard"] * beard * (1 - ll) * (1 - mouth)
-    dots = follicles(1 / .00125, .27, seed + 60, np.clip(b * 1.7, 0, 1)) + follicles(1 / .0017, .20, seed + 61, np.clip(b * 1.7, 0, 1))
+    dots = follicles(1 / .00095, .23, seed + 60, np.clip(b * 1.3, 0, .9)) + follicles(1 / .0013, .18, seed + 61, np.clip(b * 1.3, 0, .9))
     dots = np.clip(dots, 0, 1)
-    col = col * np.exp(-b[..., None] * np.array([.34, .26, .16]) * .85)
-    col = col * (1 - .80 * dots[..., None]) + hr * .8 * dots[..., None] * .80
+    col = col * np.exp(-b[..., None] * np.array([.34, .27, .19]) * 1.25)
+    col = col * (1 - .72 * dots[..., None]) + hr * .72 * dots[..., None]
     height += 6e-5 * dots
     sc = G["scalp"] * scalp_dark
     roots = follicles(1 / .0011, .40, seed + 70, sc) * sc
-    root = np.clip(hr * 1.6 + .25 * col, 0, .5)
-    col = col * (1 - .80 * sc[..., None]) + root * .80 * sc[..., None]
+    comb = 1 + .35 * A.noise(p * [1, .35, 1], 900, seed + 71, 2)
+    root = np.clip(hr * .75 * comb[..., None] + .07 * col, 0, .5)
+    col = col * (1 - .94 * sc[..., None]) + root * .94 * sc[..., None]
     col = col * (1 - .7 * roots[..., None]) + hr * roots[..., None] * .7
+    # shade of the brow's roots
+    for sg, e in ((1, form.eyes[0]), (-1, form.eyes[1])):
+        x_, k_ = p[..., 0] * sg - abs(e[0]), form.k
+        mid = np.interp(x_, np.array([-.0165, -.003, .0135, .0255]) * k_, np.array([.0165, .0200, .0215, .0150]) * k_) + e[1]
+        half = np.interp(x_, np.array([-.019, -.0165, -.010, .006, .0255, .029]) * k_, [0, .0036, .0044, .0032, .0010, 0])
+        w_ = np.exp(-((p[..., 1] - mid) / np.maximum(half, 1e-5)) ** 2 * 1.2) * (half > 2e-5) * smooth(half, 0, .0012) * (n[..., 2] > 0) * head * brow
+        w_ = .68 * w_ * np.clip(.75 + .5 * A.noise(p * [1, .6, 1], 700, 61, 2), 0, 1.2)
+        col = col * (1 - w_[..., None]) + hr * 1.2 * w_[..., None]
     # nails: smooth, pinker, pale free edge, dirt under it
     nl = np.clip(nails * 1.2, 0, 1)
     col = col * (1 - .55 * nl[..., None]) + np.array([.60, .36, .29]) * (np.median(col[hand & mask].mean(-1)) / .30) * nl[..., None] * .55
     rim = np.clip(nd.gaussian_filter(nl, 3.0) - nl, 0, 1) * hand
+    height += 1.6e-4 * nd.gaussian_filter(nl, 1.2) + 1.0e-4 * rim
     grime = dirt * (np.clip(-curl, 0, 1) * .8 + rim * 2.2 + .35 * crease * hand * (A.noise(p, 40, 21, 3) > .1) + .5 * hand * np.clip(A.noise(p, 35, 22, 4) - .25, 0, 1))
     col = col * np.exp(-np.clip(grime, 0, 1.4)[..., None] * np.array([1.0, 1.15, 1.25]))
     dust = dirt * hand * np.clip(A.noise(p, 70, 23, 4) - .1, 0, 1) * .35
@@ -165,6 +209,11 @@ def paint(form, skin, tex, tone=None, beard=0.55, hair=(0.10, 0.07, 0.05), dirt=
     rough += .10 * b + .15 * G["scalp"] - .16 * np.clip(lids, 0, 1)
     ao = 1 - .5 * mouth
     return dict(color=A.srgb(col), height=height, rough=np.clip(rough, .22, .85), ao=ao, mask=mask, pos=p, n=n, G=G)
+
+
+def near_depth(p, a, b, t, normal):
+    """How far p stands off the segment a-b along the hand's normal, so a tendon is measured across the skin only."""
+    return (p - a - t[..., None] * (b - a)) @ normal
 
 
 def hand_normal(form, s):

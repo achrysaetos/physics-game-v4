@@ -70,6 +70,18 @@ class Canvas:
         self.height += step * smooth(d, -soft, soft) * np.exp(-np.maximum(d, 0) / .012) * where - groove * np.exp(-(d / .0009) ** 2) * where
         self.color *= (1 - .45 * np.exp(-((d + .0006) / .0009) ** 2) * where)[..., None]
 
+    def crumple(self, amp, seed, where=1.0, pitch=.034, lean=(1.0, 1.5)):
+        """Small creases of worn cloth: broken, warped ridges at three sizes, finer than the simulation holds. `lean` stretches them across or along."""
+        q = np.stack([self.flat[..., 0] * lean[0], self.flat[..., 1] * lean[1], self.id * .61], -1).astype(np.float32)
+        h = np.zeros(self.mask.shape, np.float32)
+        for k, (size, a) in enumerate(((1.0, 1.0), (.47, .42), (.22, .15))):
+            f = 1 / (pitch * size)
+            w = q + pitch * size * .55 * np.stack([A.noise(q, f * .8, seed + 31 * k + j, 2) for j in range(3)], -1)
+            n = A.noise(w, f, seed + 7 * k, 2)
+            h += a * (np.exp(-np.sqrt(n * n + .0025) / .16) - .45) * np.clip(.55 + 1.3 * A.noise(q, 7, seed + 90 + k, 2), 0, 1.4)
+        self.height += amp * h * where
+        return h
+
     def dust(self, amount, colour, seed=5, rough=.95):
         a = np.clip(amount, 0, 1)[..., None]
         self.color = self.color * (1 - a) + np.asarray(colour) * a
@@ -109,7 +121,7 @@ def mix(a, b, t):
     return np.asarray(a) * (1 - t[..., None]) + np.asarray(b) * t[..., None]
 
 
-def denim(c, info, dark=(.022, .034, .062), light=(.20, .27, .36), thread=(.36, .20, .07), wear=.5, seed=1, asset="denim_fabric_04", tile_m=.27, dirt=.4, whisker=.22, twill=1.0):
+def denim(c, info, dark=(.0145, .0215, .040), light=(.100, .143, .205), thread=(.40, .205, .060), wear=.5, seed=1, asset="denim_fabric_04", tile_m=.27, dirt=.4, whisker=.22, twill=1.0):
     """Five-pocket jeans. `info` has waist and crotch heights on the pattern, the knee line and scale k."""
     k, yw, yc, yk = info["k"], info["yw"], info["yc"], info["yk"]
     leg = c.of("leg").astype(np.float32)
@@ -130,8 +142,10 @@ def denim(c, info, dark=(.022, .034, .062), light=(.20, .27, .36), thread=(.36, 
         yy = yc + .085 * k + b + sl * (-x - .10) + .014 * A.noise(q, 13, seed + j, 3)
         whisk += np.clip(.6 + 1.2 * A.noise(q, 30, seed + 20 + j, 2), 0, 1) * np.exp(-((y - yy) / .0065) ** 2) * smooth(-x, .015, .05) * (1 - smooth(-x, .12, .20)) * leg
     f += whisker * whisk
-    ridge = np.clip(c.ridge / 45, -1.2, 1.2)
-    f += .55 * np.clip(ridge, 0, 1) * leg - .30 * np.clip(-ridge, 0, 1)
+    # only the crests that rub lose dye; the hollows keep theirs rather than going darker
+    f += .20 * np.clip(c.fine / 130, 0, 1) * leg
+    small = c.crumple(.00075, seed + 300, leg * (1 - c.inner), pitch=.046, lean=(1.0, 1.35))
+    f += .16 * np.clip(small, -.6, 1) * leg
     band = c.of("band").astype(np.float32)
     f += .15 + .18 * A.noise(q, 5, seed + 8, 3)
     streak = twill * A.noise(np.stack([c.flat[..., 0] * 900, c.flat[..., 1] * 28, c.id * 1.7], -1), 1.0, seed + 11, 2)
@@ -146,7 +160,7 @@ def denim(c, info, dark=(.022, .034, .062), light=(.20, .27, .36), thread=(.36, 
         edge_wear += (.55 * np.clip(pu, 0, 1) * 1.6 + .30 * np.exp(-((d - .0008) / .0011) ** 2)) * w
         c._seams.append((d, s, w, rows))
     up = 1 - below
-    seam(-x, y, leg * smooth(yw - y, .034, .036), rows=(), step=.0006, sd=2)
+    seam(-x, y, leg * smooth(yw - y, .034, .036), rows=(.0016,), step=.0011, sd=2)
     seam(dl, dt, leg * below, rows=(.0018, .0085), sd=3)
     seam(dr, dt, leg * below, rows=(), step=.0003, sd=4)
     seam(dr, dt, leg * up * smooth(yw - y, .034, .036), rows=(.0018, .0085) if True else (), sd=5)
@@ -161,7 +175,7 @@ def denim(c, info, dark=(.022, .034, .062), light=(.20, .27, .36), thread=(.36, 
     mouth = curve(np.stack([px, py], 1))
     d, s = mouth(np.stack([x, y], -1))
     w = leg * (x < .001) * (y < yw - .034 * k) * (y > yw - .115 * k) * (x > -.135 * k)
-    seam(-d, s, w, rows=(.0020, .0085), step=.0012, sd=7)
+    seam(-d, s, w, rows=(.0020, .0085), step=.0019, sd=7)
     # fly on the wearer's left
     fly = curve([(0, 0), (0, -.10 * k), (.004, -.128 * k), (.016, -.148 * k), (.036, -.160 * k)][::-1])
     left = leg * (sg > 0) * (y > yc + .02)
@@ -207,7 +221,7 @@ def denim(c, info, dark=(.022, .034, .062), light=(.20, .27, .36), thread=(.36, 
     grime = dirt * leg * (.7 * np.clip(A.noise(q, 7, seed + 50, 4) + .10, 0, 1) * (.5 + smooth(yk + .10 - y, 0, .5)) + .4 * smooth(.09 - db, 0, .09))
     col = col * np.exp(-grime[..., None] * [.35, .55, .95]) + grime[..., None] * np.array([.018, .014, .009])
     inside = c.inner[..., None]
-    col = col * (1 - inside) + np.array([.17, .20, .24]) * np.clip(lum, .5, 1.6)[..., None] * inside
+    col = col * (1 - inside) + np.array([.090, .110, .140]) * np.clip(lum, .5, 1.6)[..., None] * inside
     c.color = col.astype(np.float32)
     c.height += .00007 * (lum - 1)
     c.rough[:] = .90 - .06 * f
@@ -217,7 +231,7 @@ def denim(c, info, dark=(.022, .034, .062), light=(.20, .27, .36), thread=(.36, 
     # plaster hand-wipes on the thighs and scuffs on the knees
     wipe = np.clip(A.noise(np.stack([c.flat[..., 0] * 34, c.flat[..., 1] * 20, c.id * 1.3], -1), 1.0, seed + 60, 5, .62) - .14, 0, 1) * 1.1
     area = np.exp(-(((mid + .02) / .07) ** 2 + ((y - yk - .15) / .16) ** 2)) + .9 * np.exp(-((mid / .06) ** 2 + ((y - yk) / .06) ** 2))
-    c.dust(dirt * leg * wipe * area * (x < .02), (.46, .44, .40))
+    c.dust(dirt * leg * wipe * area * (x < .02) * .55, (.34, .32, .28))
     c.dust(dirt * leg * flecks(q, seed + 70), (.62, .60, .56), rough=.6)
     return c
 
@@ -270,7 +284,8 @@ def shirting(c, info, warp=None, weft=None, dye=(.30, .33, .36), thread=(.55, .5
     tile = c.tile(asset, tile_m)
     lum = np.clip(tile.mean(-1), .4, 1.8)
     fuzz = A.noise(q, 420, seed + 3, 2)
-    f = wear * (.5 * np.clip(c.ridge / 60, -1, 1) + .4 * np.clip(c.fine / 160, -1, 1) + .35 * A.noise(q, 6, seed + 4, 4))
+    small = c.crumple(.00062, seed + 300, (1 - c.inner) * (1 - .75 * np.clip(coll + cuff + placket, 0, 1)))
+    f = wear * (.30 * np.clip(c.fine / 160, -1, 1) + .30 * A.noise(q, 6, seed + 4, 4) + .22 * small)
     seams = []
     pale = np.zeros_like(x)
     def seam(d, s, w, rows=(), step=.0006, amp=.00026, sd=1):
@@ -315,7 +330,7 @@ def shirting(c, info, warp=None, weft=None, dye=(.30, .33, .36), thread=(.55, .5
     col = base * (lum ** .5)[..., None] * (1 + .05 * fuzz)[..., None]
     col = col * np.exp(.55 * np.minimum(f, 0))[..., None]
     fade = np.clip(f, 0, 1)[..., None]
-    col = col * (1 - .30 * fade) + (.60 * sat + .24) * .30 * fade
+    col = col * (1 - .28 * fade) + (.70 * sat + .085) * .28 * fade
     if napped:
         nap = A.noise(q, 230, seed + 9, 3)
         col = col * (1 + .13 * nap)[..., None]
@@ -329,7 +344,7 @@ def shirting(c, info, warp=None, weft=None, dye=(.30, .33, .36), thread=(.55, .5
         for r in rows:
             c.stitch(d - r, s, w, np.asarray(thread), pitch=.0026, width=.0005, lift=.00012)
     wipe = np.clip(A.noise(np.stack([x * 45, y * 20, c.id * 1.3], -1), 1.0, seed + 60, 4) - .22, 0, 1) * 1.6
-    c.dust(dirt * .28 * wipe * smooth(-y, .1, .45) * out, (.47, .45, .41))
+    c.dust(dirt * .18 * wipe * smooth(-y, .1, .45) * out, (.36, .34, .30))
     return c
 
 

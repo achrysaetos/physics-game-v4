@@ -39,4 +39,6 @@ def paint(colour=(0.16, 0.085, 0.04), inner=None, size=512, pupil=.36, bloodshot
     m = np.clip((r - .965) / .075, 0, 1)
     m = (m * m * (3 - 2 * m))[..., None]
     out = iris * (1 - m) + sclera * m
+    # the upper lid and its lashes keep the top of the ball in shade
+    out = out * (1 - .62 * np.clip((-v / .25 - .22) / .55, 0, 1) ** .8 - .20 * np.clip((v / .25 - .55) / .4, 0, 1))[..., None]
     return A.srgb(np.clip(out, .0015, 1))

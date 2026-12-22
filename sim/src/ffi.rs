@@ -2,7 +2,7 @@
 //! the live world, saved clones of it, and buffers the caller may read until the next call that fills them.
 use crate::joint::Hold;
 use crate::math::*;
-use crate::person::{self, policy::Policy, PersonDef, SEGS};
+use crate::person::{self, Brain, PersonDef, SEGS};
 use crate::scene;
 use crate::world::*;
 use crate::body::Tag;
@@ -97,9 +97,9 @@ pub unsafe extern "C" fn sim_add_person(h: *mut Host, def: *const u8, n: usize, 
 #[no_mangle]
 pub unsafe extern "C" fn sim_person_brain(h: *mut Host, p: u32, net: *const u8, n: usize) -> u32 {
     let w = &mut (*h).world;
-    let Some(b) = Policy::read(bytes(net, n)) else { return 0 };
-    let b = match w.people.iter().filter_map(|q| q.policy.as_ref()).find(|q| ***q == b) { Some(q) => q.clone(), None => Arc::new(b) };
-    w.people[p as usize].policy = Some(b);
+    let Some(b) = Brain::read(bytes(net, n)) else { return 0 };
+    let b = w.people.iter().filter_map(|q| q.brain()).find(|q| *q == b).unwrap_or(b);
+    w.people[p as usize].set_brain(Some(b));
     1
 }
 /// Ground velocity (world x, z), heading, crouch 0..1. Standing still holds the spot where it was asked.

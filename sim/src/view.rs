@@ -138,6 +138,10 @@ impl Views {
             vec(&mut of[id::GRAINS], s.now(w));
             put(&mut of[id::GRAINS], &[s.size, s.opacity, (s.kind + 16 * s.mat as u32) as f64, s.heat, s.seed]);
         }
+        for (p, seed) in w.wisps.parcels() {
+            vec(&mut of[id::GRAINS], p.at);
+            put(&mut of[id::GRAINS], &[p.radius, p.thick, crate::specks::WISP as f64, 0.0, seed]);
+        }
         // Light of one flash within one frame is one entry.
         let mut last = u32::MAX;
         for g in w.damage.glow.drain(..) {

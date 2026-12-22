@@ -201,7 +201,9 @@ impl Pistol {
         self.k.add(D::Slide, f);
         self.k.between(Hit::PinReturn, -out, (D::Pin, 1.0), (D::Slide, -1.0), at);
         let freed = self.k.q[D::Trigger as usize] * s.trigger.bar_r > fp.block_travel && self.k.q[D::Bar as usize] > -0.0030;
-        let reach = if freed || out > fp.block_gap + 2.0e-4 { fp.travel } else { fp.block_gap };
+        // Once let past the block, the pin comes back before the block can catch it again. A blow alone cannot get it past.
+        self.pin_past = out > fp.block_gap && (freed || self.pin_past);
+        let reach = if freed || self.pin_past { fp.travel } else { fp.block_gap };
         self.k.between(Hit::PinReturn, out - reach, (D::Pin, -1.0), (D::Slide, 1.0), at);
 
         let h = self.k.q[D::Hammer as usize];

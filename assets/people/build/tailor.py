@@ -267,6 +267,10 @@ def shirt(form, ease=0.13, length=0.76, neck=(0.078, 0.085, 0.020), shoulder=0.2
     y0 = np.interp(nw, Tr.rx, Tr.ry) + gap
     pieces, seams, neck_rows = [], [], {}
     taper = np.zeros(R - Ra + 1) if waist is None else (waist / 4) * np.sin(np.linspace(0, 1, R - Ra + 1) * np.pi) ** 2
+    if tuck is not None:
+        # the fullness is taken in toward the belt, as when the sides are folded back before tucking
+        below = np.linspace(-ad, -L, R - Ra + 1)
+        taper = taper + max(q - (form.girth(tuck, "trunk") + 0.075 * k) / 4, 0) * smooth(-below, ad + 0.04 * k, L)
     if rib is not None:
         below = np.linspace(-ad, -L, R - Ra + 1)
         taper = taper + (q - rib[1] * k / 4) * smooth(-below, L - rib[0] * k - step, L - rib[0] * k + step)

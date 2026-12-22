@@ -118,6 +118,9 @@ pub struct Instinct {
 fn side(x: V3, left: bool) -> V3 { if left { x } else { v3(-x.x, x.y, x.z) } }
 
 impl Instinct {
+    /// Whether an arm is busy guarding, bracing, warding off or breaking a fall.
+    pub fn at_work(&self, i: usize) -> bool { self.arm[i].task != Task::Free }
+
     pub fn new(p: &Person, w: &World) -> Self {
         let mut rng = Rng::new(p.id as u64 * 15_485_863 + 11);
         let still = Arm { task: Task::Free, from: 0, share: 0.0, at: V3::ZERO, v: V3::ZERO, was: Plan::still(HANG), bend: LAX, prop: None };
@@ -175,7 +178,7 @@ impl Instinct {
 
         if p.shooter.is_none() { self.flee(p, w, dt); }
         self.choose(p, w);
-        let busy = p.shooter.as_ref().map_or([false; 2], |s| [s.holds[0].is_some(), s.holds[1].is_some()]);
+        let busy = p.shooter.as_ref().map_or([false; 2], |s| s.busy());
         for i in 0..2 { if !busy[i] { self.reach(i, p, w, awake, dt); } }
         if p.shooter.is_none() { self.head(p, w, awake, dt); }
     }
@@ -533,11 +536,11 @@ impl Instinct {
             };
             let near = (1.0 - (a.at - g).length() / 0.35).clamp(0.15, 1.0);
             let s = if left { 1.0 } else { -1.0 };
-            let goal = Goal { point: palm, at, q, w_at: 40.0, w_q: V3::splat(3.5 * near), elbow: (k.q * v3(0.5 * s, -0.7, -0.3)) * drop };
+            let goal = Goal { point: palm, at, q, w_at: 40.0, w_q: V3::splat(3.5 * near), elbow: (k.q * v3(0.5 * s, -0.7, -0.3)) * drop, clear: V3::ZERO, short: 0.0 };
             let mut c = a.was.c;
             let l = self.chain[i].reach(&chest, &mut c, &HANG, &[0.5, 0.12, 0.10, 0.6], &goal, 2);
             let next = a.was.next(&c, self.chain[i].len(), dt);
-            drive(p, w, &self.chain[i], &next, &l, &Load::default(), 0.6);
+            drive(p, w, &self.chain[i], &next, &l, &Load::default(), Drive { eager: 0.6, lead: 1.0, taken: 1.0 });
             a.was = next;
         }
         for (n, &j) in self.chain[i].joints.iter().enumerate() {

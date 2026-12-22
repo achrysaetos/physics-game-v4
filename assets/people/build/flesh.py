@@ -3,9 +3,11 @@ import sys
 sys.path.insert(0, "/tmp/people/site")
 import numpy as np
 import scipy.sparse as sp
+from scipy.interpolate import PchipInterpolator
 import body as B
 import fit
 import atlas as A
+from tailor import smooth
 
 RES = 2048
 Q = np.array(fit.FACES)
@@ -28,6 +30,10 @@ PLACE = [
     ("neck", (.38, .10), 1.27, (.520, .742)), ("wrist_l", (.73, .17), 1.35, (.905, .012)), ("wrist_r", (.03, .17), 1.35, (.905, .140)),
     ("socket_l", (.12, .41), .85, (.905, .270)), ("socket_r", (.045, .41), .85, (.905, .360)), ("mouth", (.84, .93), .54, (.905, .450)),
 ]
+
+
+# MakeHuman gives the scalp as much of the head's island as the face. Hair hides the scalp, so squeeze it. (x runs crown to neck, y ear to ear)
+STRETCH = [PchipInterpolator([0, .15, .32, .90, 1], [0, .075, .18, .885, 1]), PchipInterpolator([0, .15, .29, .5, .71, .85, 1], [0, .085, .195, .5, .805, .915, 1])]
 
 
 def catmull(q, n):
@@ -81,7 +87,7 @@ def islands(faces):
     return np.array([root(g[0]) for g in QUV[faces]])
 
 
-def select(form, neck_drop, sleeve=0.105):
+def select(form, neck_drop, sleeve=0.080):
     """Faces that show: head, neck down to the collar opening, hands and a cuff's depth of wrist."""
     v, W, J = form.v, form.W, form.J
     c = v[Q].mean(1)
@@ -100,7 +106,11 @@ def pack(faces):
         # the island whose face centre is nearest the probe point
         l = lab[np.argmin(np.linalg.norm(uv.mean(1) - at, axis=1))]
         m = lab == l
-        out[m] = (uv[m] - uv[m].reshape(-1, 2).min(0)) * s + corner
+        t = uv[m] - uv[m].reshape(-1, 2).min(0)
+        if name == "head":
+            size = t.reshape(-1, 2).max(0)
+            t = np.stack([STRETCH[k](t[..., k] / size[k]) * size[k] for k in (0, 1)], -1)
+        out[m] = t * s + corner
     return out
 
 
@@ -160,6 +170,7 @@ def locate_uv(p, uv):
 
 def locate(p, v, t):
     """Nearest triangle and barycentrics of points p on mesh (v, t)."""
+    import bpy  # noqa: F401, provides mathutils
     from mathutils.bvhtree import BVHTree
     bvh = BVHTree.FromPolygons(v.tolist(), t.tolist())
     idx, at = np.zeros(len(p), int), np.zeros((len(p), 3))
@@ -182,7 +193,16 @@ def build(form, neck_drop=0.075, budget=26000):
     mhuv = VT[QUV[faces]]
     used, q = np.unique(q0, return_inverse=True)
     q = q.reshape(q0.shape)
-    v = form.v[used]
+    v = form.v[used].copy()
+    # the forearm slims inside the cuff, which slides over it when the wrist bends
+    nv = normals(form.v, tri(Q))[used]
+    for s in "lr":
+        a, b = form.J[f"hand_{s}"], form.J[f"farm_{s}"]
+        up = (v - a) @ A.unit(b - a) * (form.W[f"farm_{s}"][used] + form.W[f"hand_{s}"][used] > .5)
+        v -= nv * (.0055 * smooth(up, .018, .045))[:, None]
+    # and the shoulders give way where a collar covers them
+    k = form.k
+    v -= nv * (.0065 * smooth(abs(v[:, 0]), .060 * k, .078 * k) * smooth(form.J["neck"][1] + .055 * k - v[:, 1], 0, .02) * (form.W["head"][used] < .5) * (abs(v[:, 0]) < .2 * k))[:, None]
     S1, q1 = catmull(q, len(v))
     S2, q2 = catmull(q1, S1.shape[0])
     uv1, uv2 = split_uv(uv0), split_uv(split_uv(uv0))

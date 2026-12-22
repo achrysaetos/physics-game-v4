@@ -29,7 +29,7 @@ export class GpuClock {
   /** Milliseconds for the last finished frame, or null when the browser will not say. */
   get total(): number | null { return this.spent.get('frame') ?? null; }
 
-  begin(): void { this.frame++; this.collect(); this.start(this.split || this.blocking ? 'setup' : 'frame'); }
+  begin(): void { this.frame++; this.collect(); if (this.blocking) this.drain(); this.start(this.split || this.blocking ? 'setup' : 'frame'); }
   /** Everything drawn from here on belongs to `name`. */
   mark(name: string): void { if (this.split || this.blocking) { this.stop(); this.start(name); } }
   end(): void { this.stop(); }
@@ -43,10 +43,15 @@ export class GpuClock {
     this.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, query);
     this.open = { query, name, frame: this.frame };
   }
+  private drain(): void {
+    const gl = this.gl;
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    if (gl.getError()) { gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, new Float32Array(4)); gl.getError(); }
+    gl.finish();
+  }
   private stop(): void {
     if (this.blocking) {
-      this.gl.readPixels(0, 0, 1, 1, this.gl.RGBA, this.gl.UNSIGNED_BYTE, new Uint8Array(4)); this.gl.getError();
-      this.gl.finish();
+      this.drain();
       const ms = performance.now() - this.since;
       this.note(this.section, ms); this.sum(this.frame, ms);
       return;

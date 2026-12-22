@@ -4,11 +4,15 @@ import type { CutGroup, WorldDefs } from './frame';
 import { bake, classify, extra, loadBake, loadGlb, loadTexture, meshes, surfaceOf } from './art';
 import { blockoutLook, propGeometry, roomCaps, roomChunks } from './blockout';
 import type { BloodMesh } from './blood';
+import { coarsen, ready, silhouette } from './lod';
 import { u } from './gl';
 import { BONE_NAMES, hullPerson, type FoldDrive, type PersonSpec } from './people';
 import { Cls, instanced, Kind, type Batch, type Surface, type SurfaceFactory } from './surfaces';
 import type { PropCapsule } from './occluders';
 import type { PoseTable, Spring } from './poses';
+
+/** Bodies of one mesh that stood against a wall at the start: which wall, where they stood, and the plane that cuts them. */
+export interface Leaning { mesh: string; wall: CutGroup; home: THREE.Vector3[]; plane: THREE.IUniform<THREE.Vector4> }
 
 export interface Loaded {
   batches: Batch[];
@@ -21,9 +25,12 @@ export interface Loaded {
   folds: { person: number; drive: FoldDrive; weights: number[] }[];
   /** Corneas and tear lines: geometry and whose they are. */
   films: { geometry: THREE.BufferGeometry; person: number }[];
+  leaning: Leaning[];
   /** Baked irradiance probes, when there are any. */
   grid: Float32Array | null;
 }
+/** Rounds and cases are drawn in groups by distance, in metres, so that near ones do not make the far ones costly. */
+export const ROUND_STEPS = [0, 0.7, 2, 6] as const;
 /** Blend shapes this renderer drives, by the names it accepts in the GLB. */
 export const FACE: readonly RegExp[] = [/lid|blink/i, /jaw|mouth_?open/i, /grimace|pain/i];
 
@@ -51,6 +58,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   const id = (m: unknown) => matId.get(String(m)) ?? 0;
   const batches: Batch[] = [];
   const [roomArt, propArt, light] = await Promise.all([loadGlb(`${base}room/room.glb`), loadGlb(`${base}room/props.glb`), loadBake(`${base}room/light/`)]);
+  await ready;
   const textured = (root: THREE.Object3D | null) => !!root && meshes(root).some((m) => m.geometry.hasAttribute('uv'));
 
   const slices = new Map(await Promise.all([...new Set(Object.values(CORES).map((c) => c[0]))].map(async (n) => [n, await loadTexture(`${base}room/tex/${n}_d.webp`, true)] as const)));
@@ -58,7 +66,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     const c = group ? CORES[core] : undefined, map = c && slices.get(c[0]), cutMap = map && { map, metres: [c[1], c[2]] as const };
     return { cut: group, ...(cutMap ? { cutMap } : {}) }; };
 
-  const details = new Map(await Promise.all([...['concrete', 'brick', 'plaster', 'paper'].map((n) => ['room', n]), ...['denim', 'flannel', 'fleece', 'canvas'].map((n) => ['people', n])].map(async ([dir, n]) => [n!, await loadTexture(`${base}${dir}/tex/detail_${n}.webp`, false)] as const)));
+  const details = new Map(await Promise.all([...['concrete', 'brick', 'plaster', 'paper'].map((n) => ['room', n]), ...['denim', 'flannel', 'fleece', 'canvas', 'skin'].map((n) => ['people', n])].map(async ([dir, n]) => [n!, await loadTexture(`${base}${dir}/tex/detail_${n}.webp`, false)] as const)));
   /** `extras.detail` on a material: map name, repeats across uv in u and v, strength. */
   const detail = (m: THREE.Material): Pick<Surface, 'detail'> => {
     const d = m.userData.detail as [string, number, number, number] | undefined, map = d && details.get(d[0]);
@@ -66,34 +74,62 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   };
 
   if (roomArt && textured(roomArt)) {
+    // The flash's shadows are drawn six ways round, so for them the room is a few large pieces.
+    const pieces = new Map<string, { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }[]>(), at = new THREE.Vector3();
     for (const m of meshes(roomArt)) {
       if (extra(m, 'pane')) continue;
       const material = Array.isArray(m.material) ? m.material[0]! : m.material;
-      const b = factory.batch(m.geometry, { ...surfaceOf(material, id(extra(m, 'mat')), Cls.Std), ...detail(material), ...cut(cutOf(extra(m, 'cut')), String(extra(m, 'core') ?? `core_${extra(m, 'mat')}`)), lightMap: light?.map ?? null, lightMapScale: 1000 }, { kind: 'static' });
+      const look = surfaceOf(material, id(extra(m, 'mat')), Cls.Std);
+      const b = factory.batch(coarsen(m.geometry), { ...look, ...detail(material), ...cut(cutOf(extra(m, 'cut')), String(extra(m, 'core') ?? `core_${extra(m, 'mat')}`)), lightMap: light?.map ?? null, lightMapScale: 1000 }, { kind: 'static' }, { cube: !!look.alpha });
       b.mesh.matrix.copy(m.matrixWorld); b.mesh.matrixWorld.copy(m.matrixWorld);
       batches.push(b);
+      if (look.alpha) continue;
+      m.geometry.computeBoundingSphere(); at.copy(m.geometry.boundingSphere!.center).applyMatrix4(m.matrixWorld);
+      const key = `${cutOf(extra(m, 'cut'))}|${Math.floor(at.x / 4)}|${look.twoSided ? 2 : 1}`, list = pieces.get(key) ?? [];
+      pieces.set(key, list); list.push({ geometry: m.geometry, matrix: m.matrixWorld });
     }
+    for (const [key, parts] of pieces) batches.push(factory.batch(silhouette(parts, 0.003), { mat: 0, twoSided: key.endsWith('2') }, { kind: 'static' }, { seen: false, sun: false }));
   } else for (const c of roomChunks(world.room))
     batches.push(factory.batch(c.geometry, { mat: id(c.material), ...blockoutLook(c.material), dust: 0.25, ...cut(c.cut, `core_${c.material}`), ...(c.grain ? { grain: c.grain } : {}) }, { kind: 'static' }));
 
   for (const c of roomCaps(world.room)) {
-    const b = factory.batch(c.geometry, { ...blockoutLook(c.material), procedural: false, mat: id(c.material), ...cut(c.cut, `core_${c.material}`) }, { kind: 'static' }, false);
+    const b = factory.batch(c.geometry, { ...blockoutLook(c.material), procedural: false, mat: id(c.material), ...cut(c.cut, `core_${c.material}`), cutWith: c.cutWith }, { kind: 'static' }, { sun: false, cube: false });
     b.mesh.frustumCulled = false; batches.push(b);
   }
 
   const props = new Map(world.room.props.map((p) => [p.mesh, p]));
   const capsuleOf = new Map<string, PropCapsule | null>();
-  const register = (key: string, node: THREE.Object3D, mat: number, object: Kind, cls: (n: string) => Cls) => {
-    poses.register(key, meshes(node).map((m) => {
-      const material = Array.isArray(m.material) ? m.material[0]! : m.material;
-      return factory.batch(instanced(bake(m, node)), { ...surfaceOf(material, mat, cls(material.name)), ...detail(material) }, { kind: 'instanced', object, marks: object === Kind.Prop });
-    }));
+  const leaning: Leaning[] = [], [W, , D] = world.room.size, box = new THREE.Box3(), pose = new THREE.Matrix4();
+  /** The wall that every body of this mesh leans on, if there is one. */
+  const leans = (mesh: string, parts: readonly THREE.BufferGeometry[]): Leaning | null => {
+    const homes = world.room.props.filter((p) => p.mesh === mesh);
+    const walls = homes.map((p): CutGroup | null => {
+      box.makeEmpty(); pose.compose(new THREE.Vector3(...p.pos), new THREE.Quaternion(...p.quat), new THREE.Vector3(1, 1, 1));
+      for (const g of parts) { const v = g.getAttribute('position'), at = new THREE.Vector3(); for (let i = 0; i < v.count; i++) box.expandByPoint(at.fromBufferAttribute(v, i).applyMatrix4(pose)); }
+      if (box.min.y > 0.05 || box.max.y < 0.6) return null;
+      const gaps: [CutGroup, number][] = [['west', box.min.x + W / 2], ['east', W / 2 - box.max.x], ['north', box.min.z + D / 2], ['south', D / 2 - box.max.z]];
+      return gaps.find(([, gap]) => gap < 0.08)?.[0] ?? null;
+    });
+    return walls[0] && walls.every((w) => w === walls[0]) ? { mesh, wall: walls[0], home: homes.map((p) => new THREE.Vector3(...p.pos)), plane: u(new THREE.Vector4(0, 1, 0, 100)) } : null;
+  };
+  const register = (keys: string[], node: THREE.Object3D, mat: number, object: Kind, cls: (n: string) => Cls) => {
+    const parts = meshes(node).map((m) => [m, coarsen(bake(m, node))] as const);
+    const lean = object === Kind.Prop ? leans(keys[0]!.slice(5), parts.map(([, g]) => g)) : null; if (lean) leaning.push(lean);
+    const looks = parts.map(([m]): Surface => { const material = Array.isArray(m.material) ? m.material[0]! : m.material; return { ...surfaceOf(material, mat, cls(material.name)), ...detail(material), ...(lean ? { cutPlane: lean.plane } : {}) }; });
+    const placement = { kind: 'instanced', object, marks: object === Kind.Prop } as const;
+    // Things of several materials cast one shadow.
+    const solid = parts.map(([, g], i) => !looks[i]!.alpha && !g.hasAttribute('aSqueeze')), joined = solid.filter(Boolean).length > 1;
+    const shade = joined ? coarsen(silhouette(parts.filter((_, i) => solid[i]).map(([, geometry]) => ({ geometry })), 0)) : null;
+    for (const key of keys) poses.register(key, [
+      ...parts.map(([, shape], i) => factory.batch(instanced(shape), looks[i]!, placement, { sun: !joined || !solid[i], cube: !joined || !solid[i] })),
+      ...(shade ? [factory.batch(instanced(shade), { mat, twoSided: looks.some((l, i) => solid[i] && l.twoSided) }, placement, { seen: false })] : []),
+    ]);
   };
   for (const name of new Set(world.bodyMeshes)) {
     const p = props.get(name), mat = p?.mat ?? 'steel', node = propArt?.getObjectByName(name);
     const stand = propGeometry(p?.shapes ?? []);
     capsuleOf.set(name, capsule(stand));
-    if (node && textured(node)) register(`body:${name}`, node, id(mat), Kind.Prop, () => Cls.Std);
+    if (node && textured(node)) register([`body:${name}`], node, id(mat), Kind.Prop, () => Cls.Std);
     else poses.register(`body:${name}`, [factory.batch(instanced(stand), { mat: id(mat), ...blockoutLook(mat), dust: 0.12 }, { kind: 'instanced', object: Kind.Prop, marks: true })]);
   }
 
@@ -105,17 +141,17 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
       if (!node) return;
       const spring = extra(node, 'spring') as SpringDrive | undefined;
       if (spring) { poses.springs.set(key, { ...spring, part: names.indexOf(spring.part), on: names.indexOf(spring.on) }); squeezable(node); }
-      register(key, node, id('steel'), Kind.Gun, () => Cls.Std);
+      register([key], node, id('steel'), Kind.Gun, () => Cls.Std);
     });
   }));
   await Promise.all([['round9', '9mm'], ['round556', '556'], ['round12', '12ga']].map(async ([file, name], k) => {
     const art = await loadGlb(`${base}guns/${file}.glb`);
-    ['live', 'empty'].forEach((n, spent) => { const node = art?.getObjectByName(`round_${name}_${n}`); if (node) register(`round:${2 * k + spent}`, node, id('brass'), Kind.Round, () => Cls.Std); });
+    ['live', 'empty'].forEach((n, spent) => { const node = art?.getObjectByName(`round_${name}_${n}`); if (node) register(ROUND_STEPS.map((_, far) => `round:${2 * k + spent}@${far}`), node, id('brass'), Kind.Round, () => Cls.Std); });
   }));
-  if (!poses.has('round:1')) {
+  if (!poses.has('round:1@0')) {
     const profile = [[0, -0.0095], [0.0048, -0.0095], [0.0049, -0.0085], [0.0042, -0.0082], [0.0049, -0.0072], [0.0048, 0.0095], [0.0044, 0.0095], [0.0044, -0.006], [0, -0.006]];
-    const g = instanced(mergeVertices(new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)), 20).rotateX(Math.PI / 2)));
-    poses.register('round:1', [factory.batch(g, { mat: id('brass'), ...blockoutLook('brass'), twoSided: true }, { kind: 'instanced', object: Kind.Round })]);
+    const g = coarsen(mergeVertices(new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)), 20).rotateX(Math.PI / 2)));
+    for (const far of ROUND_STEPS.keys()) poses.register(`round:1@${far}`, [factory.batch(instanced(g), { mat: id('brass'), ...blockoutLook('brass'), twoSided: true }, { kind: 'instanced', object: Kind.Round })]);
   }
 
   // Jacketed slugs by calibre in tenths of a millimetre, whole and mushroomed.
@@ -137,7 +173,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   });
 
   batches.push(...poses.batches());
-  return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, folds, grid: light?.grid ?? null };
+  return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, folds, leaning, grid: light?.grid ?? null };
 }
 
 function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], folds: Loaded['folds'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>): Batch[] {
@@ -168,8 +204,9 @@ function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, 
       const weights: number[] = new Array(16).fill(0);
       surface.folds = { ...foldTexture(g, drive.reach_m), weights: u(weights) };
       folds.push({ person, drive, weights });
-      return factory.batch(g, surface, { kind: 'skinned', person });
+      return factory.batch(coarsen(g), surface, { kind: 'skinned', person });
     }
+    if (cls !== Cls.Hair) coarsen(g);
     const morph = morphs(m, face);
     if (morph) surface.morph = morph;
     return factory.batch(g, surface, { kind: 'skinned', person });

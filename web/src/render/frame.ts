@@ -40,7 +40,7 @@ export const PERSON_MARK_BASE = 100000;
  * `grains[].kind` is one of these + 16 * the row of spec/materials.json it came from. The first six are
  * the failure crate's `GrainKind`. `size` is a radius in metres, `heat` 0 cold to 1 glowing.
  */
-export const GRAIN = { dust: 0, crumb: 1, splinter: 2, spark: 3, fibre: 4, mist: 5, smoke: 6 } as const;
+export const GRAIN = { dust: 0, crumb: 1, splinter: 2, spark: 3, fibre: 4, mist: 5, smoke: 6, wisp: 7 } as const;
 
 /** What a vertex of broken material shows: the failure crate's `Layer`. */
 export const LAYER = {
@@ -221,6 +221,8 @@ export interface RenderOptions {
   haze?: number;
   /** 0 lets the wall stand, 1 cuts it away; left out, the camera decides. */
   cut?: Partial<Record<CutGroup, number>>;
+  /** How far a simplified shape may stray on screen, as a multiple of a quarter of a pixel. 0 always draws every triangle. */
+  detail?: number;
   /** Points the inner wall must not hide. It is cut away while it stands before one of them. */
   keep?: Vec3[];
   /** Development timings. Never for the player's view. */
