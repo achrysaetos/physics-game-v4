@@ -1,0 +1,330 @@
+"""Builds the gun and the rounds, unwraps them and writes what the painter needs.
+build.py <pistol|round9> <texture size> <work dir>
+
+Work dir gets model.blend, and maps.npz with one entry per texel: position in the node's own
+frame (mm), normal, part, material, and three visibility terms."""
+import math
+import sys
+import time
+from pathlib import Path
+
+import bpy
+import numpy as np
+import kit
+import look
+import posed
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+
+WIRE = ("spring",)
+STRIP = 0.985  # the atlas above this holds a patch of wire shared by every coil
+
+
+def rounds():
+    names = {"live": "round_9mm_live", "case": "round_9mm_empty", "bullet": "round_9mm_bullet"}
+    return {n: posed.merged([posed.ROUND[k]()], n, bevel=0.05, segments=1) for k, n in names.items()}
+
+
+def layer(me):
+    uv = np.empty(len(me.loops) * 2)
+    me.uv_layers.active.data.foreach_get("uv", uv)
+    return uv.reshape(-1, 2)
+
+
+def store(me, uv):
+    me.uv_layers.active.data.foreach_set("uv", uv.ravel())
+
+
+def corners(me):
+    vi = np.empty(len(me.loops), int)
+    me.loops.foreach_get("vertex_index", vi)
+    start = np.empty(len(me.polygons), int)
+    me.polygons.foreach_get("loop_start", start)
+    total = np.empty(len(me.polygons), int)
+    me.polygons.foreach_get("loop_total", total)
+    return vi, start, total, np.repeat(np.arange(len(total)), total)
+
+
+def wire_mask(me):
+    slots = [m.name for m in me.materials]
+    idx = np.empty(len(me.polygons), int)
+    me.polygons.foreach_get("material_index", idx)
+    return np.isin(idx, [i for i, n in enumerate(slots) if n in WIRE])
+
+
+def exposure(gun, frames):
+    """How much each face of each node can be seen from outside, 0..1, over a few poses of the gun."""
+    n = 40
+    i = np.arange(n) + 0.5
+    phi = np.arccos(1 - 2 * i / n)
+    th = math.pi * (1 + 5 ** 0.5) * i
+    dirs = np.column_stack([np.cos(th) * np.sin(phi), np.sin(th) * np.sin(phi), np.cos(phi)])
+    out = {k: np.zeros(len(o.data.polygons)) for k, o in gun.ob.items()}
+    for f in frames:
+        gun.pose(f, hold=True)
+        bpy.context.view_layer.update()
+        obs = [o for o in gun.ob.values() if not o.hide_render] + gun.rounds
+        v, p = [], []
+        for o in obs:
+            base = len(v)
+            v += [o.matrix_world @ q.co for q in o.data.vertices]
+            p += [tuple(a + base for a in q.vertices) for q in o.data.polygons]
+        tree = BVHTree.FromPolygons(v, p)
+        for k, o in gun.ob.items():
+            if o.hide_render or k in ("recoil_spring", "mag_spring"):
+                continue
+            m = o.matrix_world
+            r = m.to_3x3()
+            for q in o.data.polygons:
+                at, nn = m @ q.center, r @ q.normal
+                hits = free = 0
+                for w in dirs:
+                    c = nn.x * w[0] + nn.y * w[1] + nn.z * w[2]
+                    if c < 0.15:
+                        continue
+                    hits += 1
+                    w = Vector(w)
+                    if tree.ray_cast(at + nn * 0.02, w, 400)[0] is None:
+                        free += 1
+                out[k][q.index] = max(out[k][q.index], free / max(hits, 1))
+    return out
+
+
+BOOST = {"barrel": 1.15, "extractor": 1.4, "magazine": 0.8, "hammer": 1.15, "slide": 1.05, "follower": 0.8}
+
+
+def charts(me, limit=52.0):
+    """Chart number of every face. A chart grows from its biggest face over neighbours that look
+    the same way, so a flat keeps its broken edges. Scraps join the neighbour they share most with."""
+    nf = len(me.polygons)
+    nrm, area = np.empty(nf * 3), np.empty(nf)
+    me.polygons.foreach_get("normal", nrm)
+    me.polygons.foreach_get("area", area)
+    nrm = nrm.reshape(-1, 3)
+    wire = wire_mask(me)
+    by_edge = {}
+    for q in me.polygons:
+        for k in q.edge_keys:
+            by_edge.setdefault(k, []).append(q.index)
+    co = np.empty(len(me.vertices) * 3)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    near = [[] for _ in range(nf)]
+    for (a, b), fs in by_edge.items():
+        if len(fs) == 2:
+            w = float(np.linalg.norm(co[a] - co[b]))
+            near[fs[0]].append((fs[1], w))
+            near[fs[1]].append((fs[0], w))
+    chart = np.full(nf, -1)
+    axis = []
+    cos = math.cos(math.radians(limit))
+    for seed in np.argsort(-area):
+        if chart[seed] >= 0 or wire[seed]:
+            continue
+        c, ax = len(axis), nrm[seed]
+        axis.append(ax)
+        chart[seed] = c
+        todo = [seed]
+        while todo:
+            for g, _ in near[todo.pop()]:
+                if chart[g] < 0 and not wire[g] and nrm[g] @ ax > cos:
+                    chart[g] = c
+                    todo.append(g)
+    for _ in range(4):
+        size = np.bincount(chart[~wire], area[~wire], minlength=len(axis))
+        for f in np.flatnonzero(~wire & (size[np.maximum(chart, 0)] < 0.6)):
+            share = {}
+            for g, w in near[f]:
+                if chart[g] != chart[f] and size[chart[g]] > size[chart[f]] and nrm[f] @ axis[chart[g]] > 0.12:
+                    share[chart[g]] = share.get(chart[g], 0) + w
+            if share:
+                chart[f] = max(share, key=share.get)
+    return chart, np.array(axis)
+
+
+def project(o, weight):
+    """Lay every chart flat along its own direction, scaled by how much it matters."""
+    me = o.data
+    chart, axis = charts(me)
+    vi, _, _, face = corners(me)
+    co = np.empty(len(me.vertices) * 3)
+    me.vertices.foreach_get("co", co)
+    p = co.reshape(-1, 3)[vi]
+    c = chart[face]
+    area = np.empty(len(me.polygons))
+    me.polygons.foreach_get("area", area)
+    k = np.zeros(len(axis))
+    ok = chart >= 0
+    np.maximum.at(k, chart[ok], (weight * (area > 0.02))[ok])
+    mean = np.bincount(chart[ok], (weight * area)[ok], minlength=len(axis)) / np.maximum(np.bincount(chart[ok], area[ok], minlength=len(axis)), 1e-9)
+    k = np.maximum(mean, 0.85 * k)
+    a = axis[c]
+    ref = np.where(np.abs(a[:, 2:3]) < 0.8, [[0, 0, 1.0]], [[0, 1.0, 0]])
+    u = np.cross(ref, a)
+    u /= np.linalg.norm(u, axis=1)[:, None]
+    v = np.cross(a, u)
+    uv = np.column_stack([(p * u).sum(1), (p * v).sum(1)]) * k[c][:, None]
+    # Apart from each other, so the packer sees separate islands.
+    uv[:, 0] += 400.0 * c
+    uv[c < 0] = 0
+    store(me, uv * 1e-3)
+    return len(axis)
+
+
+def unwrap(obs, seen, size):
+    todo = []
+    for name, o in obs.items():
+        me = o.data
+        if not me.uv_layers:
+            me.uv_layers.new(name="UVMap")
+        w = wire_mask(me)
+        if w.all():
+            continue
+        s = np.ones(len(me.polygons)) if seen is None else np.clip(0.14 + 2.6 * seen[name], 0.14, 1.0) * BOOST.get(name, 1.0)
+        n = project(o, s)
+        me.polygons.foreach_set("select", ~w)
+        me.update()
+        todo.append(o)
+        print(name, n, "charts")
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in todo:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = todo[0]
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.uv.select_all(action="SELECT")
+    bpy.ops.uv.pack_islands(rotate=True, rotate_method="ANY", scale=True, margin_method="FRACTION", margin=3.0 / size, shape_method="CONCAVE", udim_source="CLOSEST_UDIM")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for name, o in obs.items():
+        me = o.data
+        uv = layer(me)
+        w = wire_mask(me)
+        _, _, _, face = corners(me)
+        uv = uv * STRIP
+        if w.any():
+            uv = np.where(w[face][:, None], wire_uv(me), uv)
+        store(me, uv)
+
+
+def wire_uv(me, ring=8):
+    """Coils run back and forth along the strip at the top of the atlas."""
+    vi, *_ = corners(me)
+    i = vi - vi.min()
+    k, a = i // ring, i % ring
+    run = 60
+    t = np.abs((k / run) % 2 - 1)
+    around = np.abs(a / (ring / 2) - 1)
+    return np.column_stack([0.01 + 0.98 * t, STRIP + (1 - STRIP) * (0.3 + 0.55 * around)])
+
+
+def emit(nodes, links, colour):
+    e = nodes.new("ShaderNodeEmission")
+    links.new(colour, e.inputs[0])
+    links.new(e.outputs[0], nodes["Material Output"].inputs[0])
+
+
+def bake(obs, size, samples):
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"
+    sc.cycles.device = "CPU"
+    sc.render.threads_mode = "FIXED"
+    sc.render.threads = 2
+    sc.cycles.use_denoising = False
+    sc.render.bake.use_clear = False
+    sc.render.bake.margin = 0
+    sc.render.bake.target = "IMAGE_TEXTURES"
+    names = list(obs)
+    for i, o in enumerate(obs.values()):
+        o.matrix_world.identity()
+        o.hide_render = False
+        o.location = (1000.0 * (i + 1), 0, 0)
+        o["part"] = i + 1
+    for o in bpy.data.objects:
+        if o not in obs.values():
+            o.hide_render = True
+    bpy.ops.object.select_all(action="DESELECT")
+    baked = [o for o in obs.values() if not wire_mask(o.data).all()]
+    for o in baked:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = baked[0]
+    slots = list(kit.SLOTS)
+
+    def run(tag, spp, build):
+        im = bpy.data.images.new(tag, size, size, alpha=False, float_buffer=True, is_data=True)
+        for m in bpy.data.materials:
+            m.use_nodes = True
+            nt = m.node_tree
+            nt.nodes.clear()
+            nt.nodes.new("ShaderNodeOutputMaterial").name = "Material Output"
+            t = nt.nodes.new("ShaderNodeTexImage")
+            t.image = im
+            build(nt.nodes, nt.links, m)
+            nt.nodes.active = t
+        sc.cycles.samples = spp
+        t0 = time.time()
+        bpy.ops.object.bake(type="EMIT")
+        px = np.empty(size * size * 4, np.float32)
+        im.pixels.foreach_get(px)
+        bpy.data.images.remove(im)
+        print("baked", tag, round(time.time() - t0, 1), "s", flush=True)
+        return px.reshape(size, size, 4)[..., :3].copy()
+
+    def pos(n, l, m):
+        emit(n, l, n.new("ShaderNodeTexCoord").outputs["Object"])
+
+    def nrm(n, l, m):
+        emit(n, l, n.new("ShaderNodeNewGeometry").outputs["Normal"])
+
+    def ident(n, l, m):
+        c = n.new("ShaderNodeCombineXYZ")
+        a = n.new("ShaderNodeAttribute")
+        a.attribute_type = "OBJECT"
+        a.attribute_name = "part"
+        l.new(a.outputs["Fac"], c.inputs[0])
+        c.inputs[1].default_value = slots.index(m.name) + 1
+        c.inputs[2].default_value = 1
+        emit(n, l, c.outputs[0])
+
+    def seen(n, l, m):
+        c = n.new("ShaderNodeCombineXYZ")
+        for i, (dist, inside) in enumerate(((9.0, False), (0.7, True), (1.1, False))):
+            a = n.new("ShaderNodeAmbientOcclusion")
+            a.samples = 4
+            a.inside = inside
+            a.only_local = False
+            a.inputs["Distance"].default_value = dist
+            l.new(a.outputs["AO"], c.inputs[i])
+        emit(n, l, c.outputs[0])
+
+    out = {"pos": run("pos", 1, pos), "nrm": run("nrm", 1, nrm), "id": np.rint(run("id", 1, ident)).astype(np.uint8), "vis": run("vis", samples, seen).astype(np.float32)}
+    return out, names, slots
+
+
+def main():
+    what, size, work = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+    look.fresh()
+    if what == "pistol":
+        import json
+        gun = posed.Gun()
+        fs = [json.load(open(Path(work).parent / f"{k}.json"))["frames"] for k in ("cycle", "last")]
+        seen = exposure(gun, [fs[0][0], fs[1][-1]])
+        for o in gun.rounds:
+            bpy.data.objects.remove(o)
+        obs = gun.ob
+        # The magazine is also seen on its own.
+        seen["magazine"] = np.maximum(seen["magazine"], 0.22)
+    else:
+        obs, seen = rounds(), None
+    print("faces", {k: len(o.data.polygons) for k, o in obs.items()}, flush=True)
+    unwrap(obs, seen, size)
+    maps, names, slots = bake(obs, size, 6)
+    for o in obs.values():
+        o.location = (0, 0, 0)
+        o.hide_render = False
+    np.savez(f"{work}/maps.npz", names=names, slots=slots, **maps)
+    bpy.ops.wm.save_as_mainfile(filepath=f"{work}/model.blend")
+    print("cover", (maps["id"][..., 2] > 0).mean())
+
+
+if __name__ == "__main__":
+    main()

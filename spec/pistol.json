@@ -163,16 +163,17 @@
     {"id": 37, "name": "trigger_bar_hammer", "part": "trigger_bar", "min_speed": 0.1, "what": "trigger bar on the hammer"}
   ],
   "grips": {
-    "note": "Points on the gun where hands act, gun axes. The web of the hand sits at web.", "web": [0, -0.032, -0.064],
-    "palm": [0, -0.065, -0.059], "front_strap": [0, -0.056, -0.017], "trigger_pad": [0, -0.0514, 0.0191],
-    "trigger_guard_front": [0, -0.044, 0.044], "slide_grab": [[0.0131, 0.001, -0.045], [-0.0131, 0.001, -0.045]],
-    "slide_stop_thumb": [0.0148, -0.0162, -0.023], "decocker_thumb": [0.016, -0.029, -0.048],
-    "mag_catch_thumb": [0.016, -0.044, -0.015], "hammer_spur": [0, 0.001, -0.064], "magazine_base": [0.0, -0.12198, -0.076509]
+    "note": "Points on the surface of the gun where hands act, gun axes. The web of the hand sits at web.",
+    "web": [0, -0.033, -0.0726], "palm": [0, -0.065, -0.0773], "front_strap": [0, -0.056, -0.0215],
+    "trigger_pad": [0, -0.0514, 0.0195], "trigger_guard_front": [0, -0.044, 0.044],
+    "slide_grab": [[0.0131, 0.001, -0.045], [-0.0131, 0.001, -0.045]], "slide_stop_thumb": [0.0148, -0.0162, -0.023],
+    "decocker_thumb": [0.016, -0.029, -0.048], "mag_catch_thumb": [0.016, -0.044, -0.015], "hammer_spur": [0, 0.001, -0.064],
+    "magazine_base": [0.0, -0.12198, -0.076509]
   },
   "hulls": {
     "note": "Boxes for the world contact solver: centre, half size, pitch about x in radians (nose up positive). The slide box moves with the slide, the magazine box with the magazine.",
-    "frame": [{"centre": [0, -0.019, 0.025], "half": [0.011, 0.0075, 0.083], "pitch": 0}, {"centre": [0, -0.073, -0.045], "half": [0.016, 0.048, 0.025], "pitch": -0.31416}, {"centre": [0, -0.056, 0.017], "half": [0.005, 0.002, 0.025], "pitch": 0}, {"centre": [0, -0.041, 0.042], "half": [0.005, 0.015, 0.002], "pitch": 0}],
-    "slide": [{"centre": [0, -0.0009, 0.0258], "half": [0.0131, 0.0121, 0.0858], "pitch": 0}],
+    "frame": [{"centre": [0, -0.0195, 0.0205], "half": [0.0125, 0.0062, 0.0815], "pitch": 0}, {"centre": [0, -0.073, -0.053], "half": [0.0165, 0.047, 0.0255], "pitch": -0.31416}, {"centre": [0, -0.0617, 0.02], "half": [0.0056, 0.0017, 0.026], "pitch": 0}, {"centre": [0, -0.045, 0.0455], "half": [0.0056, 0.015, 0.0024], "pitch": 0}, {"centre": [0, -0.0275, -0.071], "half": [0.009, 0.0028, 0.011], "pitch": 0}],
+    "slide": [{"centre": [0, -0.0009, 0.0258], "half": [0.0131, 0.0121, 0.0858], "pitch": 0}, {"centre": [0, 0.0143, -0.0472], "half": [0.0092, 0.0031, 0.0048], "pitch": 0}, {"centre": [0, 0.0141, 0.1025], "half": [0.0017, 0.0029, 0.005], "pitch": 0}],
     "hammer": [{"centre": [0, -0.004, -0.066], "half": [0.004, 0.009, 0.006], "pitch": 0}],
     "magazine": [{"centre": [0, -0.118, -0.0755], "half": [0.016, 0.004, 0.029], "pitch": 0}]
   }
