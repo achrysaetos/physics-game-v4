@@ -222,6 +222,11 @@ void main() {
   #endif
   #ifdef SOFT
   vec3 crease = creases(unit(vNormalLocal, vec3(1.0, 0.0, 0.0)), vLocal, vUv);
+  if (uClass == CLASS_SKIN) {
+    // Skin folds rounder than cloth, and blood gathers in what lies deep.
+    crease.xy *= 0.32;
+    s.albedo *= 1.0 - 0.25 * saturate(crease.z) * vec3(0.5, 1.0, 1.0);
+  }
   nt = vec3(nt.xy - crease.xy * nt.z, nt.z);
   s.ao *= 1.0 - 0.4 * saturate(crease.z);
   #endif

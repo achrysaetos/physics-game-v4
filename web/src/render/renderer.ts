@@ -642,7 +642,7 @@ class ShopRenderer implements Renderer {
   private async rehearse(world: WorldDefs, specs: Parameters<typeof rehearsal>[1]): Promise<void> {
     const r = this.three, play = rehearsal(world, specs, this.fixed, (i) => this.poses.batchesOf(`body:${world.bodyMeshes[i]}`)), cam = this.view.camera;
     const builds: Promise<unknown>[] = Object.values(this.pass).map((p) => p.compile(r));
-    builds.push(this.veil.compile(r, cam), this.drapery.compile(r, world.people.length));
+    builds.push(this.veil.compile(r, cam), this.drapery.compile(r));
     for (const pick of [(b: Batch) => b.gbuffer, (b: Batch) => b.sun, (b: Batch) => b.cube]) {
       this.scene.children = this.batches.flatMap((b) => { const m = pick(b); if (!m) return []; b.mesh.material = m; return [b.mesh]; });
       builds.push(r.compileAsync(this.scene, cam));

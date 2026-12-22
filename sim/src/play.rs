@@ -247,8 +247,9 @@ pub unsafe extern "C" fn play_toward(p: *mut Play, tick: f64, most: u32) -> u32 
 /// 0 now, 1 newest tick, 2 oldest tick that can be gone back to.
 #[no_mangle]
 pub unsafe extern "C" fn play_tick(p: *mut Play, which: u32) -> f64 { let p = &*p; (match which { 0 => p.world.tick, 1 => p.head, _ => p.oldest() }) as f64 }
+/// `fine` when the camera is near enough to see the skin of a hand give way.
 #[no_mangle]
-pub unsafe extern "C" fn play_view(p: *mut Play) { let p = &mut *p; p.views.fill(&mut p.world, p.seen); p.seen = p.world.tick; }
+pub unsafe extern "C" fn play_view(p: *mut Play, fine: u32) { let p = &mut *p; p.views.coarse = fine == 0; p.views.fill(&mut p.world, p.seen); p.seen = p.world.tick; }
 #[no_mangle]
 pub unsafe extern "C" fn play_ptr(p: *mut Play, which: u32) -> *const f32 { (&(*p).views.of)[which as usize].as_ptr() }
 #[no_mangle]

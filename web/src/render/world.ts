@@ -11,7 +11,7 @@ import { BONE_NAMES, hullPerson, type FoldDrive, type PersonSpec } from './peopl
 import { Cls, instanced, Kind, type Batch, type Surface, type SurfaceFactory } from './surfaces';
 import type { PropCapsule } from './occluders';
 import type { PoseTable, Spring } from './poses';
-import { loadHang, tiles, type Drapery, type Hang } from './soft/hang';
+import { loadHang, SKIN_TILE, tiles, type Drapery, type Hang } from './soft/hang';
 
 /** Bodies of one mesh that stood against a wall at the start: which wall, where they stood, and the plane that cuts them. */
 export interface Leaning { mesh: string; wall: CutGroup; home: THREE.Vector3[]; plane: THREE.IUniform<THREE.Vector4> }
@@ -183,7 +183,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
 
   const specs = await Promise.all(world.people.map(personSpec));
   const art = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadGlb(`${base}people/${p}.glb`)] as const)));
-  const hangs = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadHang(`${base}people/soft/${p}.hang`)] as const)));
+  const hangs = new Map(await Promise.all([...new Set(world.people)].map(async (p) => [p, await loadHang(`${base}people/soft/${p}`)] as const)));
   const creases = await loadTexture(`${base}people/tex/crease.webp`, false);
   drapery.clear();
   const blood = new Map<number, BloodMesh[]>(), films: Loaded['films'] = [], folds: Loaded['folds'] = [];
@@ -198,6 +198,9 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   return { batches, specs, capsules: world.bodyMeshes.map((m) => capsuleOf.get(m) ?? null), faces, blood, films, lenses, folds, leaning, cartons, grid: light?.grid ?? null };
 }
 
+/** m a soft armour vest, which only follows the bones, is drawn in front of the sweater under it, which the simulation moves. */
+const VEST_OVER = 0.025;
+
 function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, id: (m: unknown) => number, face: THREE.IUniform<number[]>, blood: BloodMesh[], films: Loaded['films'], folds: Loaded['folds'], detail: (m: THREE.Material) => Pick<Surface, 'detail'>, drapery: Drapery, hang: Hang | null, creases: THREE.Texture | null): Batch[] {
   return meshes(root).flatMap((o) => {
     const m = o as THREE.SkinnedMesh, material = Array.isArray(m.material) ? m.material[0]! : m.material;
@@ -205,7 +208,9 @@ function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, 
     if (!g.userData.remapped) {
       g.userData.remapped = true;
       const from = g.getAttribute('skinIndex'), weight = g.getAttribute('skinWeight');
-      const names = m.skeleton.bones.map((b) => Math.max(BONE_NAMES.indexOf(b.name), 0));
+      // Sleeves that the simulation moves end at the wrist and go with the forearm (WRIST in assets/people/build/soft.py).
+      const cloth = m.name !== 'skin' && hang?.sheets.some((s) => s.mesh === m.name);
+      const names = m.skeleton.bones.map((b) => Math.max(BONE_NAMES.indexOf(cloth ? b.name.replace(/^(?:hand|finger)_([lr]).*/, 'farm_$1') : b.name), 0));
       const idx = new Float32Array(from.count * 4), w = new Float32Array(from.count * 4);
       for (let v = 0; v < from.count; v++) for (let k = 0; k < 4; k++) {
         idx[v * 4 + k] = names[from.getComponent(v, k)] ?? 0;
@@ -217,8 +222,12 @@ function skinned(root: THREE.Object3D, person: number, factory: SurfaceFactory, 
     if (material.userData.clear) { films.push({ geometry: g, person }); return []; }
     const surface: Surface = { ...surfaceOf(material, id(cls === Cls.Skin ? 'skin' : 'cloth'), cls), ...detail(material) };
     if (cls !== Cls.Eye && cls !== Cls.Hair) { surface.bleeds = true; blood.push({ geometry: g, skin: cls === Cls.Skin }); }
-    const sheet = hang?.find((s) => s.mesh === m.name && s.vertices === g.getAttribute('position').count);
-    if (sheet && creases) surface.soft = { ...drapery.add(person, sheet), crease: creases, tiles: tiles(g) };
+    const sheet = hang?.sheets.find((s) => s.mesh === m.name && s.vertices === g.getAttribute('position').count);
+    if (hang && sheet && creases) {
+      const { over, ...place } = drapery.add(person, hang, sheet);
+      surface.soft = { ...place, crease: creases, tiles: tiles(g, cls === Cls.Skin ? SKIN_TILE : undefined) };
+      surface.over = over;
+    } else if (m.name === 'vest') surface.over = VEST_OVER;
     const drive = m.userData.drive as FoldDrive | undefined;
     if (drive) {
       const weights: number[] = new Array(16).fill(0);

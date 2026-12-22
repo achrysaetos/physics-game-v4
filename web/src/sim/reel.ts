@@ -8,6 +8,8 @@ export interface Kept {
   views: readonly Float32Array[];
   scars: readonly number[];
   overlay: Float32Array | null;
+  /** With the skin of the hands point by point. */
+  fine: boolean;
 }
 
 /** Which views only say what happened since the picture before. */

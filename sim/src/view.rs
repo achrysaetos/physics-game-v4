@@ -43,8 +43,9 @@ pub mod id {
 /// While the crack front runs the pane is drawn as one sheet; after that every shard is drawn on its own.
 const CRACKING: f64 = 0.0018;
 
+/// `coarse` leaves out what cannot be seen from afar: the skin of the hands point by point.
 #[derive(Default)]
-pub struct Views { pub of: [Vec<f32>; COUNT] }
+pub struct Views { pub of: [Vec<f32>; COUNT], pub coarse: bool }
 
 fn pose(o: &mut Vec<f32>, x: V3, q: Q) { for v in [x.x, x.y, x.z, q.x, q.y, q.z, q.w] { o.push(v as f32); } }
 fn put(o: &mut Vec<f32>, v: &[f64]) { for x in v { o.push(*x as f32); } }
@@ -83,7 +84,7 @@ impl Views {
             for b in p.seg { let (x, q) = w.shown(b); pose(&mut of[id::BONES], x, q); }
             for finger in p.fingers().iter().flatten() { put(&mut of[id::FINGERS], finger); }
             put(&mut of[id::FACE], &p.face(w.tick, h));
-            match &p.soft { Some(s) => s.show(p, w, &mut of[id::SOFT]), None => of[id::SOFT].push(0.0) }
+            crate::soft::show(p, w, !self.coarse, &mut of[id::SOFT]);
             for o in &p.harm.openings {
                 of[id::WOUNDS].push(p.id as f32);
                 of[id::WOUNDS].push(o.seg as f32);
