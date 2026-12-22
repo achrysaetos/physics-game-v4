@@ -195,6 +195,10 @@ impl Eddy {
 /// A gun that is still blowing off.
 #[derive(Clone, Copy, Debug)]
 struct Jet { id: u32, m: Muzzle, since: f64, light: Light }
+/// Smoke that wells out of an opening of the gun over a few thousandths of a second: `area` m2 in `left` more wisps.
+#[derive(Clone, Copy, Debug)]
+struct Well { at: V3, out: V3, v: V3, born: u64, area: f64, start: f64, reach: (f64, f64), left: u8, next: u64, every: u64 }
+const WISPS: u8 = 8;
 #[derive(Clone, Copy, Debug)]
 pub struct Light { pub joules: f64, pub kelvin: f64, pub relight: f64 }
 
@@ -236,6 +240,7 @@ pub struct Gas {
     /// Tick at which the first of them is due.
     due: u64,
     jets: Vec<Jet>,
+    wells: Vec<Well>,
     embers: Vec<Ember>,
     wisps: Vec<Wisp>,
     /// Drained by whoever draws.
@@ -244,7 +249,7 @@ pub struct Gas {
     pub flashes: Vec<Flash>,
     rng: Rng,
 }
-impl Default for Gas { fn default() -> Self { Gas { clouds: vec![], eddies: vec![], near: Near::default(), brisk: false, due: 0, jets: vec![], embers: vec![], wisps: vec![], glow: vec![], flashes: vec![], rng: Rng::new(0xa1) } } }
+impl Default for Gas { fn default() -> Self { Gas { clouds: vec![], eddies: vec![], near: Near::default(), brisk: false, due: 0, jets: vec![], wells: vec![], embers: vec![], wisps: vec![], glow: vec![], flashes: vec![], rng: Rng::new(0xa1) } } }
 
 /// Close to exp(-x), never negative, for things that only have to die away.
 #[inline] fn ease(x: f64) -> f64 { 1.0 / (1.0 + x * (1.0 + x * (0.5 + x * (1.0 / 6.0)))) }
@@ -482,7 +487,7 @@ impl Gas {
     /// How many lumps of air are still turning.
     pub fn stirring(&self) -> usize { self.eddies.len() }
     pub fn reseed(&mut self, seed: u64) { self.rng = Rng::new(seed); }
-    pub fn idle(&self) -> bool { self.clouds.is_empty() && self.jets.is_empty() && self.eddies.is_empty() && self.embers.is_empty() }
+    pub fn idle(&self) -> bool { self.clouds.is_empty() && self.jets.is_empty() && self.wells.is_empty() && self.eddies.is_empty() && self.embers.is_empty() }
 
     fn add(&mut self, tick: u64, mut c: Cloud) {
         if self.clouds.len() >= MOST + MOST / 4 { return; }
@@ -516,7 +521,10 @@ impl Gas {
         let (sx, sy) = tangents(m.dir);
         // Where the gas has fallen to the pressure of the room and past it, and is stopped short: a clear bottle of
         // cold fast gas from the muzzle to the shock.
-        let shock = |t: f64| 1.34 * bore * (m.gas_pressure * left(t) / ATM - 1.0).max(0.0).sqrt();
+        // It is not there at once: its end moves out about twice as fast as sound does in air.
+        let shock = |t: f64| (1.34 * bore * (m.gas_pressure * left(t) / ATM - 1.0).max(0.0).sqrt()).min(700.0 * t);
+        // The side of the jet that burns best, another one for every shot.
+        let lee = 2.4 * j.id as f64;
         let whole = m.gas_mass * SOOT[m.gun.min(2) as usize] * HIDES;
         let count = |n: f64, r: f64| (n + r).floor() as usize;
         let lumps = count(34.0 * share * pow(gas, 0.3), rng.f());
@@ -529,12 +537,13 @@ impl Gas {
             let out = rng.f().sqrt();
             let side = sx * cos(turn) + sy * sin(turn);
             // The last of the gas goes narrowly, in the wake of the first: none of it stops on its own.
-            let angle = (0.27 * out + 0.08 * rng.normal().clamp(-1.4, 1.4)) * (0.35 + 0.65 * p);
+            // The first of it bursts out to all sides.
+            let angle = (0.27 * out + 0.08 * rng.normal().clamp(-1.4, 1.4)) * (0.35 + 0.65 * p + 0.9 * p.powi(4));
             let dir = (m.dir * cos(angle) + side * sin(angle)).normalize();
             let rim = out * out;
-            let start = (230.0 + 780.0 * pow(p, 0.45)) * (1.0 - 0.4 * rim) * rng.range(0.75, 1.15);
+            let start = (70.0 + 940.0 * pow(p, 0.45)) * (1.0 - 0.4 * rim) * rng.range(0.75, 1.15);
             let reach = 0.135 * libm::cbrt(gas) * (0.5 + 0.5 * pow(p, 0.6)) * (1.0 - 0.45 * rim) * rng.range(0.75, 1.3);
-            let from = m.pos + m.dir * (0.004 + z * (0.95 - 0.55 * rim) * rng.range(0.8, 1.0)) + side * ((0.0025 + 0.30 * z) * out);
+            let from = m.pos + m.dir * (0.004 + z * (0.95 - 0.55 * rim) * rng.range(0.25, 1.0)) + side * ((0.0025 + 0.30 * z) * out);
             let size = (0.007 + 0.17 * z) * rng.range(0.7, 1.3);
             let axis = m.dir.cross(side) * 0.62 + toss(&mut rng) * 0.55;
             let mut e = Eddy { at: from, way: Way { dir, start, reach, gone: 0.0 }, spin: axis * (0.36 * rng.range(0.4, 1.4)), size, widens: 0.085, push: m.gas_mass * 1350.0 / (34.0 * pow(gas, 0.3)), shed: 0.05, left: 1.6, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.4, born: tick, next: tick, clear: 0.0 };
@@ -544,21 +553,22 @@ impl Gas {
             e.ready();
             // Fuel left in the gas lights again where it meets air, in some lumps and not in others.
             let some = 0.25 + 0.7 * j.light.relight;
-            let burns = rng.f() < some;
+            let burns = p > 0.08 && 0.5 + 0.5 * cos(turn - lee) * out < some * rng.range(0.8, 1.2);
+            let lights = rng.range(0.10e-3, 0.22e-3);
             // More gas takes longer to mix with the air it burns in.
             let wide = libm::cbrt(gas);
             let n = 12;
-            for _ in 0..n {
-                let off = v3(rng.normal(), rng.normal(), rng.normal()) * (0.62 * e.size);
-                let mut c = Cloud::new(e.at + off, e.v + e.w.cross(off), Sym::round(e.size * rng.range(0.16, 0.42)), (1.0 - LAST) * whole / (34.0 * n as f64) * rng.range(0.4, 1.6), SMOKE);
+            for i in 0..n {
+                let (off, r, part) = grain(&mut rng, i, n, e.size);
+                let mut c = Cloud::new(e.at + off, e.v + e.w.cross(off), Sym::round(r), (1.0 - LAST) * whole / 34.0 * part, SMOKE);
                 c.spread.along(dir * (0.25 * e.size), 1.0);
                 c.age = rest;
                 c.lift = 0.13;
                 c.riot = 0.6 * riot(m.gas_mass * 1350.0);
                 if burns {
                     c.fuel = j.light.joules * rng.range(0.1, 1.9) / (34.0 * n as f64 * some);
-                    c.lights = rng.range(0.04e-3, 0.3e-3) * wide;
-                    c.burns = rng.range(0.12e-3, 0.4e-3) * wide;
+                    c.lights = lights * wide * rng.range(0.85, 1.15);
+                    c.burns = rng.range(0.25e-3, 0.45e-3) * wide;
                     c.shot = j.id;
                     c.kelvin = j.light.kelvin * rng.range(0.84, 1.0);
                 }
@@ -602,29 +612,42 @@ impl Gas {
         self.rng = rng;
         if b < 9.0 * drain { return true; }
         // With the pressure gone, what the barrel still holds comes out at a walk and hangs about the mouth.
-        self.breath(tick, m.pos, m.dir, V3::ZERO, LAST * whole, 15.0, (0.015, 0.07));
+        self.wells.push(Well { at: m.pos, out: m.dir, v: V3::ZERO, born: tick, area: LAST * whole, start: 15.0, reach: (0.015, 0.07), left: WISPS, next: tick, every: 6 });
         false
     }
 
-    /// A little smoke that comes out of an opening of the gun, area in m2, as torn wisps of all speeds up to `start`.
-    fn breath(&mut self, tick: u64, at: V3, out: V3, v: V3, area: f64, start: f64, reach: (f64, f64)) {
+    /// The next torn wisp out of an opening, each of its own speed.
+    fn well(&mut self, x: &mut Well, h: f64, tick: u64) -> bool {
+        if tick < x.next { return true; }
+        x.next = tick + x.every;
+        x.left -= 1;
         let mut rng = self.rng;
-        for _ in 0..6 {
-            let dir = (out + toss(&mut rng) * 0.3).normalize();
-            let size = rng.range(0.004, 0.008);
-            let mut e = Eddy { at: at + dir * size, way: Way { dir, start: start * rng.range(0.2, 1.0).powi(3), reach: rng.range(reach.0, reach.1), gone: 0.0 }, spin: toss(&mut rng) * rng.range(0.3, 0.7), size, widens: 0.16, push: 0.0, shed: 0.02, left: 1.2, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.5, born: tick, next: tick, clear: 0.0 };
-            e.ready();
-            for _ in 0..14 {
-                let off = v3(rng.normal(), rng.normal(), rng.normal()) * (0.6 * size);
-                let mut c = Cloud::new(e.at + off, v + dir * (e.way.start * rng.range(0.3, 1.0)), Sym::round(size * rng.range(0.15, 0.4)), area / 84.0 * rng.range(0.4, 1.6), SMOKE);
-                c.lift = 0.14;
-                c.riot = riot(3e-4);
-                self.add(tick, c);
-            }
-            if self.eddies.len() < EDDIES { self.eddies.push(e); }
+        let dir = (x.out + toss(&mut rng) * 0.3).normalize();
+        let size = rng.range(0.003, 0.006);
+        // The first comes fastest.
+        let start = x.start * (0.06 + (x.left as f64 / WISPS as f64).powi(2) * rng.range(0.3, 1.0));
+        let at = x.at + x.v * ((tick - x.born) as f64 * h) + dir * (0.5 * size);
+        let mut e = Eddy { at, way: Way { dir, start, reach: rng.range(x.reach.0, x.reach.1), gone: 0.0 }, spin: toss(&mut rng) * rng.range(0.3, 0.7), size, widens: 0.16, push: 0.0, shed: 0.02, left: 1.2, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.5, born: tick, next: tick, clear: 0.0 };
+        e.ready();
+        for i in 0..12 {
+            let (off, r, part) = grain(&mut rng, i, 12, size);
+            let mut c = Cloud::new(e.at + off, x.v + dir * (start * rng.range(0.3, 1.0)), Sym::round(r), x.area / WISPS as f64 * part, SMOKE);
+            c.lift = 0.14;
+            c.riot = riot(3e-4);
+            self.add(tick, c);
         }
+        if self.eddies.len() < EDDIES { self.eddies.push(e); }
         self.rng = rng;
+        x.left > 0
     }
+}
+
+/// Where the `i`th of `n` clouds of a lump sits, how wide it is, and its share of the smoke: a third are a soft body
+/// that keeps the lump one, the others lie on it as fine knots, so that its edge is crisp and lumpy.
+fn grain(rng: &mut Rng, i: usize, n: usize, size: f64) -> (V3, f64, f64) {
+    let off = v3(rng.normal(), rng.normal(), rng.normal());
+    if i < n / 3 { (off * (0.3 * size), size * rng.range(0.45, 0.7), 0.5 / (n / 3) as f64 * rng.range(0.6, 1.4)) }
+    else { (off.normalize_or(V3::Y) * (size * rng.range(0.35, 0.95)), size * rng.range(0.13, 0.30), 0.5 / (n - n / 3) as f64 * rng.range(0.4, 1.6)) }
 }
 
 fn toss(r: &mut Rng) -> V3 { v3(r.normal(), r.normal(), r.normal()).normalize_or(V3::Y) }
@@ -721,6 +744,9 @@ pub fn step(w: &mut World) {
     let mut jets = std::mem::take(&mut g.jets);
     jets.retain_mut(|j| g.blow(j, h, w.tick));
     g.jets = jets;
+    let mut wells = std::mem::take(&mut g.wells);
+    wells.retain_mut(|x| g.well(x, h, w.tick));
+    g.wells = wells;
     g.spark(w);
     g.smoulder(w);
     g.turn(w);
@@ -899,7 +925,7 @@ impl Gas {
                 // A long one becomes two, so that it can go round bends.
                 let thin = (0.5 * (tr - var)).max(1e-12);
                 // So does a dense one that has only grown: no eddy leaves smoke smooth.
-                let long = var > 5.0 * thin;
+                let long = var > 3.0 * thin;
                 if deep > if long { 0.006 } else { 0.02 } && (c.area > least || c.riot == 0.0) && split.len() < room_left {
                     let off = if long { axis * (0.72 * var.sqrt()) } else { let a = toss(&mut rng); let b = c.spread.mul(a); b * (0.72 / a.dot(b).sqrt()) };
                     c.spread.along(off, -1.0);
@@ -1063,7 +1089,7 @@ pub fn settle(w: &mut World, grains: &[failure::Grain], n: V3, rng: &mut failure
 /// pump gun so late that its smoke only drifts.
 pub fn vent(w: &mut World, at: V3, out: V3, v: V3, gun: u32) {
     let (area, speed) = [(1.5e-4, 22.0), (3.0e-4, 22.0), (2.0e-4, 9.0)][gun.min(2) as usize];
-    w.gas.breath(w.tick, at, out, v, area, speed, (0.012, 0.045));
+    w.gas.wells.push(Well { at, out, v, born: w.tick, area, start: speed, reach: (0.012, 0.045), left: WISPS, next: w.tick, every: 2 });
 }
 
 /// The blast of a shot sweeps loose dust off what lies near the muzzle.
