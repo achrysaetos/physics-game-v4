@@ -76,6 +76,15 @@ impl Audit {
         if let Some(d) = down {
             let drop = l[..d].iter().rposition(|x| x.hips > 0.70).map_or(0.0, |i| l[d].t - l[i].t);
             let bent = l[d.saturating_sub(12)..d].iter().map(|x| x.knee[0].max(x.knee[1])).fold(0.0, f64::max);
+            // A body that tips over is a plank if on the way neither knee folds nor a foot goes after it.
+            let tip = |x: &Look| { let m = (x.feet[0] + x.feet[1]) * 0.5; let r = x.com - m; r.x.hypot(r.z).atan2(r.y.max(0.05)) * 57.3 };
+            if let Some(a) = l[..d].iter().rposition(|x| tip(x) < 14.0) {
+                if let Some(b) = l[a..=d].iter().position(|x| tip(x) > 32.0).map(|b| a + b) {
+                    let feet = (0..2).map(|f| l[a..=b].iter().map(|x| { let r = x.feet[f] - l[a].feet[f]; r.x.hypot(r.z) }).fold(0.0, f64::max)).fold(0.0, f64::max);
+                    let knee = l[b].knee[0].max(l[b].knee[1]);
+                    println!("{} at {:.2} s, {:.2} s from 14 to 32 deg, knees {:.0} and {:.0}, a foot moves {:.0} cm", if knee < 60.0 && feet < 0.12 { "FAKE     tips like a plank" } else { "tips    " }, s(l[a].t), l[b].t - l[a].t, l[b].knee[0], l[b].knee[1], 100.0 * feet);
+                }
+            }
             let after = &l[d..];
             let lean = after[0].chest;
             println!("falls    hips under 30 cm at {:.2} s, {:.2} s from 70 cm, knee bent up to {:.0}, trunk leans {:.0} deg on landing", s(l[d].t), drop, bent, lean.y.acos() * 57.3);

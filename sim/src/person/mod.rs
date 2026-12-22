@@ -14,7 +14,7 @@ pub mod harm;
 pub mod limb;
 pub mod pickup;
 /// Floats in a face of the views.
-pub const FACE: usize = 11;
+pub const FACE: usize = 12;
 pub mod mien;
 pub mod plight;
 
@@ -329,7 +329,7 @@ impl Person {
     pub fn face(&self, tick: u64, h: f64) -> [f64; FACE] {
         let [lids, jaw, grimace, knit, raise, squint, snarl, stretch] = self.mien.at(tick, h);
         let (yaw, pitch) = self.shooter.as_ref().map(|s| s.gaze()).unwrap_or_else(|| { let (g, d) = (self.instinct.as_ref().map_or((0.0, 0.0), |d| d.gaze()), self.mien.dart()); (g.0 + d.0, g.1 + d.1) });
-        [lids, jaw, grimace, yaw, pitch, self.harm.pallor(), knit, raise, squint, snarl, stretch]
+        [lids, jaw, grimace, yaw, pitch, self.harm.pallor(), knit, raise, squint, snarl, stretch, self.harm.fill]
     }
 
     pub fn joint_pos(&self, w: &World, s: usize) -> V3 { w.origin(self.seg[s]) }

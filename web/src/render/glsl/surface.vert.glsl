@@ -53,7 +53,10 @@ const int HELPS[8] = int[8](7, 8, 14, 15, 11, 12, 18, 19);
 int segmentOf(int b) { return b < 22 ? b : b < 37 ? 9 : b < 52 ? 13 : b < 54 ? 5 : HELPS[b - 54]; }
 vec3 bonePoint(int b, vec3 p, bool prev) {
   int x = b * 2 + (prev ? 128 : 0);
-  return qrot(texelFetch(uBones, ivec2(x, uPerson), 0), p) + texelFetch(uBones, ivec2(x + 1, uPerson), 0).xyz;
+  vec4 o = texelFetch(uBones, ivec2(x + 1, uPerson), 0);
+  // Breath swells the front of the trunk and a little of its sides. The back lies on the spine.
+  if (o.w != 0.0) p += o.w * vec3(1.5 * p.x, 0.0, smoothstep(-0.06, 0.10, p.z));
+  return qrot(texelFetch(uBones, ivec2(x, uPerson), 0), p) + o.xyz;
 }
 #ifdef MORPH
 uniform sampler2D uMorph;    // rows: target, offsets and how far skin creases, then normal offsets; columns wrap at 2048

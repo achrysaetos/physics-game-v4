@@ -270,6 +270,10 @@ impl Posture {
         let now = [w.joints[p.joint[j] as usize].c, w.joints[p.joint[j + 1] as usize].c, w.joints[p.joint[j + 2] as usize].c, V3::ZERO];
         if share < 0.15 { self.laid[l] = now; }
         let hips = Pose::from_parts(w.origin(p.seg[PELVIS]), w.kin[p.seg[PELVIS] as usize].q);
+        // No farther out than the leg is long, or the foot stays in the air beside the place.
+        let hip = w.origin(p.seg[14 + 4 * l]);
+        let high = hip.y - p.balance.floor - 0.06;
+        let at = flat(hip) + flat(at - hip).clamp_length_max((0.96 * p.leg * p.leg - high * high).max(0.0).sqrt());
         let g = Goal { point: V3::ZERO, at: v3(at.x, p.balance.floor + 0.06, at.z), q: Q::IDENTITY, w_at: 12.0, w_q: V3::ZERO, elbow: V3::ZERO, clear: V3::ZERO, short: 0.0 };
         // A knee that is a little soft takes the weight better than a straight one.
         let soft = [V3::new(0.25, 0.0, 0.0), V3::new(0.45, 0.0, 0.0), V3::ZERO, V3::ZERO];

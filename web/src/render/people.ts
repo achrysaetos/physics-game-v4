@@ -65,6 +65,8 @@ const CURL: Record<Finger, readonly [number, number, number]> = {
 /** The bends of all finger joints as in PersonView, for hands of which only the curl of each finger is known. */
 export const bends = (curls: ArrayLike<number>): Float32Array => Float32Array.from({ length: 40 }, (_, i) => Math.min(Math.max(curls[i >> 2] ?? 0, 0), 1.1) * (CURL[FINGERS[(i >> 2) % 5]!][i & 3] ?? 0));
 const WIDTH = 256;
+/** Belly, ribs and chest, and how far their front comes out with a litre of breath, m. */
+const BREATHES = (['abdomen', 'thorax', 'chest'] as const).map((s) => SEGMENTS.indexOf(s)), SWELL = 0.012;
 
 const q0 = new THREE.Quaternion(), q1 = new THREE.Quaternion(), qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), roll = new THREE.Quaternion();
 const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
@@ -105,6 +107,7 @@ export class Skeletons {
         pos.set(b[o]!, b[o + 1]!, b[o + 2]!); q.set(b[o + 3]!, b[o + 4]!, b[o + 5]!, b[o + 6]!);
       };
       SEGMENTS.forEach((s, i) => { seg(i, q0, v0); put(i, q0, v0, spec.joints[s]); });
+      for (const b of BREATHES) d[base + b * 8 + 7] = SWELL * (p.face[11] ?? 0);
       let bone = SEGMENTS.length, finger = 0;
       for (const side of ['l', 'r'] as const) for (const f of FINGERS) {
         const j = spec.fingers[side][f], a = spec.finger_axes?.[side][f] ?? [0, 0, side === 'l' ? -1 : 1];

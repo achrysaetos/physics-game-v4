@@ -127,6 +127,8 @@ pub struct Instinct {
     /// has been beyond saving, s.
     throws: (usize, f64),
     lost: f64,
+    /// For how long each foot has been off the floor, s.
+    aloft: [f64; 2],
     /// Whether there is a wall they mean to get their back against.
     leans: bool,
     /// Whether they have got there, which settles how long the legs will still do.
@@ -210,7 +212,7 @@ impl Instinct {
             forms,
             chain: [[5, 6, 7, 8], [9, 10, 11, 12]].map(|j| Chain::new(p, w, CHEST, &j)), shape: [p.def.hand(0), p.def.hand(1)],
             front: std::array::from_fn(|s| p.def.hulls[NAMES[s]].iter().map(|x| x[2]).fold(f64::NEG_INFINITY, f64::max) - p.def.joint(s).z), arm: [still.clone(), still],
-            jolts: vec![], sore: None, fold: [V3::ZERO; JOINTS], low: 0.0, giving: None, stagger: None, sag: (0.6, 0.0, 0, 0.0), throws: (0, 0.0), lost: 0.0, leans: false, there: false, sunk: 0.0, balk: 0, posture: Posture::new(p, w, &mut rng), other: Task::Hang, wounds: 0, heard: 0, used: 0.0, fear: 0.0, threat: None, look: None, gaze: (0.0, 0.0), turn: (0.0, 0.0), looking: 0.0, tip: 0.0, heed: None, felt: vec![], lean: V3::ZERO, unsteady: 0, falling: 0.0, down: false,
+            jolts: vec![], sore: None, fold: [V3::ZERO; JOINTS], low: 0.0, giving: None, stagger: None, sag: (0.6, 0.0, 0, 0.0), throws: (0, 0.0), lost: 0.0, aloft: [0.0; 2], leans: false, there: false, sunk: 0.0, balk: 0, posture: Posture::new(p, w, &mut rng), other: Task::Hang, wounds: 0, heard: 0, used: 0.0, fear: 0.0, threat: None, look: None, gaze: (0.0, 0.0), turn: (0.0, 0.0), looking: 0.0, tip: 0.0, heed: None, felt: vec![], lean: V3::ZERO, unsteady: 0, falling: 0.0, down: false,
             bold: rng.f(), bang: (0, 0.0), mood: Mood::Calm, reel: (0.8, 0.0, [0.0; 2]), decide: None, way: Way::default(), mark: (V3::ZERO, 0), glance: rng.range(0.0, 20000.0) as u64, pace: 0.0, others: vec![], aimed: None, covered: 0.0, rng,
         }
     }
@@ -810,7 +812,17 @@ impl Instinct {
         let astray = free.map_or(false, |i| far > 0.20 && flat(feet[i] - feet[1 - i]).dot(to / far) < 0.6 * far);
         if let Some(i) = free.filter(|_| astray) { self.throws = (i, if self.throws.0 == i { self.throws.1 } else { 0.0 } + dt / 0.10); } else { self.throws.1 -= dt / 0.08; }
         self.throws.1 = self.throws.1.clamp(0.0, 1.0);
-        if let (Some(i), true) = (free, self.throws.1 > 0.0) { if i == self.throws.0 { self.posture.step(p, w, i, feet[1 - i] + to * 1.05, 0.9 * self.throws.1, dt); } }
+        for i in 0..2 { self.aloft[i] = if free == Some(i) { self.aloft[i] + dt } else { 0.0 }; }
+        if let Some(i) = free {
+            // A step takes about a third of a second. A foot that is up for longer comes down where it is.
+            let late = ((self.aloft[i] - 0.15) / 0.10).clamp(0.0, 1.0);
+            let throws = if i == self.throws.0 { self.throws.1 } else { 0.0 };
+            let at = if throws > 0.0 { feet[1 - i] + to * 1.05 } else { feet[i] };
+            if throws.max(late) > 0.0 { self.posture.step(p, w, i, at, 0.9 * throws.max(late), dt); }
+            // On a straight leg the hips are too high for the other foot to get down.
+            p.muscles[[18, 14][i]].jolt.x += 0.6 * late;
+            p.muscles[[17, 13][i]].jolt.x += 0.3 * late;
+        }
         // No step gets under it any more: both knees go at once.
         self.lost = if astray && far > 0.45 { self.lost + dt } else { (self.lost - dt).max(0.0) };
         if self.lost > 0.10 {
