@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { CutGroup, WorldDefs } from './frame';
+import type { CutGroup, PropShape, WorldDefs } from './frame';
 import { bake, classify, extra, loadBake, loadGlb, loadTexture, meshes, surfaceOf } from './art';
 import { blockoutLook, propGeometry, roomCaps, roomChunks } from './blockout';
 import type { BloodMesh } from './blood';
@@ -82,13 +82,15 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     // The flash's shadows are drawn six ways round, so for them the room is a few large pieces.
     const pieces = new Map<string, { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }[]>(), at = new THREE.Vector3();
     for (const m of meshes(roomArt)) {
-      if (extra(m, 'pane')) continue;
+      // A street of its own takes the place of the shop's view of one.
+      const view = (m.name || m.parent?.name || '').startsWith('street__');
+      if (extra(m, 'pane') || (view && world.areas?.some((a) => a.replaces.includes('pavement')))) continue;
       const material = Array.isArray(m.material) ? m.material[0]! : m.material;
       const look = surfaceOf(material, id(extra(m, 'mat')), Cls.Std);
       const b = factory.batch(coarsen(m.geometry), { ...look, ...detail(material), ...cut(cutOf(m), String(extra(m, 'core') ?? `core_${extra(m, 'mat')}`)), lightMap: light?.map ?? null, lightMapScale: 1000 }, { kind: 'static' }, { cube: !!look.alpha });
       b.mesh.matrix.copy(m.matrixWorld); b.mesh.matrixWorld.copy(m.matrixWorld);
       batches.push(b);
-      if (look.alpha) continue;
+      if (look.alpha || view) continue;
       m.geometry.computeBoundingSphere(); at.copy(m.geometry.boundingSphere!.center).applyMatrix4(m.matrixWorld);
       const key = `${cutOf(m)}|${Math.floor(at.x / 4)}|${look.twoSided ? 2 : 1}`, list = pieces.get(key) ?? [];
       pieces.set(key, list); list.push({ geometry: m.geometry, matrix: m.matrixWorld });
@@ -105,9 +107,12 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
   const props = new Map([world.room, ...(world.areas ?? [])].flatMap((r) => r.props.map((p) => [p.mesh, p] as const)));
   const capsuleOf = new Map<string, PropCapsule | null>();
   const leaning: Leaning[] = [], [W, , D] = world.room.size, box = new THREE.Box3(), pose = new THREE.Matrix4();
-  /** The wall that every body of this mesh leans on, if there is one. */
+  /** How much of a wall a thing can hide, in square metres. */
+  const cover = (shapes: readonly PropShape[]) => shapes.reduce((sum, s) => { const h = 'box' in s && s.box ? [...s.box].sort((a, b) => b - a) : [0, 0]; return sum + 4 * h[0]! * h[1]!; }, 0);
+  /** The wall that every body of this mesh leans on, if there is one: it goes with that wall. What is too slender to hide anything, such as a broom, stays. */
   const leans = (mesh: string, parts: readonly THREE.BufferGeometry[]): Leaning | null => {
     const homes = world.room.props.filter((p) => p.mesh === mesh);
+    if (homes.every((p) => cover(p.shapes ?? []) < 0.5)) return null;
     const walls = homes.map((p): CutGroup | null => {
       // What stands upright by itself stays when the wall behind it goes.
       if (new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(...p.quat)).y > 0.999) return null;

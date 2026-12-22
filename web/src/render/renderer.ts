@@ -268,7 +268,7 @@ class ShopRenderer implements Renderer {
       tone: new Pass('tone', glsl(postChunk, holdChunk, toneFs), { ...all, uMeter: t(), uSource: t(), uBloom: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
-    this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
+    this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU, this.flash.uniforms, { ...this.glass.own, ...this.glass.film });
     this.scars = new Scars(this.factory);
     this.rafts = new Rafts(this.lightU, this.tex, this.probesU, this.sun.casterUniforms);
     this.glass.shade(this.rafts.shade);
@@ -532,7 +532,7 @@ class ShopRenderer implements Renderer {
         at.fromArray(frame.bodies, o + 1);
         for (const h of l.home) stands = Math.max(stands, 1 - THREE.MathUtils.smoothstep(at.distanceTo(h), 0.03, 0.2));
       }
-      l.plane.value.w = THREE.MathUtils.lerp(H + 1, 0.16, (options.cut?.[l.wall] ?? amount[l.wall]) * stands);
+      l.plane.value.w = THREE.MathUtils.lerp(H + 1, -0.1, (options.cut?.[l.wall] ?? amount[l.wall]) * stands);
     }
     for (const g of Object.keys(amount) as CutGroup[]) {
       const a = options.cut?.[g] ?? amount[g];
@@ -567,7 +567,6 @@ class ShopRenderer implements Renderer {
     if (paused) this.prev = null;
     this.debug.value = options.debug && options.debug !== 'linear' ? DEBUG[options.debug] : 0;
     this.pass.tone.material.uniforms.uLinear!.value = options.debug === 'linear' ? 1 : 0; this.lightU.uHold!.value = options.debug ? 0 : 1;
-    this.marks.update(frame.marks, frame.scars); this.outside?.marks.update(frame.marks, frame.scars);
     for (const c of this.cartons) c.update(frame.folds, frame.world.bodyMeshes);
     this.uploadPoses(frame);
     this.skeletons.update(frame.people, paused);
@@ -617,7 +616,7 @@ class ShopRenderer implements Renderer {
     this.read(r);
     this.pass.composite.run(r, this.hdr);
     clock.mark('glass, dust');
-    if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.shards.glass(), ...lenses, this.rafts.mesh, ...this.street, this.glass.mesh, this.haze.grains]);
+    if (this.debug.value === 0) this.over(this.hdr, [...this.films, ...this.street, this.glass.mesh, ...this.shards.glass(), ...lenses, this.rafts.mesh, this.haze.grains]);
 
     clock.mark('anti-aliasing');
     const [now, last] = this.history;
@@ -691,7 +690,7 @@ class ShopRenderer implements Renderer {
     Object.assign(this.tex.gAlbedo, { value: a }); Object.assign(this.tex.gNormal, { value: n }); Object.assign(this.tex.gMotion, { value: m });
     Object.assign(this.tex.gIndirect, { value: e }); Object.assign(this.tex.gParams, { value: p });
     this.tex.gDepth.value = this.mirrors.depth; this.tex.uAo.value = this.tex.uOcclusion.value = white;
-    this.marks.update(frame.marks, frame.scars); this.outside?.marks.update(frame.marks, frame.scars); this.uploadPoses(frame); this.glass.update(frame, new THREE.Vector3());
+    this.uploadPoses(frame); this.glass.update(frame, new THREE.Vector3());
     for (const c of Object.values(this.factory.cutPlanes)) c.value.set(0, 1, 0, 100);
     for (const l of this.leaning) l.plane.value.w = 100;
     this.aside.whole();
@@ -799,8 +798,10 @@ class ShopRenderer implements Renderer {
 
   private uploadPoses(f: FrameInput): void {
     const w = f.world, p = this.poses, prev = this.prev, bodyKey = (i: number) => `body:${w.bodyMeshes[f.bodies[i * STRIDE.bodies]!]}`;
-    const broke = this.shards.update(f), hurt = this.scars.update(f, this.fixed.filter((b) => b.gbuffer && b.placement.kind === 'static'), (b) => p.batchesOf(bodyKey(b)));
+    const room = this.fixed.filter((b) => b.gbuffer && b.placement.kind === 'static'), hosts = (b: number) => (b < 0 ? room : p.batchesOf(bodyKey(b)));
+    const broke = this.shards.update(f, hosts), hurt = this.scars.update(f, hosts);
     if (broke || hurt) this.batches = [...this.fixed, ...this.shards.batches(), ...this.scars.batches()];
+    for (const m of [this.marks, this.outside?.marks]) m?.update(f.marks, f.scars ?? [], (s, i) => this.scars.drawn(s, i));
     p.begin(this.view.camera.position);
     p.add(f.bodies.length / STRIDE.bodies, bodyKey, f.bodies, prev?.bodies ?? null, STRIDE.bodies, 1, (i) => this.marks.run(i));
     const eye = this.view.camera.position, round = (i: number) => {
@@ -810,7 +811,7 @@ class ShopRenderer implements Renderer {
     p.add(f.rounds.length / STRIDE.rounds, round, f.rounds, prev?.rounds ?? null, STRIDE.rounds, 1, (i) => f.rounds[i * STRIDE.rounds + 8]!);
     this.shards.setBase(p.add(f.shards.length / STRIDE.shards, () => Shards.KEY, f.shards, prev?.shards ?? null, STRIDE.shards, 1, () => 0));
     const scars = this.scars.poses, before = prev?.scars.length === scars.length ? prev.scars : null;
-    this.scars.setBase(p.add(scars.length / 7, () => Scars.KEY, scars, before, 7, 0, () => 0, (i) => Math.max(f.scars![i]!.body, 0)));
+    this.scars.setBase(p.add(scars.length / 7, () => Scars.KEY, scars, before, 7, 0, (i) => this.marks.core(i), (i) => Math.max(f.scars![i]!.body, 0)));
     this.bullets(f);
     // All guns together, because copies of a part are one draw.
     const guns = join(f.guns), row = f.guns.flatMap((g, i) => Array.from({ length: g.length / 7 }, (_, k) => [i, k] as const));

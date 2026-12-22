@@ -13,7 +13,9 @@ export interface Kept {
 }
 
 /** Which views only say what happened since the picture before. */
-const LIGHT = VIEW.indexOf('light'), GLOW = VIEW.indexOf('glow'), EVENTS = VIEW.indexOf('events'), PASSING = [LIGHT, GLOW, EVENTS];
+const LIGHT = VIEW.indexOf('light'), GLOW = VIEW.indexOf('glow'), EVENTS = VIEW.indexOf('events');
+/** What only happens on the way to a picture. */
+export const PASSING: readonly number[] = [LIGHT, GLOW, EVENTS];
 const NONE = new Float32Array(0);
 
 /** Pictures at least this far apart, in base steps, are kept while time runs. */

@@ -1,6 +1,6 @@
 import type { DamageMesh, ScarView, ShardDef } from '../render/frame';
 import { DO, VIEW, type Ask, type Cue, type Deed, type Move, type Reply, type Setup } from './protocol';
-import { Reel, rewound, run, type Kept } from './reel';
+import { PASSING, Reel, rewound, run, type Kept } from './reel';
 
 interface Exports {
   memory: WebAssembly.Memory;
@@ -173,7 +173,7 @@ export class Engine {
 
   /** The same moment again with the skin of the hands. What only happened on the way to it stays. */
   private closer(was: Kept): Kept {
-    const went = [LIGHT, GLOW, EVENTS].map((i) => [i, was.views[i]!.slice()] as const), k = this.take(was.span, false, true, false), views = [...k.views];
+    const went = PASSING.map((i) => [i, was.views[i]!.slice()] as const), k = this.take(was.span, false, true, false), views = [...k.views];
     for (const [i, v] of went) views[i] = v;
     return { ...k, views, overlay: was.overlay };
   }
@@ -353,19 +353,23 @@ class Reader {
   many(n: number): Float32Array { this.i += n; return this.f.slice(this.i - n, this.i); }
   mesh(): DamageMesh {
     const n = this.one();
-    return { positions: this.many(n * 3), normals: this.many(n * 3), layer: this.many(n), amount: this.many(n), index: Uint32Array.from(this.many(this.one() * 3)) };
+    const out = { positions: this.many(n * 3), normals: this.many(n * 3), layer: this.many(n), amount: this.many(n) }, seen = this.many(this.one()), sky = new Uint8Array(seen.length * 3);
+    seen.forEach((v, i) => { sky[i * 3] = v & 255; sky[i * 3 + 1] = (v >> 8) & 255; sky[i * 3 + 2] = v >> 16; });
+    return { ...out, ...(sky.length ? { sky } : {}), index: Uint32Array.from(this.many(this.one() * 3)) };
   }
 }
 
 function readScar(f: Float32Array): ScarView {
-  const r = new Reader(f), material = r.one(), body = r.one(), frame = r.many(12), cut = r.many(r.one() * 2);
-  const back = r.one() ? { frame: r.many(12), cut: r.many(r.one() * 2) } : undefined;
-  return { material, body, frame, cut, ...(back ? { back } : {}), ...r.mesh() };
+  const r = new Reader(f), material = r.one(), body = r.one(), frame = r.many(12);
+  const [seed, radius, pit, lead, powder, ragged, coats] = r.many(7) as unknown as [number, number, number, number, number, number, number];
+  const core = { seed, radius, pit, lead, powder, ragged, strata: r.many(coats * 2) };
+  const through = r.one() === 1, cuts = Array.from({ length: r.one() }, () => ({ frame: r.many(12), deep: r.one(), outline: r.many(r.one() * 2) }));
+  return { material, body, frame, core, through, cuts, ...r.mesh() };
 }
 
 function readShape(f: Float32Array): ShardDef {
   const r = new Reader(f), material = r.one();
-  if (!r.one()) return { material, ...r.mesh() };
+  if (!r.one()) { const mesh = r.mesh(); return r.one() ? { material, ...mesh, from: { body: r.one(), face: r.many(12), lay: r.many(12) } } : { material, ...mesh }; }
   const [centreU, centreV, thick, pitch, strikeU, strikeV, seed] = r.many(7) as unknown as [number, number, number, number, number, number, number];
   return { material, raft: { centreU, centreV, thick, pitch, strikeU, strikeV, seed, outline: r.many(r.one() * 2) } };
 }

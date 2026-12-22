@@ -50,6 +50,9 @@ vec4 diceLight(Dice d, ivec2 c, vec3 at, vec3 dir, vec3 n, float h, vec4 turn, v
     if (abs(n.z) > 0.5) {
       // The rims are crushed to powder.
       float line = 0.00022 + 0.6 * px, k = 0.8 * (1.0 - smoothstep(0.0, line, joint)) * min(0.00035 / line, 1.0);
+      // Beside a joint the crack that slants under the face shuts out what lies behind, or throws light back, by how it leans.
+      vec3 id = hashi(ivec3(c, int(d.seed) + 5)); float slant = smoothstep(0.0016, 0.0, joint) * (0.35 + 0.65 * id.x);
+      near.a *= 1.0 - 0.75 * slant; near.rgb *= 0.55 + 0.9 * id.y;
       near = mix(near, vec4(diceHaze(w, qrot(turn, dir), qrot(turn, n), sun).rgb * 1.6, 0.1), k);
     }
   }
