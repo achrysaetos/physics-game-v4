@@ -423,8 +423,8 @@ impl Shooter {
                     // Come down on it from above and behind.
                     let far = off(&at, &hand).0;
                     // From below it goes round the outside, not through the other hand.
-                    let low = ((at.translation - hand.translation).dot(gun.rotation * V3::Y) / 0.08).clamp(0.0, 1.0);
-                    self.hands[0].goal = Pose::from_parts(at.translation + gun.rotation * (v3(0.02, 1.0, 0.0) * (0.8 * (far - 0.03)).clamp(0.0, 0.05) + V3::X * (num("RX", 0.12) * low)), at.rotation);
+                    let low = (((at.translation - hand.translation).dot(gun.rotation * V3::Y) - 0.07) / 0.05).clamp(0.0, 1.0);
+                    self.hands[0].goal = Pose::from_parts(at.translation + gun.rotation * (v3(0.02, 1.0, 0.0) * (0.8 * (far - 0.03)).clamp(0.0, 0.05) + V3::X * (0.12 * low)), at.rotation);
                     self.hands[0].to = OPEN;
                     if far < 0.05 { self.hands[0].steer(&at, &hand, 7.0, dt); }
                     if far < 0.014 && off(&at, &hand).1 < 0.4 {
@@ -516,7 +516,7 @@ impl Shooter {
             let t = &gun.mech.spec.trigger;
             let (pad, v) = gun.mech.trigger_pad();
             let gone = t.pivot.z + t.pad_r * sin(t.pad_phase) - pad.z;
-            f.force = (9.0e3 * (f.want - gone) + 9.0 * v.z).clamp(0.0, 70.0 * strong);
+            f.force = (9.0e3 * (f.want - gone) + 9.0 * v.z).clamp(0.0, 70.0 * strong / self.order.firm.max(0.05));
             gun.touch.finger = f.force;
         }
         for k in 0..2 { self.pressed[k] += (self.thumb[k] * strong - self.pressed[k]) * (h / 0.03); }
