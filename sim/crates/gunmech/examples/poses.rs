@@ -1,5 +1,5 @@
 //! cargo run --release --example poses -- <scene> <out.json> <ms per frame> : part and round poses of one scene.
-//! Scenes: cycle, last, limp, reload, double.
+//! Scenes: cycle (magazine half full), last (last round, locks open), limp (a hold that jams).
 use gunmech::rig::{Hold, Rig};
 use gunmech::*;
 use glam::{DQuat, DVec3};

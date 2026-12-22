@@ -378,7 +378,8 @@ impl Pistol {
             self.stop(Hit::MagRelease, m, (D::Mag, -1.0), at);
         } else {
             // The body of the magazine holds the catch aside until its window comes level.
-            let reach = 0.0505;
+            let mg = &s.magazine;
+            let reach = (mc.y - mg.origin.y) / mg.axis.y;
             let ramp = ((reach - m) / 0.0025).clamp(0.0, 1.0);
             if m > 0.0 && ramp > 0.0 {
                 let slope = if ramp < 1.0 { mc.overlap / 0.0025 } else { 0.0 };
