@@ -47,6 +47,8 @@ export class Pass {
 
   run(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget | null, layer = 0): void {
     renderer.setRenderTarget(target, layer);
+    // Every pixel is written, but only a clear tells a chip that draws in tiles not to fetch the old ones first.
+    if (this.material.blending === THREE.NoBlending) renderer.clear(true, this.material.depthWrite, false);
     renderer.render(this.scene, triangleCamera);
   }
 }

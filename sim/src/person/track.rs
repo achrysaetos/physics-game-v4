@@ -260,9 +260,6 @@ pub struct Life {
     felt: Vec<([f32; FELT], V3, f64)>,
     /// On the floor, until well up again.
     pub down: bool,
-    /// Not taught to stand with a gun held out: while one is in the hand the stepping controller has the body.
-    pub unarmed: bool,
-    pub asleep: bool,
     /// For how long it has been down.
     lain: f64,
     /// For how long it has had nothing to do there, and how far the muscles have let go.
@@ -283,6 +280,9 @@ pub const GAME: Reach = Reach { gain: 3.0, turn: 3.0, lead: 0.6, ahead: 1.3, asi
 
 /// The same with free arms, which can run.
 pub const FREE: Reach = Reach { ahead: 3.0, ..GAME };
+
+/// The speed aside or backwards of a body thrown off its feet, which does not choose its pace.
+const THROWN: f64 = 1.3;
 
 /// Velocity, facing and crouch.
 pub type Way = ([f64; 2], f64, f64);
@@ -337,19 +337,7 @@ fn heed(p: &Person, w: &World, vel: [f64; 2]) -> [f64; 2] {
 }
 
 impl Life {
-    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, unarmed: false, asleep: false, lain: 0.0, idle: 0.0, slack: 0.0, eased: None, low: 0.0 } }
-
-    /// Wakes or sleeps with what the hands hold. True while asleep.
-    pub fn rests(&mut self, p: &mut Person) -> bool {
-        let to = self.unarmed && p.shooter.as_ref().is_some_and(|s| s.gun.is_some() && !s.stumbles);
-        if to != self.asleep {
-            self.felt.clear();
-            p.balance.reset();
-            p.brace = [1.0; 4];
-            self.asleep = to;
-        }
-        to
-    }
+    pub fn new(net: Arc<Skills>) -> Self { Life { net, felt: vec![], down: false, lain: 0.0, idle: 0.0, slack: 0.0, low: 0.0, eased: None } }
 
     /// The velocity it is after at this moment.
     pub fn going(&self) -> [f64; 2] { self.eased.map_or([0.0; 2], |e| e.0) }
@@ -384,7 +372,9 @@ impl Life {
         let vel = if p.cmd.vel[0].abs() + p.cmd.vel[1].abs() > 0.05 { heed(p, w, p.cmd.vel) } else { [0.0; 2] };
         let high = (s.o[0].y - s.floor) / p.leg;
         self.down = floored(self.down, high);
-        let (vel, heading, crouch) = ease(if busy { &GAME } else { &FREE }, self.eased.unwrap_or(([0.0; 2], *yaw, 0.0)), (vel, p.cmd.heading, p.cmd.crouch), *yaw);
+        let reach = if busy { GAME } else { FREE };
+        let reach = if p.cmd.thrown { Reach { aside: THROWN, ..reach } } else { reach };
+        let (vel, heading, crouch) = ease(&reach, self.eased.unwrap_or(([0.0; 2], *yaw, 0.0)), (vel, p.cmd.heading, p.cmd.crouch), *yaw);
         self.eased = Some(if self.down { ([0.0; 2], *yaw, 0.0) } else { (vel, heading, crouch) });
         // Coming to a stop, the place to stand is wherever that ends.
         if vel != [0.0; 2] { p.cmd.anchor = halt(*root, vel); }

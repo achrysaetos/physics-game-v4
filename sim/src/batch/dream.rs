@@ -6,7 +6,7 @@ use super::nn::*;
 use super::simd::*;
 use super::tape::*;
 use crate::math::{rot_y, v3, yaw_of, Rng, Q as Quat};
-use crate::person::{track::{ease, halt, sink, Way, ACTS, ASK, FELT, NEAR, OUT, SELF}, NAMES};
+use crate::person::{track::{self, ease, halt, sink, Way, ACTS, ASK, FELT, NEAR, OUT, SELF}, NAMES};
 use std::ops::Range;
 
 const A: usize = ACTS;
@@ -542,6 +542,18 @@ fn clean(o: &mut [F], d: &[F], most: f32) {
 fn wrap(a: f64) -> f64 { a.sin().atan2(a.cos()) }
 
 fn axes(t: &mut Tape, cl: &Clips) -> Axes { Axes { rest: t.vals(&cl.rest), inv: t.vals(&cl.scale.iter().map(|x| 1.0 / x).collect::<Vec<_>>()), scale: t.vals(&cl.scale), share: t.vals(&cl.share) } }
+
+/// What `track::asked` makes of being asked to get up.
+fn up(t: &mut Tape, rows: &[&[f32]; L]) -> X {
+    let mut o = [[0f32; ASK]; L];
+    for (o, r) in o.iter_mut().zip(rows) {
+        let mut w = track::Wish { vel: [0.0; 2], heading: 0.0, crouch: 0.0, anchor: [0.0; 2], busy: false, wall: [0.0, 0.0, NEAR], down: true, held: [26, 27].map(|i| r[STILL.start + i] as f64) };
+        w.on_floor(true, crate::math::V3::ZERO, 0.0);
+        track::asked(&w, crate::math::V3::ZERO, 0.0, &mut o[..]);
+    }
+    let x: Vec<F> = (0..ASK).map(|j| { let mut v = F::ZERO; for l in 0..L { v.set(l, o[l][j]); } v }).collect();
+    t.put(&x)
+}
 
 /// A body's own senses and what it knows of itself.
 fn own(t: &mut Tape, ax: &Axes, now: &Body, o: &Body, set: &Set) -> Vec<Seg> {
@@ -1315,6 +1327,8 @@ pub enum Kind {
     Will,
     /// One small network that learned from the will and its body, quick enough for the game.
     One,
+    /// One small network that gets up from the floor. Clips say how in practice, but it never sees them.
+    Riser,
 }
 
 impl Kind {
@@ -1324,7 +1338,7 @@ impl Kind {
     pub fn obeys(self) -> bool { matches!(self, Kind::Will | Kind::One) }
 }
 
-/// Follow, One: the network. Skill: coach, habits, body. Will: will, habits, body.
+/// Follow, One, Riser: the network. Skill: coach, habits, body. Will: will, habits, body.
 pub struct Mind { pub kind: Kind, pub nets: Vec<Net> }
 
 impl Mind {
@@ -1348,14 +1362,15 @@ impl Mind {
     }
     /// The weights file of `person::track::Skills`.
     pub fn export(&self) -> Vec<u8> {
-        assert!(self.kind.obeys());
-        if self.kind == Kind::One { return self.nets[0].export(); }
+        assert!(self.kind.obeys() || self.kind == Kind::Riser);
+        if self.nets.len() == 1 { return self.nets[0].export(); }
         let mut o = b"PGS1".to_vec();
         for n in &self.nets { let b = n.export(); o.extend((b.len() as u32).to_le_bytes()); o.extend(b); }
         o
     }
     /// More senses for the will, unused until it learns to.
     pub fn grow(&mut self) { if self.kind.obeys() { self.nets[0].grow(SELF + ASK); } }
+    pub fn riser(b: &[u8]) -> Self { Mind { kind: Kind::Riser, nets: vec![Net::import(b, 3e7)] } }
     /// Reads what `export` wrote.
     pub fn import(b: &[u8]) -> Self {
         let mut b = b.strip_prefix(b"PGS1").expect("a file of three networks");
@@ -1370,7 +1385,7 @@ impl Mind {
         self.nets[0] = n;
         Mind { kind: Kind::Will, nets: self.nets }
     }
-    pub fn lesson(&self) -> Lesson { match self.kind { Kind::Follow => Lesson::Follow, Kind::Skill => Lesson::Free, Kind::Will | Kind::One => Lesson::Obey } }
+    pub fn lesson(&self) -> Lesson { match self.kind { Kind::Follow => Lesson::Follow, Kind::Skill => Lesson::Free, Kind::Will | Kind::One => Lesson::Obey, Kind::Riser => Lesson::Rise } }
     /// `lr`: for the first network and for the others.
     pub fn learn(&mut self, g: &[Vec<Grad>], lr: [f32; 2]) -> f32 {
         let mut all = 0f32;
@@ -1381,7 +1396,7 @@ impl Mind {
     pub fn load(f: &mut impl std::io::Read) -> Self {
         let mut g = || { let mut b = [0u8; 4]; f.read_exact(&mut b).unwrap(); u32::from_le_bytes(b) };
         let (k, n) = (g(), g());
-        Mind { kind: [Kind::Follow, Kind::Skill, Kind::Will, Kind::One][k as usize], nets: (0..n).map(|_| Net::load(f, 3e7)).collect() }
+        Mind { kind: [Kind::Follow, Kind::Skill, Kind::Will, Kind::One, Kind::Riser][k as usize], nets: (0..n).map(|_| Net::load(f, 3e7)).collect() }
     }
 }
 
@@ -1550,7 +1565,7 @@ impl Worker {
 
     /// Slopes of the miss over `span` dreamt steps.
     pub fn dream(&mut self, w: &World, mind: &Mind, judge: Option<(&Judge, f32)>, guide: &Guide, past: &Past, cl: &Clips, span: usize, push: f64, jolts: f64, share: f32) -> Tally {
-        struct D { set: Set, ax: Axes, f: Vec<Frame>, task: Option<Task>, twitch: Vec<Option<X>>, hold: Hold, kick: Vec<X>, hist: Vec<Body>, all: X, last: Option<X>, parts: Vec<X>, marks: Vec<[usize; 3]>, th: Vec<(X, Thought)>, style: X, looks: Vec<(Vec<Seg>, X, usize, usize)>, sw: Vec<Vec<Seg>>, y: Vec<X>, mid: Vec<(X, X)> }
+        struct D { set: Set, ax: Axes, ask: X, f: Vec<Frame>, task: Option<Task>, twitch: Vec<Option<X>>, hold: Hold, kick: Vec<X>, hist: Vec<Body>, all: X, last: Option<X>, parts: Vec<X>, marks: Vec<[usize; 3]>, th: Vec<(X, Thought)>, style: X, looks: Vec<(Vec<Seg>, X, usize, usize)>, sw: Vec<Vec<Seg>>, y: Vec<X>, mid: Vec<(X, X)> }
         let mut st: Vec<D> = vec![];
         let will = mind.kind.obeys();
         for t in &mut self.tapes {
@@ -1581,14 +1596,14 @@ impl Worker {
             let kick = kicks(t, r, &rows, span, push);
             let all = t.all(0.0, 1);
             let hold = Hold::of(t, cl, &rows, r, span);
-            st.push(D { set, ax, f, task, twitch, hold, kick, hist, all, last: None, parts: vec![], marks: vec![], th: vec![], style: all, looks: vec![], sw: vec![], y: vec![], mid: vec![] });
+            st.push(D { ask: up(t, &rows), set, ax, f, task, twitch, hold, kick, hist, all, last: None, parts: vec![], marks: vec![], th: vec![], style: all, looks: vec![], sw: vec![], y: vec![], mid: vec![] });
         }
         for h in 0..span {
             let mut sees = vec![];
             for (t, d) in self.tapes.iter_mut().zip(&mut st) {
                 if let Some(k) = &mut d.task { k.next(t, &mut self.rng, h, &d.hist[h]); k.follow(t, cl, guide, h, &d.hist[h + DELAY - 1], &d.hist[h + DELAY]); }
                 let m0 = t.mark();
-                sees.push(match &d.task { Some(k) => k.sight(t, &d.ax, &d.hist[h + DELAY], &d.hist[h], &d.set, h), None => sight(t, &d.ax, &d.hist[h + DELAY], &d.hist[h], &d.set, &d.f, h) });
+                sees.push(match &d.task { _ if mind.kind == Kind::Riser => { let mut v = own(t, &d.ax, &d.hist[h + DELAY], &d.hist[h], &d.set); v.push(seg(d.ask, 1.0)); v } Some(k) => k.sight(t, &d.ax, &d.hist[h + DELAY], &d.hist[h], &d.set, h), None => sight(t, &d.ax, &d.hist[h + DELAY], &d.hist[h], &d.set, &d.f, h) });
                 d.marks.push([m0, t.mark(), 0]);
             }
             let th = self.think(mind, h, sees);

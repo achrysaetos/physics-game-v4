@@ -2,18 +2,20 @@
 use gunmech::{AnyMagazine, Magazine, Mechanism, Pistol, Round, Spec};
 use sim::gun;
 use sim::math::*;
-use sim::person::{self, shooter::{self, Act, Order}, *};
+use sim::person::{self, hands::{Solid, FINGERS}, shooter::{self, Act, Order}, *};
 use sim::world::*;
 use std::sync::Arc;
 
 struct Range { w: World, me: usize, g: usize, order: Order }
 
 impl Range {
-    fn new(rounds: usize) -> Self {
+    fn new(rounds: usize) -> Self { Range::with("p01", rounds) }
+
+    fn with(who: &str, rounds: usize) -> Self {
         let mut w = World::new(serde_json::from_str(include_str!("../../spec/materials.json")).unwrap());
         let c = w.mat("concrete");
         w.add_static_box(v3(6.0, 0.1, 6.0), v3(0.0, -0.1, 0.0), Q::IDENTITY, c);
-        let def: PersonDef = serde_json::from_str(include_str!("../../spec/people/p01.json")).unwrap();
+        let def: PersonDef = serde_json::from_slice(&std::fs::read(format!("{}/../spec/people/{who}.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
         let me = person::spawn(&mut w, Arc::new(def), V3::ZERO, 0.0);
         let s = Arc::new(Spec::pistol());
         let mech = Pistol::new(s.clone(), 1).with_magazine(Magazine::loaded(&s, rounds, 1)).with_chambered(Round::live(0.3)).with_hammer_cocked();
@@ -69,6 +71,36 @@ impl Range {
         (a(d).0 - a(t).0, a(d).1 - a(t).1)
     }
 
+    /// Deepest that the flesh of a finger lies in the steel, m, and which finger. The web of the hand folds round the
+    /// tang, and the thumb's root belongs to it.
+    fn deepest(&self) -> (f64, String) {
+        let (w, p) = (&self.w, &self.w.people[self.me]);
+        let g = &w.guns[self.g];
+        let shape = gun::Shape::pistol();
+        let back = g.mech.part_pose(gunmech::Part::Slide).map_or(V3::ZERO, |p| p.0);
+        let solid = |b: &gun::Block, by: V3| Solid { at: Pose::from_parts(b.at.translation + by, b.at.rotation), half: b.half, round: 0.002 };
+        let mut steel: Vec<Solid> = shape.frame[..4].iter().map(|b| solid(b, V3::ZERO)).chain(shape.slide.iter().map(|b| solid(b, back))).collect();
+        steel[1].round = 0.012;
+        let at = g.pose(w);
+        let mut worst = (0.0, String::new());
+        for side in 0..2 {
+            let h = p.def.hand(side);
+            let seg = p.seg[[HAND_L, HAND_R][side]];
+            let hand = at.inverse() * Pose::from_parts(w.origin(seg), w.kin[seg as usize].q);
+            for f in 0..5 {
+                let line = h.finger(f, &p.fingers()[side][f]);
+                for k in if f == 0 { 2 } else { 0 }..3 { for t in [0.2, 0.4, 0.6, 0.8] {
+                    let x = hand.transform_point(h.inside(f, &line, k, if k == 2 { 0.9 * t } else { t }));
+                    for (n, s) in steel.iter().enumerate() {
+                        let deep = h.flesh[f][k].1 - s.gap(x);
+                        if deep > worst.0 { worst = (deep, format!("{} {} bone {k} in block {n}", ["left", "right"][side], FINGERS[f])); }
+                    }
+                } }
+            }
+        }
+        worst
+    }
+
     fn live(&self) -> bool { self.w.guns[self.g].mech.chambered().is_some_and(|r| !r.spent) }
 }
 
@@ -79,6 +111,18 @@ fn holds_the_gun_on_the_target() {
     r.run(2.0, |r| { let (y, q) = r.off(); worst = worst.max(y.abs()).max(q.abs()); });
     println!("never more than {worst:.2} degrees off");
     assert!(worst < 1.2);
+}
+
+#[test]
+fn no_finger_is_inside_the_steel() {
+    for who in ["shooter", "p01", "p02", "p03", "p04", "p05"] {
+        let mut r = Range::with(who, 16);
+        let still = r.deepest();
+        let mut firing = (0.0, String::new());
+        r.shoot(&[0.3, 0.5], 1.0, |r, _| if r.w.tick % 12 == 0 { let d = r.deepest(); if d.0 > firing.0 { firing = d; } });
+        println!("{who}: {:.1} mm {} at rest, {:.1} mm {} while firing", still.0 * 1e3, still.1, firing.0 * 1e3, firing.1);
+        assert!(still.0 < 0.0025 && firing.0 < 0.006, "{who}");
+    }
 }
 
 #[test]
@@ -128,8 +172,12 @@ fn slack_hands_jam_the_gun_and_clear_it() {
 fn a_dropped_gun_lies_on_the_floor_and_does_not_go_off() {
     let mut r = Range::new(16);
     r.ask(Act::Drop);
-    r.run(2.0, |_| {});
     let b = r.w.guns[0].body as usize;
+    let mut top = 0.0f64;
+    // It lands on its muzzle here: the floor stops the slide, and must not throw the gun back up.
+    r.run(2.5, |r| { let k = &r.w.kin[b]; if r.w.time() > 1.7 { top = top.max(k.x.y); } });
+    println!("bounced to {top:.2} m");
+    assert!(top < 0.6);
     println!("lies at {:.3?}", r.w.kin[b].x);
     assert!(r.w.people[r.me].shooter.as_ref().unwrap().gun.is_none());
     assert!(r.w.kin[b].x.y < 0.15 && r.w.kin[b].v.length() < 0.2 && r.w.guns[0].fired == 0);

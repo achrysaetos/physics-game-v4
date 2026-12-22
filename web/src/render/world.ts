@@ -100,13 +100,15 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     b.mesh.frustumCulled = false; batches.push(b);
   }
 
-  const props = new Map(world.room.props.map((p) => [p.mesh, p]));
+  const props = new Map([world.room, ...(world.areas ?? [])].flatMap((r) => r.props.map((p) => [p.mesh, p] as const)));
   const capsuleOf = new Map<string, PropCapsule | null>();
   const leaning: Leaning[] = [], [W, , D] = world.room.size, box = new THREE.Box3(), pose = new THREE.Matrix4();
   /** The wall that every body of this mesh leans on, if there is one. */
   const leans = (mesh: string, parts: readonly THREE.BufferGeometry[]): Leaning | null => {
     const homes = world.room.props.filter((p) => p.mesh === mesh);
     const walls = homes.map((p): CutGroup | null => {
+      // What stands upright by itself stays when the wall behind it goes.
+      if (new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(...p.quat)).y > 0.999) return null;
       box.makeEmpty(); pose.compose(new THREE.Vector3(...p.pos), new THREE.Quaternion(...p.quat), new THREE.Vector3(1, 1, 1));
       for (const g of parts) { const v = g.getAttribute('position'), at = new THREE.Vector3(); for (let i = 0; i < v.count; i++) box.expandByPoint(at.fromBufferAttribute(v, i).applyMatrix4(pose)); }
       if (box.min.y > 0.05 || box.max.y < 0.6) return null;

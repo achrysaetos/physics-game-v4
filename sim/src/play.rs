@@ -1,6 +1,6 @@
 //! A running game: the world, everything that was put into it, and the last ten seconds to go back to.
 //! Rewinding restores a saved world and plays the same input again, so what comes back is what happened.
-use crate::joint::Hold;
+use crate::hand;
 use crate::math::*;
 use crate::person;
 use crate::view::{self, Views};
@@ -30,12 +30,15 @@ pub mod input {
     pub const FETCH: u32 = 10;
     /// person, 1 to help him keep his balance a little, 0 to leave him to himself.
     pub const STEADY: u32 = 11;
-    /// body, point, strength in newtons.
+    /// body, or 0 for the loose thing at the point; point; strength in newtons.
     pub const GRAB: u32 = 6;
-    /// point.
+    /// point to pull it to.
     pub const HAUL: u32 = 7;
+    /// Lets go of what was grabbed or pushed.
     pub const RELEASE: u32 = 8;
-    /// body, point, impulse.
+    /// body, or 0 for the loose thing at the point; point; way to push in the plane of the floor, x and z; strength in newtons.
+    pub const PUSH: u32 = 12;
+    /// body, point, impulse: a blow without a hand, for tests and films.
     pub const SHOVE: u32 = 9;
 }
 
@@ -84,10 +87,11 @@ impl Play {
             if self.world.tick > self.head {
                 self.head = self.world.tick;
                 if self.world.tick % every == 0 {
-                    let mut k = self.world.clone();
-                    k.events.clear();
-                    k.gas.glow.clear();
-                    self.keys.push_back(k);
+                    let w = &mut self.world;
+                    let (events, glow) = (std::mem::take(&mut w.events), std::mem::take(&mut w.gas.glow));
+                    self.keys.push_back(w.clone());
+                    w.events = events;
+                    w.gas.glow = glow;
                     if self.keys.len() > KEYS { self.keys.pop_front(); }
                 }
             }
@@ -124,11 +128,11 @@ fn apply(w: &mut World, i: Input) {
             let moving = |v: [f64; 2]| v[0].abs() + v[1].abs() > 0.05;
             let v = [a[1], a[2]];
             if moving(q.cmd.vel) && !moving(v) { q.cmd.anchor = [c.x, c.z]; }
-            q.cmd = person::Command { vel: v, heading: a[3], crouch: a[4], anchor: q.cmd.anchor };
+            q.cmd = person::Command { vel: v, heading: a[3], crouch: a[4], anchor: q.cmd.anchor, thrown: false };
         }
         input::AIM | input::TRIGGER => {
             let Some(s) = w.people.get_mut(a[0] as usize).and_then(|p| p.shooter.as_mut()) else { return };
-            if i.kind == input::AIM { s.order.target = p; s.order.raise = a[4]; } else { s.order.trigger = a[1] > 0.5; }
+            if i.kind == input::AIM { s.order.target = p; s.order.raise = a[4]; } else if a[1] > 0.5 { s.order.trigger = true; s.finger.tap = false; } else { s.finger.tap = s.order.trigger; }
         }
         input::RELOAD | input::DROP | input::FETCH => {
             let Some(mut s) = w.people.get_mut(a[0] as usize).and_then(|p| p.shooter.take()) else { return };
@@ -137,25 +141,10 @@ fn apply(w: &mut World, i: Input) {
             w.people[a[0] as usize].shooter = Some(s);
         }
         input::STEADY => if let Some(q) = w.people.get_mut(a[0] as usize) { q.steady = (a[1] > 0.5).then(Default::default); },
-        input::GRAB => {
-            let b = a[0] as u32;
-            if b == 0 || b as usize >= w.bodies.len() { return; }
-            w.wake(b);
-            let k = &w.kin[b as usize];
-            let mut t = Hold::new(0, b, p, k.rot.transpose() * (p - k.x), Q::IDENTITY);
-            t.k = 4000.0;
-            t.c = 250.0;
-            t.f_max = a[4];
-            t.t_max = 0.0;
-            w.holds.push(t);
-            w.hand = Some(w.holds.len() as u32 - 1);
-        }
-        input::HAUL => if let Some(h) = w.hand {
-            let b = w.holds[h as usize].b;
-            w.wake(b);
-            w.holds[h as usize].la = v3(a[0], a[1], a[2]);
-        },
-        input::RELEASE => if let Some(h) = w.hand.take() { w.holds[h as usize].alive = false; },
+        input::GRAB => hand::grab(w, a[0] as u32, p, a[4]),
+        input::HAUL => hand::haul(w, v3(a[0], a[1], a[2])),
+        input::PUSH => hand::push(w, a[0] as u32, p, v3(a[4], 0.0, a[5]), a[6]),
+        input::RELEASE => hand::release(w),
         100..=102 => {
             let (kind, speed, gas) = [(failure::Kind::Nine, 360.0, 0.35e-3), (failure::Kind::FiveFiveSix, 900.0, 1.65e-3), (failure::Kind::Buck, 400.0, 1.9e-3)][i.kind as usize - 100];
             let dir = v3(a[4], a[5], a[6]).normalize();

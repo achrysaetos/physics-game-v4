@@ -210,6 +210,9 @@ pub struct Drive { pub eager: f64, pub lead: f64, pub taken: f64 }
 
 pub fn drive(p: &mut Person, w: &World, ch: &Chain, plan: &Plan, l: &Laid, load: &Load, d: Drive) {
     const LAG: f64 = 0.040;
+    /// The torque comes through the same lag and cannot be led without noise, so the arm follows its plan this much
+    /// late, or it would brake after it has arrived.
+    const LATE: f64 = 0.028;
     let tau = ch.torque(p, w, l, &plan.v, &plan.a.map(|a| a * d.eager), load);
     for i in 0..ch.len() {
         let n = ch.joints[i];
@@ -217,7 +220,7 @@ pub fn drive(p: &mut Person, w: &World, ch: &Chain, plan: &Plan, l: &Laid, load:
         let v = plan.v[i] * d.lead;
         let m = &mut p.muscles[n];
         let slow = j.kd + j.damp + j.kp * p.reflex_gain * m.quick;
-        m.over = plan.c[i] + v * LAG;
+        m.over = plan.c[i] + v * (LAG - LATE);
         m.over_w = V3::splat(d.taken);
         m.push = (tau[i] + slow * v) * d.taken;
     }

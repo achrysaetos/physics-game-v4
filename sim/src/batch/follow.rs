@@ -119,6 +119,8 @@ pub struct Task {
     pub wall: f64,
     /// Share of bodies that start as they came to lie after a fall and have to get into a clip that rises.
     pub fallen: f64,
+    /// Chance of being asked to crawl before getting up.
+    pub crawl: f64,
     /// Strength of a body as a share of its own.
     pub zeal: f64,
 }
@@ -256,6 +258,8 @@ pub struct Gym {
     heaps: Vec<Heap>,
     /// Frames of clips that lie on the floor and later stand.
     beds: Vec<(u32, u32)>,
+    /// All of getting up, for someone who has to carry on from somewhere else.
+    ways: Vec<(u32, u32)>,
     fail: Vec<f32>,
     cum: Vec<f32>,
     bins: Vec<(u32, u32)>,
@@ -374,7 +378,7 @@ impl Lane {
         if let Some(h) = &heap { (self.track, self.at) = self.bed(h, g); }
         if g.lesson == Lesson::Rise {
             if heap.is_none() { (self.track, self.at) = loop { let (t, i) = self.pick(g); if g.tracks[t].use_[i] != Use::None && g.tracks[t].f[i].root[1] < 0.75 { break (t, i); } }; }
-            self.crawls = g.tracks[self.track].use_[self.at] == Use::Crawl || self.rng.f() < 0.3;
+            self.crawls = g.tracks[self.track].use_[self.at] == Use::Crawl || self.rng.f() < k.crawl;
         }
         self.size = s.leg as f64 / g.leg;
         self.turn = self.rng.range(-PI, PI);
@@ -479,6 +483,24 @@ impl Lane {
             if d < best.0 { best = (d, (t, i)); }
         }
         (best.1.0 as usize, best.1.1 as usize)
+    }
+
+    /// Nobody goes on with a movement that has gone wrong: they carry on from the one that fits how the body is now.
+    fn resume(&mut self, sn: &Snap, g: &Shared, keep: f64) {
+        let up = rot_y(-yaw_of(sn.pelvis)) * (sn.pelvis * V3::Y);
+        let y = (sn.o[0].y - self.lift) / self.size;
+        let off = |f: &Frame| {
+            let mut d = 4.0 * (d3(f.up) - up).length_squared() + 12.0 * (f.root[1] as f64 - y).powi(2);
+            for k in 0..ACTS { d += ((sn.c[k] - f.c[k]) as f64).powi(2) * g.wj[k]; }
+            d
+        };
+        let mut best = (if keep.is_finite() { keep * off(&g.tracks[self.track].f[self.at]) } else { keep }, None);
+        for &(t, i) in g.ways {
+            let d = off(&g.tracks[t as usize].f[i as usize]);
+            if d < best.0 { best = (d, Some((t as usize, i as usize))); }
+        }
+        self.waited = 0.0;
+        if let Some((t, i)) = best.1 { (self.track, self.at) = (t, i); self.onto(g); }
     }
 
     fn pose(&self, g: &Shared, at: usize) -> Pose {
@@ -730,13 +752,15 @@ impl Lane {
         self.t += 0.02;
         self.since_push += 0.02;
         if g.lesson != Lesson::Obey {
-            if self.off > 0.25 && self.waited < 0.8 && g.tracks[self.track].f[self.at].down() { self.waited += 0.02; } else { self.at += 1; }
+            self.at += 1;
+            self.waited += 0.02;
         }
         let sn = snap(b, l, s);
         self.head = (self.head + 1) % RING;
         let h = self.head;
         self.yaw[h] = track::feel(&sn, &mut self.felt[h]);
         self.root[h] = sn.o[0];
+        if g.lesson != Lesson::Obey && !g.ways.is_empty() && self.off > 0.13 && self.waited > 0.13 && !self.crawls && g.tracks[self.track].f[self.at].down() { self.resume(&sn, g, 0.7); }
         if g.lesson == Lesson::Obey { return self.obeyed(a, b, l, g, &sn); }
         let f = g.tracks[self.track].f[self.at];
         let (mut p, mut yaw) = self.goal(&f);
@@ -788,17 +812,21 @@ impl Lane {
         let drop = p.y - sn.o[0].y > 0.28 * s.leg as f64;
         let head = f.keys[0][1] as f64 * self.size + p.y - sn.o[5].y > 0.45;
         let bad = b.broken(l);
-        let fell = bad || trunk || drop || head;
+        // Still down there is always a way to go on.
+        let again = !bad && (drop || head) && f.down() && !g.ways.is_empty();
+        let fell = !again && (bad || trunk || drop || head);
         for (i, v) in [rew, rj, rk, rr, ro, rv, slip as f64, effort as f64, power as f64, rate as f64, jerk as f64, hit as f64, ek.sqrt(), 1.0].into_iter().enumerate() { self.sum[i] += v as f32; }
         let bin = g.tracks[self.track].bin0 + self.at / BIN;
         if fell { self.failed = Some((bin, true)); return (if bad { 0.0 } else { rew.max(0.0) as f32 }, 1); }
-        if self.at % BIN == 0 { self.failed = Some((bin, false)); }
+        if again { self.failed = Some((bin, true)); self.crawls = false; self.resume(&sn, g, f64::INFINITY); } else if self.at % BIN == 0 { self.failed = Some((bin, false)); }
         if g.lesson == Lesson::Rise {
             let use_ = g.tracks[self.track].use_[self.at];
             // Up on hands and knees the crawling starts, and goes round until it is time to get up.
             if self.crawls && use_ != Use::Crawl && f.root[1] > 0.42 { if g.tracks[self.track].use_[self.at - 1] == Use::Crawl && self.rng.f() < 0.4 { self.crawls = false; } else { self.crawl(g); } }
             let stood = sn.o[0].y > 0.9 * s.leg as f64 * HIP && f.root[1] > 0.9;
-            let over = stood || use_ == Use::None && !self.crawls || self.at + 28 >= g.tracks[self.track].f.len() || self.t > self.end;
+            let use_ = if again { Use::Rise } else { use_ };
+            let over = stood || self.t > self.end;
+            if !over && (use_ == Use::None && !self.crawls || self.at + 28 >= g.tracks[self.track].f.len()) { self.resume(&sn, g, f64::INFINITY); }
             return (rew.max(-0.5) as f32, if stood { 5 } else if over { 2 } else { 0 });
         }
         if self.at + 28 >= g.tracks[self.track].f.len() || self.rng.f() < k.hop * 0.02 { self.hop(g); }
@@ -931,7 +959,7 @@ impl Lane {
     }
 }
 
-struct Shared<'a> { shapes: &'a [Shape], tracks: &'a [Track], task: Task, cum: &'a [f32], bins: &'a [(u32, u32)], wj: [f64; ACTS], leg: f64, lesson: Lesson, aims: &'a Aims, heaps: &'a [Heap], beds: &'a [(u32, u32)] }
+struct Shared<'a> { shapes: &'a [Shape], tracks: &'a [Track], task: Task, cum: &'a [f32], bins: &'a [(u32, u32)], wj: [f64; ACTS], leg: f64, lesson: Lesson, aims: &'a Aims, heaps: &'a [Heap], beds: &'a [(u32, u32)], ways: &'a [(u32, u32)] }
 
 impl Gym {
     pub fn new(n: usize, threads: usize, hz: f64, seed: u64, clips: &[Clip], weight: &[f32], mats: &[crate::body::Material]) -> Self {
@@ -949,13 +977,14 @@ impl Gym {
                 tracks.push(Track { name: c.name.clone(), weight: w, use_: uses(&f), f, bin0 });
             }
         }
+        let ways = tracks.iter().enumerate().flat_map(|(t, tr)| (0..tr.f.len().saturating_sub(40)).filter(|&i| tr.use_[i] == Use::Rise && tr.f[i].root[1] < 0.85).map(move |i| (t as u32, i as u32)).collect::<Vec<_>>()).collect();
         let mut g = Gym {
             blocks: (0..n / L).map(|i| (Batch::new(Rates::at(hz)), (0..L).map(|l| Lane::new(seed.wrapping_mul(7919).wrapping_add((i * L + l) as u64 * 104729))).collect())).collect(),
-            shapes, tracks, task: Task { push: 0.0, vary: 0.3, hurt: 0.0, load: 0.0, effort: 1.0, hop: 0.1, arms: 0.0, aim: 0.0, jolt: 0.0, fell: 0.0, fade: 0.0, wall: 0.0, fallen: 0.0, zeal: 1.0 }, lesson: Lesson::Follow, aims: Aims::default(), threads, heaps: vec![], beds: vec![], fail: vec![0.1; bins.len()], cum: vec![], bins, steps: 0,
+            shapes, tracks, task: Task { push: 0.0, vary: 0.3, hurt: 0.0, load: 0.0, effort: 1.0, hop: 0.1, arms: 0.0, aim: 0.0, jolt: 0.0, fell: 0.0, fade: 0.0, wall: 0.0, fallen: 0.0, crawl: 0.0, zeal: 1.0 }, lesson: Lesson::Follow, aims: Aims::default(), threads, heaps: vec![], beds: vec![], ways, fail: vec![0.1; bins.len()], cum: vec![], bins, steps: 0,
         };
         g.weigh();
-        let (shapes, tracks, task, cum, bins) = (&g.shapes, &g.tracks, g.task, &g.cum, &g.bins);
-        let sh = Shared { shapes, tracks, task, cum, bins, wj: weights(&shapes[0]), leg: shapes[0].leg as f64, lesson: Lesson::Follow, aims: &Aims::default(), heaps: &[], beds: &[] };
+        let (shapes, tracks, task, cum, bins, ways) = (&g.shapes, &g.tracks, g.task, &g.cum, &g.bins, &g.ways);
+        let sh = Shared { shapes, tracks, task, cum, bins, wj: weights(&shapes[0]), leg: shapes[0].leg as f64, lesson: Lesson::Follow, aims: &Aims::default(), heaps: &[], beds: &[], ways };
         for (b, lanes) in g.blocks.iter_mut() { for (l, e) in lanes.iter_mut().enumerate() { e.reset(b, l, &sh); e.end = e.rng.range(0.5, 14.0); } }
         g
     }
@@ -966,7 +995,7 @@ impl Gym {
             let up = tr.f.iter().rposition(|f| f.root[1] > 0.85 && f.up[1] > 0.9).unwrap_or(0);
             (0..up.min(tr.f.len().saturating_sub(60))).step_by(3).filter(|&i| tr.f[i].root[1] < 0.35 && tr.f[i].down()).map(move |i| (t as u32, i as u32)).collect::<Vec<_>>()
         }).collect();
-        let sh = Shared { shapes: &self.shapes, tracks: &self.tracks, task: Task { vary: 0.5, push: 0.0, fallen: 0.0, arms: 0.0, ..self.task }, cum: &self.cum, bins: &self.bins, wj: weights(&self.shapes[0]), leg: self.shapes[0].leg as f64, lesson: Lesson::Follow, aims: &self.aims, heaps: &[], beds: &[] };
+        let sh = Shared { shapes: &self.shapes, tracks: &self.tracks, task: Task { vary: 0.5, push: 0.0, fallen: 0.0, arms: 0.0, ..self.task }, cum: &self.cum, bins: &self.bins, wj: weights(&self.shapes[0]), leg: self.shapes[0].leg as f64, lesson: Lesson::Follow, aims: &self.aims, heaps: &[], beds: &[], ways: &self.ways };
         let sh = &sh;
         let up: Vec<(u32, u32)> = self.tracks.iter().enumerate().flat_map(|(t, tr)| (0..tr.f.len().saturating_sub(30)).step_by(5).filter(|&i| !tr.f[i].down()).map(move |i| (t as u32, i as u32)).collect::<Vec<_>>()).collect();
         let up = &up;
@@ -1028,7 +1057,7 @@ impl Gym {
 
     /// What each body is asked, for `Lesson::Rise`.
     pub fn asks(&self, o: &mut [f32]) {
-        let sh = Shared { shapes: &self.shapes, tracks: &self.tracks, task: self.task, cum: &self.cum, bins: &self.bins, wj: weights(&self.shapes[0]), leg: self.shapes[0].leg as f64, lesson: self.lesson, aims: &self.aims, heaps: &self.heaps, beds: &self.beds };
+        let sh = Shared { shapes: &self.shapes, tracks: &self.tracks, task: self.task, cum: &self.cum, bins: &self.bins, wj: weights(&self.shapes[0]), leg: self.shapes[0].leg as f64, lesson: self.lesson, aims: &self.aims, heaps: &self.heaps, beds: &self.beds, ways: &self.ways };
         for (e, o) in self.blocks.iter().flat_map(|b| &b.1).zip(o.chunks_mut(ASK)) { e.asked(&sh, o); }
     }
 
@@ -1042,7 +1071,7 @@ impl Gym {
 
     /// Everybody takes up this frame of the nth clip.
     pub fn cue(&mut self, n: usize, at: usize) {
-        let sh = Shared { shapes: &self.shapes, tracks: &self.tracks, task: self.task, cum: &[1.0], bins: &[(n as u32, (at / BIN) as u32)], wj: weights(&self.shapes[0]), leg: self.shapes[0].leg as f64, lesson: self.lesson, aims: &self.aims, heaps: &self.heaps, beds: &self.beds };
+        let sh = Shared { shapes: &self.shapes, tracks: &self.tracks, task: self.task, cum: &[1.0], bins: &[(n as u32, (at / BIN) as u32)], wj: weights(&self.shapes[0]), leg: self.shapes[0].leg as f64, lesson: self.lesson, aims: &self.aims, heaps: &self.heaps, beds: &self.beds, ways: &self.ways };
         for (b, lanes) in &mut self.blocks { for (l, e) in lanes.iter_mut().enumerate() { e.reset(b, l, &sh); e.end = 1e9; } }
     }
 
@@ -1061,7 +1090,7 @@ impl Gym {
 
     pub fn step(&mut self, act: &[f32], obs: &mut [f32], pri: &mut [f32], rew: &mut [f32], done: &mut [u8], last: &mut [f32], info: &mut [f32], state: &mut [f32]) {
         let per = self.blocks.len().div_ceil(self.threads);
-        let sh = Shared { shapes: &self.shapes, tracks: &self.tracks, task: self.task, cum: &self.cum, bins: &self.bins, wj: weights(&self.shapes[0]), leg: self.shapes[0].leg as f64, lesson: self.lesson, aims: &self.aims, heaps: &self.heaps, beds: &self.beds };
+        let sh = Shared { shapes: &self.shapes, tracks: &self.tracks, task: self.task, cum: &self.cum, bins: &self.bins, wj: weights(&self.shapes[0]), leg: self.shapes[0].leg as f64, lesson: self.lesson, aims: &self.aims, heaps: &self.heaps, beds: &self.beds, ways: &self.ways };
         let sh = &sh;
         std::thread::scope(|sc| {
             let k = per * L;
@@ -1111,7 +1140,7 @@ impl Gym {
     }
 
     pub fn observe(&mut self, obs: &mut [f32], pri: &mut [f32]) {
-        let sh = Shared { shapes: &self.shapes, tracks: &self.tracks, task: self.task, cum: &self.cum, bins: &self.bins, wj: weights(&self.shapes[0]), leg: self.shapes[0].leg as f64, lesson: self.lesson, aims: &self.aims, heaps: &self.heaps, beds: &self.beds };
+        let sh = Shared { shapes: &self.shapes, tracks: &self.tracks, task: self.task, cum: &self.cum, bins: &self.bins, wj: weights(&self.shapes[0]), leg: self.shapes[0].leg as f64, lesson: self.lesson, aims: &self.aims, heaps: &self.heaps, beds: &self.beds, ways: &self.ways };
         for (i, (b, lanes)) in self.blocks.iter_mut().enumerate() { for (l, e) in lanes.iter_mut().enumerate() {
             let i = i * L + l;
             e.observe(b, l, &sh, &mut obs[i * OBS..(i + 1) * OBS], &mut pri[i * PRI..(i + 1) * PRI]);

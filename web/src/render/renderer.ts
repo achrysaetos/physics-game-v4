@@ -30,7 +30,7 @@ import { STRIDE } from './frame';
 
 import { Air } from './air';
 import { Blood } from './blood';
-import { GpuClock } from './clock';
+import { GpuClock, Pace } from './clock';
 import { Flash } from './flash';
 import { Glass } from './glass';
 import { Lenses } from './lenses';
@@ -47,7 +47,7 @@ import { Occluders } from './occluders';
 import { foldWeights, Skeletons } from './people';
 import { Drapery } from './soft/hang';
 import { PoseTable } from './poses';
-import { TexturePress } from './press';
+import { TexturePress, type Packing } from './press';
 import { SunShadow, draw } from './sun';
 import { clearFilm, Kind, SurfaceFactory, type Batch } from './surfaces';
 import { FINEST, Governor, PICTURE, sharpness, TIERS, type Tier } from './quality';
@@ -72,12 +72,16 @@ export interface Renderer {
   readonly loading: Promise<void>;
   /** GPU time by section, where the browser has a timer. */
   readonly clock: GpuClock;
+  readonly pace: Pace;
   readonly three: THREE.WebGLRenderer;
   readonly state: PictureState;
   /** Draws the moments in turn, `count` pictures at one level of quality, waiting for the GPU after each. With `split`, after every part of it. Milliseconds. */
   time(moments: readonly FrameInput[], camera: CameraState, level: number, count: number, split?: boolean): Timing;
+  /** Draws the shapes of the last picture again in ways that leave something out, to tell what they cost: `asked` on this thread, `done` with the GPU. Milliseconds. */
+  dissect(count: number): { name: string; asked: number; done: number }[];
 }
-export interface Timing extends PictureState { whole: number[]; parts: Map<string, number> }
+/** `flow` is what a picture takes when the next is begun without waiting, as in play. */
+export interface Timing extends PictureState { whole: number[]; flow: number; parts: Map<string, number> }
 /** What the last picture was made of. */
 export interface PictureState { /** Index into `TIERS`. */ level: number; width: number; height: number; draws: number; triangles: number; packed: boolean }
 
@@ -92,15 +96,15 @@ const SPHERE = new THREE.Sphere();
 const DEBUG: Record<Exclude<DebugView, 'linear'>, number> = { albedo: 1, normal: 2, rough: 3, irradiance: 4, ao: 5, sun: 6, ssr: 7, velocity: 9, air: 10, flash: 11 };
 
 export interface RendererSetup {
-  /** false keeps pictures as they came, for machines where packing them takes longer than drawing them. */
-  compress?: boolean;
-  /** GPU milliseconds a frame may cost. The renderer then picks the finest quality that stays inside. Left out, it is always the finest. */
+  /** 'none' keeps pictures as they came, for machines where packing them takes longer than drawing them. */
+  compress?: Packing;
+  /** Milliseconds from one picture to the next. The renderer then picks the finest quality that keeps up. Left out, it is always the finest. */
   budget?: number;
   /** false skips the hidden first run that builds every shader, for tools that only want a still. */
   rehearse?: boolean;
 }
 export function createRenderer(canvas: HTMLCanvasElement, assetsBase: string, setup: RendererSetup = {}): Renderer {
-  return new ShopRenderer(canvas, assetsBase, setup.compress ?? true, setup.budget, setup.rehearse ?? true);
+  return new ShopRenderer(canvas, assetsBase, setup.compress ?? 'pack', setup.budget, setup.rehearse ?? true);
 }
 
 /** Noise as grain has it: each speck a little over a pixel wide. The mean of four throws, so it falls off like a bell. */
@@ -186,6 +190,7 @@ class ShopRenderer implements Renderer {
   private mirrorsDirty = true;
 
   readonly clock: GpuClock;
+  readonly pace: Pace;
   private readonly governor: Governor | null;
   private most = 1; private screen = 1; private pixels: number = PICTURE.full;
   private lastFrame = 0;
@@ -193,7 +198,7 @@ class ShopRenderer implements Renderer {
   /** Everything is on the GPU. Until then the canvas stays black. */
   private open = false;
 
-  constructor(canvas: HTMLCanvasElement, private readonly assetsBase: string, compress: boolean, budget: number | undefined, private readonly rehearses: boolean) {
+  constructor(canvas: HTMLCanvasElement, private readonly assetsBase: string, compress: Packing, private readonly budget: number | undefined, private readonly rehearses: boolean) {
     const r = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
     r.autoClear = false;
     r.sortObjects = false;
@@ -202,6 +207,7 @@ class ShopRenderer implements Renderer {
     r.setClearColor(0x000000, 0);
     this.three = r;
     this.clock = new GpuClock(r);
+    this.pace = new Pace(r);
     this.governor = budget ? new Governor(budget) : null;
     this.press = new TexturePress(r, compress);
     this.scene.matrixWorldAutoUpdate = this.overlay.matrixWorldAutoUpdate = false;
@@ -243,7 +249,7 @@ class ShopRenderer implements Renderer {
       up: new Pass('bloom-up', glsl(bloomUpFs), { ...all, uSource: t(), uWeight: u(0.5) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
       around: new Pass('around', glsl(airborneChunk, aroundFs), { ...all, ...this.tex, ...this.veil.drawn, uSource: t() }),
       meter: new Pass('meter', glsl(holdChunk, meterFs), { uAround: t(), uWas: t(), uEase: u(1) }),
-      tone: new Pass('tone', glsl(postChunk, holdChunk, airborneChunk, toneFs), { ...all, uMeter: t(), ...this.tex, ...this.veil.drawn, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
+      tone: new Pass('tone', glsl(postChunk, holdChunk, airborneChunk, toneFs), { ...all, uMeter: t(), uSeen: t(), uNear: t(), uTiles: t(), uBlurs: u(new THREE.Vector2()), ...this.tex, ...this.veil.drawn, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
     this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
@@ -306,7 +312,7 @@ class ShopRenderer implements Renderer {
   /** Once a frame while playing: the render scale follows what the last frames cost. */
   private keepUp(): void {
     const now = performance.now();
-    if (this.lastFrame) this.governor!.frame(now - this.lastFrame, this.clock.total);
+    if (this.lastFrame) this.governor!.frame(now - this.lastFrame, this.pace.took);
     this.lastFrame = now;
     this.retier();
   }
@@ -328,10 +334,44 @@ class ShopRenderer implements Renderer {
       whole.push(performance.now() - from);
       for (const [name, ms] of clock.spent) if (name !== 'frame') parts.set(name, [...(parts.get(name) ?? []), ms]);
     }
-    const state = this.state;
     clock.blocking = false; clock.spent.clear();
+    const from = performance.now();
+    for (let k = 0; k < count; k++) this.render({ ...moments[k % moments.length]!, time: this.lastTime + 1 / 60 }, camera);
+    clock.drain();
+    const flow = (performance.now() - from) / count, state = this.state;
     this.mode = 'play'; this.fixedTier = null; this.retier(); this.lastFrame = 0;
-    return { ...state, whole, parts: new Map([...parts].map(([name, ms]) => [name, ms.sort((a, b) => a - b)[ms.length >> 1]!])) };
+    return { ...state, whole, flow, parts: new Map([...parts].map(([name, ms]) => [name, ms.sort((a, b) => a - b)[ms.length >> 1]!])) };
+  }
+
+  dissect(count: number): { name: string; asked: number; done: number }[] {
+    const r = this.three, whole = this.batches.map((b) => ({ b, g: b.mesh.geometry, level: b.level, range: { ...b.mesh.geometry.drawRange } }));
+    const seen = (batches = this.batches) => draw(r, this.scene, this.view.camera, this.g, batches, (b) => b.gbuffer, true);
+    const sparse = (work: () => void) => {
+      for (const { b, g, level } of whole) if (level) b.level = { ...level, count: 3 }; else g.setDrawRange(0, 3);
+      work();
+      for (const { b, g, level, range } of whole) if (level) b.level = level; else g.setDrawRange(range.start, range.count);
+    };
+    const ways: [string, () => void][] = [
+      ['nothing', () => undefined],
+      ['seen', () => seen()],
+      ['seen, one pixel', () => { this.g.viewport.set(0, 0, 1, 1); seen(); this.g.viewport.set(0, 0, this.w, this.h); }],
+      ['seen, a triangle a draw', () => sparse(seen)],
+      ['seen, people', () => seen(this.batches.filter((b) => b.placement.kind === 'skinned'))],
+      ['seen, room', () => seen(this.batches.filter((b) => b.placement.kind === 'static'))],
+      ['seen, things', () => seen(this.batches.filter((b) => b.placement.kind === 'instanced' || b.placement.kind === 'slotted'))],
+      ['sun map', () => this.sun.render(r, this.batches, this.marks.holes)],
+      ['sun map, nothing moving', () => this.sun.render(r, this.batches.filter((b) => this.sun.holds(b)), this.marks.holes)],
+      ['sun map, a triangle a draw', () => sparse(() => this.sun.render(r, this.batches, this.marks.holes))],
+    ];
+    return ways.map(([name, work]) => {
+      const asked: number[] = [], done: number[] = [];
+      for (let k = 0; k < count + 1; k++) {
+        this.clock.drain(); const from = performance.now(); work(); const mid = performance.now(); this.clock.drain();
+        if (k) { asked.push(mid - from); done.push(performance.now() - from); }
+      }
+      const middle = (ms: number[]) => ms.sort((a, b) => a - b)[ms.length >> 1]!;
+      return { name, asked: middle(asked), done: middle(done) };
+    });
   }
 
   private retier(): void {
@@ -542,6 +582,7 @@ class ShopRenderer implements Renderer {
     clock.mark('lens');
     this.post(now.textures[1]!, paused ? 0 : shutter);
     clock.end();
+    if (this.governor && this.mode === 'play') this.pace.watch(this.lastFrame);
     if (options.overlay) this.physics.draw(r, options.overlay);
     if (options.perf) this.meter.show(r, this.w, this.h, clock.spent); else this.meter.hide();
     this.reset = false;
@@ -565,12 +606,14 @@ class ShopRenderer implements Renderer {
     if (this.governor) {
       const time = () => {
         this.retier();
+        const run = (n: number) => { const from = performance.now(); for (let k = 0; k < n; k++) this.render(play.frames.at(-1)!, play.camera); this.clock.drain(); return (performance.now() - from) / n; };
         // The first frame of a new size also pays for its textures.
-        const times = [0, 1, 2, 3].map(() => { this.clock.drain(); const from = performance.now(); this.render(play.frames.at(-1)!, play.camera); this.clock.drain(); return performance.now() - from; });
-        return Math.min(...times.slice(1));
+        run(1); const one = run(1);
+        // As in play, the next picture is begun while the GPU is still at the last.
+        return one > this.budget! * 3 ? one : run(8);
       };
       this.governor.try(time);
-      if (this.governor.strained && this.screen > 1) { this.pixels = PICTURE.small; this.resize(this.pageW, this.pageH, this.most, this.screen); this.governor.try(time); }
+      if (this.governor.strained && this.screen > 1) { this.pixels = PICTURE.small; this.sun.shrink(); this.resize(this.pageW, this.pageH, this.most, this.screen); this.governor.try(time); }
       this.retier();
     }
     this.world = world; this.open = false; this.mode = 'play';
@@ -636,16 +679,19 @@ class ShopRenderer implements Renderer {
     const r = this.three, d = this.pass.down.material.uniforms, up = this.pass.up.material.uniforms, t = this.pass.tone.material.uniforms;
     const [a, b] = this.picture;
     let now = seen, last = a;
+    const blurs = (t.uBlurs!.value as THREE.Vector2).set(0, 0);
+    t.uSeen!.value = seen; t.uNear!.value = this.near.texture; t.uTiles!.value = this.tiles[1].texture;
     const into = (p: Pass) => { last = last === a ? b : a; p.material.uniforms.uSource!.value = now; p.run(r, last); now = last.texture; };
     if (this.debug.value === 0) {
       const lens = this.haze.lens.uLens!.value as number, focus = this.view.focus;
       const most = Math.min(40, lens * Math.max(Math.abs(1 - focus / this.view.near), Math.abs(1 - focus / this.view.far)));
       if (most > 0.8) {
         const n = this.pass.near.material.uniforms;
-        n.uSource!.value = now; this.pass.near.run(r, this.near);
+        blurs.x = 1; n.uSource!.value = now; this.pass.near.run(r, this.near);
         this.pass.dof.material.uniforms.uNear!.value = this.near.texture; into(this.pass.dof);
       }
       if (shutter > 0) {
+        blurs.y = 1;
         const q = this.pass.tiles.material.uniforms, m = this.pass.motion.material.uniforms;
         q.uShutter!.value = m.uShutter!.value = shutter;
         q.uSource!.value = this.tex.gMotion.value; q.uStage!.value = 0; this.pass.tiles.run(r, this.tiles[0]);
@@ -687,7 +733,11 @@ class ShopRenderer implements Renderer {
         if (b.placement.kind === 'static') { if (!g.boundingSphere) g.computeBoundingSphere(); s = SPHERE.copy(g.boundingSphere!).applyMatrix4(b.mesh.matrixWorld); }
         near = s ? s.center.distanceTo(eye) - s.radius : 0; wide = s?.radius ?? 0;
       }
-      if (b.level) b.level = pickLevel(levelsOf(g)!, 0.25 * detail * pixel * Math.max(near, 0));
+      if (b.level) {
+        if (!g.boundingSphere) g.computeBoundingSphere();
+        const far = pixel * Math.max(near, 0);
+        b.level = pickLevel(levelsOf(g)!, 0.25 * detail * far, Math.PI * (g.boundingSphere!.radius / (detail * far + 1e-9)) ** 2);
+      }
       // Near things hide what is behind them; the shell of the room hides nothing.
       b.turn = wide > BROAD ? 1e3 : near;
     }

@@ -2,6 +2,7 @@
  * What the renderer reads each frame. The layouts are the ones in docs/CONTRACTS.md.
  * Every Float32Array holds exactly `count * stride` numbers and is only read during `render()`.
  */
+import type { Area } from '../world/area';
 
 export const SEGMENTS = [
   'pelvis', 'abdomen', 'thorax', 'chest', 'neck', 'head',
@@ -47,7 +48,7 @@ export const EVENT = {
 export interface PersonView {
   /** 22 x 7: joint centre xyz, rotation from rest xyzw. */
   bones: Float32Array;
-  /** Bend in radians of the three joints of thumb, index, middle, ring and little finger, left hand, then right: 30. */
+  /** For thumb, index, middle, ring and little finger, left hand, then right: bend of the three joints and swing of the root to the side, radians. 40. */
   fingers: Float32Array;
   /** lids, jaw, grimace, gaze yaw, gaze pitch, pallor, brow_knit, brow_raise, squint, snarl, mouth_stretch. */
   face: Float32Array;
@@ -152,6 +153,8 @@ export type ShardDef = { material: number } & (DamageMesh | { raft: Raft });
 export interface WorldDefs {
   materials: readonly { id: string }[];
   room: RoomSpec;
+  /** Places loaded beside the shop. Their panes and props are numbered on from the shop's, area by area. */
+  areas?: readonly Area[];
   /** `bodies[].def` to a node name in props.glb. */
   bodyMeshes: readonly string[];
   /** `people[i]` to the id of its GLB. */
