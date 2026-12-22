@@ -1,8 +1,8 @@
 //! Fire and pump, and print what the parts did.
 //! cargo run --release --example shotgun -- [what] [depth mm] [seconds back] [force N] [ms per line] [shells] [seed]
 //! what: cycle, dry (nothing in the chamber), load (a shell through the port)
-use glam::{DQuat, DVec3};
-use gunmech::rig::{Hold, Pump, Rig, Stroke};
+use glam::DVec3;
+use gunmech::rig::{Hold, Pump, Rig, Stroke, Thumb};
 use gunmech::*;
 use std::sync::Arc;
 
@@ -20,21 +20,17 @@ fn main() {
     let mut pump = Pump::new(DVec3::new(0.0, -0.031, 0.2), most);
     rig.run(0.05, |r, _, _| pump.step(r));
     let load = what == "load";
+    let thumb = Thumb::new(s.clone(), 0.25, 60.0);
     if load {
-        let rot = DQuat::from_rotation_x(-0.28);
-        let nose = DVec3::new(0.0, -0.052, -0.02);
-        println!("taken {}", rig.gun.offer_round(Round::live(0.9), nose - rot * DVec3::Z * s.cartridge.length, rot, DVec3::Z * 0.2));
+        let (at, rot) = thumb.start();
+        println!("taken {}", rig.gun.offer_round(Round::live(0.9), at, rot, DVec3::Z * 0.2));
     }
     let stroke = Stroke { back, forward: back * 1.1, depth, ..Stroke::PRACTISED };
     let mut k = 0;
     rig.run(stroke.seconds() + 0.15, |r, o, t| {
         let (f, _) = r.gun.worked();
         if load {
-            r.touch.magazine = r.gun.round_in_port().map_or(DVec3::ZERO, |(p, q, v)| {
-                // The thumb follows the shell up and into the tube.
-                let dir = if p.z > -0.075 { DVec3::Z } else { q * DVec3::Z };
-                dir * (120.0 * (0.25 - v.dot(dir))).clamp(0.0, 40.0) + DVec3::Y * ((-0.036 - p.y).clamp(-0.01, 0.01) * 1500.0 - 8.0 * v.y)
-            });
+            (r.touch.magazine, r.touch.tilt) = r.gun.round_in_port().map_or((DVec3::ZERO, 0.0), |c| thumb.push(&c));
         } else {
             r.finger.want = if t < 0.06 { (t * 0.12).min(0.0060) } else { 0.0 };
             pump.want = Some(stroke.want(t - 0.05));

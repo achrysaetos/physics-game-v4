@@ -13,8 +13,12 @@ fn state(g: &Shotgun) -> String {
 /// Shots before something went wrong, what it was, and the hulls' velocities.
 fn string(s: &Arc<ShotgunSpec>, seed: u64, back: f64, depth: f64, shells: usize) -> (usize, Option<String>, Vec<DVec3>) {
     let gun = Shotgun::new(s.clone(), seed).with_shells(shells, seed).with_hammer_cocked().with_chambered(Round::live(0.3));
-    let hold = [Hold::SHOULDER, Hold::HIP][seed as usize % 2];
+    let hold = match std::env::var("HOLD").as_deref() { Ok("relaxed") => Hold::RELAXED, _ => [Hold::SHOULDER, Hold::HIP][seed as usize % 2] };
     let mut rig = Rig::new(gun, hold);
+    // GRAVITY=<muzzle up, degrees>,<canted to the right, degrees>
+    let lean: Vec<f64> = std::env::var("GRAVITY").map_or(vec![0.0, 0.0], |v| v.split(',').map(|x| x.parse::<f64>().unwrap().to_radians()).collect());
+    let (up, cant) = (lean[0], lean[1]);
+    rig.gravity = DVec3::new(-cant.sin() * up.cos(), -cant.cos() * up.cos(), -up.sin()) * 9.81;
     let mut pump = Pump::new(DVec3::new(0.0, -0.031, 0.2), 140.0);
     rig.run(0.03, |r, _, _| pump.step(r));
     let mut v = Vec::new();

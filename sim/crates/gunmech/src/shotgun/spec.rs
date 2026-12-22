@@ -22,7 +22,7 @@ section!(Safety { mass, travel, free, detent, play } vec { at });
 section!(FiringPin { mass, length, travel, rest, blocked, spring0, rate });
 section!(Ejector { r, mass, travel, spring0, rate, friction } vec { tip });
 section!(Port { z_rear, z_front, y_low, y_high, x_in, x_out, x_left });
-section!(Loading { z_rear, post, half_width, floor });
+section!(Loading { z_rear, post, half_width, floor, rub });
 
 #[derive(Clone, Debug)]
 pub struct ShotgunSpec {

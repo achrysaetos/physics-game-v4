@@ -9,7 +9,7 @@ mod tube;
 pub use spec::{ShotgunSpec, SHOTGUN_JSON};
 
 use crate::cart::{at_x, p2, pitch, turn, zy, Cart, Hook, Rail, Round};
-use crate::core::{lever, slider, Coord, Core, Inputs, Output, Row, Side, Works};
+use crate::core::{lever, slider, Coord, Core, Inputs, Loose, Output, Row, Side, Works};
 use crate::events::{Event, Part};
 use crate::magazine::{Accumulator, MassProps};
 use crate::shot::Shot;
@@ -216,11 +216,12 @@ impl Shotgun {
         true
     }
 
-    /// The shell a hand is pushing into the port: head, rotation, velocity of its centre against the frame.
-    pub fn round_in_port(&self) -> Option<(DVec3, DQuat, DVec3)> {
+    /// The shell a hand is pushing into the port, as it moves against the frame. `Inputs::magazine` pushes at its
+    /// centre and `Inputs::tilt` turns it.
+    pub fn round_in_port(&self) -> Option<Loose<Round>> {
         self.loose.iter().flatten().find(|c| c.rail == Rail::Under).map(|c| {
-            let (p, q) = c.pose();
-            (p, q, at_x(0.0, c.v))
+            let (pos, rot) = c.pose();
+            Loose { what: c.round, pos, rot, vel: at_x(0.0, c.v), ang: DVec3::NEG_X * c.w }
         })
     }
 
@@ -483,10 +484,12 @@ impl Works<N> for Shotgun {
             k.add(D::Safety, inp.decocker);
             k.external(s.safety.at, DVec3::X * inp.decocker);
         }
-        if inp.magazine != DVec3::ZERO {
+        if inp.magazine != DVec3::ZERO || inp.tilt != 0.0 {
             if let Some(c) = self.loose.iter_mut().flatten().find(|c| c.rail == Rail::Under && c.fly.is_none()) {
-                c.push(c.head(), zy(inp.magazine));
-                self.k.external(at_x(c.x, c.head()), inp.magazine);
+                c.push(c.c, zy(inp.magazine));
+                c.t += inp.tilt;
+                self.k.external(at_x(c.x, c.c), inp.magazine);
+                self.k.ext.1 -= DVec3::X * inp.tilt;
             }
         }
     }

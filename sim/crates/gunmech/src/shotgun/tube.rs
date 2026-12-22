@@ -94,7 +94,8 @@ impl Shotgun {
             }
         }
         // Pushed in past the latch it is the first one, and what was first goes ahead of it.
-        let inside = |c: &Cart| c.fly.is_none() && c.head().x >= s.latch.z && (c.head().y - s.tube.y).abs() < 0.004;
+        let limit = self.top.map_or(f64::MAX, |t| t.head().x + 0.003);
+        let inside = |c: &Cart| c.fly.is_none() && c.head().x >= s.latch.z && (c.head().y - s.tube.y).abs() < 0.004 && c.head().x + c.len(ck) < limit;
         let Some(i) = self.loose.iter().position(|c| c.as_ref().is_some_and(inside)) else { return };
         if let Some(old) = self.top {
             if self.n == MAX {

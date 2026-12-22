@@ -3,14 +3,14 @@
   "name": "12 gauge pump shotgun, tube magazine, twin action bars",
   "units": "SI. Gun axes: +Z muzzle, +Y up, +X left. Origin on the bore axis at the bolt face with the bolt locked. Angles are radians.",
   "forend": {
-    "mass": 0.40, "com": [0, -0.030, 0.155], "travel": 0.098, "friction": 2.4, "slack": 0.00035
+    "mass": 0.40, "com": [0, -0.030, 0.155], "travel": 0.098, "friction": 12, "slack": 0.00035
   },
   "carrier": {
-    "mass": 0.07, "com": [0, -0.017, -0.082], "z_front": -0.064, "z_rear": -0.0985, "belly": -0.0205, "friction": 0.8
+    "mass": 0.07, "com": [0, -0.017, -0.082], "z_front": -0.064, "z_rear": -0.0985, "belly": -0.0205, "friction": 2.2
   },
   "bolt": {
     "mass": 0.198, "com": [0, 0.0005, -0.05], "z_rear": -0.1, "top": 0.012, "belly": -0.012, "half_width": 0.0117, "home": 0.0001,
-    "friction": 1.2, "friction_mu": 0.1, "undercut": 0.6
+    "friction": 3.4, "friction_mu": 0.1, "undercut": 0.6
   },
   "lock": {
     "mass": 0.040, "z": -0.036, "drop": 0.0034, "bite": 0.003, "gap": 5e-05, "free": 0.0009, "start": 0.0016, "end": 0.0063, "stop": 0.007,
@@ -82,7 +82,7 @@
     "z_rear": -0.0885, "z_front": -0.0035, "y_low": -0.0142, "y_high": 0.0150, "x_in": -0.0148, "x_out": -0.0172, "x_left": 0.0122
   },
   "loading": {
-    "z_rear": -0.0732, "post": -0.015, "half_width": 0.0125, "floor": -0.0455
+    "z_rear": -0.0732, "post": -0.015, "half_width": 0.0125, "floor": -0.0455, "rub": 1.4
   },
   "cartridge": {
     "bullet_mass": 0.0340, "case_mass": 0.0085, "powder_mass": 0.0021, "length": 0.058, "case_length": 0.0695, "rim_r": 0.01115,

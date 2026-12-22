@@ -1,9 +1,12 @@
 //! A gun held by a simple hand, for tests, strips and tuning without the full world.
 //! `Rig::step` is also the reference for how a rigid-body world drives a gun.
 
-use crate::core::{Inputs, Output, DT};
+use crate::cart::Round;
+use crate::core::{Inputs, Loose, Output, DT};
 use crate::guns::Mechanism;
+use crate::shotgun::ShotgunSpec;
 use glam::{DMat3, DQuat, DVec3};
+use std::sync::Arc;
 
 /// Hand flesh between grip and hand, and an arm behind the hand.
 #[derive(Clone, Copy, Debug)]
@@ -205,5 +208,56 @@ impl Stroke {
         } else {
             -self.depth + (home + self.depth) * ease((t - self.back - self.dwell) / self.forward)
         }
+    }
+}
+
+/// A hand that feeds a shell through the loading port: nose up under the lifter, level into the tube, home.
+#[derive(Clone, Debug)]
+pub struct Thumb {
+    /// How fast it pushes, m/s, and the most force, N.
+    pub speed: f64,
+    pub most: f64,
+    spec: Arc<ShotgunSpec>,
+}
+
+impl Thumb {
+    const STEEP: f64 = 0.32;
+
+    pub fn new(spec: Arc<ShotgunSpec>, speed: f64, most: f64) -> Thumb {
+        Thumb { speed, most, spec }
+    }
+
+    /// Where the nose of the shell goes when it is this far along the gun, and how steep the shell stands.
+    fn path(&self, z: f64) -> (f64, f64) {
+        let (t, ck) = (&self.spec.tube, &self.spec.cartridge);
+        let inside = z - t.mouth_z;
+        let play = 0.8 * 2.0 * (t.r - ck.body_r);
+        let steep = if inside > 0.0 { (play / inside).min(Thumb::STEEP) } else { Thumb::STEEP };
+        let entry = t.y - t.r + ck.body_r / libm::cos(steep) + 0.0004;
+        let rise = ((z + 0.020) / 0.004).clamp(0.0, 1.0);
+        let level = entry + inside.max(0.0) * libm::tan(steep);
+        (level - (1.0 - rise) * 0.0215, steep)
+    }
+
+    /// Head and rotation of a shell at the mouth of the port.
+    pub fn start(&self) -> (DVec3, DQuat) {
+        let (y, steep) = self.path(-0.020);
+        let rot = DQuat::from_rotation_x(-steep);
+        (DVec3::new(0.0, y, -0.020) - rot * DVec3::Z * self.spec.cartridge.length, rot)
+    }
+
+    /// Force and nose-up torque on the shell in the port.
+    pub fn push(&self, c: &Loose<Round>) -> (DVec3, f64) {
+        let ck = &self.spec.cartridge;
+        let fwd = c.rot * DVec3::Z;
+        let nose = c.pos + fwd * ck.length;
+        let (y, steep) = self.path(nose.z);
+        let low = (y - (ck.length - ck.com_live) * libm::sin(steep)) - (c.pos.y + fwd.y * ck.com_live);
+        let tilt = 8.0 * (steep - libm::asin(fwd.y)) + 0.02 * c.ang.x;
+        let up = 4000.0 * low - 12.0 * c.vel.y;
+        // It waits for the nose to rise in front of the tube.
+        let ahead = if nose.z > -0.016 && nose.y < y - 0.0015 { 0.0 } else { self.speed };
+        let push = 400.0 * (ahead - c.vel.z);
+        (DVec3::new(0.0, up.clamp(-30.0, 30.0), push.clamp(-10.0, self.most)), tilt.clamp(-0.6, 0.6))
     }
 }

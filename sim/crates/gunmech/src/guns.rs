@@ -2,7 +2,7 @@
 
 use crate::carbine::{Carbine, CarbineMagazine, CarbineSpec, CARBINE_JSON};
 use crate::cart::Round;
-use crate::core::{Inputs, Output};
+use crate::core::{Inputs, Loose, Output};
 use crate::events::{Event, Part};
 use crate::magazine::{Magazine, MassProps};
 use crate::pistol::Pistol;
@@ -59,12 +59,12 @@ pub trait Mechanism: Clone {
     #[allow(clippy::result_large_err)]
     fn offer(&mut self, mag: AnyMagazine, pos: DVec3, rot: DQuat, vel: DVec3) -> Result<(), AnyMagazine>;
     /// Offer a round to the loading port of a gun that has one, by the pose of its head and its velocity. Taken when
-    /// it is lined up in the port. From then on `Inputs::magazine` is the hand that pushes it.
+    /// it is lined up in the port. From then on `Inputs::magazine` and `Inputs::tilt` are the hand that pushes it.
     fn offer_round(&mut self, _round: Round, _pos: DVec3, _rot: DQuat, _vel: DVec3) -> bool {
         false
     }
-    /// The round a hand is pushing into the loading port: its head, rotation and velocity.
-    fn round_in_port(&self) -> Option<(DVec3, DQuat, DVec3)> {
+    /// The round a hand is pushing into the loading port, in the frame of the gun and as it moves against it.
+    fn round_in_port(&self) -> Option<Loose<Round>> {
         None
     }
 }
@@ -108,7 +108,7 @@ macro_rules! fixed {
         fn offer_round(&mut self, round: Round, pos: DVec3, rot: DQuat, vel: DVec3) -> bool {
             self.offer_round(round, pos, rot, vel)
         }
-        fn round_in_port(&self) -> Option<(DVec3, DQuat, DVec3)> {
+        fn round_in_port(&self) -> Option<Loose<Round>> {
             self.round_in_port()
         }
     };
@@ -357,7 +357,7 @@ impl Mechanism for AnyGun {
     fn offer_round(&mut self, round: Round, pos: DVec3, rot: DQuat, vel: DVec3) -> bool {
         each!(self, g => Mechanism::offer_round(g, round, pos, rot, vel))
     }
-    fn round_in_port(&self) -> Option<(DVec3, DQuat, DVec3)> {
+    fn round_in_port(&self) -> Option<Loose<Round>> {
         each!(self, g => Mechanism::round_in_port(g))
     }
 }

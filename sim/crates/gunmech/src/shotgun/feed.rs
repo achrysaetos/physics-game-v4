@@ -59,7 +59,9 @@ impl Shotgun {
         let th_inv = self.k.inv(D::Lifter);
 
         let (hi, lo) = (t.y + t.r, t.y - t.r);
-        let lead = [p2(t.mouth_z - 0.003, lo - 0.004), p2(t.mouth_z, lo), p2(t.z_end, lo)];
+        // Floor of the tube, and in front of the loading port the bevel that leads up to it.
+        let sole = s.loading.floor - 0.002;
+        let lead = [p2(0.06, sole), p2(t.mouth_z - 0.005, sole), p2(t.mouth_z, lo), p2(t.z_end, lo)];
         // Roof of the tube, front wall of the receiver, floor of the chamber.
         let front = [p2(t.z_end, hi), p2(t.mouth_z, hi), p2(ch.funnel_z, -ch.r_funnel), p2(ch.mouth_z, -ch.r_mouth), p2(ch.z_end, -ch.r_front)];
         let mouth = Walls { origin: DVec2::ZERO, axis: DVec2::X, lines: &[&lead, &front], ride: Ride::FIXED, mu: 0.13 };
@@ -89,6 +91,7 @@ impl Shotgun {
         let mut carts = [self.top, self.loose[0], self.loose[1], self.loose[2], self.loose[3]];
         let (mut on_bolt, mut on_carrier, mut on_lifter) = (0.0, 0.0, 0.0);
         let shot = self.shot.map_or(0.0, |s| s.pressure);
+        let lean = self.k.felt.0.x.abs();
         for c in carts.iter_mut().flatten().filter(|c| c.fly.is_none()) {
             let spent = c.round.spent;
             let side = |t: f64| hull(ck, spent, t);
@@ -105,7 +108,7 @@ impl Shotgun {
             mouth.edge(60, c, front[1], 1.0, long, side, &mut q);
             mouth.edge(61, c, front[2], -1.0, long, side, &mut q);
             mouth.edge(62, c, front[3], -1.0, long, side, &mut q);
-            mouth.edge(63, c, lead[1], -1.0, long, side, &mut q);
+            mouth.edge(63, c, lead[2], -1.0, long, side, &mut q);
             let where_ = |p: DVec2| if p.y > hi + 0.002 { Hit::ShellChamber } else { Hit::ShellTube };
             wall.press(hits, TUBE, c, &p, where_);
             mouth.press(hits, spot::BARREL, c, &q, where_);
@@ -146,6 +149,19 @@ impl Shotgun {
             trough.balls(c, all(), &mut p);
             trough.edge(60, c, above[1], -1.0, long, side, &mut p);
             on_lifter += trough.press(hits, LIFTER, c, &p, |_| Hit::ShellLifter);
+            // It lies between the arms of the latch and the stop, which rub on its sides. A canted gun leans it on one.
+            if c.head().x < lf.front - 0.04 {
+                let rub = 0.5 * (s.loading.rub + 0.15 * c.m * lean);
+                for z in [0.1 * long, 0.9 * long] {
+                    let p = c.at(z, 0.0);
+                    let v = c.vel_at(p);
+                    let speed = v.length();
+                    if speed > 1.0e-6 {
+                        let n = v / speed;
+                        c.push(p, -n * slip(speed, rub, 0.5 / c.minv(p, n)));
+                    }
+                }
+            }
 
             if c.head().x > b + 0.03 {
                 continue;
@@ -187,7 +203,7 @@ impl Shotgun {
             let (a, b) = carts.split_at_mut(i);
             let Some(b) = b[0].as_mut().filter(|c| c.fly.is_none()) else { continue };
             for a in a.iter_mut().flatten().filter(|c| c.fly.is_none()) {
-                meet(&mut self.k.hits, ck, a, b);
+                meet(&mut self.k.hits, ck, s.lifter.front, a, b);
             }
         }
 
@@ -329,8 +345,8 @@ impl Cart {
     }
 }
 
-/// Two shells end to end, or one on top of the other.
-fn meet(hits: &mut Hits, ck: &Cartridge, a: &mut Cart, b: &mut Cart) {
+/// Two shells end to end, or one on top of the other. The lifter ends at `on`.
+fn meet(hits: &mut Hits, ck: &Cartridge, on: f64, a: &mut Cart, b: &mut Cart) {
     let (rear, ahead) = if a.head().x < b.head().x { (a, b) } else { (b, a) };
     let nose = rear.at(rear.len(ck), 0.0);
     let rel = nose - ahead.head();
@@ -339,7 +355,8 @@ fn meet(hits: &mut Hits, ck: &Cartridge, a: &mut Cart, b: &mut Cart) {
         return;
     }
     if off.abs() > 0.8 * (ck.rim_r + ck.mouth_r) || deep > 0.0035 {
-        if rear.rail == ahead.rail {
+        // Under the lifter and on it, they never meet.
+        if rear.rail == ahead.rail || ahead.head().x > on {
             let below = rear.at((ahead.head() - rear.head()).dot(rear.a), 0.0).y < ahead.head().y;
             let (lo, up) = if below { (rear, ahead) } else { (ahead, rear) };
             pair(ck, hits, lo, up, -DVec2::Y, (0.0, 0.0));
