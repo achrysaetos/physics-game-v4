@@ -1,0 +1,90 @@
+//! scene OUT.jpg SECONDS [key=value ...]: people in the real room, seen from above with the walls cut away; a sheet of 24 pictures.
+//! people=x,z,yaw,id;...  shots=t,x,y,z,tx,ty,tz;...  shoves=t,person,seg,jx,jy,jz;...  brain=FILE  at=x,z  tall=METRES  yaw=  tilt=  from=
+use sim::film::{art::Art, faces, Film};
+use sim::math::*;
+use sim::person::{self, policy::Policy, *};
+use sim::play::{Input, Play};
+use sim::scene;
+use sim::world::*;
+use std::io::Write;
+use std::sync::Arc;
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let get = |k: &str| a.iter().find_map(|x| x.strip_prefix(&format!("{k}=")).map(str::to_string));
+    let num = |k: &str, d: f64| get(k).map_or(d, |v| v.parse().unwrap());
+    let rows = |k: &str| get(k).map_or(vec![], |v| v.split(';').map(|r| r.split(',').map(str::to_string).collect::<Vec<_>>()).collect());
+    let f = |s: &String| s.parse::<f64>().unwrap();
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../");
+    let read = |p: &str| std::fs::read(format!("{root}spec/{p}")).unwrap();
+    let mut w = World::new(serde_json::from_slice(&read("materials.json")).unwrap());
+    let room: scene::Room = serde_json::from_slice(&read("room.json")).unwrap();
+    scene::load(&mut w, &room);
+    let brain = get("brain").map(|b| Arc::new(Policy::read(&std::fs::read(b).unwrap()).unwrap()));
+    for r in rows("people") {
+        let d: PersonDef = serde_json::from_slice(&read(&format!("people/{}.json", r[3]))).unwrap();
+        let i = person::spawn(&mut w, Arc::new(d), v3(f(&r[0]), 0.0, f(&r[1])), f(&r[2]));
+        w.people[i].policy = brain.clone();
+    }
+    let hz = 1.0 / w.rates.h;
+    for _ in 0..hz as u64 { w.step(); }
+    let art = Art::load(&format!("{root}web/public/assets"), &["p01"]);
+    let mut acts: Vec<(f64, Input)> = rows("shots").iter().map(|r| { let v: Vec<f64> = r.iter().map(f).collect(); (v[0], Input { kind: 100, a: [0.0, v[1], v[2], v[3], v[4] - v[1], v[5] - v[2], v[6] - v[3], 0.0] }) }).collect();
+    acts.extend(rows("shoves").iter().map(|r| {
+        let v: Vec<f64> = r.iter().map(f).collect();
+        let b = w.people[v[1] as usize].seg[v[2] as usize];
+        let x = w.kin[b as usize].x;
+        (v[0], Input { kind: 9, a: [b as f64, x.x, x.y, x.z, v[3], v[4], v[5], 0.0] })
+    }));
+    acts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (cw, ch, cols, n) = (640usize, 440usize, 6usize, 24usize);
+    let (from, secs) = (num("from", 0.0), a[2].parse::<f64>().unwrap());
+    let c = get("at").map_or(V3::ZERO, |v| { let p: Vec<f64> = v.split(',').map(|x| x.parse().unwrap()).collect(); v3(p[0], 0.9, p[1]) });
+    let (yaw, tilt, tall) = (num("yaw", 0.3), num("tilt", 0.75), num("tall", 6.0));
+    let fov = 0.3;
+    let far = tall / (2.0 * libm::tan(fov * 0.5));
+    let mut film = Film::new(cw, ch, c + v3(sin(yaw) * cos(tilt), sin(tilt), cos(yaw) * cos(tilt)) * far, c, fov);
+    let hulls: Vec<(Vec<V3>, Vec<[usize; 3]>)> = w.colliders.iter().map(|c| {
+        let pts: Vec<V3> = match (&c.half, &c.verts) { (Some(h), _) => (0..8).map(|i| v3(if i & 1 > 0 { h.x } else { -h.x }, if i & 2 > 0 { h.y } else { -h.y }, if i & 4 > 0 { h.z } else { -h.z })).collect(), (_, Some(v)) if v.len() < 40 => v.to_vec(), _ => vec![] };
+        let t = if pts.len() > 3 { faces(&pts) } else { vec![] };
+        (pts, t)
+    }).collect();
+    let skins: Vec<Vec<Vec<[usize; 3]>>> = w.people.iter().map(|p| (0..SEGS).map(|i| faces(&p.def.hulls[NAMES[i]].iter().map(|p| arr(*p)).collect::<Vec<_>>())).collect()).collect();
+    let mut p = Play::new(w);
+    let mut sheet = vec![0u8; cw * cols * ch * (n / cols) * 3];
+    let begun = p.world.tick;
+    let mut run = |p: &mut Play, to: f64| {
+        let to = (to * hz) as u64;
+        while p.world.tick - begun < to {
+            while acts.first().map_or(false, |x| (x.0 * hz) as u64 <= p.world.tick - begun) { let x = acts.remove(0).1; p.input(x); }
+            p.run(1);
+        }
+    };
+    for k in 0..n {
+        let t = from + (secs - from) * k as f64 / (n - 1) as f64;
+        run(&mut p, t);
+        let w = &p.world;
+        film.begin();
+        for (i, c) in w.colliders.iter().enumerate().filter(|(i, c)| c.alive && !hulls[*i].1.is_empty() && (c.body == 0 || matches!(w.bodies[c.body as usize].tag, sim::body::Tag::Prop(_)))) {
+            let pose = w.collider_pose(c);
+            let (pts, tri) = &hulls[i];
+            let q: Vec<V3> = pts.iter().map(|&x| pose.transform_point(x)).collect();
+            let lo = q.iter().fold(9.0f64, |m, x| m.min(x.y));
+            let top = q.iter().fold(-9.0f64, |m, x| m.max(x.y));
+            if c.body == 0 && (lo > 1.2 || top < 0.03) { continue; }
+            // What reaches the ceiling is cut off at the shin.
+            let cut = if c.body == 0 && top > 1.9 { 0.35 } else { 9.0 };
+            for t in tri { film.tri(t.map(|i| v3(q[i].x, q[i].y.min(cut), q[i].z)), [0.66, 0.63, 0.56], true, 0.0); }
+        }
+        for (q, t) in w.people.iter().zip(&skins) { if q.def.id == "p01" { film.body(w, q, &art, &[]); } else { film.person(w, q, t); } }
+        let px = film.frame();
+        for y in 0..ch { let d = ((k / cols * ch + y) * cw * cols + k % cols * cw) * 3; sheet[d..d + cw * 3].copy_from_slice(&px[y * cw * 3..(y + 1) * cw * 3]); }
+        for (i, q) in w.people.iter().enumerate() {
+            let c = q.com(w).0;
+            println!("{t:.2} s  {i} at ({:.2} {:.2} {:.2}) wants ({:.1} {:.1}) crouch {:.1}  {}", c.x, c.y, c.z, q.cmd.vel[0], q.cmd.vel[1], q.cmd.crouch, q.instinct.as_ref().map_or(String::new(), |d| d.tell(q, w)));
+        }
+    }
+    let mut o = std::process::Command::new("ffmpeg").args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{}x{}", cw * cols, ch * n / cols), "-i", "-", "-q:v", "3", &a[1]]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    o.stdin.take().unwrap().write_all(&sheet).unwrap();
+    o.wait().unwrap();
+}
