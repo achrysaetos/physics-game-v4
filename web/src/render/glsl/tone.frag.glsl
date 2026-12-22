@@ -57,11 +57,14 @@ void main() {
   if (uLinear > 0.5) { o = vec4((log2(max(c, 1e-6)) + 10.0) / 16.0, 1.0); return; }
   if (uDebug == 0) {
     vec3 seen = c; c = mix(c, textureLod(uBloom, vUv, 0.0).rgb * 0.5, 0.05);
-    vec4 air = airborne(vUv); float all = max(luma(seen), 1e-4), share = saturate(luma(air.rgb) / all), hold = held(behind(all, air));
-    // Smoke is held back by the light that falls on it. What outshines smoke in the sun is flame, and is let burn out a little.
+    // What lies behind and what hangs in the air are held back each by its own light: smoke by what falls on it, and flame, which
+    // outshines smoke in the sun, by no more than that, so that it burns out a little. More light must never be held back less, or a
+    // line shows where flame thins into smoke.
+    vec4 air = airborne(vUv);
     float lit = log2(max(luma(air.rgb), 1e-6) / max(air.a, 1e-4));
-    hold = mix(hold, exp2(-(1.0 - SLOPE) * (over(lit) - 1.5 * smoothstep(4.6, 8.0, lit))), share);
-    c *= hold;
+    float hold = held(behind(max(luma(seen), 1e-4), air)), dim = exp2(-(1.0 - SLOPE) * min(over(lit), 2.5));
+    // By shares and not by taking the one from the other: the lens has moved the picture a little since the air was drawn into it.
+    c *= mix(vec3(hold), vec3(dim), clamp(air.rgb / max(c, vec3(1e-4)), 0.0, 1.0));
     vec2 q = (vUv - 0.5) * vec2(uOutSize.x / uOutSize.y, 1.0);
     c *= 1.0 / sq(1.0 + 0.10 * dot(q, q));
     c = srgb(agx(max(uWhite * c, vec3(0.0))));

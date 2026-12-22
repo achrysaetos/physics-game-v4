@@ -102,7 +102,7 @@ impl World {
         let relight = rng.f();
         let joules = 3200.0 * m.gas_mass * (0.3 + 8.0 * relight.powi(5)) * exp(0.35 * rng.gauss());
         let light = crate::gas::Light { joules, kelvin: rng.range(1950.0, 2300.0), relight };
-        self.gas.shot(d.shots, m, light);
+        self.gas.shot(self.tick, d.shots, m, light);
         self.events.push(Event::new(MUZZLE, self.tick, m.gun, 0, 0, 0, m.pos, m.dir, [m.gun as f64, m.gas_pressure, m.gas_mass, m.vel.length()]));
         if self.bangs.len() > 7 { self.bangs.remove(0); }
         self.bangs.push(crate::person::instinct::Bang { tick: self.tick, at: m.pos });
