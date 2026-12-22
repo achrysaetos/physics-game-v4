@@ -82,5 +82,5 @@ const doc = {
 };
 fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
 fs.writeFileSync(`${out}.json`, JSON.stringify(doc));
-if (!keep) execFileSync('cargo', ['run', '-q', '--release', '--bin', 'render_wav', '--', path.resolve(`${out}.json`), path.resolve(`${out}.wav`)], { cwd: path.join(repo, 'sound'), stdio: 'inherit' });
+if (!keep) execFileSync('cargo', ['run', '-q', '--profile', 'quick', '--bin', 'render_wav', '--', path.resolve(`${out}.json`), path.resolve(`${out}.wav`)], { cwd: path.join(repo, 'sound'), stdio: 'inherit' });
 console.log(`${out}: ${doc.events.length} events, ${heard.toFixed(1)} s`);
