@@ -2,6 +2,14 @@
 
 A half-renovated shop, a gun, and people who balance on their own muscles. One simulation moves everything: the parts inside the gun, the bullet, the case, the glass, the furniture and the bodies. No animation clip plays anywhere.
 
+[![A man backs away from the gun and is hit in the shoulder](docs/media/shoulder-hit.gif)](docs/media/shoulder-hit.mp4)
+
+*One trigger pull, ten metres away. Every picture on this page leads to its film, and all of them come from the current build. GitHub may ask you to download a film before it plays.*
+
+It can be played, but it is not finished. [What falls short](#what-falls-short) says where.
+
+![The whole room](docs/media/room.jpg)
+
 ## Run it
 
 Node 20 or newer, and a browser with WebGL2 (Chrome, Edge or Safari on a Mac).
@@ -13,7 +21,9 @@ npm run build
 npm run preview    # then open the address it prints
 ```
 
-`npm run dev` does the same without the build, for working on it. The first start loads about 100 MB from your own disk and takes a few seconds.
+`npm run dev` does the same without the build, for working on it. The first start loads about 130 MB from your own disk; on an M1 MacBook Air it took about 25 seconds.
+
+If you have the packed build (`shop-5.zip`) instead, unzip it, open a terminal in the folder `shop-5` and run `bash play.sh`. The `bash` in front is needed.
 
 ## Play it
 
@@ -34,6 +44,63 @@ npm run preview    # then open the address it prints
 | O | show the forces |
 | N | reset the room |
 | H | the list of keys |
+
+## What it can do
+
+The [brief](docs/BRIEF.md) sets seven tests. This is how the build stands against them.
+
+### 1. A magazine at 1/100 speed, seen from the ejection port
+
+[![The slide opens, throws the case and stays open after the last round](docs/media/ejection-port.gif)](docs/media/ejection-port.mp4)
+
+**Works, but does not look right up close.** These are the last two rounds, one picture for each millisecond while the gun works. After the last one the empty magazine pushes the catch up and the slide stays open. The trigger finger is too straight, and the smoke at the muzzle looks like petals or cotton.
+
+### 2. The same shot twice, then a hand's width aside
+
+[![Left: hit in the shoulder. Right: hit 10 cm further in](docs/media/same-shot-and-10cm-aside.gif)](docs/media/same-shot-and-10cm-aside.mp4)
+
+**Passes.** Fired twice with the same numbers, every bone is in the same place, bit for bit, for eight seconds. With the aim moved by 10 cm (right), he holds on to the bench and goes down five seconds later.
+
+### 3. A shove, harder each time
+
+[![Someone takes one step, then three, then falls](docs/media/shoves.gif)](docs/media/shoves.mp4)
+
+**Partly passes.** Pushed from behind, he sways at 10 and 20 N·s, takes one step at 30, three at 80, and falls at 180. The film shows all five, and the picture above the last three. We saw no switch between them. Three things are wrong: he hardly bends at the hips, his feet slide about 8 cm with each step, and at the last shove he goes over stretched out like a diver.
+
+### 4. Down the stairs, over the railing, onto another body
+
+[![A body goes down the stairs](docs/media/down-the-stairs.gif)](docs/media/down-the-stairs.mp4) [![A body goes over the railing](docs/media/over-the-railing.gif)](docs/media/over-the-railing.mp4)
+
+**Passes.** All three lie still within 2.1 seconds. `sim/tests/falls.rs` checks that nothing drifts by more than half a millimetre afterwards, and that nothing sinks more than 6 mm into anything at rest or 3 cm on the way.
+
+[![Someone falls onto a body on the floor](docs/media/onto-a-body.gif)](docs/media/onto-a-body.mp4)
+
+### 5. Through drywall
+
+[![A shot through plasterboard into someone behind it](docs/media/through-the-wall.gif)](docs/media/through-the-wall.mp4)
+
+**Passes.** The hole, the dust and the weaker hit come from the one bullet's path. Daylight shows through the hole from the dark side:
+
+![The hole from the dark side and from the sunny side](docs/media/hole.jpg)
+
+### 6. With the picture off
+
+**Partly passes.** In blind trials that compared clips by measurement, the gun was named right 9 times out of 9 and the size of the room 10 out of 10. What the bullet hit was right 17 times out of 27, because bench, tile and concrete are taken for each other. Nobody has judged it by ear yet.
+
+### 7. Ten bodies and 500 cases at 60 pictures a second
+
+**Does not pass.** An M1 MacBook Air held 44 pictures a second, against 53 with five people standing and 45 under fire. Those numbers are from the build before this one.
+
+## What falls short
+
+- **The shoulder hit**, the moment everything was built towards, does not convince yet. Three fresh reviewers saw it from almost this state, and none of them passed it. In 13 of 40 runs a foot hangs in the air for half a second or more. Some people tip over along the wall like a plank. The first second looks alike in everyone.
+- **After a fall** nobody crawls, and some people roll on their back two or three times before they get up.
+- **Bystanders**: the man on the platform crouches and never leaves. Feet lag behind when someone turns on the spot.
+- **Speed**: emptying a magazine while walking ran at 23 pictures a second in the build before this one. Two causes are fixed since, but not measured yet.
+- **Blood** is hard to see on dark shirts, and in full sun the wound on the red jumper gets a dark ring.
+- **Sound**: our gunshot can still be told from a real recording.
+- **The carbine and the shotgun** are simulated, but nobody can hold or load them yet.
+- **The street** outside is on its own branch, `claude/project-thread-3xtr8w`, and opens with `?world=street`.
 
 ## Film it
 
