@@ -685,7 +685,7 @@ impl Lane {
         self.t += 0.02;
         self.since_push += 0.02;
         if g.lesson != Lesson::Obey {
-            if self.off > 0.17 && self.waited < 2.0 && g.tracks[self.track].f[self.at].down() { self.waited += 0.02; } else { self.at += 1; }
+            if self.off > 0.25 && self.waited < 0.8 && g.tracks[self.track].f[self.at].down() { self.waited += 0.02; } else { self.at += 1; }
         }
         let sn = snap(b, l, s);
         self.head = (self.head + 1) % RING;
@@ -963,6 +963,20 @@ impl Gym {
             h.into_iter().flat_map(|h| h.join().unwrap()).collect()
         });
         println!("{} ways to lie, {} frames to rise from", self.heaps.len(), self.beds.len());
+    }
+
+    /// The state of body `n` as it would be had it kept to its clip.
+    pub fn ghost(&self, n: usize, state: &[f32]) -> Vec<f32> {
+        let e = &self.blocks[n / L].1[n % L];
+        let f = &self.tracks[e.track].f[e.at];
+        let (p, yaw) = e.goal(f);
+        let t = f.tip.map(|x| x as f64);
+        let q = (rot_y(yaw) * Quat::from_xyzw(t[0], t[1], t[2], t[3])).normalize();
+        let mut o = state.to_vec();
+        o[..3].copy_from_slice(&f3(p));
+        o[3..7].copy_from_slice(&[q.x as f32, q.y as f32, q.z as f32, q.w as f32]);
+        o[13..13 + ACTS].copy_from_slice(&f.c);
+        o
     }
 
     /// What each body is asked, for `Lesson::Rise`.
