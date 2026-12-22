@@ -11,6 +11,7 @@ from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.spatial import cKDTree
 import body as B
 import fit
+import layers
 import looks
 import tailor as T
 import weights as Wt
@@ -67,7 +68,7 @@ def cloud(v, t, w, folds=(), h=.003, clear=.001):
     off = np.zeros((len(tri), TARGETS, 3), np.float32)
     for k, f in enumerate(folds):
         off[:, k] = mix(f)
-    return Cloud(mix(v), n[tri], mix(w).astype(np.float32), off, np.full(len(tri), len(folds) > 0), np.full(len(tri), clear))
+    return Cloud(mix(v), n[tri], mix(w).astype(np.float32), off, np.full(len(tri), len(folds) > 0), np.full(len(tri), clear) if np.isscalar(clear) else mix(clear))
 
 
 class Cloud:
@@ -281,6 +282,8 @@ def cage(pid, name, m, solid, cover, tucked, fabric):
     # cloth that lies tight on the skin goes with it
     cuff = (sleeve[nodes] > .5) & (dijkstra(s.graph, indices=s.rim, min_only=True, limit=.09)[nodes] < .07)
     pinned |= (hold > .9) & ~cuff
+    # a buttoned or knitted band stays as `layers.cuffed` put it round the wrist; only the sleeve above it moves
+    pinned |= cuff & (dijkstra(s.graph, indices=s.rim, min_only=True, limit=.12)[nodes] < .105)
     pinned &= ~slid
     # the ones that move come first, then the ones they pull on, then those nobody asks about
     a, b = pairs.T
@@ -312,10 +315,8 @@ def cage(pid, name, m, solid, cover, tucked, fabric):
     hangs = bind(m, s, nodes, far)
     bone, weight = Wt.top4(solid.w[inn])
     own = np.argsort(-W[nodes], 1)
-    # a cuff is buttoned round the end of the forearm; it is not torn open by the hand that bends
     by, by_weight = np.take_along_axis(J[nodes], own, 1), np.take_along_axis(W[nodes], own, 1)
     by[slid], by_weight[slid] = bone[slid], weight[slid]
-    by = np.where(cuff[:, None], WRIST[by], by)
     bone[cuff], weight[cuff] = by[cuff], by_weight[cuff]
     hold[cuff] = np.clip(hold[cuff], .12, .2)
     moved = np.flatnonzero(over)
@@ -419,7 +420,12 @@ def person(pid):
     part = lambda n, clear, folds=False: (lambda m: m and cloud(m["v"], m["t"], dense(m), m["folds"] if folds else (), clear=clear))(mesh(pid, n))
     legs, top = mesh(pid, "legs"), mesh(pid, "top")
     drape = {n: looks.LOOKS[pid][n]["drape"] for n in ("top", "legs")}
-    out = [cage(pid, "top", top, skin + part("under", .001) + part("legs", .007, True), part("vest", 0), drape["top"].get("tucked", True), drape["top"].get("fabric", "shirting")),
+    off = .007
+    if not drape["top"].get("tucked", True):
+        # `layers.under_hem` drew the trousers in where the hem hides them; the shirt still lies on them where they were
+        under = layers.covered(legs | dict(n=layers.outward(legs["v"], form.J["pelvis"])), top, .10 + layers.GIVE)
+        off = .007 + layers.GIVE * smooth(layers.apart(legs["v"], ~under) * under, .002, layers.RAMP)
+    out = [cage(pid, "top", top, skin + part("under", .001) + part("legs", off, True), part("vest", 0), drape["top"].get("tucked", True), drape["top"].get("fabric", "shirting")),
            cage(pid, "legs", legs, skin + part("boots", .006), part("top", 0), False, drape["legs"].get("fabric", "denim"))]
     os.makedirs(OUT, exist_ok=True)
     head, arrays, hangs, hung = dict(person=pid, sheets=[]), {}, dict(person=pid, sheets=[]), {}

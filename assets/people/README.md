@@ -51,11 +51,11 @@ Shirts and trousers carry blend targets named `fold_<key>`. Each one is the garm
 | Shirt or sweater worn outside the trousers | the same, and `hip` |
 | Trousers | `hip`, `knee` |
 
-A hem that hangs free takes part of its weights from the thighs, so it rides up with them. Trousers under it are drawn in by 2 cm and lose their own folds there, because nothing of them shows. `layers.py` does this after both are built.
+A hem that hangs free takes part of its weights from the thighs, so it rides up with them. Trousers under it are drawn in by 3 cm and lose their own folds there, because nothing of them shows. Just below the hem they bend at the hip as the hem does. `layers.giving_way` then sits the person down in six ways, measures where the trousers come through the shirt, and sinks them by that much: at rest where the shirt hides them, and only as the hip bends where they show.
 
 A vest is stiff. It follows the trunk without targets, and the cloth under it keeps still.
 
-Where garments meet, `layers.py` settles it after all parts exist: cuffs move with the wrist and the heel of the hand, cloth under a vest strap moves with the strap, and skin beside the neck and trousers under a hem sink out of sight.
+Where garments meet, `layers.py` settles it after all parts exist: cuffs move with the wrist and the heel of the hand but not with the thumb, and are widened where one of seven wrist angles would push the hand through (`layers.roomy`), cloth under a vest strap moves with the strap, and skin beside the neck and trousers under a hem sink out of sight.
 
 ## Faces
 
@@ -73,6 +73,7 @@ Skin, brows and teeth carry the same nine blend targets. Each is at full strengt
 | `mouth_stretch` | corners back and down | fear, effort |
 | `grimace` | most of the above at once | pain, for a runtime with one slot to spare |
 
+- The targets differ from person to person (`OWN` in `faces.py`), so the same weights hurt differently: p01 bares clenched teeth, p02 lifts the inner brows and lets the mouth corners drop, p03 presses the lips shut, p04 does it all on the right side, p05 folds the whole face up, and the shooter sets the jaw. Hardly any of it is even left and right.
 - Offsets are shares of `mesh.extras.reach_m`, normal offsets are shares of 2.
 - Skin creases as the shapes come on. The blue channel of the skin's roughness picture holds how deep each fold is, forehead to mouth. The vertex attributes `_CREASE0` to `_CREASE2` hold how far each target opens the folds near that vertex, four targets to an attribute in target order. `surface.frag.glsl` (`vWrinkle`) turns both into relief.
 - Pain that convinces: `brow_knit` 1, `squint` 0.9, `snarl` 0.6, `mouth_stretch` 0.7, `jaw_open` 0.35, `lids_shut` 0.25.
