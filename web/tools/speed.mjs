@@ -1,6 +1,6 @@
 /**
  * How long the browser's simulation takes for one picture at 60 a second, without the renderer:
- * node tools/speed.mjs [scene ...]     scenes: quiet, panic, floor (ten bodies and 500 cases)
+ * node tools/speed.mjs [scene ...]     scenes: quiet, panic, floor (ten bodies and 500 cases), spill (the box of screws swept off the bench)
  * BARE=1 leaves the clothes stiff, to see what they cost.
  */
 import { readFileSync } from 'node:fs';
@@ -34,6 +34,15 @@ const scenes = {
     const g = open(all), at = new Set([30, 50, 90, 110, 130, 150]);
     const ms = time(g, 8, (t, k) => { x.play_input(g.p, 2, 0, 5.6, 1.5, t < 2 ? -1.3 : -0.2, 1, 0, 0); if (at.has(k)) x.play_input(g.p, 3, 0, 1, 0, 0, 0, 0, 0); if (at.has(k - 6)) x.play_input(g.p, 3, 0, 0, 0, 0, 0, 0, 0); });
     for (let s = 0; s < 8; s += 2) say(`under fire, ${s} to ${s + 2} s`, ms.slice(s * 60, s * 60 + 120));
+  },
+  spill() {
+    const g = open(all.slice(0, 2)), k = room.props.findIndex((p) => p.id === 'screw_box'), [bx, by, bz] = room.props[k].pos, body = 1 + k;
+    const ms = time(g, 5, (t, n) => {
+      if (n === 6) x.play_input(g.p, 6, body, bx, by + 0.04, bz + 0.05, 60, 0, 0);
+      else if (n > 6 && n <= 24) { const u = (n - 6) / 18; x.play_input(g.p, 7, bx + 0.12 * u, by + 0.02, bz + 0.05 - 0.45 * u, 0, 0, 0, 0); }
+      else if (n === 25) x.play_input(g.p, 8, 0, 0, 0, 0, 0, 0, 0);
+    });
+    for (let s = 0; s < 5; s++) say(`screws, ${s} to ${s + 1} s`, ms.slice(s * 60, s * 60 + 60));
   },
   floor() {
     const g = open(Array.from({ length: 10 }, (_, i) => ({ id: ['p01', 'p02', 'p03', 'p04'][i % 4], at: [-3.5 + (i % 5) * 1.3, 0, -1.6 + Math.floor(i / 5) * 1.6], yaw: i, limp: true })), false);
