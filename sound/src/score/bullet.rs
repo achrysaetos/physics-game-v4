@@ -236,7 +236,7 @@ impl Engine {
         let f = match name {
             "plaster" => Fracture { p: 90.0, w: 140e-6, dig: 170e-6, chips: 40, fine: (30e-6, 180e-6), share: 0.32, after: 100, tail: 14e-3, late: 0.14, ring: None },
             "brick" => Fracture { p: 130.0, w: 50e-6, dig: 75e-6, chips: 60, fine: (9e-6, 60e-6), share: 0.40, after: 90, tail: 8e-3, late: 0.12, ring: Some(CLINKER) },
-            _ => Fracture { p: 170.0, w: 35e-6, dig: 60e-6, chips: 70, fine: (3e-6, 28e-6), share: 0.5, after: 110, tail: 7e-3, late: 0.14, ring: None },
+            _ => Fracture { p: 170.0, w: 35e-6, dig: 60e-6, chips: 70, fine: (3e-6, 28e-6), share: 0.5, after: 130, tail: 8e-3, late: 0.2, ring: None },
         };
         self.fracture(h, &Fracture { p: f.p * less, ..f }, rng);
         if body <= 0 && h.lost > 20.0 {
@@ -319,7 +319,7 @@ impl Engine {
     fn wood(&mut self, h: &Hit, mat: usize, m: &Mat, body: i32, rng: &mut Rng) {
         let ply = self.mats.name(mat) == "plywood";
         // Fibres are pushed aside and tear one bundle after another.
-        let f = Fracture { p: 110.0, w: 90e-6, dig: 170e-6, chips: 40, fine: (28e-6, 150e-6), share: 0.4, after: 50, tail: 8e-3, late: 0.16, ring: Some(FIBRE) };
+        let f = Fracture { p: 110.0, w: 90e-6, dig: 170e-6, chips: 40, fine: (28e-6, 150e-6), share: 0.4, after: 60, tail: 9e-3, late: 0.22, ring: Some(FIBRE) };
         self.fracture(h, &f, rng);
         if body <= 0 {
             let (id, d, place) = self.part_at(h, mat, m);

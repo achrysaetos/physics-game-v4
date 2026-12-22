@@ -557,21 +557,23 @@ impl Body {
     }
 
     pub fn render(&mut self, b: &Block, out: &mut [f32]) -> bool {
-        let hold = if b.t >= self.held_until {
-            0.0
-        } else if b.t < self.rub.until || self.rub_env > 0.01 {
+        let on = b.t < self.rub.until && self.rub.j > 0.0;
+        // What presses on it holds it, however hard it was just knocked.
+        let hold = if on || self.rub_env > 0.01 {
             self.hold * self.rub.press.max(1.0)
-        } else {
+        } else if b.t < self.held_until {
             self.hold
+        } else {
+            0.0
         };
         if (hold - self.held).abs() > 0.2 * self.held.min(hold) || (b.dt - self.dt).abs() > b.dt * 1e-6 {
             self.catch_up();
             self.held = hold;
             self.dt = b.dt;
+            self.rub_goal = 0.0;
             self.tune();
         }
         let n = b.n;
-        let on = b.t < self.rub.until && self.rub.j > 0.0;
         let drive = if on || self.rub_env > 1e-4 {
             Some(self.rubbed(b, on, out))
         } else {

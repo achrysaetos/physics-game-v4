@@ -51,7 +51,7 @@ impl Engine {
         let own = j.min(2.0 * mass * v);
         let (ma, mb) = (self.mats.list[mats.0], self.mats.list[mats.1]);
         if soft(&ma) || soft(&mb) {
-            self.thud(t, ids, mats, at, j, v, mass, rng);
+            self.thud(t, ids, mats, at, j, v, rng);
             return;
         }
         let tiny = |m: &Mat, id: i32| id > 0 && (mass < 0.0022 || (matches!(m.family, Family::Glass | Family::Stone | Family::Board) && mass < 0.09));
