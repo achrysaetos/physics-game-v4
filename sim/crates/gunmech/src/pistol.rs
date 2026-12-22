@@ -543,13 +543,19 @@ impl Works<N> for Pistol {
         let s = self.spec.clone();
         for slot in &mut self.loose {
             let Some(c) = slot else { continue };
+            let reach = 0.5 * c.len(&s.cartridge) + 0.004;
+            let well = s.magazine.origin.y - s.magazine.well_length;
+            // A hard knock can throw a round down through an empty well or out behind the slide.
+            if c.fly.is_none() && (c.c.y < well || c.c.x < s.slide.z_rear - reach || c.c.x > s.slide.z_front + 0.03) {
+                c.take_off();
+            }
             let Some(f) = &c.fly else { continue };
             let p = f.pos;
-            let reach = 0.5 * c.len(&s.cartridge) + 0.004;
             let clear = p.x < -s.slide.width * 0.5 - reach
                 || p.x > s.slide.width * 0.5 + reach
                 || p.y > s.slide.y_top + reach
-                || p.y < s.magazine.origin.y - s.magazine.well_length
+                || p.y < well
+                || p.z < s.slide.z_rear - reach
                 || p.z > s.slide.z_front + 0.03;
             if clear {
                 out.rounds.push(c.leave(inp));

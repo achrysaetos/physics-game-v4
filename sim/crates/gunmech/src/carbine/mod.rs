@@ -600,10 +600,14 @@ impl Works<N> for Carbine {
         let s = self.spec.clone();
         for slot in &mut self.loose {
             let Some(c) = slot else { continue };
-            let Some(f) = &c.fly else { continue };
-            let p = f.pos;
             let reach = 0.5 * c.len(&s.cartridge) + 0.004;
             let well = s.magazine.origin.y - s.magazine.well_length;
+            // A hard knock can throw a round down through an empty well.
+            if c.fly.is_none() && c.c.y < well {
+                c.take_off();
+            }
+            let Some(f) = &c.fly else { continue };
+            let p = f.pos;
             if p.x < s.port.x_out - reach || p.x > 0.0129 + reach || p.y > 0.03 + reach || p.y < well {
                 out.rounds.push(c.leave(inp));
                 *slot = None;
