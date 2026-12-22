@@ -118,7 +118,7 @@ pub(crate) struct Context<'a> {
     pub depth: f64,
     pub lost: f64,
     pub skipped: bool,
-    pub probe: &'a dyn Fn(DVec3, DVec3) -> Option<Exit>,
+    pub probe: Probe<'a>,
 }
 
 const DEG: f64 = m::PI / 180.0;
@@ -147,34 +147,54 @@ fn critical_angle(b: &Bullet, h: &Hit, thick: f64, speed: f64) -> f64 {
     a * DEG
 }
 
-/// `probe(origin, dir)` returns where a ray that starts just inside the struck solid leaves it.
-pub fn hit(bullet: &Bullet, h: &Hit, probe: &dyn Fn(DVec3, DVec3) -> Option<Exit>, rng: &mut Rng) -> Response {
-    let mut h = *h;
-    let speed = bullet.vel.length();
-    let dir = bullet.vel / speed;
-    if h.normal.dot(dir) > 0.0 {
-        h.normal = -h.normal;
-    }
-    let n = h.normal;
-    let sin = (-dir.dot(n)).clamp(0.02, 1.0);
-    let props = h.material.props();
-    let inside = h.point + dir * 1e-5 - n * 1e-5;
-    let far = probe(inside, dir).unwrap_or(Exit { dist: 1e-3 / sin, normal: -n });
-    let near = probe(inside, -n).unwrap_or(Exit { dist: far.dist * sin, normal: -n });
-    let (path, thick) = (far.dist.max(1e-5), near.dist.max(1e-5));
-    let before = bullet.energy();
-    let out_at = inside + dir * far.dist + far.normal * 1e-6;
+pub type Probe<'a> = &'a dyn Fn(DVec3, DVec3) -> Option<Exit>;
 
-    let along = if h.grain.length_squared() > 0.25 { h.grain } else { DVec3::Y.cross(n) };
-    let frame = Frame::on(h.point, n, along);
-    let back = Frame::on(h.point - n * thick, near.normal, frame.u);
+/// The line through the struck solid.
+pub(crate) struct Line {
+    pub speed: f64,
+    pub dir: DVec3,
+    pub sin: f64,
+    pub far: Exit,
+    pub near: Exit,
+    pub path: f64,
+    pub thick: f64,
+    pub out_at: DVec3,
+}
+
+impl Line {
+    /// Turns `h.normal` to face the bullet.
+    pub fn new(bullet: &Bullet, h: &mut Hit, probe: Probe) -> Line {
+        let speed = bullet.vel.length();
+        let dir = bullet.vel / speed;
+        if h.normal.dot(dir) > 0.0 {
+            h.normal = -h.normal;
+        }
+        let n = h.normal;
+        let sin = (-dir.dot(n)).clamp(0.02, 1.0);
+        let inside = h.point + dir * 1e-5 - n * 1e-5;
+        let far = probe(inside, dir).unwrap_or(Exit { dist: 1e-3 / sin, normal: -n });
+        let near = probe(inside, -n).unwrap_or(Exit { dist: far.dist * sin, normal: -n });
+        let out_at = inside + dir * far.dist + far.normal * 1e-6;
+        Line { speed, dir, sin, far, near, path: far.dist.max(1e-5), thick: near.dist.max(1e-5), out_at }
+    }
+    pub fn skips(&self, bullet: &Bullet, h: &Hit, rng: &mut Rng) -> bool {
+        m::asin(self.sin) < critical_angle(bullet, h, self.thick, self.speed) + 1.1 * DEG * rng.gauss().clamp(-2.0, 2.0)
+    }
+}
+
+/// `probe(origin, dir)` returns where a ray that starts just inside the struck solid leaves it.
+pub fn hit(bullet: &Bullet, h: &Hit, probe: Probe, rng: &mut Rng) -> Response {
+    let mut h = *h;
+    let line = Line::new(bullet, &mut h, probe);
+    let Line { speed, dir, sin, path, thick, out_at, .. } = line;
+    let n = h.normal;
+    let props = h.material.props();
+    let before = bullet.energy();
     let mut b = bullet.clone();
     b.pos = h.point;
     let mut fragments = Vec::new();
-
     let beta = m::asin(sin);
-    let edge = critical_angle(bullet, &h, thick, speed);
-    let skip = beta < edge + 1.1 * DEG * rng.gauss().clamp(-2.0, 2.0);
+    let skip = line.skips(bullet, &h, rng);
 
     let outcome = if skip {
         let angle = ricochet(&mut b, dir, n, beta, &h, rng);
@@ -248,6 +268,19 @@ pub fn hit(bullet: &Bullet, h: &Hit, probe: &dyn Fn(DVec3, DVec3) -> Option<Exit
         }
     };
 
+    finish(bullet, &h, &line, probe, outcome, b, fragments, rng)
+}
+
+/// Breaks the surface and closes the books: whatever leaves takes its momentum, the target gets the rest.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn finish(bullet: &Bullet, h: &Hit, line: &Line, probe: Probe, outcome: Outcome, mut b: Bullet, mut fragments: Vec<Bullet>, rng: &mut Rng) -> Response {
+    let Line { dir, sin, far, near, path, thick, out_at, .. } = *line;
+    let n = h.normal;
+    let props = h.material.props();
+    let before = bullet.energy();
+    let along = if h.grain.length_squared() > 0.25 { h.grain } else { DVec3::Y.cross(n) };
+    let frame = Frame::on(h.point, n, along);
+    let back = Frame::on(h.point - n * thick, near.normal, frame.u);
     if let Outcome::Through { .. } = outcome {
         // A bullet that only just got out still has to be leaving.
         for f in fragments.iter_mut().chain([&mut b]) {
@@ -267,7 +300,7 @@ pub fn hit(bullet: &Bullet, h: &Hit, probe: &dyn Fn(DVec3, DVec3) -> Option<Exit
     let flown: f64 = fragments.iter().map(Bullet::energy).sum();
     let lost = (before - kept - flown).max(0.0);
     let cx = Context {
-        hit: &h,
+        hit: h,
         family: props.family,
         frame,
         exit: matches!(outcome, Outcome::Through { .. }).then(|| Frame::on(out_at, far.normal, frame.u)),
@@ -344,7 +377,7 @@ fn turn_over(b: &mut Bullet, dir: DVec3, n: DVec3, share: f64, rng: &mut Rng) {
     b.yaw_rate += size * share * 200.0 * v;
 }
 
-fn ricochet(b: &mut Bullet, dir: DVec3, n: DVec3, beta: f64, h: &Hit, rng: &mut Rng) -> f64 {
+pub(crate) fn ricochet(b: &mut Bullet, dir: DVec3, n: DVec3, beta: f64, h: &Hit, rng: &mut Rng) -> f64 {
     let p = h.material.props();
     let speed = b.vel.length();
     let along = (dir + n * m::sin(beta)).normalize();
@@ -416,7 +449,7 @@ fn splash(b: &mut Bullet, out: &mut Vec<Bullet>, dir: DVec3, n: DVec3, beta: f64
 }
 
 /// Fragments torn off inside a medium fly on around the main body if it left, or stay in it.
-fn shed(b: &Bullet, mass: f64, at: DVec3, out: &mut Vec<Bullet>, through: bool, rng: &mut Rng) {
+pub(crate) fn shed(b: &Bullet, mass: f64, at: DVec3, out: &mut Vec<Bullet>, through: bool, rng: &mut Rng) {
     if mass < 1e-5 {
         return;
     }

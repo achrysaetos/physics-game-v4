@@ -216,7 +216,7 @@ impl Job<'_, '_> {
         let skid = if self.cx.skipped { self.stretch() } else { 1.0 };
         let long = if end_grain { 1.0 } else { self.rng.range(1.05, 1.45) };
         let tuck = Tuck {
-            half: DVec2::new(r * long * 0.88 * skid, r * self.rng.range(0.62, 0.86)),
+            half: DVec2::new(r * long * 0.78 * skid, r * self.rng.range(0.55, 0.76)),
             depth: if self.through() || !self.cx.skipped { (0.8 * r).min(self.cx.thick * 0.3) } else { 0.6 * r },
             split: DVec2::new(self.rng.f(), self.rng.f()) * r * if end_grain { 0.4 } else { 1.5 },
             fibres: self.rng.int(16, 30) as u8,

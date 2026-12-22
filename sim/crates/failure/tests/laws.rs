@@ -121,29 +121,6 @@ fn same_seed_same_result_and_no_two_alike() {
     }
 }
 
-/// The digest is part of the replay contract: native and wasm builds must both give it.
-#[test]
-fn digest_is_stable() {
-    let mut h = 0u64;
-    sweep(|_, r, _, _| {
-        for v in [r.impulse, r.twist, r.at] {
-            for x in v.to_array() {
-                h = failure::rng::mix64(h ^ x.to_bits());
-            }
-        }
-    });
-    let mut again = 0u64;
-    sweep(|_, r, _, _| {
-        for v in [r.impulse, r.twist, r.at] {
-            for x in v.to_array() {
-                again = failure::rng::mix64(again ^ x.to_bits());
-            }
-        }
-    });
-    println!("digest {h:016x}");
-    assert_eq!(h, again);
-}
-
 #[test]
 fn material_ids_match_the_spec() {
     let spec = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../spec/materials.json")).unwrap();

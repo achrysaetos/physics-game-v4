@@ -43,6 +43,8 @@ pub struct Scene {
     pub sun: DVec3,
     pub sun_power: f64,
     pub back_light: DVec3,
+    /// A street behind the scene instead of a plain light, for looking through glass.
+    pub street: bool,
 }
 
 pub const LAYERS: [Layer; 12] = [
@@ -162,7 +164,7 @@ impl Scene {
                     continue;
                 }
                 let amount = t.amount[0] * (1.0 - u - v) + t.amount[1] * u + t.amount[2] * v;
-                if amount < 0.999 && (any || coin * 0.999 > amount) {
+                if amount < 0.999 && (any || coin * 0.999 > amount) || any && clear(t.mat) && t.layer == Layer::Face {
                     continue;
                 }
                 best = r;
@@ -207,7 +209,53 @@ impl Scene {
         let bar = if (d.y - 0.45).abs() < 0.22 { 1.5 } else { 0.0 };
         self.sky(d) * 0.7 + DVec3::splat(bar) + DVec3::new(2.0, 1.8, 1.5) * d.dot(self.sun).max(0.0).powi(24)
     }
-    pub fn colour(&self, o: DVec3, d: DVec3, rng: &mut Rng) -> DVec3 {
+    fn outside(&self, d: DVec3) -> DVec3 {
+        if !self.street {
+            return self.back_light;
+        }
+        let a = d.x.atan2(-d.z.abs().max(0.05));
+        let block = (a * 5.0).floor();
+        let roof = 0.10 + 0.16 * (block * 12.9898).sin().abs();
+        if d.y < -0.03 {
+            DVec3::new(0.16, 0.15, 0.14) * (1.0 + 0.5 * (-d.y))
+        } else if d.y < roof {
+            let shade = 0.10 + 0.12 * (block * 78.233).sin().abs();
+            let pane = (a * 40.0).fract().abs() > 0.45 && (d.y * 36.0).fract() > 0.5;
+            DVec3::new(1.0, 0.92, 0.85) * (shade * if pane { 0.45 } else { 1.0 })
+        } else {
+            DVec3::new(0.62, 0.74, 0.92) * 0.95
+        }
+    }
+    /// Follows a ray through clear glass. Crack faces are glass against air, so they mirror or glint.
+    pub fn colour(&self, mut o: DVec3, mut d: DVec3, rng: &mut Rng) -> DVec3 {
+        let (mut thru, mut got) = (DVec3::ONE, DVec3::ZERO);
+        for _ in 0..40 {
+            let Some((t, i, u, v)) = self.mesh_hit(o, d, 1e9, false, 0.5).filter(|h| clear(self.tris[h.1].mat)) else { break };
+            if self.wall_hit(o, d, t).is_some() {
+                break;
+            }
+            let k = &self.tris[i];
+            let p = o + d * t;
+            let mut n = (k.n[0] * (1.0 - u - v) + k.n[1] * u + k.n[2] * v).normalize_or(DVec3::Z);
+            if n.dot(d) > 0.0 {
+                n = -n;
+            }
+            let r = (d - n * (2.0 * d.dot(n))).normalize();
+            if k.layer == Layer::Face {
+                let f = 0.04 + 0.96 * (1.0 + d.dot(n)).clamp(0.0, 1.0).powi(5);
+                got += thru * f * self.outside(r);
+                thru *= DVec3::new(0.975, 0.99, 0.985) * (1.0 - f);
+            } else if rng.chance(0.30) {
+                let sun = if self.blocked(p + n * 2e-6, self.sun, 0.5) { 0.0 } else { n.dot(self.sun).abs() };
+                return got + thru * DVec3::new(0.80, 0.95, 0.90) * (0.45 * self.sky(n) + DVec3::splat(0.9 * sun));
+            } else if rng.chance(0.75) {
+                d = (r + rng.unit3() * 0.05).normalize();
+            }
+            o = p + d * 1e-6;
+        }
+        got + thru * self.solid(o, d, rng)
+    }
+    fn solid(&self, o: DVec3, d: DVec3, rng: &mut Rng) -> DVec3 {
         let coin = rng.f();
         let mesh = self.mesh_hit(o, d, 1e9, false, coin);
         let wall = self.wall_hit(o, d, mesh.map_or(1e9, |m| m.0));
@@ -226,7 +274,7 @@ impl Scene {
             }
         }
         let base = if wall.is_none() && mesh.is_none() {
-            self.back_light
+            self.outside(d)
         } else {
             let (p, n, look) = match wall {
                 Some((t, i)) => {
@@ -282,6 +330,10 @@ impl Scene {
         };
         base * veil + fog
     }
+}
+
+fn clear(m: Material) -> bool {
+    matches!(m, Material::GlassTempered | Material::GlassAnnealed)
 }
 
 struct Look {

@@ -243,7 +243,7 @@ impl TileBreak {
             return chip;
         }
         let k = self.cracks.len();
-        let bed = -self.thick;
+        let bed = -self.thick + 0.5e-3;
         let mut cut: Vec<DVec2> = Vec::new();
         for i in 0..k {
             let (a, b) = (self.cracks[i], self.cracks[(i + 1) % k]);
@@ -259,7 +259,7 @@ impl TileBreak {
             cut.extend(&w[2..]);
             // Mortar bed with the comb marks of the trowel.
             let c = DVec2::ZERO;
-            let teeth = 36;
+            let teeth = 44;
             for t in 0..teeth {
                 let at = |j: usize| {
                     let e = dir(a + span * j as f64 / teeth as f64);
@@ -267,9 +267,9 @@ impl TileBreak {
                 };
                 let (p, q) = (at(t), at(t + 1));
                 let mut last: Option<(u32, u32)> = None;
-                for s in 0..=20 {
-                    let f = s as f64 / 20.0;
-                    let z = |p: DVec2| bed + 0.9e-3 * m::sin(p.y * m::TAU / 7e-3).abs() + 0.3e-3 * noise2(seed ^ 9, p / 5e-3);
+                for s in 0..=32 {
+                    let f = s as f64 / 32.0;
+                    let z = |p: DVec2| bed + 0.45e-3 * m::smooth(-0.6, 0.8, m::sin(p.y * m::TAU / 12e-3)) + 0.2e-3 * noise2(seed ^ 9, p / 9e-3);
                     let (u, v) = (c.lerp(p, f), c.lerp(q, f));
                     let ids = (out.vert(u.extend(z(u)), Layer::Behind, 1.0), out.vert(v.extend(z(v)), Layer::Behind, 1.0));
                     if let Some(l) = last {

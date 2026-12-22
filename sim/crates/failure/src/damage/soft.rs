@@ -43,19 +43,27 @@ impl Lip {
         let nz = RimNoise::new(rng, 0.6);
         let points = rng.int(3, 5);
         let turn = rng.int(0, N - 1);
-        let r = |i: usize| {
-            let star = if (i + turn) % (N / points) == 0 { 1.0 + self.slit } else { 1.0 };
-            self.radius * star * (1.0 + 0.05 * nz.at(m::TAU * i as f64 / N as f64))
+        let split = |i: usize| (i + turn) % (N / points) == 0;
+        // The rim rises from flat to its height and rolls into the hole.
+        let rise = |k: f64| self.lip * m::smooth(2.4, 1.15, k) * (1.0 - 0.55 * m::smooth(1.12, 1.0, k));
+        let ring = |k: f64| -> Vec<DVec3> {
+            (0..N)
+                .map(|i| {
+                    // A split opens the rim there and lets it down flat.
+                    let s = if split(i) && self.slit > 0.0 { self.slit * m::smooth(1.0 + 0.8 * self.slit, 1.0, k) } else { 0.0 };
+                    let r = self.radius * (k + 0.05 * nz.at(m::TAU * i as f64 / N as f64) + s);
+                    (ang(i) * r).extend(rise(k) * (1.0 - 0.8 * s.min(1.0)))
+                })
+                .collect()
         };
-        let ring = |k: f64, z: f64| -> Vec<DVec3> { (0..N).map(|i| (ang(i) * (r(i) + (k - 1.0) * self.radius)).extend(z)).collect() };
-        let cut = ring(2.4, 0.0);
+        let cut = ring(2.4);
         let mut prev = out.ring(&cut, Layer::Face, 1.0);
-        for (k, z) in [(1.8, 0.35), (1.35, 0.95), (1.12, 1.0), (1.0, 0.45)] {
-            let id = out.ring(&ring(k, z * self.lip), Layer::Face, 1.0);
+        for k in [2.0, 1.65, 1.4, 1.22, 1.1, 1.0] {
+            let id = out.ring(&ring(k), Layer::Face, 1.0);
             out.band(prev, id, N as u32);
             prev = id;
         }
-        let edge = ring(1.0, 0.45 * self.lip);
+        let edge = ring(1.0);
         let top = out.ring(&edge, Layer::Broken, 1.0);
         match hole {
             Some(h) => {
@@ -63,26 +71,27 @@ impl Lip {
                 out.band(top, id, N as u32);
             }
             None => {
-                let id = out.ring(&ring(0.8, -self.radius), Layer::Broken, 1.0);
+                let id = out.ring(&edge.iter().map(|p| (p.truncate() * 0.8).extend(-self.radius)).collect::<Vec<_>>(), Layer::Broken, 1.0);
                 out.band(top, id, N as u32);
                 close(id, -self.radius * 1.1, Layer::Broken, out);
             }
         }
         if self.stress > 0.0 {
+            // Laid on the same rings as the rim, so it follows the surface exactly.
             let blot = RimNoise::new(rng, 0.8);
-            let z = |r: f64| if r < 1.4 * self.radius { self.lip.max(0.0) + 6e-5 } else { 6e-5 };
-            let ring = |k: f64, a: f64, out: &mut Mesh| {
-                let p: Vec<DVec3> = (0..N)
-                    .map(|i| {
-                        let r = m::mix(self.radius * 1.05, self.stress * (1.0 + 0.12 * blot.at(m::TAU * i as f64 / N as f64)), k);
-                        (ang(i) * r).extend(z(r))
-                    })
-                    .collect();
-                out.ring(&p, Layer::Crushed, a)
-            };
-            let (a, b, c) = (ring(1.0, 0.0, out), ring(0.45, 0.5, out), ring(0.0, 0.8, out));
-            out.band(a, b, N as u32);
-            out.band(b, c, N as u32);
+            let mut prev = None;
+            for k in [2.4, 2.0, 1.65, 1.4, 1.22, 1.1, 1.0] {
+                let first = out.pos.len() as u32;
+                for (i, p) in ring(k).iter().enumerate() {
+                    let edge = self.stress * (1.0 + 0.12 * blot.at(m::TAU * i as f64 / N as f64));
+                    let a = 0.55 * m::smooth(edge, 0.9 * self.radius, p.truncate().length());
+                    out.vert(*p + DVec3::Z * 6e-5, Layer::Crushed, a);
+                }
+                if let Some(q) = prev {
+                    out.band(q, first, N as u32);
+                }
+                prev = Some(first);
+            }
         }
         cut.iter().map(|p| p.truncate()).collect()
     }
@@ -157,11 +166,11 @@ impl Job<'_, '_> {
     pub(super) fn polymer(&mut self) {
         let r = self.hole(0.94);
         let mat = self.cx.hit.material;
-        let rim = Lip { radius: r, lip: r * 0.14, stress: r * self.rng.range(2.0, 3.2), slit: 0.0 };
+        let rim = Lip { radius: r, lip: r * 0.14, stress: r * self.rng.range(1.6, 2.3), slit: 0.0 };
         self.front(Face::Lip(rim), r * 4.0);
         if self.through() {
             let k = self.rng.range(1.15, 1.5);
-            let rim = Lip { radius: r * k, lip: r * self.rng.range(0.35, 0.8), stress: r * self.rng.range(2.4, 4.0), slit: self.rng.range(0.0, 0.7) };
+            let rim = Lip { radius: r * k, lip: r * self.rng.range(0.35, 0.8), stress: r * self.rng.range(2.0, 2.9), slit: self.rng.range(0.0, 0.7) };
             self.back(Face::Lip(rim), r * 4.0);
             if let Some(fan) = self.exit_fan(16.0, r, (0.0, 0.5)) {
                 self.crumbs(fan, GrainKind::Crumb, mat, 14, (0.4e-3, 1.8e-3), 0.0);
@@ -188,7 +197,8 @@ impl Job<'_, '_> {
             radius: r,
             count: self.rng.int(14, 26) as u8 + if caught { 14 } else { 0 },
             length: long * self.rng.range(0.7, 1.2),
-            dent: if caught { r * 0.7 } else { 0.0 },
+            // The pocket must not poke out of the back.
+            dent: if caught { (r * 0.7).min(0.85 * self.cx.thick - 0.8 * r).max(0.0) } else { 0.0 },
             woven: mat != Material::Leather,
         };
         self.front(Face::Threads(threads), r * 5.0);

@@ -119,10 +119,11 @@ impl Job<'_, '_> {
                 kind: GrainKind::Dust,
                 material,
                 pos,
-                vel: dir * fan.speed * (0.15 + 1.1 * k * k),
-                size: puff * self.rng.range(0.5, 1.5),
+                // The fast tip of the plume is thin, the slow foot hangs dense at the wall.
+                vel: dir * fan.speed * (0.12 + 0.95 * k * k),
+                size: puff * self.rng.range(0.5, 1.0) * (0.7 + 0.9 * k),
                 mass: mass / count as f64,
-                opacity: opacity * self.rng.range(0.5, 1.0),
+                opacity: opacity * self.rng.range(0.6, 1.0) * (1.0 - 0.75 * k * k),
                 heat: 0.0,
             });
         }
