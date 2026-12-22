@@ -100,7 +100,7 @@ export async function loadWorld(world: WorldDefs, base: string, factory: Surface
     b.mesh.frustumCulled = false; batches.push(b);
   }
 
-  const props = new Map(world.room.props.map((p) => [p.mesh, p]));
+  const props = new Map([world.room, ...(world.areas ?? [])].flatMap((r) => r.props.map((p) => [p.mesh, p] as const)));
   const capsuleOf = new Map<string, PropCapsule | null>();
   const leaning: Leaning[] = [], [W, , D] = world.room.size, box = new THREE.Box3(), pose = new THREE.Matrix4();
   /** The wall that every body of this mesh leans on, if there is one. */
