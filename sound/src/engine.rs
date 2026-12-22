@@ -2,6 +2,7 @@
 
 use crate::dsp::*;
 use crate::ear::Ear;
+use crate::field::Field;
 use crate::materials::Materials;
 use crate::objects::Known;
 use crate::room::*;
@@ -13,7 +14,7 @@ pub const EVENT: usize = 16;
 pub type Event = [f32; EVENT];
 /// The first emitters are kept for muzzle blasts, which have a direction and deeper reflections.
 pub(crate) const MUZZLES: usize = 3;
-const EMITTERS: usize = 13;
+pub(crate) const EMITTERS: usize = 13;
 const MAX_BODIES: usize = 48;
 const MAX_SHOCKS: usize = 96;
 const MAX_BURSTS: usize = 64;
@@ -49,7 +50,11 @@ pub struct Engine {
     pub(crate) map: TimeMap,
     pub emitters: Vec<Emitter>,
     pub pools: Vec<Pool>,
-    tail: Tail,
+    field: Field,
+    /// The listener as heard: glides after `me`, unless that jumped.
+    ears: [Listener; 2],
+    jump: Jump,
+    split: [Split; 2],
     ear: Ear,
     pub shocks: Vec<Shock>,
     pub bursts: Vec<Burst>,
@@ -81,6 +86,15 @@ pub struct Engine {
     pub stats: Stats,
 }
 
+/// A listener who is suddenly elsewhere is heard there after one block of fading out and one of
+/// fading in.
+#[derive(PartialEq, Clone, Copy)]
+enum Jump {
+    No,
+    Leave,
+    Land,
+}
+
 #[derive(Default, Clone, Copy)]
 pub struct Stats {
     pub taps: usize,
@@ -103,13 +117,13 @@ impl Engine {
         let mats = Materials::embedded();
         let room = Room::from_json(Room::default_json(), &mats).expect("built-in room parses");
         let dt = 1.0 / sr as f64;
-        let mut tail = Tail::new();
-        tail.size_to(&room);
+        let me = Listener::new([-2.0, 1.7, 2.0], [1.0, -0.2, -0.4], [0.0, 1.0, 0.0]);
         Engine {
+            field: Field::new(&room),
             mats,
             room,
             outside: None,
-            me: Listener::new([-2.0, 1.7, 2.0], [1.0, -0.2, -0.4], [0.0, 1.0, 0.0]),
+            me,
             sr,
             seed,
             scale: 1.0,
@@ -118,7 +132,9 @@ impl Engine {
             map: TimeMap::new(dt, REACH + 0.1),
             emitters: (0..EMITTERS).map(|i| Emitter::new(i < MUZZLES)).collect(),
             pools: (0..EMITTERS).map(|_| Pool::new()).collect(),
-            tail,
+            ears: [me; 2],
+            jump: Jump::Land,
+            split: [Split::default(); 2],
             ear: Ear::new(sr),
             shocks: Vec::with_capacity(MAX_SHOCKS),
             bursts: Vec::with_capacity(MAX_BURSTS),
@@ -158,15 +174,13 @@ impl Engine {
         }
         self.settle_in();
         self.panes_stamp += 1;
-        for e in &mut self.emitters {
-            e.placed = false;
-        }
+        self.jump = Jump::Leave;
         Ok(())
     }
-    /// Fits the tail to the room, and hearing to how much the room builds up. The loudness law
+    /// Fits the field to the room, and hearing to how much the room builds up. The loudness law
     /// sees the source alone; a room that returns more than the shop does is turned down by the same law.
-    pub(crate) fn settle_in(&mut self) {
-        self.tail.size_to(&self.room);
+    fn settle_in(&mut self) {
+        self.field.size_to(&self.room);
         let built = |t: f32, v: f32| 312.0 * t / v + 0.11;
         let over = if self.room.open { 1.0 } else { built(self.room.rt60(700.0), self.room.volume) / built(1.05, 288.0) };
         self.exposure = over.max(1.0).powf(0.5 * (GAMMA - 1.0));
@@ -181,7 +195,6 @@ impl Engine {
             if *b != broken {
                 *b = broken;
                 self.panes_stamp += 1;
-                self.vent();
             }
         } else if self.outside.as_mut().is_some_and(|o| o.set_pane(i, broken)) {
             self.panes_stamp += 1;
@@ -189,7 +202,11 @@ impl Engine {
     }
     pub fn set_listener(&mut self, pos: V3, fwd: V3, up: V3) {
         if pos.iter().chain(&fwd).chain(&up).all(|x| x.is_finite()) {
-            self.me = Listener::new(pos, fwd, up);
+            let me = Listener::new(pos, fwd, up);
+            if self.me.jumps_to(&me) && self.jump == Jump::No {
+                self.jump = Jump::Leave;
+            }
+            self.me = me;
         }
     }
     pub fn set_time_scale(&mut self, s: f32) {
@@ -245,15 +262,15 @@ impl Engine {
             e.live = false;
             *p = Pool::new();
         }
-        self.tail.clear();
+        self.field.clear();
+        self.jump = Jump::Land;
+        self.split = [Split::default(); 2];
         self.ear.clear();
         self.synced = false;
         self.room.broken.iter_mut().for_each(|b| *b = false);
         if let Some(o) = &mut self.outside {
             o.mend();
-            o.tail.clear();
         }
-        self.vent();
         self.panes_stamp += 1;
         self.mute = 0.0;
     }
@@ -447,63 +464,85 @@ impl Engine {
 
     fn hear(&mut self, b: &Block, l: &mut [f32], r: &mut [f32]) {
         let k = band_poles(self.sr);
-        let scene = Scene {
+        // Twice round the corner, so that a listener reported 30 or 60 times a second moves evenly.
+        let near_by = 1.0 - (-(b.n as f32) / self.sr / 0.018).exp();
+        self.ears[0] = self.ears[0].toward(&self.me, near_by);
+        self.ears[1] = self.ears[1].toward(&self.ears[0], near_by);
+        if self.jump == Jump::Land {
+            self.ears = [self.me; 2];
+            self.emitters.iter_mut().for_each(|e| e.leap());
+            if let Some(o) = &mut self.outside {
+                o.leap();
+            }
+        }
+        let now = Now {
             room: &self.room,
             mats: &self.mats,
-            me: self.me,
+            me: self.ears[1],
             scale: self.scale,
             sr: self.sr,
             panes: self.panes_stamp,
-            tail: self.tail.total(),
-            outside: self.outside.as_deref(),
+            snap: self.jump == Jump::Land,
         };
+        self.field.look(&now, b.n);
         self.turn = (self.turn + 1) % EMITTERS;
-        let mut acc = [[[0.0f32; 4]; MAX_BLOCK]; 2];
-        let mut near = [[[0.0f32; 4]; MAX_BLOCK]; 2];
+        let mut rest: Ears = [[[0.0; MAX_BLOCK]; 4]; 2];
+        let mut mix = [Mixer::new(), Mixer::new()];
+        let mut near: Ears = [[[0.0; MAX_BLOCK]; 4]; 2];
         let mut out = [[0.0f32; MAX_BLOCK]; 2];
-        let mut send = [0.0f32; MAX_BLOCK];
-        let mut send_out = [0.0f32; MAX_BLOCK];
-        let mut sent = [[0.0f32; 4]; MAX_BLOCK];
         self.stats.taps = 0;
-        let mut budget = 2;
-        for i in 0..EMITTERS {
-            let e = &mut self.emitters[(i + self.turn) % EMITTERS];
+        let mut budget = 1;
+        for i in (0..EMITTERS).map(|i| (i + self.turn) % EMITTERS) {
+            let e = &mut self.emitters[i];
             if !e.live {
                 continue;
             }
+            let away = self.outside.as_mut().is_some_and(|o| o.follow(i, e, b, &self.map, &now, &k));
             e.write(b, &self.map, &k);
             // A voice still to sound, such as chips in mid-air, keeps its place in the room.
             let held = std::mem::take(&mut e.held);
-            if b.t - e.last_loud > e.reach {
+            if e.done(b.t) && self.outside.as_mut().is_none_or(|o| o.done(i, b.t, held)) {
                 e.live = held;
                 continue;
             }
-            if !e.placed || (budget > 0 && e.stale(&scene)) {
-                e.place(&scene);
-                budget -= 1;
+            if away {
+                e.leap();
+                continue;
             }
-            e.hear(b, &self.map, &mut acc, &mut near, self.sr);
-            e.outer_ear(&mut near, b.n, self.sr, &mut out);
-            if !self.room.open {
-                e.feed(b, &self.map, self.tail.wait, &mut send);
+            if e.fresh() || (budget > 0 && e.stale(&now)) {
+                budget -= if e.fresh() { 0 } else { 1 };
+                e.look(&now, &self.field);
             }
-            if let Some(o) = &self.outside {
-                e.feed_outside(b, &self.map, o.tail.wait, &mut send_out, &mut sent);
-            }
+            e.hear(b, &self.map, &now, &mut self.field, &mut mix, &mut near, &mut rest);
+            e.outer_ear(&mut near, b.n, &now, &k, &mut out);
             self.stats.taps += e.tap_count();
         }
+        if !self.room.open {
+            self.field.run(b, &self.map, &k, &mut mix, &mut rest);
+        }
+        mix.iter_mut().zip(&mut rest).for_each(|(m, o)| m.flush(b.n, o));
+        for e in 0..2 {
+            self.split[e].join(&rest[e], &k, &mut out[e][..b.n]);
+        }
         if let Some(o) = &mut self.outside {
-            o.render(b, &self.map, &self.room, &mut self.tail, &self.me, self.scale, &k, &send, &send_out, &sent, self.sr, self.raw, self.tone_on, &mut out);
-        } else if !self.room.open {
-            let room = &self.room;
-            self.tail.run(b, &self.map, &|f| room.rt60(f), self.scale, &k, &send, self.sr, &mut out);
+            // The shop's own echo is left behind with it.
+            let was = o.indoors;
+            let mut beyond = [[0.0f32; MAX_BLOCK]; 2];
+            o.render(b, &self.map, &now, &k, self.raw, self.tone_on, &mut beyond);
+            for (own, x) in out.iter_mut().zip(&beyond) {
+                own[..b.n].iter_mut().zip(x).enumerate().for_each(|(i, (y, x))| *y = *y * (was + (o.indoors - was) * i as f32 / b.n as f32) + x);
+            }
         }
         for (e, o) in [l, r].into_iter().enumerate() {
             for i in 0..b.n {
-                let a = acc[e][i];
-                o[i] = out[e][i] + a[0] + a[1] + a[2] + a[3];
+                o[i] = out[e][i] * match self.jump {
+                    Jump::No => 1.0,
+                    Jump::Leave => 1.0 - i as f32 / b.n as f32,
+                    Jump::Land => i as f32 / b.n as f32,
+                };
             }
         }
+        self.jump = if self.jump == Jump::Leave { Jump::Land } else { Jump::No };
     }
 
     pub(crate) fn tone(&mut self, b: &Block, l: &mut [f32], r: &mut [f32]) {

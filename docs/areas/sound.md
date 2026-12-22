@@ -2,7 +2,7 @@
 
 ## What was built
 
-- **Pockets of air.** The engine knows the shop and, per area, the box in `sound` plus the boxes in `sound.also` (the passage). A side is brick, glass or a hole wherever the solids and panes say so, on a half-metre grid; broken panes become holes. `sound/src/space/outside.rs`.
+- **Pockets of air.** The engine knows the shop and, per area, the box in `sound` plus the boxes in `sound.also` (the passage). A side is brick, glass or a hole wherever the solids and panes say so, on a half-metre grid; broken panes become holes. `sound/src/space/outside.rs`. Each of the engine's emitters has a carrier there, `sound/src/space/outside/carrier.rs`: its signal again, in a ring long enough for the houses opposite. With the sound and the ear both in the shop the carriers are silent and the shop answers as it does alone.
 - **Doors.** The shop's front panes and the open mouths between pockets. A sound on the far side comes through each door that lets most through, round its edge if it must, and is answered by the space it is made in and by the space the ear is in. Whole shop glass lets about -25 dB through in the middle, a hole what its size lets through.
 - **Echoes outdoors.** Mirror images of the fronts, spread over the depth of sills and reveals; what the fronts scatter, as a tail that thins out along the street and into the sky; and the town behind the roofs, half a second to two seconds later.
 - **Ground.** `look` of the solid underfoot (`flags`, `kerb`, `asphalt`, `setts`, `earth`, `yard_concrete`) says how a sole, a case or a brick sounds on it, `sound/src/ground.rs`. Any other look sounds as the shop's floor does.

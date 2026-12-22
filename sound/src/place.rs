@@ -1,7 +1,7 @@
 //! Where things are, for the scores: in the shop as ever, or in a place opened beside it.
 
 use crate::dsp::{Block, MAX_BLOCK};
-use crate::engine::{Engine, MUZZLES};
+use crate::engine::{Engine, EMITTERS, MUZZLES};
 use crate::ground::{Ground, PLAIN};
 use crate::materials::{Family, Mat};
 use crate::objects::Known;
@@ -12,26 +12,15 @@ impl Engine {
     /// Opens place `slot` from the text of its `area.json`, or the same place again. Panes and props go on counting where the
     /// shop's and those of earlier places end, as they do in the simulation.
     pub fn set_area(&mut self, slot: usize, json: &str) -> Result<(), String> {
-        let mut o = self.outside.take().unwrap_or_else(|| Box::new(Outside::new(self.seed)));
+        let mut o = self.outside.take().unwrap_or_else(|| Box::new(Outside::new(self.seed, EMITTERS, MUZZLES)));
         let read = o.open(slot, json, &self.room, &self.mats);
         if read.is_ok() || slot > 0 {
             self.outside = Some(o);
         }
         read?;
-        self.emitters[..MUZZLES].iter_mut().for_each(Outside::stretch);
-        self.emitters.iter_mut().for_each(|e| e.placed = false);
         self.map.keep = 2.8;
-        self.vent();
         self.panes_stamp += 1;
         Ok(())
-    }
-
-    /// Fits the shop's echo to its broken panes, once there is somewhere for the sound to go.
-    pub(crate) fn vent(&mut self) {
-        if self.outside.is_some() {
-            self.room.vent(&self.mats);
-            self.settle_in();
-        }
     }
 
     pub(crate) fn hold(&self, p: V3) -> V3 {
