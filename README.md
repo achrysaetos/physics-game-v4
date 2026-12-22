@@ -49,6 +49,10 @@ node tools/speed.mjs                              # what the simulation costs pe
 
 Films need `ffmpeg` and a Chromium that Playwright can find.
 
+## Time it
+
+Put `?measure` behind the address the preview prints, for example `http://localhost:4173/?measure`, and press Start. The game plays three scenes by itself (five people standing, a room under fire, ten bodies with 500 cases and broken glass) and then shows its timings with a button to copy them. It takes about two minutes. Plug the computer in, make the window large and keep it in front. Nothing is sent anywhere.
+
 ## Where things are
 
 | | |
