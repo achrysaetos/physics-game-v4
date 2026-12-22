@@ -98,8 +98,8 @@ type Lanes = [f32; 8];
 #[derive(Clone, Copy)]
 struct Kick {
     lanes: [Lanes; LANES],
-    /// Share of the rub's power that each lane gives.
-    loud: [f32; LANES],
+    /// Lanes that ring from it.
+    count: usize,
     still: f32,
 }
 
@@ -112,8 +112,8 @@ struct Drive {
 /// Level at which a body has rung out: 100 dB under the loudest the output can carry.
 const QUIET: f32 = 1e-5;
 
-/// Share of the loudness of a body below which a lane need not be turned: 60 dB down.
-const LEAST: f32 = 1e-3;
+/// Share of the loudness of a body below which a lane need not be turned: 50 dB down.
+const LEAST: f32 = 3e-3;
 
 /// Rubbing or rolling: many small knocks. Everything here is as strong as it is; the body finds one gain for all of it.
 #[derive(Clone, Default)]
@@ -146,6 +146,10 @@ pub struct Rubbing {
 }
 
 impl Rubbing {
+    /// Knocks run into each other, so that something always presses.
+    fn crowded(&self) -> bool {
+        self.rate * self.contact[0] > 0.3
+    }
     /// What a knock leaves of each frequency.
     fn shows(&self, f: f32) -> f32 {
         self.contact.iter().map(|c| 1.0 / (1.0 + (f * c / 0.45).powi(2)).sqrt()).product()
@@ -205,7 +209,7 @@ pub struct Body {
     behind: [f64; LANES],
     loud: [f32; LANES],
     slowest: [f32; LANES],
-    /// What each mode takes of a knock of the rub going on, how loud that makes each lane, and what of it is no sound.
+    /// What each mode takes of a knock of the rub going on, and what of it is no sound.
     kick: Option<Kick>,
     pub level: f32,
 }
@@ -695,13 +699,14 @@ impl Body {
         }
         let n = b.n;
         let drive = if on || self.rub_env > 1e-4 {
-            Some(self.rubbed(b, on, out))
+            self.rubbed(b, on, out)
         } else {
             self.foot = [0.0; 2];
             self.rub_gain = 0.0;
             self.kick = None;
             None
         };
+        let driven = drive.is_some();
         let drive = |from: usize| drive.as_ref().map(|d| (d, from));
         let span = |p: &Push| {
             let a = ((p.t0 - b.t) / b.dt).floor().clamp(0.0, n as f64) as usize;
@@ -744,8 +749,8 @@ impl Body {
                 0.0
             };
         }
-        let rubbed = |n: usize| self.kick.as_ref().is_some_and(|k| k.loud[n] > LEAST * LEAST);
-        while self.live > 0 && self.loud[self.live - 1] <= LEAST * self.level && !rubbed(self.live - 1) {
+        let rubbed = self.kick.as_ref().filter(|_| driven).map_or(0, |k| k.count);
+        while self.live > rubbed && self.loud[self.live - 1] <= LEAST * self.level {
             self.live -= 1;
         }
         self.level > QUIET || !self.pushes.is_empty() || on || self.rub_env > 1e-3
@@ -777,7 +782,7 @@ impl Body {
         sum
     }
 
-    fn rubbed(&mut self, b: &Block, on: bool, out: &mut [f32]) -> Drive {
+    fn rubbed(&mut self, b: &Block, on: bool, out: &mut [f32]) -> Option<Drive> {
         let dt = b.dt as f32;
         if self.rub_goal == 0.0 {
             self.rub_goal = if self.rub.exposure > 0.0 { law(self.rubs()) * self.rub.exposure } else { 1.0 };
@@ -815,10 +820,17 @@ impl Body {
             hits[at as usize] += j;
             power += j * j;
         }
-        // The steady part of the load makes no sound, and it comes in steps as long as those of the simulation.
+        // The steady part of knocks that run into each other makes no sound, and it comes in steps as long as those of the
+        // simulation. Where each stands alone there is nothing between them.
         let steady = r.j * chance * if r.spin > 0.0 { 0.55 } else { 1.0 };
-        for (i, x) in hits[..b.n].iter_mut().enumerate() {
-            *x -= loud(i) * steady * (env0 + slope * i as f32);
+        let crowded = r.crowded();
+        if crowded {
+            for (i, x) in hits[..b.n].iter_mut().enumerate() {
+                *x -= loud(i) * steady * (env0 + slope * i as f32);
+            }
+        } else if power == 0.0 && self.rub_lp[0].max(self.rub_lp[1]) < 1e-3 * gain0 * r.j / r.contact[0] * dt && r.grip == 0.0 && r.joint == 0.0 {
+            self.rub_lp = [0.0; 2];
+            return None;
         }
         for h in &mut self.bands {
             h.amp = (h.amp * h.amp + power * (h.hum.gain * r.shows(h.hum.f)).powi(2)).sqrt();
@@ -874,28 +886,34 @@ impl Body {
             *o += x * (r.direct / dt - still);
         }
         // Lanes that slept until now and hear this rub.
-        if (self.live..self.top).any(|n| kick.loud[n] > LEAST * LEAST) {
+        if kick.count > self.live {
             self.catch_up();
             self.awake();
         }
-        Drive { hits, kick: kick.lanes }
+        Some(Drive { hits, kick: kick.lanes })
     }
 
-    /// What each mode takes of a knock that went through poles `kl`.
+    /// What each mode takes of a knock that went through poles `kl`. A mode much faster than the knock only follows it like
+    /// a spring, which is no sound, so lanes that hardly ring from it are left out.
     fn takes(&self, kl: &[f32; 2]) -> Kick {
         let (r, dt) = (&self.rub, self.dt as f32);
-        let mut kick = Kick { lanes: [[0.0; 8]; LANES], loud: [0.0; LANES], still: 0.0 };
-        for (i, w) in r.weight.iter().enumerate().take(8 * self.top) {
+        let mut kick = Kick { lanes: [[0.0; 8]; LANES], count: 0, still: 0.0 };
+        let mut power = [0.0f32; LANES];
+        // Two poles fall off more slowly than the force of a knock does. Slowed down, what they leave far up would be heard.
+        let least = if r.crowded() || dt > 2e-6 { 0.0 } else { 2e-3 };
+        for (i, w) in r.weight.iter().enumerate().take(8 * self.top).take_while(|(i, _)| r.shows(self.modes[*i].f) > least) {
+            power[i / 8] += (w * r.shows(self.modes[i].f) * self.lanes[i / 8].out[i % 8]).powi(2) / self.sigma(i);
+        }
+        let least = LEAST * LEAST * power.iter().sum::<f32>();
+        kick.count = power.iter().rposition(|x| *x > least).map_or(0, |n| n + 1);
+        for (i, w) in r.weight.iter().enumerate().take(8 * kick.count) {
             let f = self.modes[i].f;
             let digital: f32 = kl.iter().map(|k| 1.0 / (1.0 + ((1.0 - k) / k * 2.0 * (PI * f * dt).sin().abs()).powi(2)).sqrt()).product();
             let (l, k, w) = (&self.lanes[i / 8], i % 8, w * (r.shows(f) / digital).min(1.0));
             kick.lanes[i / 8][k] = w;
-            kick.loud[i / 8] += (w * l.out[k]).powi(2) / self.sigma(i);
-            // Where a steady push would hold the mode, which is not a sound.
+            // Where a steady push would hold the mode.
             kick.still += w * l.out[k] * l.pi[k] / ((1.0 - l.pr[k]).powi(2) + l.pi[k] * l.pi[k]).max(1e-12);
         }
-        let all: f32 = kick.loud.iter().sum::<f32>().max(1e-30);
-        kick.loud.iter_mut().for_each(|x| *x /= all);
         kick
     }
 }
