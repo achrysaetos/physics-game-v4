@@ -204,11 +204,16 @@ impl Harm {
     pub fn pallor(&self) -> f64 { ((self.lost / 1600.0).min(1.0) * 0.7 + 0.5 * (1.0 - self.pressure)).min(1.0) }
 }
 
-/// Skin closes round a small hole, over a trunk more than over a limb: most of what is lost stays inside. mL/min.
+/// Skin closes round a small hole, over a trunk more than over a limb: most of what is lost stays inside. But a hole that meets no
+/// vessel with a name still cuts hundreds without one, in skin and muscle. mL/min.
 fn outward(flow: f64, seg: usize) -> f64 {
     let free = match seg { 0..=3 | 6 | 10 => 24.0, 4 | HEAD => 200.0, _ => 45.0 };
-    if flow > free { (free * flow).sqrt() } else { flow }
+    let flow = if flow > free { (free * flow).sqrt() } else { flow };
+    (flow * flow + 30.0 * 30.0).sqrt()
 }
+
+/// The panels of a vest end below the collar bones: over the shoulders run straps.
+fn armoured(def: &PersonDef, seg: usize, at: V3) -> bool { def.armor.iter().any(|a| a == NAMES[seg]) && !(NAMES[seg] == "chest" && at.y > 0.04) }
 
 /// A bullet arrives at one segment of a person.
 #[allow(clippy::too_many_arguments)]
@@ -221,7 +226,7 @@ pub fn shot(w: &mut World, person: usize, seg: usize, c: u32, b: &Bullet, normal
     let anatomy = p.harm.inside.clone();
     let mut b = b.clone();
     let mut before = None;
-    if !inside && p.def.armor.iter().any(|a| a == NAMES[seg]) {
+    if !inside && armoured(&p.def, seg, rot.inverse() * (b.pos - pos)) {
         let r = failure::hit(&b, &Hit::new(b.pos, normal, Stuff::Kevlar), &|_, d: V3| Some(Exit { dist: 0.0075 / d.dot(normal).abs().max(0.2), normal: -normal }), rng);
         match (&r.outcome, &r.bullet) {
             (Outcome::Through { .. }, Some(x)) => { let at = b.pos; b = x.clone(); b.pos = at; before = Some(r); }
@@ -341,7 +346,7 @@ impl Person {
                 g.openings.len() - 1
             });
             let o = &mut g.openings[i];
-            o.lost += (0.35 * ml + 0.15 * dt).min((7.0 - o.lost).max(0.0));
+            o.lost += (0.35 * ml + 0.3 * dt).min((7.0 - o.lost).max(0.0));
         }
         for o in g.openings.iter_mut() {
             if o.kind == Kind::Palm {
@@ -364,7 +369,7 @@ impl Person {
                 o.wiped = c;
                 continue;
             }
-            let ml = o.flow / 60.0 * dt * press * if o.lost < 1.0 { 2.0 } else { 1.0 };
+            let ml = o.flow / 60.0 * dt * press * if o.lost < 1.0 { 3.5 } else { 1.0 };
             if ml <= 0.0 { continue; }
             o.lost += ml;
             let body = self.seg[o.seg];

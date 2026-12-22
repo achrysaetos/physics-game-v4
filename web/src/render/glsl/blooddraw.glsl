@@ -18,7 +18,7 @@ void bleed(inout Surf s, int seg, bool skin) {
     Wound w = woundAt(uPerson, i);
     if (!reaches(w, seg)) continue;
     vec2 at = unroll(w, vRest);
-    float edge = max(abs(at.x), abs(at.y)), faces = w.limb > 0.0 ? 1.0 : smoothstep(-0.05, 0.25, dot(vNormalRest, w.out_));
+    float edge = max(abs(at.x), abs(at.y)), faces = w.limb > 0.0 ? 1.0 : smoothstep(w.kind == 2 ? -0.85 : -0.05, w.kind == 2 ? -0.2 : 0.25, dot(vNormalRest, w.out_));
     if (edge > PATCH_HALF - 0.004 || faces <= 0.0) continue;
     if (w.patch_ >= 0) {
       vec2 tile = vec2(w.patch_ % PATCH_GRID, w.patch_ / PATCH_GRID);
@@ -31,7 +31,8 @@ void bleed(inout Surf s, int seg, bool skin) {
     }
     if (w.kind < 2) {
       float r = length(unroll(w, vRest)), ragged = vnoise(vec3(unroll(w, vRest) / max(r, 1e-5) * 2.2, w.seed * 91.0)) - 0.5;
-      float open = w.hole * (w.kind == 0 ? 0.55 + 0.25 * ragged : 0.7 + 1.1 * ragged), wide = w.hole * (w.kind == 0 ? 1.1 : 1.5);
+      // Cloth tears wider than the bullet, and round the hole it is black from what it wiped off.
+      float open = w.hole * (w.kind == 0 ? 1.15 + 0.5 * ragged : 1.0 + 1.2 * ragged), wide = w.hole * (w.kind == 0 ? 1.8 : 1.7);
       float c = (1.0 - smoothstep(open * 0.8, open * 1.1, r)) * step(0.0, dot(vNormalRest, w.out_));
       core = max(core, c); ring = max(ring, (1.0 - smoothstep(wide * 0.85, wide * 1.3, r)) * step(0.0, dot(vNormalRest, w.out_)));
       h -= 0.0012 * (1.0 - smoothstep(open * 0.6, wide * 1.2, r));
@@ -53,12 +54,13 @@ void bleed(inout Surf s, int seg, bool skin) {
     // Soaked cloth lets light in and little of it out again. Drying it turns lighter and browner, darkest at the rim.
     float rim = k * (1.0 - smoothstep(0.30, 0.42, soak)) * dry;
     vec3 dye = mix(vec3(0.105, 0.008, 0.008), vec3(0.17, 0.026, 0.018), dry) * (1.0 - 0.35 * rim);
-    s.albedo *= mix(vec3(1.0), dye, deep);
-    s.albedo += deep * vec3(0.006, 0.0004, 0.0003);
-    s.rough = mix(s.rough, 0.42, deep * soak * (1.0 - dry) * 0.75);
+    // Blood is a pigment too: on black wool the blot is a dull red, on red wool it is only darker.
+    float dark = 1.0 - smoothstep(0.015, 0.09, s.albedo.r);
+    s.albedo = s.albedo * mix(vec3(1.0), dye, deep) + deep * dark * mix(vec3(0.062, 0.0030, 0.0024), vec3(0.032, 0.0058, 0.0038), dry);
+    s.rough = mix(s.rough, 0.55, deep * soak * (1.0 - dry) * 0.75);
     float cover = smoothstep(0.20, 0.60, film);
-    s.albedo = mix(s.albedo, mix(vec3(0.036, 0.0016, 0.0014), vec3(0.03, 0.004, 0.003), dry), cover);
-    s.rough = mix(s.rough, mix(0.24, 0.5, dry), cover);
+    s.albedo = mix(s.albedo, mix(vec3(0.040, 0.0016, 0.0014), vec3(0.03, 0.004, 0.003), dry), cover);
+    s.rough = mix(s.rough, mix(0.40, 0.5, dry), cover);
     h += 1e-3 * film * (1.0 - 0.5 * dry);
   }
   s.albedo = mix(s.albedo, vec3(0.011, 0.0013, 0.0010), core); s.ao *= 1.0 - 0.8 * core;
