@@ -297,7 +297,7 @@ impl Engine {
 
     /// The emitter a sound at `pos` should use, waking or sharing one as needed.
     pub fn emitter(&mut self, pos: V3, bore: Option<Bore>) -> usize {
-        let pos = if pos.iter().all(|x| x.is_finite()) { self.room.clamp_inside(pos, 0.01) } else { self.me.pos };
+        let pos = if pos.iter().all(|x| x.is_finite()) { self.room.clamp_inside(pos, 1e-3) } else { self.me.pos };
         let range = if bore.is_some() { 0..MUZZLES } else { MUZZLES..EMITTERS };
         let near = len(sub(pos, self.me.pos)).max(0.3);
         let mut best = (f32::MAX, range.start);

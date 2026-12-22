@@ -670,7 +670,7 @@ impl Emitter {
         self.seen_panes = s.panes;
         let (room, w) = (s.room, &field.bands);
         let me = room.clamp_inside(s.me.pos, 0.05);
-        let src = room.clamp_inside(self.at, 0.01);
+        let src = room.clamp_inside(self.at, 1e-3);
         let straight = self.nearest(src, me);
         let shift = self.shift(s, straight);
         let muzzle = self.bore.is_some();
@@ -860,7 +860,7 @@ impl Emitter {
         self.left = RAMP as i64;
         let (room, w) = (s.room, &field.bands);
         let me = room.clamp_inside(s.me.pos, 0.05);
-        let src = room.clamp_inside(self.at, 0.01);
+        let src = room.clamp_inside(self.at, 1e-3);
         let shift = self.shift(s, self.nearest(src, me));
         self.whence = self.way(src, me, &w.f).from;
         self.images.retain(|i| !(i.leaving && i.path.silent()));
