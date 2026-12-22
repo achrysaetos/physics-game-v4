@@ -74,7 +74,7 @@ def main():
             continue
         t = time.time()
         try:
-            m = THINGS[name]().solve().radiate().strikes().tail()
+            m = THINGS[name]().solve().radiate().strikes().tail().breathe()
         except Exception:
             traceback.print_exc()
             print(f"{name}: FAILED", flush=True)
@@ -82,11 +82,12 @@ def main():
             continue
         size = store(name, record(m))
         os.makedirs(f"{shapes.CACHE}/out", exist_ok=True)
-        np.savez_compressed(f"{shapes.CACHE}/out/{name}.npz", hz=m.hz, eta=m.eta, air=m.eta_air, gain=m.gain, phi=m.phi, at=m.at, nrm=m.nrm,
-                            ids=m.ids, mass=m.mass, com=m.com, axis=m.axis, half=m.half, scale=m.scale,
+        np.savez_compressed(f"{shapes.CACHE}/out/{name}.npz", hz=m.hz, eta=m.eta, air=m.eta_air, hollow=m.hollow, gain=m.gain, phi=m.phi, at=m.at, nrm=m.nrm,
+                            ids=m.ids, mass=m.mass, com=m.com, axis=m.axis, half=m.half, scale=m.scale, inertia=m.inertia,
                             tail=[m.top, m.density, m.grow, m.tail_shape, m.tail_gain, m.tail_eta])
         print(f"{name}: {len(m.x)} nodes, {m.mass * 1e3:.4g} g, density x{m.scale:.3f}, Hz {' '.join(f'{f:.0f}' for f in m.hz[:8])}"
-              f", eta {m.eta[0]:.2g}, {time.time() - t:.0f} s; file {size / 1e3:.0f} kB", flush=True)
+              f", eta {m.eta[0]:.2g}, {time.time() - t:.0f} s; file {size / 1e3:.0f} kB"
+              + "".join(f"; air {f:.0f} Hz Q {1 / e:.0f} {abs(p):.3g} Pa/Ns" for f, e, p in m.hollow), flush=True)
     return bad
 
 
