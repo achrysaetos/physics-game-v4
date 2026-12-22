@@ -257,7 +257,7 @@ impl Shooter {
             let eager = if h.on == On::Gun { self.aim.eager() } else { (h.vel.length() / 0.4).min(1.0) };
             let sent = h.sent();
             // On its way a free hand turns as it comes easiest, and its elbow keeps clear of the ribs.
-            let way = if h.on == On::Nothing && self.jobs.front() == Some(&Step::Regrip) { ((h.goal.translation - h.at.translation).length() / 0.10).min(1.0) } else { 0.0 };
+            let way = if h.on == On::Nothing && matches!(self.jobs.front(), Some(Step::Regrip | Step::Fetch)) { ((h.goal.translation - h.at.translation).length() / 0.10).min(1.0) } else { 0.0 };
             let tight = self.aim.work.x.max(way);
             let mut to = hand_goal(i, &sent, goal, if h.on == On::Gun { 30.0 } else { 14.0 * (1.0 - 0.95 * way) }, tight);
             // An elbow that would sink into the ribs is brought out beside them.
