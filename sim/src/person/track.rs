@@ -315,6 +315,9 @@ impl Life {
         to
     }
 
+    /// The velocity it is after at this moment.
+    pub fn going(&self) -> [f64; 2] { self.eased.map_or([0.0; 2], |e| e.0) }
+
     pub fn beat(&mut self, p: &mut Person, w: &World) {
         let arms = [5, 9].map(|a| (a..a + 4).any(|j| p.muscles[j].over_w.max_element() > 0.5));
         // What a busy hand holds is not a touch.

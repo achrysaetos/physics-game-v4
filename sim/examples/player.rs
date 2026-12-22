@@ -26,6 +26,7 @@ fn play(brain: &Option<Brain>, secs: f64, seed: u64, who: &str, mut look: impl F
     w.people[me].set_brain(brain.clone());
     if std::env::var("BARE").is_err() { sim::play::arm(&mut w, me, 15, 0); }
     let mut g = Play::new(w);
+    if std::env::var("STEADY").is_ok() { g.input(Input { kind: 11, a: [me as f64, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }); }
     let dt = 1.0 / 60.0;
     let n = (dt / g.world.rates.h).round() as u64;
     let mut r = Dice(0x9E3779B97F4A7C15 ^ (seed + 1).wrapping_mul(0xD1342543DE82EF95));
