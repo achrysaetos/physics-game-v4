@@ -35,6 +35,8 @@ pub struct Pair {
     pub ma: u16,
     pub mb: u16,
     pub mu: f64,
+    /// Skin and cloth hold on harder than they slide: friction now over `mu`.
+    pub cling: f64,
     pub rest: f64,
     pub hz: f64,
     /// Rolling resistance length in metres; 0 for things that do not roll.
@@ -93,9 +95,9 @@ impl Pair {
         let round = a.round.is_some() || b.round.is_some();
         Pair {
             key, ca, cb, a: a.body, b: b.body, ma: a.mat, mb: b.mat,
-            mu: (ma.mu * mb.mu).sqrt(),
+            mu: (ma.mu * mb.mu).sqrt(), cling: 1.0,
             rest: ma.rest.min(mb.rest),
-            hz: ma.hz.min(mb.hz),
+            hz: (ma.hz * a.firm).min(mb.hz * b.firm),
             crr: match (round, ma.hz.min(mb.hz) < 60.0) { (true, true) => 0.002, (true, false) => 0.00011 + 0.8 / ma.hz.min(mb.hz).powi(2), (false, true) => 0.004, _ => 0.0 },
             round, n: V3::Y, t1: V3::X, t2: V3::Z, pts: ArrayVec::new(), flat: None, lt: V3::ZERO, d: V3::ZERO, ls: 0.0, da: 0.0, ca_r: V3::ZERO, cb_r: V3::ZERO, kt: 1.0, ks: 1.0, patch: 0.0, lr: V3::ZERO, kr: 0.0,
             fresh: true, touching: false, since: 1.0, give: 0.0, hit_t: -1.0, hit_j: 0.0, hit_v: 0.0, slide_n: 0.0, slide_v: 0.0, man: vec![],
@@ -348,7 +350,7 @@ impl Pair {
             let x = -(self.t1 * e.dot(self.t1) + self.t2 * e.dot(self.t2)) / (self.kt + s.gamma);
             let old = self.lt;
             let mut l = old + x;
-            let lim = self.mu * total;
+            let lim = self.mu * self.cling * total;
             let m = l.length();
             if m > lim { l *= if m > 0.0 { lim / m } else { 0.0 }; }
             self.lt = l;
@@ -394,10 +396,12 @@ impl Pair {
         if j > 0.0 {
             let v = b.v + b.w.cross(self.cb_r) - a.v - a.w.cross(self.ca_r);
             let vt = v - self.n * v.dot(self.n);
-            vs = vt.length() * j;
+            let speed = vt.length();
+            vs = speed * j;
+            if self.hz < 85.0 { self.cling = 1.0 + 0.35 * exp(-(speed / 0.03).powi(2)); }
             let w = 2.0 * PI * self.hz.min(0.16 / h);
             self.d += vt * h;
-            let lim = self.mu * j / h * self.kt / (w * w);
+            let lim = self.mu * self.cling * j / h * self.kt / (w * w);
             let m = self.d.length();
             if m > lim { self.d *= lim / m; }
             let grip = self.patch + if self.hz < 200.0 { 0.012 } else { 0.0003 };

@@ -146,7 +146,7 @@ impl World {
         let verts = shape.as_convex_polyhedron().map(|c| Arc::new(c.points().to_vec()));
         let planes = shape.as_convex_polyhedron().map(|c| Arc::new(c.faces().iter().map(|f| (f.normal, f.normal.dot(c.points()[c.vertices_adj_to_face()[f.first_vertex_or_edge as usize] as usize]))).collect::<Vec<_>>()));
         let bb = shape.compute_local_aabb();
-        self.colliders.push(Collider { body, shape, local, mat, layer, mask, round: None, half, verts, bc: bb.center(), bh: bb.half_extents(), fibre: V3::ZERO, planes, ghost: false, alive: true });
+        self.colliders.push(Collider { body, shape, local, mat, layer, mask, round: None, half, verts, bc: bb.center(), bh: bb.half_extents(), fibre: V3::ZERO, planes, firm: 1.0, ghost: false, alive: true });
         let id = (self.colliders.len() - 1) as u32;
         self.bodies[body as usize].colliders.push(id);
         if body == 0 { self.grid_dirty = true } else { self.sleep_dirty = true }

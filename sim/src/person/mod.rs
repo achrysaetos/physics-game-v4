@@ -137,7 +137,8 @@ pub fn spawn(w: &mut World, def: Arc<PersonDef>, pos: V3, yaw: f64) -> usize {
         let mp = anatomy::segment_mass(&def, s, &hull);
         let b = w.add_body(mp.m, mp.com, mp.i, pos + r * j, r, Tag::Segment { person: id, seg: s as u8 });
         let mat = match s { FOOT_L | FOOT_R | TOES_L | TOES_R => sole, HEAD | HAND_L | HAND_R => skin, _ => cloth };
-        w.add_collider(b, hull, Pose::IDENTITY, mat, L_BODY, u32::MAX);
+        let c = w.add_collider(b, hull, Pose::IDENTITY, mat, L_BODY, u32::MAX);
+        w.colliders[c as usize].firm = match s { HEAD => 3.0, HAND_L | HAND_R => 1.8, 7 | 8 | 11 | 12 | 15 | 19 => 1.5, _ => 1.0 };
         w.bodies[b as usize].can_sleep = false;
         seg[s] = b;
     }
