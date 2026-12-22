@@ -24,7 +24,7 @@ export function earPosition(camera: CameraState, size: Vec3 | null, air: readonl
 /** Holds the ears off the closed sides of the box that `by` is in. In a doorway two boxes share them, so nothing jumps. */
 function among(boxes: readonly AreaAir[], ear: Vec3, by: Vec3): [number, number, number] {
   const off = boxes.map((b) => beyond(b, by)), least = Math.min(...off), pad = 0.25;
-  const share = off.map((d) => { const u = Math.min(1, Math.max(0, (0.35 - d) / 0.55)); return u * u * (3 - 2 * u); });
+  const share = off.map((d) => { const u = Math.min(1, Math.max(0, (0.6 - d) / 1.2)); return u * u * (3 - 2 * u); });
   if (!share.some((s) => s > 0)) share[off.indexOf(least)] = 1;
   const sum = share.reduce((a, b) => a + b);
   return [0, 1, 2].map((k) => boxes.reduce((p, { lo, hi, faces }, i) => {
