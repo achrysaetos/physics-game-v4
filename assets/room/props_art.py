@@ -192,7 +192,7 @@ def bucket_compound(): p = Prop(); bucket(p, .120, .1345, .250, (.68, .69, .68),
 
 @made
 def tile_box():
-    p = Prop(); p.box(None, 'cardboard', (.215, .110, .21), (0, .055, 0), bevel=.0022, seg=2); p.box(None, 'plastic', (.0482, .1108, .2108), (0, .055, 0), bevel=.002, tint=(.58, .44, .26))
+    p = Prop(); p.box(None, 'cardboard', (.215, .110, .21), (0, .055, 0), bevel=.0022, seg=2); p.box(None, 'plastic', (.0482, .1114, .2120), (0, .055, 0), bevel=.002, tint=(.58, .44, .26))
     for sx in (-1, 1): p.label('tilebox', (.09, .098, -.1052) if sx < 0 else (-.09, .098, .1052), (-.18, 0, 0) if sx < 0 else (.18, 0, 0), (0, -.085, 0))
     p.label('tilebox', (-.1077, .096, -.09), (0, 0, .18), (0, -.085, 0)); return p.b
 

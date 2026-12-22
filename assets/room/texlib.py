@@ -1,5 +1,5 @@
 """Numpy tools for painting surfaces in real units out of scans, noise and drawn marks."""
-import functools, glob, math, os
+import io, functools, glob, math, os
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -177,7 +177,9 @@ def save(name, col, nrm=None, rgh=None, met=None, ao=None, quality=86):
     if nrm is not None: Image.fromarray(q8(nrm * .5 + .5)).save(f'{OUT}/{name}_n.webp', quality=min(quality + 4, 95), method=5)
     if rgh is not None:
         o = np.stack([ao if ao is not None else np.ones_like(rgh), rgh, met if met is not None else np.zeros_like(rgh)], -1)
-        Image.fromarray(q8(o)).save(f'{OUT}/{name}_o.webp', quality=quality - 6, method=5)
+        # A sharp reflection shows every step of roughness, and the lossy packer turns fine noise into squares. So no noise here, and glossy things are packed without loss.
+        im, b = Image.fromarray((np.clip(o, 0, 1) * 255 + .5).astype(np.uint8)), io.BytesIO(); im.save(b, 'WEBP', **(dict(lossless=True, method=5) if np.median(rgh) < .2 else dict(quality=95 if np.median(rgh) < .42 else quality - 6, method=5)))
+        with open(f'{OUT}/{name}_o.webp', 'wb') as f: f.write(b.getvalue())
     print(name, [f'{os.path.getsize(p)//1024}K' for p in sorted(glob.glob(f'{OUT}/{name}_*.webp'))], flush=True)
 
 

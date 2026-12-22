@@ -571,7 +571,7 @@ def mineral_wool():
 def tile():
     """Hand-glazed tile body: one 200 x 100 tile per repeat, pooled glaze at the edges, fine craze."""
     S = Surf(.8, .4, 1024 / .8, 31); ix, iy = np.floor(S.X / .2), np.floor(S.Y / .1); x, y = S.X % .2, S.Y % .1; ed = np.minimum(np.minimum(x, .2 - x), np.minimum(y, .1 - y)); t = np.random.default_rng(2).uniform(-1, 1, 16)[(ix + 4 * iy).astype(int)]
-    n1, n2 = S.n(.035, 1, 2.2), S.n(.12, 2, 2.2); R = np.random.default_rng(5); gx, gy = R.uniform(-1, 1, (2, 16))[:, (ix + 4 * iy).astype(int)]; run = gx * (x / .2 - .5) + gy * (y / .1 - .5); pool = np.exp(-ed / .0035); v = 1 + .035 * n1 + .17 * t + .10 * run - .30 * pool + .45 * np.exp(-((ed - .0022) / .0012) ** 2); S.lay(np.array([.036, .125, .092], f32) * v[..., None], .10 + .012 * n1); S.hgt += .00012 * n1 + .00030 * n2 - .0003 * pool
+    n1, n2 = S.n(.035, 1, 2.2), S.n(.12, 2, 2.2); R = np.random.default_rng(5); gx, gy = R.uniform(-1, 1, (2, 16))[:, (ix + 4 * iy).astype(int)]; run = gx * (x / .2 - .5) + gy * (y / .1 - .5); pool = np.exp(-ed / .0035); v = 1 + .035 * n1 + .17 * t + .10 * run - .30 * pool + .45 * np.exp(-((ed - .0022) / .0012) ** 2); S.lay(np.array([.036, .125, .092], f32) * v[..., None], .10 + .02 * smooth(.4, 2, n2)); S.hgt += .00012 * n1 + .00030 * n2 - .0003 * pool
     sp = blobs(S, [(a, b, q, q) for a, b, q in np.random.default_rng(3).uniform((0, 0, .0003), (.8, .4, .0012), (90, 3))], .0002); S.lay((.02, .03, .025), .4, None, -.0002, mask=sp * .8); S.save('tile', 94)
 
 
@@ -702,7 +702,7 @@ def glass_w():
     def tape(dr, k):
         for z, y, w_, h_, r_ in ((3.05, 2.05, .10, .024, .3), (2.62, 2.07, .10, .024, -.2), (3.04, 1.66, .09, .024, -.35)): c, s = math.cos(r_), math.sin(r_); dr.polygon([((3.75 - z + (u * c - v * s)) * k, (2.95 - y + (u * s + v * c)) * k) for u, v in ((-w_ / 2, -h_ / 2), (w_ / 2, -h_ / 2), (w_ / 2, h_ / 2), (-w_ / 2, h_ / 2))], fill=255)
     tp = S.draw(tape); d = np.maximum(d, tp * .82); col = np.broadcast_to(np.array([.56, .53, .465], f32), S.col.shape).copy(); col = mix(col, np.broadcast_to(np.array([.60, .47, .25], f32), col.shape), tp)
-    glass_out('glass_w', S, col, d, .035 + .5 * smooth(.05, .5, d))
+    glass_out('glass_w', S, col, d)
 
 
 @job
@@ -719,12 +719,12 @@ def glass_p():
     lx, ly = 1.20, .33; box = smooth(.0012, 0, np.maximum(np.abs(S.X - lx) - .052, np.abs(S.Y - ly) - .037)) * (1 - ((S.X - lx) - (S.Y - ly) > .080))
     def ink(dr, k): dr.text((lx * k, (ly - .021) * k), 'ARGENT', font=font(int(.017 * k)), fill=255, anchor='mm'); dr.rectangle([(lx - .044) * k, (ly - .008) * k, (lx + .044) * k, (ly - .0065) * k], fill=255); [dr.line([((lx - .042) * k, (ly + .002 + i * .0065) * k), ((lx - .042 + (.05, .066, .038, .058)[i]) * k, (ly + .002 + i * .0065) * k)], fill=150, width=max(1, int(.0018 * k))) for i in range(4)]
     m = S.draw(ink); col = mix(col, mix(np.broadcast_to(np.array([.62, .61, .56], f32), col.shape), np.broadcast_to(np.array([.06, .10, .20], f32), col.shape), m), box); d = np.maximum(d, box * .97)
-    st = S.draw(lambda dr, k: dr.text(((3.55 - 1.70) * k, (2.45 - .10) * k), 'TOUGHENED EN 12150', font=font(int(.012 * k), False), fill=255)); d = np.maximum(d, st * .30); glass_out('glass_p', S, col, d, .03 + .45 * smooth(.03, .4, d))
+    st = S.draw(lambda dr, k: dr.text(((3.55 - 1.70) * k, (2.45 - .10) * k), 'TOUGHENED EN 12150', font=font(int(.012 * k), False), fill=255)); d = np.maximum(d, st * .30); glass_out('glass_p', S, col, d)
 
 
-def glass_out(name, S, col, a, rgh):
+def glass_out(name, S, col, a):
     os.makedirs(OUT, exist_ok=True); A = np.concatenate([srgb(col), a.clip(0, 1)[..., None]], -1); Image.fromarray((A * 255 + .5).astype(np.uint8), 'RGBA').save(f'{OUT}/{name}_d.webp', quality=86, method=5, exact=True)
-    o = np.stack([np.ones_like(rgh), rgh.clip(0, 1), np.zeros_like(rgh)], -1); Image.fromarray((o * 255).astype(np.uint8)).save(f'{OUT}/{name}_o.webp', quality=80, method=5); print(name, 'mean coverage', round(float(a.mean()), 3), flush=True)
+    print(name, 'mean coverage', round(float(a.mean()), 3), flush=True)
 
 
 @job
