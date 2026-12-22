@@ -557,8 +557,11 @@ impl Works<N> for Shotgun {
             // A hull is long, and turns about a point near its head: outside means that its far end is out too.
             let reach = c.com.max(c.len(&s.cartridge) - c.com) + s.cartridge.rim_r;
             let floor = s.loading.floor;
-            // Out of the loading port, back into the hand or down to the ground.
-            if c.fly.is_none() && c.rail == Rail::Under && c.head().y.max(c.at(c.len(&s.cartridge), 0.0).y) < floor - 0.013 {
+            // Out of the loading port, back into the hand or down to the ground. What hangs behind the port, under the
+            // trigger group, is out already.
+            let (rear, nose) = (s.loading.z_rear, c.at(c.len(&s.cartridge), 0.0));
+            let tail = c.at(((rear - c.head().x) / c.a.x.max(1e-3)).clamp(0.0, c.len(&s.cartridge)), 0.0);
+            if c.fly.is_none() && c.rail == Rail::Under && (nose.x < rear || tail.y.max(nose.y) < floor - 0.013) {
                 c.take_off();
                 out.rounds.push(c.leave(inp));
                 *slot = None;
@@ -591,12 +594,20 @@ fn lifter_row(s: &ShotgunSpec, q: f64) -> (Row, f64) {
 }
 
 impl Shotgun {
-    /// Every coordinate, for traces.
+    /// Every part and shell, in mm and m/s, for traces.
     #[doc(hidden)]
     pub fn trace(&self) -> String {
-        let hull = self.loose.iter().flatten().find(|c| c.round.spent).map(|c| { let (p, q) = c.pose(); (p * 1e3, (q * DVec3::Z).x.asin().to_degrees(), c.hook, c.fly.is_some(), self.sides.kick) });
-        format!("ej {:.5} hull {hull:.1?} ext {:.5} sear {:.4} trig {:.4} disc {:.5} alock {:.5} safe {:.4} latch {:.5} stop {:.5} dog {:.3} pin {:.5} car {:.5} tab {:?} full {:?}",
-            self.k.q[D::Ejector.at()], self.k.q[D::Extractor.at()], self.k.q[D::Sear.at()], self.k.q[D::Trigger.at()], self.k.q[D::Disc.at()], self.k.q[D::ActionLock.at()], self.k.q[D::Safety.at()],
-            self.k.q[D::Latch.at()], self.k.q[D::Stop.at()], self.k.q[D::Dog.at()], self.k.q[D::Pin.at()], self.k.q[D::Carrier.at()], self.sides.tab, self.sides.full)
+        let q = |d: D| self.k.q[d.at()] * 1e3;
+        let mut s = format!(
+            "fore {:.1} car {:.1} bolt {:.1} v {:.1} lift {:.0} dog {:.0} latch {:.2} stop {:.2} ej {:.2} fol {:.1} n {}",
+            q(D::Forend), q(D::Carrier), q(D::Bolt), self.k.v[D::Bolt.at()], q(D::Lifter), q(D::Dog), q(D::Latch), q(D::Stop), q(D::Ejector), q(D::Follower), self.n
+        );
+        for c in self.top.iter().chain(self.loose.iter().flatten()) {
+            let (p, r) = c.pose();
+            let (head, mouth) = (p * 1e3, (p + r * DVec3::Z * c.len(&self.spec.cartridge)) * 1e3);
+            let v = c.fly.map_or(DVec3::new(0.0, c.v.y, c.v.x), |f| f.vel);
+            s += &format!("\n    {}{} {:?}/{:?}{} head {head:.1} mouth {mouth:.1} v {v:.2}", c.tag, if c.round.spent { "x" } else { "" }, c.rail, c.hook, if c.fly.is_some() { " free" } else { "" });
+        }
+        s
     }
 }
