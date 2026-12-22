@@ -16,7 +16,7 @@ import bloomDownFs from './glsl/bloomdown.frag.glsl?raw';
 import aroundFs from './glsl/around.frag.glsl?raw';
 import bloomUpFs from './glsl/bloomup.frag.glsl?raw';
 import toneFs from './glsl/tone.frag.glsl?raw';
-import resolveFs from './glsl/resolve.frag.glsl?raw';
+import copyFs from './glsl/copy.frag.glsl?raw';
 import nearTilesFs from './glsl/neartiles.frag.glsl?raw';
 import dofFs from './glsl/dof.frag.glsl?raw';
 import tileFs from './glsl/tilemax.frag.glsl?raw';
@@ -87,6 +87,14 @@ export function createRenderer(canvas: HTMLCanvasElement, assetsBase: string, se
   return new ShopRenderer(canvas, assetsBase, setup.compress ?? true, setup.budget, setup.rehearse ?? true);
 }
 
+/** Noise as grain has it: each speck a little over a pixel wide. The mean of four throws, so it falls off like a bell. */
+function filmGrain(): THREE.DataTexture {
+  const N = 256, d = new Uint8Array(N * N), raw = Float32Array.from({ length: N * N * 2 }, () => Math.random()), at = (x: number, y: number) => raw[((y & 255) * N + (x & 255)) * 2]!;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) d[y * N + x] = ((at(x, y) + raw[(y * N + x) * 2 + 1]! + 0.5 * (at(x + 1, y) + at(x, y + 1))) / 3) * 255;
+  const t = new THREE.DataTexture(d, N, N, THREE.RedFormat); t.needsUpdate = true;
+  return t;
+}
+
 function blank(): THREE.Texture { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true; return t; }
 
 function join(list: readonly Float32Array[]): Float32Array {
@@ -128,7 +136,7 @@ class ShopRenderer implements Renderer {
   private tiles!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private occlusion!: THREE.WebGLRenderTarget; private air!: THREE.WebGLRenderTarget;
 
-  private readonly pass: Record<'ao' | 'aoFilter' | 'sunMask' | 'sunFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'resolve' | 'dof' | 'near' | 'tiles' | 'motion' | 'down' | 'up' | 'around' | 'tone', Pass>;
+  private readonly pass: Record<'ao' | 'aoFilter' | 'sunMask' | 'sunFilter' | 'light' | 'ssr' | 'composite' | 'taa' | 'copy' | 'dof' | 'near' | 'tiles' | 'motion' | 'down' | 'up' | 'around' | 'tone', Pass>;
   private readonly tex: Record<'gAlbedo' | 'gNormal' | 'gMotion' | 'gIndirect' | 'gParams' | 'gDepth' | 'uAo' | 'uSun' | 'uRaw' | 'uLit' | 'uSsr' | 'uOcclusion' | 'uAir', THREE.IUniform<THREE.Texture | null>>;
   private readonly flash: Flash;
   private readonly haze: Air;
@@ -205,8 +213,8 @@ class ShopRenderer implements Renderer {
       light: new Pass('lighting', glsl(lightChunk, faceChunk, lightingFs), { ...all, uBackdrop: u(new THREE.Color(0.010, 0.0086, 0.0074)) }),
       ssr: new Pass('ssr', glsl(ssrFs), all),
       composite: new Pass('composite', glsl(lightChunk, probesChunk, compositeFs), all),
-      taa: new Pass('taa', glsl(postChunk, taaFs), { ...all, uColor: t(), uHistory: t(), uStill: u(0), uReset: u(1), uHistoryScale: u(1) }),
-      resolve: new Pass('resolve', glsl(postChunk, resolveFs), { ...all, ...this.haze.lens, uHistory: t() }),
+      taa: new Pass('taa', glsl(postChunk, taaFs), { ...all, ...this.haze.lens, uColor: t(), uHistory: t(), uStill: u(0), uReset: u(1), uHistoryScale: u(1) }),
+      copy: new Pass('copy', glsl(copyFs), { uSource: t() }),
       dof: new Pass('dof', glsl(dofFs), { ...all, uSource: t(), uNear: t() }),
       near: new Pass('near-blur', glsl(nearTilesFs), { ...all, uSource: t(), uTile: u(16) }),
       tiles: new Pass('tile-max', glsl(tileFs), { ...all, uSource: t(), uStage: u(0), uShutter: u(0.5), uTile: u(TILE) }),
@@ -214,7 +222,7 @@ class ShopRenderer implements Renderer {
       down: new Pass('bloom-down', glsl(bloomDownFs), { ...all, uSource: t(), uFirst: u(0) }),
       up: new Pass('bloom-up', glsl(bloomUpFs), { ...all, uSource: t(), uWeight: u(0.5) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }),
       around: new Pass('around', glsl(aroundFs), { ...all, ...this.tex, uSource: t() }),
-      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, ...this.tex, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uSquashed: u(0), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
+      tone: new Pass('tone', glsl(postChunk, toneFs), { ...all, ...this.tex, uSource: t(), uBloom: t(), uAround: t(), uGrain: u(0.012), uFilmGrain: u(filmGrain()), uLinear: u(0), uWhite: u(whiteBalance(WHITE)) }),
     };
     this.pass.up.material.blendDst = THREE.OneFactor;
     this.shards = new Shards(this.factory, this.lightU, this.tex, this.probesU);
@@ -233,7 +241,7 @@ class ShopRenderer implements Renderer {
       this.outW = width; this.outH = height;
       this.three.setSize(width, height, false);
       for (const rt of [...(this.history ?? []), ...(this.picture ?? []), ...this.bloom]) rt.dispose();
-      this.history = [target(width, height, [{}]), target(width, height, [{}])];
+      this.history = [target(width, height, [{}, {}]), target(width, height, [{}, {}])];
       this.picture = [target(width, height, [{}]), target(width, height, [{}])];
       this.bloom = []; this.around?.dispose();
       for (let i = 0, bw = width, bh = height; i < 6; i++) { bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); this.bloom.push(target(bw, bh, [{}])); }
@@ -471,7 +479,7 @@ class ShopRenderer implements Renderer {
     this.history = [last, now];
 
     clock.mark('lens and film');
-    this.post(now.texture, paused ? 0 : shutter);
+    this.post(now.textures[1]!, paused ? 0 : shutter);
     clock.end();
     if (options.overlay) this.physics.draw(r, options.overlay);
     if (options.perf) this.meter.show(r, this.w, this.h, clock.spent); else this.meter.hide();
@@ -558,37 +566,34 @@ class ShopRenderer implements Renderer {
     this.three.render(this.overlay, this.view.camera);
   }
 
-  private post(history: THREE.Texture, shutter: number): void {
+  private post(seen: THREE.Texture, shutter: number): void {
     const r = this.three, d = this.pass.down.material.uniforms, up = this.pass.up.material.uniforms, t = this.pass.tone.material.uniforms;
     const [a, b] = this.picture;
-    let now = a, spare = b;
-    const swap = () => { [now, spare] = [spare, now]; };
-    this.pass.resolve.material.uniforms.uHistory!.value = history;
-    this.pass.resolve.run(r, now);
+    let now = seen, last = a;
+    const into = (p: Pass) => { last = last === a ? b : a; p.material.uniforms.uSource!.value = now; p.run(r, last); now = last.texture; };
     if (this.debug.value === 0) {
       const lens = this.haze.lens.uLens!.value as number, focus = this.view.focus;
       const most = Math.min(40, lens * Math.max(Math.abs(1 - focus / this.view.near), Math.abs(1 - focus / this.view.far)));
       if (most > 0.8) {
-        const q = this.pass.dof.material.uniforms, n = this.pass.near.material.uniforms;
-        n.uSource!.value = now.texture; this.pass.near.run(r, this.near);
-        q.uSource!.value = now.texture; q.uNear!.value = this.near.texture;
-        this.pass.dof.run(r, spare); swap();
+        const n = this.pass.near.material.uniforms;
+        n.uSource!.value = now; this.pass.near.run(r, this.near);
+        this.pass.dof.material.uniforms.uNear!.value = this.near.texture; into(this.pass.dof);
       }
       if (shutter > 0) {
         const q = this.pass.tiles.material.uniforms, m = this.pass.motion.material.uniforms;
         q.uShutter!.value = m.uShutter!.value = shutter;
         q.uSource!.value = this.tex.gMotion.value; q.uStage!.value = 0; this.pass.tiles.run(r, this.tiles[0]);
         q.uSource!.value = this.tiles[0].texture; q.uStage!.value = 1; this.pass.tiles.run(r, this.tiles[1]);
-        m.uSource!.value = now.texture; m.uTiles!.value = this.tiles[1].texture;
-        this.pass.motion.run(r, spare); swap();
+        m.uTiles!.value = this.tiles[1].texture; into(this.pass.motion);
       }
-      this.over(now, [this.haze.motes, this.flash.plume, this.flash.embers]);
+      if (now === seen) into(this.pass.copy);
+      this.over(last, [this.haze.motes, this.flash.plume, this.flash.embers]);
     }
-    let from = now.texture;
+    let from = now;
     this.bloom.forEach((k, i) => { d.uSource!.value = from; d.uFirst!.value = i === 0 ? 1 : 0; this.pass.down.run(r, k); from = k.texture; });
     this.pass.around.material.uniforms.uSource!.value = this.bloom[3]!.texture; this.pass.around.run(r, this.around);
     for (let i = this.bloom.length - 1; i > 0; i--) { up.uSource!.value = this.bloom[i]!.texture; this.pass.up.run(r, this.bloom[i - 1]!); }
-    t.uSource!.value = now.texture; t.uBloom!.value = this.bloom[0]!.texture; t.uAround!.value = this.around.texture;
+    t.uSource!.value = now; t.uBloom!.value = this.bloom[0]!.texture; t.uAround!.value = this.around.texture;
     this.pass.tone.run(r, null);
   }
 

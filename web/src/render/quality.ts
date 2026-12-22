@@ -1,21 +1,21 @@
-/** What a frame may ask of the GPU. Every tier costs roughly a fifth less than the one before. */
+/** What a frame may ask of the GPU. */
 export interface Tier {
   /** Shaded pixels along one pixel of the finished picture. */
   scale: number;
   /** Steps of light through the air, occlusion slices, taps in the sun's soft edge, taps in the lens blur. */
   effort: readonly [air: number, slices: number, sun: number, lens: number];
-  /** Shader work of a full laptop frame, 1 for the finest tier. */
+  /** Cost of a full laptop frame, 1 for the finest tier. Shadow maps, triangles and the last steps at full size cost the same on all. */
   work: number;
 }
 /** Resolution goes first, because the frames before fill it in; the taps follow only when the pixels have become few. */
 export const TIERS: readonly Tier[] = [
   { scale: 1, effort: [16, 2, 16, 48], work: 1 },
-  { scale: 0.85, effort: [16, 2, 16, 48], work: 0.8 },
-  { scale: 0.72, effort: [14, 2, 14, 40], work: 0.63 },
-  { scale: 0.62, effort: [12, 2, 12, 36], work: 0.51 },
-  { scale: 0.54, effort: [12, 1, 12, 32], work: 0.41 },
-  { scale: 0.47, effort: [10, 1, 10, 28], work: 0.34 },
-  { scale: 0.4, effort: [8, 1, 8, 24], work: 0.28 },
+  { scale: 0.85, effort: [16, 2, 16, 48], work: 0.81 },
+  { scale: 0.72, effort: [14, 2, 14, 40], work: 0.65 },
+  { scale: 0.62, effort: [12, 2, 12, 36], work: 0.55 },
+  { scale: 0.54, effort: [12, 1, 12, 32], work: 0.47 },
+  { scale: 0.47, effort: [10, 1, 10, 28], work: 0.41 },
+  { scale: 0.4, effort: [8, 1, 8, 24], work: 0.37 },
 ];
 export const FINEST = TIERS[0]!;
 
@@ -82,5 +82,5 @@ export class Governor {
   private go(level: number, hold: number): void { this.level = level; this.held = hold; this.late = []; this.calm = 0; }
 }
 
-/** Canvas pixels along one of the page's. A picture past about 1.5 a page pixel, or 2.6 million in all, costs more than the eye gets back. */
-export const sharpness = (width: number, height: number, screen: number): number => Math.min(screen, 1.5, Math.max(0.8, Math.sqrt(2.6e6 / (width * height))));
+/** Canvas pixels along one of the page's. A picture past about 1.5 a page pixel, or 2.2 million in all, costs more than the eye gets back. */
+export const sharpness = (width: number, height: number, screen: number): number => Math.min(screen, 1.5, Math.max(0.8, Math.sqrt(2.2e6 / (width * height))));

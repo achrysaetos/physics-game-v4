@@ -1,11 +1,15 @@
-// Temporal anti-aliasing and upsampling. History alpha counts how many frames it holds.
+// Temporal anti-aliasing and upsampling. History alpha counts the frames it holds, each by how
+// close its sample fell to this pixel. The picture beside it is out of
+// the filter's range, with the blur circle of a real lens in alpha (output pixels, negative in front).
 in vec2 vUv;
 layout(location = 0) out vec4 oHistory;
+layout(location = 1) out vec4 oPicture;
 uniform sampler2D uColor, uHistory, gMotion, gDepth;
 uniform vec2 uOutSize;
 uniform float uStill;       // 1 while neither the world nor the camera moves
 uniform float uReset;
 uniform float uHistoryScale; // exposure change
+uniform float uLens, uFocus;
 vec3 squash(vec3 c) { return c / (1.0 + luma(c)); }
 vec3 toYcc(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
 vec3 fromYcc(vec3 c) { float t = c.x - c.z; return vec3(t + c.y, c.x + c.z, t - c.y); }
@@ -21,21 +25,27 @@ vec4 catmull(vec2 uv) {
   k = w12.x * w3.y;  s += textureLod(uHistory, vec2(t12.x, t3.y), 0.0) * k; w += k;
   return max(s / w, vec4(0.0));
 }
+void keep(vec3 ycc, float n) {
+  vec3 c = fromYcc(ycc); oHistory = vec4(c, n);
+  float d = textureLod(gDepth, vUv, 0.0).r, z = d < 1.0 ? linearDepth(d) : uProjInfo.w;
+  oPicture = vec4(unsquash(c), clamp(uLens * (1.0 - uFocus / z), -40.0, 40.0));
+}
 void main() {
   vec2 at = vUv * uRes.xy;
   ivec2 c = ivec2(floor(at)), hi = ivec2(uRes.xy) - 1;
   vec2 jit = uJitter * 0.5 * uRes.xy;
-  vec3 sum = vec3(0.0), all = vec3(0.0), m1 = vec3(0.0), m2 = vec3(0.0); float wsum = 0.0, asum = 0.0, best = 0.0;
+  vec3 sum = vec3(0.0), all = vec3(0.0), m1 = vec3(0.0), m2 = vec3(0.0), lo = vec3(1e3), top = vec3(-1e3); float wsum = 0.0, asum = 0.0, best = 0.0;
   ivec2 nearest = c; float zn = 1.0;
-  float sharp = uOutSize.x / uRes.x;       // narrower reconstruction when upsampling
+  float sharp = uOutSize.x / uRes.x, reach = mix(2.2, 1.2, saturate(sharp - 1.0));   // narrower reconstruction when upsampling, but no pixel may go without
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     ivec2 q = clamp(c + ivec2(x, y), ivec2(0), hi);
     vec3 s = toYcc(squash(max(texelFetch(uColor, q, 0).rgb, vec3(0.0))));
     vec2 d = (vec2(q) + 0.5 - jit - at) * sharp;
-    float w = exp(-2.2 * dot(d, d));
+    float w = exp(-reach * dot(d, d));
     float soft = exp(-0.9 * dot(d, d)); all += s * soft; asum += soft;
     sum += s * w; wsum += w; best = max(best, w);
-    m1 += s; m2 += s * s;
+    m1 += s; m2 += s * s; lo = min(lo, s); top = max(top, s);
+    if ((x == 0) != (y == 0)) continue;
     float z = texelFetch(gDepth, q, 0).r;
     if (z < zn) { zn = z; nearest = q; }
   }
@@ -52,23 +62,24 @@ void main() {
   vec4 h = uStill > 0.5 ? texelFetch(uHistory, ivec2(gl_FragCoord.xy), 0) : catmull(was);
   if (uHistoryScale != 1.0) h.rgb = squash(unsquash(h.rgb) * uHistoryScale);
   // A first picture has no others to lean on, so it leans on its neighbours.
-  if (lost) { oHistory = vec4(fromYcc(all / asum), 1.0); return; }
+  float k = max(best, 0.03);
+  if (lost) { keep(all / asum, k); return; }
   float n = h.a;
   vec3 old = toYcc(h.rgb);
   if (uStill > 0.5) {
-    // A true running mean: each frame counts by how close its sample fell to this pixel.
-    float k = max(best, 0.02);
+    // A true running mean.
     n = min(n + k, 256.0);
-    oHistory = vec4(fromYcc(mix(old, now, k / n)), n);
+    keep(mix(old, now, k / n), n);
     return;
   }
-  float px = length(v * uOutSize);
-  float wide = mix(1.5, 1.0, saturate(px * 0.5));
-  vec3 ext = dev * wide + 0.0008, d = old - m1, q = abs(d / ext);
+  // The fewer pixels are shaded, the less each frame has for this one.
+  float px = length(v * uOutSize), full = min(1.0 / sharp, 1.0), moving = saturate(px * 0.5), wide = mix(1.5, 1.0, moving);
+  vec3 d = old - m1;
+  // Beside a sharp edge at rest, anything seen on either side of it may be right.
+  vec3 ext = max(dev * wide, mix(m1 - lo, top - m1, step(0.0, d)) * (1.0 - moving)) + 0.0008, q = abs(d / ext);
   float over = max(q.x, max(q.y, q.z));
-  if (over > 1.0) { old = m1 + d / over; n = min(n, mix(10.0, 3.0, saturate((over - 1.0) * 0.5))); }
-  now = mix(all / asum, now, saturate(n / 5.0));
-  n = min(n, mix(16.0, 9.0, saturate(px * 0.25)));
-  float a = max(best, 0.15) / (n + 1.0);
-  oHistory = vec4(fromYcc(mix(old, now, a)), n + 1.0);
+  if (over > 1.0) { old = m1 + d / over; n = min(n, mix(10.0, 3.0, saturate((over - 1.0) * 0.5)) * full); }
+  now = mix(all / asum, now, saturate(n / (5.0 * full)));
+  n = min(n, mix(16.0, 9.0, saturate(px * 0.25)) * full) + k;
+  keep(mix(old, now, k / n), n);
 }

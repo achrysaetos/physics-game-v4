@@ -1,4 +1,4 @@
-/** Plays the real app with a real pointer and keyboard and keeps a picture of each step: `node tools/play.mjs out [scale]`. Exits 1 on any error in the page. */
+/** Plays the real app with a real pointer and keyboard and keeps a picture of each step: `node tools/play.mjs out [scale|auto]`; `auto` lets the renderer choose, as it does for a player. Exits 1 on any error in the page. */
 import { createServer } from 'vite';
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
@@ -19,7 +19,7 @@ page.on('pageerror', (e) => { failed = 1; console.log(e.message, e.stack?.slice(
 const t0 = Date.now(), { mouse, keyboard } = page, wait = (s) => page.waitForTimeout(s * 1000);
 const step = async (name, act) => { await act(); await page.screenshot({ path: `${out}/${name}.png` }); console.log(`${((Date.now() - t0) / 1000).toFixed(0)} s  ${name}`); };
 const held = async (key, s) => { await keyboard.down(key); await wait(s); await keyboard.up(key); };
-await step('00-card', () => page.goto(`http://127.0.0.1:${port}/?scale=${scale}&longest=0.25`));
+await step('00-card', () => page.goto(`http://127.0.0.1:${port}/?longest=0.25${scale === 'auto' ? '' : `&scale=${scale}`}`));
 await step('01-open', async () => { await page.click('#card button', { timeout: 400000 }); await wait(2.5); });
 const steps = [
   ['aim', async () => { await mouse.move(560, 300); await wait(4); }],
