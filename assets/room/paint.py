@@ -1,5 +1,5 @@
 """Paints every surface of the room. Run: paint.py [name ...]. Positions follow layout.py, so marks sit where they were made."""
-import math, os, sys
+import math, os, resource, sys, time
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage as ndi
@@ -41,17 +41,24 @@ def floor():
     c1, n1, r1 = S.hexed('concrete_floor_worn_001', 3.0, 1); c2, n2, r2 = S.hexed('scuffed_cement', 1.62, 2); c3, n3, r3 = S.hexed('garage_floor', 1.89, 3)
     c4, n4, r4 = S.hexed('dirty_concrete', 3.0, 4)
     w1, w2, w3 = S.wear('concrete_floor_02', 4.2, 41), S.wear('dirty_concrete', 5.5, 42), S.wear('rough_plasterbrick_05', 3.4, 43)
-    S.lay(tone(c1, (.240, .226, .204), .5, 1.6), .28 + .5 * r1, n1 * 1.3)
-    S.lay(tone(c2, (.290, .272, .245), .6, 1.7), .35 + .5 * r2, n2 * 1.2, mask=smooth(-.4, .5, w3 + .5 * big) * .85)
-    S.lay(tone(c3, (.205, .190, .170), .7, 1.7), .28 + .5 * r3, n3 * 1.2, mask=smooth(.1, .9, w1 + .4 * mid) * .7)
-    S.lay(tone(c4, (.330, .312, .282), .8, 1.3), .4 + .5 * r4, n4, mask=smooth(.5, 1.2, w2 + .5 * big) * .75)
-    S.col *= (1 + .10 * big + .05 * w1 + .05 * w3)[..., None]
+    c1, c2, c3, c4 = S.calm(c1, .85), S.calm(c2, .85), S.calm(c3, .85), S.calm(c4, .8)      # floated concrete is calm; its history is laid over it below
+    S.lay(tone(c1, (.232, .219, .198), .4, 1.15), .28 + .5 * r1, n1 * 1.1)
+    S.lay(tone(c2, (.250, .236, .213), .5, 1.2), .35 + .5 * r2, n2 * 1.1, mask=smooth(-.8, 1.2, .5 * w3 + .9 * big) * .85)
+    S.lay(tone(c3, (.208, .195, .175), .5, 1.2), .28 + .5 * r3, n3 * 1.1, mask=smooth(.0, 1.6, .6 * w1 + .7 * S.n(1.6, 44)) * .7)
+    S.lay(tone(c4, (.282, .267, .240), .6, 1.0), .4 + .5 * r4, n4, mask=smooth(.5, 1.9, .6 * w2 + .8 * big) * .7)
+    S.col *= (1 + .06 * big + .02 * w1 + .02 * w3)[..., None]
+    # each pour set a little differently, and the float left long shallow swirls
+    for a0, a1, b0, b1, k in ((-9, -1.2, -9, -.905, .97), (-1.2, 2.86, -9, -.905, 1.035), (2.86, 9, -9, -.905, .985), (-9, -1.2, -.905, 9, 1.02), (-1.2, 2.86, -.905, 9, .965), (2.86, 9, -.905, 9, 1.02)): S.col[(X >= a0) & (X < a1) & (Z >= b0) & (Z < b1)] *= k
+    fl_, rd_ = S.trowel(45, 420, .9, .8, 1.6, 3.0); S.col *= (1 + .016 * fl_ + .03 * rd_)[..., None]; S.rgh = S.rgh + .02 * fl_
 
     # the ghost of the old shop floor: black adhesive in the front bay, stopping dead where the counter stood
     comb = .5 + .5 * np.sin((X * .94 + Z * .34 + .02 * mid) * 2 * math.pi / .011)
     box = np.maximum(np.abs(X + 3.62) - .36, np.abs(Z + .85) - 1.55); counter = smooth(.0, .012, box)
     zone = smooth(-1.10, -1.16, X) * counter * smooth(.1, .5, .75 * w1 + .5 * w3 + .45 * big + .7 * smooth(-1.5, -5, X) - .55)
-    S.lay(tone(c2, (.075, .064, .054), .5) * (.7 + .5 * comb)[..., None], .42 + .2 * r2, None, .0006 * comb, zone * (.62 + .25 * np.tanh(w3)))
+    ti, tj = np.floor((X + 5.98) / .305).astype(int), np.floor((Z + 3.72) / .305).astype(int); own = np.random.default_rng(46).uniform(-1, 1, (48, 48))[ti % 48, tj % 48].astype(f32)      # it held one-foot tiles, and each came up in its own way
+    jd = np.minimum(np.abs(((X + 5.98) / .305 + .5) % 1 - .5), np.abs(((Z + 3.72) / .305 + .5) % 1 - .5)) * .305; bed = smooth(-1.10, -1.16, X) * counter; near = smooth(-1.2, -4.6, X); stuck = bed * smooth(.35, .75, .55 * own + .35 * near + .35 * S.n(.9, 47) + .18 * w3 + .22) * (1 - .8 * np.exp(-(jd / .0035) ** 2))
+    ghost = bed * smooth(-.3, .8, S.n(.7, 48) + .8 * near); S.col *= (1 - .20 * np.exp(-(jd / .0022) ** 2) * ghost * (1 - stuck) + .05 * own * ghost)[..., None]
+    S.lay(tone(c2, (.070, .062, .054), .4, .8) * (.75 + .4 * comb)[..., None], .42 + .2 * r2, None, .0006 * comb, stuck * (.50 + .18 * np.tanh(w3 + .8 * mid)))
     edge = np.exp(-(box / .012) ** 2); S.col *= (1 - .45 * edge * smooth(-.6, .5, w1))[..., None]
     # bay joints line up with the column
     for v, c in ((X, -1.2), (X, 2.86), (Z, -.905)):
@@ -73,14 +80,14 @@ def floor():
     dust = .92 * np.exp(-dN / .42) * hack + .30 * np.exp(-dN / 1.1) * hack
     for d in (dN, 3.75 - Z, 6 - X, X + 6): dust = dust + .30 * np.exp(-np.clip(d, 0, None) / .07) + .06 * np.exp(-np.clip(d, 0, None) / .4)
     dust += .22 * np.exp(-((X - 1.6) / .16) ** 2) * (Z > .9) + .30 * np.exp(-(np.hypot(X + 1.2, Z + .9) - .28).clip(0) / .05)
-    dust += .30 * smooth(-.2, 1.1, .8 * w2 + .5 * S.n(1.3, 14)) + .05
+    dust += .13 * smooth(-.6, 1.6, .5 * w2 + .7 * S.n(1.3, 14)) + .06
     sweep = np.zeros_like(dust)
     for cx, cz, rad in ((-2.6, -1.0, 1.35), (-1.9, -.9, 1.5), (-1.0, -1.3, 1.25), (-.3, -1.05, 1.3), (-3.6, -1.2, 1.2), (3.0, -1.0, 1.4), (2.2, -.9, 1.2)):
         q = np.hypot(X - cx, Z - cz); an = np.arctan2(Z - cz, X - cx); w = smooth(rad + .22, rad + .18, q) * smooth(rad - .22, rad - .16, q) * smooth(-2.9, -2.5, an) * smooth(-.3, -.8, an)
         str_ = noise(1, 4096, 24, 1.0, int(cx * 100) + 900)[0]; band = str_[((q * 900) % 4096).astype(int)]
         sweep = np.maximum(sweep, w * (.80 + .35 * band))
     dust = dust * (1 - .85 * sweep.clip(0, 1)) + .05 * sweep.clip(0, 1)
-    dust = dust * (.80 + .20 * S.n(.09, 15, 1.2) + .30 * np.tanh(w3) + .16 * np.tanh(w1))
+    dust = dust * (.86 + .10 * S.n(.09, 15, 1.2) + .14 * np.tanh(w3) + .08 * np.tanh(w1))
     # the path people use is worn clean
     lane = np.exp(-((Z - .15 - .25 * np.sin(X * .6)) / .5) ** 2); dust = dust * (1 - .45 * lane)
     def prints(dr, k, sel):
@@ -97,7 +104,7 @@ def floor():
     # crumbs of plaster and grit
     g = S.n(.0085, 21, .5, 2); m = smooth(2.6, 3.0, g + 1.6 * (dust - .25)); S.hgt += .0016 * m; S.lay((.60, .57, .51), .9, mask=m * .85)
     # sawdust by the horses, thinset by the tiling
-    sd = np.exp(-(((X + .1) / .75) ** 2 + ((Z - 1.95) / .38) ** 2)) * smooth(-.9, 1.2, S.n(.25, 22, 1.2)); S.lay(np.array([.52, .36, .19]) * (1 + .15 * S.n(.01, 23, .5, 2))[..., None], .95, mask=(sd * .75).clip(0, .8))
+    kerf = lambda x_, z_, a_: np.exp(-np.abs((X - x_) * math.cos(a_) + (Z - z_) * math.sin(a_)) / .055) * np.exp(-(((X - x_) * -math.sin(a_) + (Z - z_) * math.cos(a_)) / .42) ** 4); sd = np.maximum.reduce([.55 * np.exp(-(((X + .1) / .80) ** 2 + ((Z - 2.05) / .42) ** 2)), kerf(.72, 2.2, .06), .8 * kerf(-.38, 2.3, -.03)]) * (.72 + .28 * np.tanh(1.5 * S.n(.10, 22, 1.2))); S.lay(np.array([.52, .36, .19]) * (1 + .15 * S.n(.01, 23, .5, 2))[..., None], .95, mask=(sd * .75).clip(0, .8))
     def drops(cx, cz, sx, sz, n, r0, r1, seed, near=None):
         R = np.random.default_rng(seed)
         def f(d, k):
@@ -126,8 +133,8 @@ def floor():
             x, z = R.uniform(-5.8, 5.8), R.uniform(-2.6, 3.2); a = R.normal(.1, .5) + (R.random() < .3) * 1.4; l = R.uniform(.1, .9); p = wander(x - x0, z - z0, x - x0 + l * math.cos(a), z - z0 + l * math.sin(a), .03, 20, R)
             d.line([(u * k, v * k) for u, v in p], fill=int(R.uniform(60, 200)), width=max(1, int(R.uniform(.0008, .003) * k)))
     m = S.draw(scr); S.col *= (1 + (.35 * m)[..., None]); S.hgt -= .0004 * m
-    m = S.col.mean((0, 1)); S.col = (m * .88 * (S.col.clip(.005) / m) ** 1.3).clip(.02, .7); S.rgh = (S.rgh + .03 * fine).clip(.28, .97)
-    S.save('floor', 88)
+    m = S.col.mean((0, 1)); S.col = (m * .92 * (S.col.clip(.005) / m) ** 1.08).clip(.02, .7); S.rgh = (S.rgh + .03 * fine).clip(.28, .97)
+    S.save('floor', 90)
 
 
 def plane(name, ppm, seed):
@@ -182,10 +189,10 @@ def brick_n():
 
 
 def paint_coat(S, col, con=1.0, seed=0, gloss=.55):
-    """Old emulsion on plaster: scan relief, roller stipple, yellowing, hand grime."""
-    c1, n1, r1 = S.hexed('painted_plaster_wall', 2.0, seed + 1); c2, n2, r2 = S.hexed('white_plaster_02', 1.0, seed + 2); w = S.wear('plaster_grey_04', 2.6, seed + 3)
-    S.lay(tone(c1, col, .35, 1.6 * con), gloss + .25 * r1, n1 * .9); S.lay(tone(c2, np.array(col) * (.92, .89, .82), .6, 1.2 * con), gloss + .3 * r2, n2 * .7, mask=smooth(-.2, .9, w) * .7)
-    S.col *= (1 + .035 * w + .03 * S.n(1.6, seed + 4))[..., None]; return w
+    """Old emulsion on plaster: rolled on, yellowed toward the top, rubbed and dusty lower down."""
+    c1, n1, r1 = S.hexed('painted_plaster_wall', 2.0, seed + 1); c2, n2, r2 = S.hexed('white_plaster_02', 1.0, seed + 2); w = S.wear('plaster_grey_04', 2.6, seed + 3); tone_, lap, pile = S.roller(seed + 4)
+    S.lay(tone(S.calm(c1), col, .35, .9 * con), gloss + .25 * r1, n1 * .9); S.lay(tone(S.calm(c2), np.array(col) * (.94, .92, .87), .6, .8 * con), gloss + .3 * r2, n2 * .7, mask=smooth(.5, 1.5, w) * .5)
+    S.col *= (1 + .014 * tone_ - .018 * lap + .006 * pile)[..., None]; S.hgt += .00010 * pile; S.lay(np.array(col) * (.93, .86, .72), None, mask=.35 * smooth(1.6, 3.2, S.H - S.Y)); return w
 
 
 def flakes(S, amount, seed, under=(.46, .40, .33), depth=.0007):
@@ -236,33 +243,62 @@ def adhesive():
     S = Surf(1.0, 1.0, 1024, 5); c1, n1, r1 = S.grid('white_plaster_02', 1.0); S.lay(tone(c1, (.52, .505, .47), .4, 1.4), .82 + .15 * r1, n1 * 1.5); S.hgt += .0004 * noise(S.h, S.w, 26, 1.2, 3); S.save('adhesive', 82)
 
 
+def skim(S, seed, wet, n=70, dry=(.60, .485, .405), damp=(.42, .315, .255)):
+    """Pink finish plaster as a trowel left it: overlapping fans, fine ridges, darker where it still holds water."""
+    c3, n3, r3 = S.hexed('plastered_wall_04', 3.2, seed); t, ridge = S.trowel(seed + 1, n); edge = np.exp(-((wet - .5) / .16) ** 2); g = S.n(.004, seed + 2, .5, 2)
+    col = mix(np.broadcast_to(np.array(dry, f32), S.col.shape), np.broadcast_to(np.array(damp, f32), S.col.shape), wet) * (tone(S.calm(c3, .85), (1, 1, 1), 0, 1.0)) * (1 + .030 * t + .012 * g + .05 * ridge - .03 * edge)[..., None]
+    return col, .74 - .20 * wet + .07 * t, n3 * .30, .00016 * ridge + .00004 * t
+
+
+def filler(S, patches, seed):
+    """Filler pulled over a hole with a broad knife and half sanded back: a few overlapping strokes with streaky ends."""
+    R = np.random.default_rng(seed); m = np.zeros((S.h, S.w), f32)
+    for x, y, a, b in patches:
+        base = R.uniform(-.5, .5)
+        for _ in range(R.integers(3, 6)):
+            an = base + R.normal(0, .25) + (math.pi / 2 if b > a else 0); L, Wd = max(a, b) * R.uniform(.75, 1.1), min(a, b) * R.uniform(.6, .95); cx, cy = x + R.normal(0, .25) * a, y + R.normal(0, .25) * b; k = int(3 * max(a, b) * S.ppm); i, j = int(cy * S.ppm), int(cx * S.ppm); s = np.s_[max(0, i - k):i + k, max(0, j - k):j + k]
+            dx, dy = S.X[s] - cx, S.Y[s] - cy; u, v = dx * math.cos(an) + dy * math.sin(an), -dx * math.sin(an) + dy * math.cos(an); st = np.interp(v, np.linspace(-.4, .4, 160), ndi.gaussian_filter1d(R.standard_normal(160), .8) * .16 * L).astype(f32)
+            m[s] = np.maximum(m[s], smooth(1, .72, np.abs(u + st) / L) * smooth(1, .86, np.abs(v) / Wd) * R.uniform(.7, 1))
+    return m
+
+
 @job
 def plaster_s():
-    S, X, Y = plane('plaster_s', 4096 / 12, 6); w = paint_coat(S, (.565, .545, .475), seed=60)
-    # shelves stood here for years: clean oblongs with grimy outlines and plugged holes
-    for x0, x1, y0, y1 in ((-2.75, -.55, 1.05, 2.15), (-.45, 1.25, .95, 2.2), (-5.85, -3.35, .15, 1.25)):
-        q = np.maximum(np.abs(X - (x0 + x1) / 2) - (x1 - x0) / 2, np.abs(Y - (y0 + y1) / 2) - (y1 - y0) / 2); S.col *= (1 + .13 * smooth(.006, -.006, q) - .20 * np.exp(-(q / .010) ** 2) - .06 * np.exp(-np.clip(q, 0, 9) / .12))[..., None]
-    R = np.random.default_rng(61); pts, halo = [], []
+    S, X, Y = plane('plaster_s', 4096 / 12, 6); w = paint_coat(S, (.555, .535, .47), seed=60)
+    # shelves stood here for years: the paint behind them stayed clean, grime lies along the top edge, the rest of the outline is broken
+    for i, (x0, x1, y0, y1) in enumerate(((-2.75, -.55, 1.05, 2.15), (-.45, 1.25, .95, 2.2))):
+        wob = .004 * S.n(.5, 160 + i); q = np.maximum(np.abs(X - (x0 + x1) / 2) - (x1 - x0) / 2, np.abs(Y - (y0 + y1) / 2) - (y1 - y0) / 2) + wob; gap = smooth(-.9, .5, S.n(.35, 162 + i)); top = np.exp(-(np.clip(Y - y1, 0, 9) / .10)) * (Y > y1 - .004) * smooth(.03, -.01, np.abs(X - (x0 + x1) / 2) - (x1 - x0) / 2)
+        S.col *= (1 + .085 * smooth(.006, -.010, q) * (.7 + .3 * gap) - .16 * np.exp(-(q / .006) ** 2) * gap - .16 * top)[..., None]
+    R = np.random.default_rng(61); pts = []
     for x0, x1 in ((-2.75, -.55), (-.45, 1.25)):
         for y in (1.10, 1.45, 1.80, 2.10):
             for x in np.arange(x0 + .15, x1, .55): pts.append((6 - x + R.normal(0, .004), 3.2125 - y + R.normal(0, .004), .0042, .0042))
-    h = blobs(S, pts, .0006); S.hgt -= .003 * h; S.lay((.05, .045, .04), .95, mask=h)
-    # filler patches sanded back, new plaster along the chases
-    fp = [(6 - x, 3.2125 - y, a, b) for x, y, a, b in ((-1.7, 2.45, .16, .09), (.35, .62, .10, .13), (-4.6, 1.85, .22, .11), (2.3, 1.5, .13, .18), (2.75, 2.2, .07, .06), (4.7, 1.2, .16, .11), (5.3, 2.1, .09, .09), (-.1, 2.62, .28, .07), (-2.95, .8, .06, .1))]
-    f = S.draw(lambda d, k: [d.ellipse([(x - a) * k, (y - b) * k, (x + a) * k, (y + b) * k], fill=255) for x, y, a, b in fp], blur=.018); f = smooth(.30, .62, f + .10 * S.n(.06, 63)); ch = np.maximum(np.exp(-((X + 3.92) / .075) ** 6), np.exp(-((X - 3.18) / .075) ** 6)) * smooth(-.6, .1, S.n(.22, 64) + .35)
-    c3, n3, r3 = S.hexed('plastered_wall_04', 3.2, 65); S.lay(tone(c3, (.70, .675, .62), .5, 2), .80, n3 * .5, mask=f); S.lay(tone(c3, (.50, .385, .32), .8, 2), .72, n3 * .6, mask=ch * .9)
-    # right-hand end is behind the partition and skimmed pink, still drying
-    sk = smooth(1.70, 1.82, X + .06 * S.n(.35, 66)); wet = smooth(-.2, .9, S.n(1.1, 67) + .5 * w); S.lay(mix(tone(c3, (.56, .425, .35), .8, 2.2), tone(c3, (.40, .275, .22), .9, 2.2), wet), .62 + .2 * (1 - wet), n3 * .6, mask=sk)
-    ph = noise(1, S.w, .2 * S.ppm, 1.5, 68)[0]; arcs = np.sin((np.hypot((X * 1.0) % 1.4 - .7, Y % 1.2 - 1.5) + .01 * S.n(.4, 69)) * 2 * math.pi / .11); S.hgt += .00022 * arcs * sk; S.col *= (1 + .020 * arcs * sk)[..., None]
-    fl = flakes(S, -.25, 70)
+    h = blobs(S, pts, .0006); S.hgt -= .003 * h; S.lay((.05, .045, .04), .95, mask=h); S.lay((.05, .045, .04), .95, mask=run_down(S, h, .05, 164) * .25)
+    fp = [(6 - x, 3.2125 - y, a, b) for x, y, a, b in ((-1.7, 2.45, .15, .07), (.35, .62, .08, .12), (-4.6, 1.85, .19, .08), (4.7, 1.2, .16, .08), (5.3, 2.1, .09, .07), (-.1, 2.62, .24, .06), (-2.95, .8, .05, .09), (-5.3, .7, .07, .05))]
+    f = filler(S, fp, 63); c3, n3, r3 = S.hexed('plastered_wall_04', 3.2, 65); halo = broad(f, .05 * S.ppm); S.lay(tone(S.calm(c3), (.60, .58, .52), .5, 1), .86, n3 * .3, mask=smooth(.05, .5, halo) * .35); S.lay(tone(S.calm(c3), (.665, .645, .59), .5, 1), .80, n3 * .4, .0003, mask=f * .93)
+    # pink skim behind the partition, still damp low down and in the corner
+    sk = smooth(1.735, 1.775, X + .03 * S.n(.35, 66) + .008 * S.n(.05, 165)); wet = smooth(.35, .75, .62 * np.exp(-Y / .5) + .55 * np.exp(-(6 - X) / .45) + .30 * np.exp(-np.abs(X - 3.18) / .16) + .13 * S.n(.8, 67) + .05 * S.n(.15, 167))
+    c, r, n, hh = skim(S, 68, wet, 130); S.lay(c, r, n, None, mask=sk); S.hgt += hh * sk
+    # chases cut for the cables: broken edges down to the brown undercoat, dust below
+    for cx, yb in ((-3.92, .40), (3.18, .33)):
+        d = np.abs(X - cx) - .034 - .012 * S.n(.10, 168, 1.2) - .008 * S.n(.03, 169, 1.0); ch = smooth(.012, -.004, np.maximum(d, yb - .03 - Y)); S.lay(tone(c3, (.36, .315, .26), .6, 1.6), .95, None, -.0012, mask=ch); S.lay((.56, .53, .47), .95, mask=run_down(S, ch, .25, 170) * .30 * (1 - ch)); S.lay((.62, .60, .54), .95, mask=np.exp(-(d.clip(0) / .02)) * (Y > yb - .05) * .4 * (1 - ch))
+    flakes(S, -.45, 70)
     for id, x, y, a, b in (('Leaking012A', -5.2, 2.6, 1.0, 1.2), ('Leaking016A', .9, 2.75, 1.3, .9)):
-        c, ins = S.decal(scan(id, 'diff', 1024), 6 - x, 3.2125 - y, a, b); l = lum(c); S.col *= (1 - .45 * ins * smooth(.5, .05, l) * smooth(-.5, 1, S.n(.4, 73)))[..., None]
+        c, ins = S.decal(scan(id, 'diff', 1024), 6 - x, 3.2125 - y, a, b); l = lum(c); S.col *= (1 - .40 * ins * smooth(.5, .05, l) * smooth(-.5, 1, S.n(.4, 73)))[..., None]
     def marks(d, k):
         L = lambda pts, wd=.0014: d.line([((6 - x) * k, (3.2125 - y) * k) for x, y in pts], fill=200, width=max(1, int(wd * k)))
-        L([(1.5, 1.2), (-3.0, 1.204)]); L([(-3.92, .5), (-3.92, 3.1)]); L([(2.2, .45), (4.4, .45)]); L([(3.05, .33), (3.05, .45)]); d.text(((6 - 1.35) * k, (3.2125 - 1.29) * k), '1200 FFL', font=font(int(.045 * k), False), fill=210)
+        L([(1.5, 1.2), (-3.0, 1.204)]); L([(2.2, .45), (4.4, .45)]); L([(3.05, .33), (3.05, .45)]); d.text(((6 - 1.35) * k, (3.2125 - 1.29) * k), '1200 FFL', font=font(int(.045 * k), False), fill=210)
         d.text(((6 - 3.0) * k, (3.2125 - .62) * k), 'S/O x2', font=font(int(.05 * k), False), fill=210)
-    S.lay((.09, .09, .10), .6, mask=S.draw(marks) * .7); g = np.exp(-Y / .20) * (1 - .8 * sk); S.col *= (1 - .22 * g)[..., None]; S.lay((.52, .49, .43), .95, mask=.35 * np.exp(-Y / .07))
-    S.save('plaster_s', 85)
+    S.lay((.09, .09, .10), .6, mask=S.draw(marks) * .7); foot(S, Y, 171, 1 - .6 * sk); S.save('plaster_s', 90)
+
+
+def foot(S, Y, seed, amount=1.0):
+    """What the bottom of a wall collects: mop line, boot and barrow rubs, dust on the last few centimetres."""
+    R = np.random.default_rng(seed); S.col *= (1 - .13 * amount * np.exp(-Y / .16) * (1 + .25 * S.n(.25, seed + 1)))[..., None]
+    def rub(d, k):
+        for _ in range(90):
+            x, y, l, a = R.uniform(0, S.W), abs(R.normal(0, .16)) + .03, R.uniform(.03, .30), R.normal(0, .14); d.line([(u * k, (S.H - v) * k) for u, v in wander(x, y, x + l * math.cos(a), y + l * math.sin(a), .006, 12, R)], fill=int(R.uniform(40, 190)), width=max(1, int(R.uniform(.0015, .007) * k)))
+    S.lay((.16, .145, .125), .7, mask=S.draw(rub, blur=.0015) * smooth(-.7, .8, S.n(.03, seed + 2)) * .5); S.lay((.53, .50, .44), .95, mask=.35 * np.exp(-Y / .06))
 
 
 @job
@@ -273,34 +309,27 @@ def plaster_w():
 
 @job
 def plaster_e():
-    S, Z, Y = plane('plaster_e', 3072 / 7.5, 8); c3, n3, r3 = S.hexed('plastered_wall_04', 3.2, 90); w = S.wear('plaster_grey_04', 2.4, 91); c4, n4, r4 = S.hexed('white_plaster_02', 1.0, 92)
-    # dry pink skim: trowel arcs, lap lines between the two lifts, darker where it is still damp
-    pink, damp = tone(c3, (.575, .455, .375), .8, 2.2), tone(c3, (.44, .325, .262), .85, 2.2); wet = smooth(.2, 1.3, S.n(1.2, 93) + .5 * w - .35)
-    S.lay(mix(pink, damp, wet), .66 + .18 * (1 - wet), n3 * .7); S.col *= (1 + .03 * w)[..., None]
-    q = np.hypot(((Z + .25 * np.floor(Y / 1.05)) % 1.5) - .75, (Y % 1.05) - 1.35); arcs = np.sin((q + .012 * S.n(.4, 94)) * 2 * math.pi / .13); S.hgt += .00025 * arcs; S.col *= (1 + .025 * arcs)[..., None]
-    lap = np.exp(-((Y - 1.62 - .02 * S.n(.8, 95)) / .006) ** 2); S.hgt += .0004 * lap; S.col *= (1 - .10 * lap)[..., None]
+    S, Z, Y = plane('plaster_e', 4096 / 7.5, 8); w = S.wear('plaster_grey_04', 2.4, 91); c4, n4, r4 = S.hexed('white_plaster_02', 1.0, 92)
+    # pink skim in two lifts, still damp low down and in the corner by the partition
+    wet = smooth(.35, .75, .60 * np.exp(-Y / .45) * smooth(-.4, .8, Z) + .55 * np.exp(-(3.75 - Z) / .5) + .13 * S.n(.8, 93) + .05 * S.n(.15, 193)); S.col, S.rgh, S.nor, h = skim(S, 90, wet, 150); S.hgt += h
+    lap = np.exp(-((Y - 1.62 - .02 * S.n(.8, 95)) / .004) ** 2) * smooth(-1.2, .4, S.n(.5, 195)); S.hgt += .0004 * lap; S.col *= (1 - .07 * lap)[..., None]
     # first coat of white: cut in with a brush at the edges, rolled up to where the roller ran dry
-    rng = np.random.default_rng(96); cols = np.floor((Z + 3.75) / .235).astype(int); lo = np.array([.95, .55, .72, .46, .35, .60, .40, .52, .30, .44, .37, .62, .50, .33, .47, .58, .41, .9, .7, .45, .6, .5, .4, .5, .6, .5, .5, .5, .5, .5, .5, .5, .5]) + rng.normal(0, .03, 33)
-    edge = np.array([-2.35, -.72]); tex = noise(S.h, S.w, .010 * S.ppm, .8, 97, 3); dry = S.n(.05, 98, 1.0)
-    inside = smooth(-2.36, -2.33, Z) * smooth(1.62, 1.56, Z + .05 * S.n(.2, 99)); ylo = lo[np.clip(cols, 0, 32)]; yhi = np.where(np.arange(S.w) % 2 >= 0, 2.93, 0)
-    d = np.minimum(Y - ylo, yhi - Y + .02 * S.n(.2, 100)); cov = inside * smooth(-.08, .30, d + .05 * dry); lapv = np.abs(((Z + 3.75) / .235) % 1 - .5)
-    roll = np.clip(cov * 1.35 + .22 * tex * (1 - cov) - .10, 0, 1) * (cov > .01)
-    cut = np.maximum(smooth(3.085, 3.105, Y + .008 * S.n(.15, 101)) * (Z > -2.4) * (Z < 2.9 + .1 * dry), inside * np.exp(-((Z + 2.36) / .055) ** 4) * (Y > 1.1)); cut = cut * smooth(-1.6, .3, dry + 1.0)
-    for x, y, a, b in ((-.62, .45, .115, .085), (2.55, 1.18, .105, .085)): cut = np.maximum(cut, smooth(.012, 0, np.maximum(np.abs(Z - x) - a, np.abs(Y - y) - b) + .006 * dry) * .92)
-    white = tone(c4, (.735, .715, .660), .4, .8)
-    m = np.maximum(roll, cut).clip(0, 1) * (.86 + .10 * np.tanh(w)); S.lay(white * (1 - .06 * smooth(.42, .5, lapv) * cov)[..., None], .58 + .1 * dry.clip(-1, 1), n3 * .6, mask=m); S.hgt += .00012 * tex * m
+    rng = np.random.default_rng(96); wd = .235; cols = np.floor((Z + 3.75) / wd + .02 * S.n(1.0, 196)).astype(int).clip(0, 32); lo = np.array([.95, .55, .72, .46, .35, .60, .40, .52, .30, .44, .37, .62, .50, .33, .47, .58, .41, .9, .7, .45, .6, .5, .4, .5, .6, .5, .5, .5, .5, .5, .5, .5, .5]) + rng.normal(0, .03, 33); hi = 2.95 + rng.normal(0, .035, 33); load = rng.normal(0, 1, 33)[cols]
+    pile = noise(S.h, S.w, .008 * S.ppm, .7, 97, 3); dry = S.n(.05, 98, 1.0); inside = smooth(-2.36, -2.345, Z) * (cols < 23); lapv = np.abs(((Z + 3.75) / wd + .02 * S.n(1.0, 196)) % 1 - .5)
+    d = np.minimum(Y - lo[cols], hi[cols] - Y); ran = smooth(.0, 1.05, Z) * .55; cover = inside * (smooth(-.10, .26, d) * (1 - ran * (.5 + .5 * smooth(-.6, .8, S.n(.5, 197) + .4 * load)))); roll = smooth(.34, .62, cover + .17 * pile * (1.15 - cover) + .04 * dry) * smooth(.02, .06, cover)
+    cut = np.maximum(smooth(3.085, 3.10, Y + .008 * S.n(.15, 101)) * (Z > -2.4) * (Z < 2.9 + .1 * dry), inside * np.exp(-((Z + 2.36) / .055) ** 4) * (Y > 1.1)); cut = cut * smooth(-1.6, .3, dry + 1.0)
+    for x, y, a, b in ((-.62, .45, .115, .085), (2.55, 1.18, .105, .085)): cut = np.maximum(cut, smooth(.010, 0, np.maximum(np.abs(Z - x) - a, np.abs(Y - y) - b) + .005 * dry) * .92)
+    m = np.maximum(roll * (.80 + .035 * load), cut * .9).clip(0, .93); br = np.asarray(Image.fromarray(noise(max(8, S.h // 50), S.w, 3, .5, 198)).resize((S.w, S.h), Image.BICUBIC), f32)
+    S.lay(np.array([.70, .675, .62], f32) * (1 + .012 * load + .008 * pile - .03 * smooth(.44, .5, lapv) * (roll > .3) + .012 * br * (cut > roll))[..., None], .62 + .03 * pile, n4 * .35, mask=m); S.hgt += .00016 * pile * m
     def spl(dr, k):
         R = np.random.default_rng(102)
-        for _ in range(500): z, y, a = R.uniform(-2.4, 2.3), abs(R.normal(0, .7)) + .02, R.uniform(.0006, .0028); dr.ellipse([(z + 3.75 - a) * k, (3.2125 - y - a) * k, (z + 3.75 + a) * k, (3.2125 - y + a) * k], fill=255)
-        for _ in range(9): z, y, l = R.uniform(-2.2, 1.4), R.uniform(.9, 2.2), R.uniform(.05, .25); dr.line([((z + 3.75) * k, (3.2125 - y) * k), ((z + 3.751) * k, (3.2125 - y + l) * k)], fill=255, width=max(1, int(.0025 * k)))
-    S.lay((.72, .70, .64), .5, mask=S.draw(spl) * .9)
+        for _ in range(420): z, y, a = R.uniform(-2.4, 1.9), abs(R.normal(0, .5)) + .02, R.uniform(.0005, .0022); dr.ellipse([(z + 3.75 - a) * k, (3.2125 - y - a) * k, (z + 3.75 + a) * k, (3.2125 - y + a) * k], fill=255)
+        for _ in range(6): z, y, l = R.uniform(-2.2, .8), R.uniform(.9, 2.2), R.uniform(.05, .22); dr.line([((z + 3.75) * k, (3.2125 - y) * k), ((z + 3.751) * k, (3.2125 - y + l) * k)], fill=230, width=max(1, int(.0025 * k)))
+    S.lay((.69, .665, .61), .5, mask=S.draw(spl) * .9)
     def pencil(d, k):
         L = lambda pts: d.line([((z + 3.75) * k, (3.2125 - y) * k) for z, y in pts], fill=200, width=max(1, int(.0013 * k)))
         L([(-2.4, 1.0), (3.74, 1.003)]); L([(1.75, .2), (1.75, 1.45)]); d.text(((1.80 + 3.75) * k, (3.2125 - 1.09) * k), '1000 DATUM', font=font(int(.04 * k), False), fill=210)
-    S.lay((.10, .10, .11), .6, mask=S.draw(pencil) * .7)
-    # boots, barrows and damp at the foot
-    S.col *= (1 - .20 * np.exp(-Y / .12) * (1 + .4 * S.n(.12, 103)))[..., None]; sc = smooth(1.5, 2.2, noise(S.h, S.w, .05 * S.ppm, 1.2, 104) + 1.2 * np.exp(-Y / .35)); S.col *= (1 - .25 * sc)[..., None]
-    S.save('plaster_e', 86)
+    S.lay((.10, .10, .11), .6, mask=S.draw(pencil) * .7); foot(S, Y, 203, .8); S.save('plaster_e', 91)
 
 
 @job
@@ -520,17 +549,26 @@ def fire_door():
 
 @job
 def mineral_wool():
-    S = Surf(.6, .6, 1024 / .6, 30); a = np.zeros((S.h, S.w), f32)
-    for i, (dx, dy) in enumerate(((14, 1.2), (1.2, 9), (9, 5))): a += ndi.gaussian_filter(np.random.default_rng(i).standard_normal((S.h, S.w)).astype(f32), (dy / 3, dx / 3), mode='wrap') * math.sqrt(dx * dy)
-    a = (a - a.mean()) / a.std(); b = S.n(.10, 5); S.lay(np.array([.52, .43, .21], f32) * (1 + .22 * a + .05 * b)[..., None], .96); S.hgt += .0010 * a + .0035 * b; S.save('mineral_wool', 80)
+    """Stone wool slab: matted fibre with a slight nap and a few tufts pulled loose."""
+    S = Surf(.6, .6, 1024 / .6, 30); R = np.random.default_rng(30); w = S.w; f = np.zeros((w, w), f32)
+    for lay_, (n, l0, l1, spread) in enumerate(((9000, 14, 60, .5), (9000, 10, 44, .8), (7000, 8, 34, 1.4))):       # each layer covers the one below in part
+        im = Image.new('F', (w, w), 0); d = ImageDraw.Draw(im); q = Image.new('L', (w, w), 0); dq = ImageDraw.Draw(q)
+        for _ in range(n):
+            x, y, l, an, k, g = R.uniform(0, w), R.uniform(0, w), R.uniform(l0, l1), R.normal(0, spread), R.normal(0, .02), R.normal(0, 1); p = [(x, y)]
+            for _ in range(5): an += k * l; x += math.cos(an) * l / 5; y += math.sin(an) * l / 5; p.append((x, y))
+            for ox in (0, -w):
+                for oy in (0, -w): pp = [(u + ox, v + oy) for u, v in p]; d.line(pp, fill=float(g)); dq.line(pp, fill=255)
+        m = np.asarray(q, f32) / 255 * (.55 + .2 * lay_); f = f * (1 - m) + np.asarray(im, f32) * m
+    t = (np.minimum(np.arange(w), w - 1 - np.arange(w)) / 90).clip(0, 1); nap = noise(w, w, 60, 1.6, 5, 3) * np.minimum.outer(t, t)
+    S.lay(np.array([.40, .335, .185], f32) * (1 + .15 * f + .05 * nap)[..., None], .97); S.col *= np.array([1, 1, 1], f32) + .10 * smooth(.4, 1.6, f)[..., None] * np.array([.2, .3, .9], f32); S.hgt += .00014 * f + .00030 * nap; S.save('mineral_wool', 80)
 
 
 @job
 def tile():
     """Hand-glazed tile body: one 200 x 100 tile per repeat, pooled glaze at the edges, fine craze."""
     S = Surf(.8, .4, 1024 / .8, 31); ix, iy = np.floor(S.X / .2), np.floor(S.Y / .1); x, y = S.X % .2, S.Y % .1; ed = np.minimum(np.minimum(x, .2 - x), np.minimum(y, .1 - y)); t = np.random.default_rng(2).uniform(-1, 1, 16)[(ix + 4 * iy).astype(int)]
-    n1, n2 = S.n(.05, 1, 2.2), S.n(.16, 2, 2.2); pool = np.exp(-ed / .0035); v = 1 + .13 * n1 + .16 * t + .10 * n2 - .35 * pool + .5 * np.exp(-((ed - .0022) / .0012) ** 2); S.lay(np.array([.040, .125, .094], f32) * v[..., None], .11 + .02 * n1); S.hgt += .00022 * n1 + .00028 * n2 - .0003 * pool
-    sp = blobs(S, [(a, b, q, q) for a, b, q in np.random.default_rng(3).uniform((0, 0, .0003), (.8, .4, .0012), (90, 3))], .0002); S.lay((.02, .03, .025), .4, None, -.0002, mask=sp * .8); S.save('tile', 86)
+    n1, n2 = S.n(.035, 1, 2.2), S.n(.12, 2, 2.2); R = np.random.default_rng(5); gx, gy = R.uniform(-1, 1, (2, 16))[:, (ix + 4 * iy).astype(int)]; run = gx * (x / .2 - .5) + gy * (y / .1 - .5); pool = np.exp(-ed / .0035); v = 1 + .035 * n1 + .17 * t + .10 * run - .30 * pool + .45 * np.exp(-((ed - .0022) / .0012) ** 2); S.lay(np.array([.036, .125, .092], f32) * v[..., None], .10 + .012 * n1); S.hgt += .00012 * n1 + .00030 * n2 - .0003 * pool
+    sp = blobs(S, [(a, b, q, q) for a, b, q in np.random.default_rng(3).uniform((0, 0, .0003), (.8, .4, .0012), (90, 3))], .0002); S.lay((.02, .03, .025), .4, None, -.0002, mask=sp * .8); S.save('tile', 94)
 
 
 @job
@@ -546,8 +584,8 @@ def ext_brick():
 def core_brick():
     """Section through a one-brick wall: stretchers either side of a mortar collar."""
     S = Surf(.9, .45, 1024 / .9, 34); y = S.Y % .225; hx = (S.X + np.where((S.Y % .45) > .225, .1125, 0)) % .225; hy = np.where(y < .1075, y, y - .1125); e = np.minimum(np.minimum(hx, .215 - hx), np.minimum(hy, .1025 - hy)); m = smooth(-.0005, .0015, e + .0012 * S.n(.02, 1))
-    g, gn, gr = S.hexed('granular_concrete', .9, 2); S.lay(tone(g, (.42, .39, .33), .5, 1.6), .95, gn); idr = np.random.default_rng(3).uniform(.8, 1.2, 64)[((S.X // .225) + 4 * (S.Y // .1125)).astype(int) % 64]
-    S.lay(tone(g, (.335, .125, .065), .3, 2.6) * idr[..., None], .92, gn * 1.4, .0008, mask=m); S.lay((.13, .06, .045), .9, mask=smooth(1.6, 2.2, S.n(.02, 5, .8)) * m * .7); S.save('core_brick', 84)
+    g, gn, gr = S.hexed('granular_concrete', .9, 2); S.lay(tone(g, (.225, .21, .185), .5, 1.6), .95, gn); idr = np.random.default_rng(3).uniform(.62, 1.25, 64)[((S.X // .225) + 4 * (S.Y // .1125)).astype(int) % 64]
+    S.lay(tone(g, (.175, .088, .060), .3, 2.2) * idr[..., None], .92, gn * 1.4, .0008, mask=m); S.lay((.075, .045, .038), .9, mask=smooth(1.3, 2.2, S.n(.02, 5, .8)) * m * .7); S.lay((.20, .185, .16), .95, mask=smooth(.2, 1.8, S.n(.11, 6)) * .45); S.save('core_brick', 84)
 
 
 @job
@@ -636,10 +674,19 @@ def glass_w():
 
 @job
 def glass_p():
-    S, Z, Y = plane('glass_p', 1536 / 2.45, 43); e = np.minimum(np.minimum(Z - 1.73, 3.73 - Z), np.minimum(Y - .015, 2.415 - Y)); d = pane_dirt(S, Z, Y, 50, (np.where(e > -.05, e, 9),), .30, .35); f = S.decal(scan('Fingerprints002', 'opacity', 1024), .35, 1.25, .5, .5)[0]; d = d + .10 * f
-    def lab(dr, k): dr.rectangle([(2.90 - 1.70) * k, (2.45 - 2.12) * k, (3.02 - 1.70) * k, (2.45 - 2.04) * k], fill=255)
-    m = S.draw(lab); col = mix(np.broadcast_to(np.array([.56, .53, .465], f32), S.col.shape), np.broadcast_to(np.array([.80, .79, .75], f32), S.col.shape), m); d = np.maximum(d, m * .97)
-    st = S.draw(lambda dr, k: dr.text(((3.55 - 1.70) * k, (2.45 - .10) * k), 'TOUGHENED EN 12150', font=font(int(.012 * k), False), fill=255)); d = np.maximum(d, st * .35); glass_out('glass_p', S, col, d, .03 + .45 * smooth(.03, .4, d))
+    """New toughened glass: nearly clean, with what a week on site leaves on it: hands, a wiped arc, splashes at the foot, the maker's label."""
+    S, Z, Y = plane('glass_p', 1536 / 2.45, 43); e = np.minimum(np.minimum(Z - 1.73, 3.73 - Z), np.minimum(Y - .015, 2.415 - Y)); e = np.where(e > -.05, e, 9).clip(0); w = S.wear('SurfaceImperfections003', .9, 50, kind='opacity'); sm = S.wear('SurfaceImperfections013', 1.1, 51, kind='opacity')
+    d = .006 + .010 * smooth(.6, 2.2, w) + .016 * smooth(.9, 2.4, sm) + .05 * np.exp(-e / .010) + .02 * np.exp(-e / .05) + .05 * np.exp(-(Y - .015).clip(0) / .10) * (.6 + .4 * S.n(.05, 52))
+    for x, y, r, a in ((.42, 1.22, .34, .4), (.66, 1.05, .28, -.7), (1.62, 1.30, .30, 1.1)): d = d + .10 * S.decal(scan('Fingerprints002', 'opacity', 1024), x, 2.45 - y, r, r, a)[0] * smooth(.40, .12, np.hypot(S.X - x, (S.Y - 2.45 + y) * 1.3) / r + .06 * S.n(.06, 54))
+    def splash(dr, k):
+        R = np.random.default_rng(53)
+        for _ in range(170): x, y, q = R.uniform(.05, 2.0), abs(R.normal(0, .22)) + .02, R.uniform(0, 1) ** 3 * .0045 + .0006; dr.ellipse([(x - q) * k, (2.45 - y - q * 1.3) * k, (x + q) * k, (2.45 - y + q * 1.3) * k], fill=int(R.uniform(90, 230)))
+    d = np.maximum(d, S.draw(splash, blur=.0005) * .55); q = np.hypot(S.X - 1.25, (S.Y - .95) * .9); d = d * (1 - .6 * smooth(.42, .36, q) * smooth(.18, .24, q)); col = np.broadcast_to(np.array([.56, .53, .465], f32), S.col.shape).copy()
+    # label with print on it, one corner lifted
+    lx, ly = 1.20, .33; box = smooth(.0012, 0, np.maximum(np.abs(S.X - lx) - .052, np.abs(S.Y - ly) - .037)) * (1 - ((S.X - lx) - (S.Y - ly) > .080))
+    def ink(dr, k): dr.text((lx * k, (ly - .021) * k), 'ARGENT', font=font(int(.017 * k)), fill=255, anchor='mm'); dr.rectangle([(lx - .044) * k, (ly - .008) * k, (lx + .044) * k, (ly - .0065) * k], fill=255); [dr.line([((lx - .042) * k, (ly + .002 + i * .0065) * k), ((lx - .042 + (.05, .066, .038, .058)[i]) * k, (ly + .002 + i * .0065) * k)], fill=150, width=max(1, int(.0018 * k))) for i in range(4)]
+    m = S.draw(ink); col = mix(col, mix(np.broadcast_to(np.array([.62, .61, .56], f32), col.shape), np.broadcast_to(np.array([.06, .10, .20], f32), col.shape), m), box); d = np.maximum(d, box * .97)
+    st = S.draw(lambda dr, k: dr.text(((3.55 - 1.70) * k, (2.45 - .10) * k), 'TOUGHENED EN 12150', font=font(int(.012 * k), False), fill=255)); d = np.maximum(d, st * .30); glass_out('glass_p', S, col, d, .03 + .45 * smooth(.03, .4, d))
 
 
 def glass_out(name, S, col, a, rgh):
@@ -722,4 +769,4 @@ def details():
 
 
 if __name__ == '__main__':
-    for n in sys.argv[1:] or JOBS: JOBS[n]()
+    for n in sys.argv[1:] or JOBS: t = time.time(); JOBS[n](); print(f'{n} {time.time() - t:.0f} s, at most {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6:.1f} GB', flush=True)
