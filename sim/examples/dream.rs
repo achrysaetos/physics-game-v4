@@ -82,7 +82,7 @@ mod run {
         let dir = format!("/tmp/train/{run}");
         std::fs::create_dir_all(&dir).unwrap();
         let floor = if mind.kind.obeys() { 0.5 } else { 0.0 };
-        let task = |g: &mut Gym, l: f64| g.task = Task { push: 100.0 * l, vary: 0.3 + 0.7 * l, hurt: 0.15 * l, load: 0.25 * l, effort: 0.3 + 0.7 * l, hop: 0.12, arms: if floor > 0.0 { 0.55 } else { 0.35 * l }, aim: 0.75, jolt: 0.25 * l.max(floor), fell: if floor > 0.0 { 0.3 } else { 0.0 }, fade: 0.6 * floor, wall: 0.6 * floor };
+        let task = |g: &mut Gym, lvl: f64| { let l = lvl.min(1.0); g.task = Task { push: 100.0 * lvl, vary: 0.3 + 0.7 * l, hurt: 0.15 * l, load: 0.25 * l, effort: 0.3 + 0.7 * l, hop: 0.12, arms: if floor > 0.0 { 0.55 } else { 0.35 * l }, aim: 0.75, jolt: 0.25 * l.max(floor), fell: if floor > 0.0 { 0.3 } else { 0.0 }, fade: 0.6 * floor, wall: 0.6 * floor } };
         task(&mut g, lvl);
         let blocks = batch / 16 / threads;
         let mut judge = Judge::new(&g, |n| pick(&PLAIN, n), &mut rng);
@@ -120,6 +120,8 @@ mod run {
         let mut log = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/log.txt")).unwrap();
         let mut mark = [0f64; 2];
         let (mut err, mut sum, mut size, mut n, mut m) = (0.0, vec![0.0; 3 + PARTS.len().max(ASKED.len())], 0.0, 0, 0);
+        // What is handed over is the mean of the last few hundred versions, which is steadier than any one of them.
+        let mut mean = { let mut o = vec![]; mind.save(&mut o); Mind::load(&mut &o[..]) };
         while t0.elapsed().as_secs_f64() < minutes * 60.0 {
             let s = Instant::now();
             live(every, &mind, &mut desks, &mut past, &mut g, &mut obs, &mut falls, &mut aim_falls, &mut seen, &mut ends);
@@ -159,7 +161,7 @@ mod run {
                 for (w, g) in desks.iter_mut().zip(g_) { w.gm = g; }
             }
             if !copy && age >= 300 && (!will || it >= start + 150) {
-                let t = each(&mut desks, |_, w| w.dream(&world, &mind, (style > 0.0).then_some((&judge, style)), &past, &cl, span, 100.0 * lvl, 0.25 * lvl.max(floor), share));
+                let t = each(&mut desks, |_, w| w.dream(&world, &mind, (style > 0.0).then_some((&judge, style)), &past, &cl, span, 100.0 * lvl, 0.25 * lvl.clamp(floor, 1.0), share));
                 for x in &t { for (a, b) in sum.iter_mut().zip(x) { *a += b / threads as f64; } }
                 let g_: Vec<Vec<Grad>> = desks.iter_mut().map(|w| std::mem::take(&mut w.gm)).collect();
                 size += mind.learn(&g_, [lr, lr * others]);
@@ -168,6 +170,7 @@ mod run {
             }
             spent[2] += s.elapsed().as_secs_f64();
             it += 1;
+            if it % 10 == 0 { for (a, b) in mean.nets.iter_mut().zip(&mind.nets) { a.near(b, 0.04); } }
             if it % 100 == 0 {
                 let mut e = [0f32; INFO];
                 for x in &ends { for j in 0..INFO { e[j] += if j == 13 { x[13] } else { x[j] / x[13].max(1.0) }; } }
@@ -183,19 +186,20 @@ mod run {
                     if will { ASKED.iter() } else { PARTS.iter() }.map(|p| p.0).chain(["tell", "style"]).enumerate().map(|(i, p)| format!("{p} {:.3}", sum[1 + i] / q)).collect::<Vec<_>>().join(" "));
                 let line = if copies > 0 { format!("{line} | apart {:.3}", apart / copies as f64) } else { line };
                 (apart, copies) = (0.0, 0);
+                let line = if will { let u = unrest(&past); format!("{line} | unrest {:.2} {:.2}", u[0], u[1]) } else { line };
                 println!("{line}");
                 writeln!(log, "{line}").unwrap();
                 falls = 0; aim_falls = 0; seen = 0; ends.clear(); mark = [0.0; 2]; spent = [0.0; 3]; err = 0.0; sum.fill(0.0); size = 0.0; n = 0; m = 0; tick = Instant::now();
-                if pm < 2.5 && it - first > 600 { lvl = (lvl + 0.04).min(1.0); } else if pm > 6.0 { lvl = (lvl - 0.01).max(0.0); }
+                if pm < 2.5 && it - first > 600 { lvl = (lvl + 0.04).min(if will { 1.4 } else { 1.0 }); } else if pm > 6.0 { lvl = (lvl - 0.01).max(0.0); }
                 task(&mut g, lvl);
             }
-            if it % 1000 == 0 {
+            if it % 500 == 0 {
                 let mut o = vec![];
                 o.extend(lvl.to_le_bytes()); o.extend((it as u64).to_le_bytes());
                 world.save(&mut o); mind.save(&mut o);
                 std::fs::write(format!("{dir}/tmp"), &o).unwrap();
                 std::fs::rename(format!("{dir}/tmp"), format!("{dir}/last.bin")).unwrap();
-                if will { std::fs::write(format!("{dir}/skills.bin"), mind.export()).unwrap(); }
+                if will { std::fs::write(format!("{dir}/skills.bin"), mean.export()).unwrap(); }
                 println!("  hardest: {}", g.worst().iter().take(12).map(|(n, f)| format!("{n} {f:.2}")).collect::<Vec<_>>().join(", "));
             }
         }
