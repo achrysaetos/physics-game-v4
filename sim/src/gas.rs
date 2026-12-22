@@ -43,6 +43,11 @@ impl Sym {
         let e = |i: usize, j: usize| m.row(i).dot(t.col(j));
         Sym([e(0, 0), e(1, 1), e(2, 2), e(0, 1), e(0, 2), e(1, 2)])
     }
+    /// About the product of its two longer half axes, for how thick it looks from the side where it is thinnest.
+    fn wide(&self) -> f64 {
+        let s = &self.0;
+        ((s[0] * s[1] + s[1] * s[2] + s[2] * s[0] - s[3] * s[3] - s[4] * s[4] - s[5] * s[5]) / 3.0).max(1e-18).sqrt()
+    }
     /// The longest axis, unit, and the variance along it.
     fn long(&self) -> (V3, f64) {
         let s = &self.0;
@@ -469,25 +474,33 @@ impl Gas {
         self.rng = rng;
     }
 
-    /// Dust that a gust or a blow lifts off a surface: `along` its speed, `area` how much it hides.
-    pub fn lift(&mut self, tick: u64, at: V3, n: V3, along: V3, size: f64, area: f64, of: u16) {
+    /// Dust that a gust or a blow lifts off a patch of a surface `size` in radius: `along` its speed, `area` how much it
+    /// hides, in `n` clouds.
+    pub fn lift(&mut self, tick: u64, at: V3, face: V3, along: V3, size: f64, area: f64, of: u16, n: usize) {
         let mut rng = self.rng;
         let v = along.length();
+        let dir = along.normalize_or_zero();
         if v > 0.3 && self.eddies.len() < EDDIES {
-            let mut e = Eddy { at: at + n * (0.4 * size), way: Way { dir: along / v, start: v, reach: 3.0 * size, gone: 0.0 }, spin: along.normalize_or(V3::X).cross(n) * -0.6 + toss(&mut rng) * 0.25, size: 0.6 * size, widens: 0.12, push: 0.0, shed: 0.05, left: 1.0, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.0 };
+            let wide = size.min(0.08);
+            let mut e = Eddy { at: at + face * (0.4 * wide), way: Way { dir, start: v, reach: 3.0 * wide, gone: 0.0 }, spin: dir.cross(face) * -0.6 + toss(&mut rng) * 0.25, size: 0.6 * wide, widens: 0.12, push: 0.0, shed: 0.05, left: 1.0, v: V3::ZERO, w: V3::ZERO, h2: 1.0, trail: 0.0 };
             e.ready();
             self.eddies.push(e);
         }
-        for (k, &(sink, hides, share)) in CLASS.iter().enumerate() {
-            // Shares by what they hide, not by what they weigh.
-            let whole: f64 = CLASS.iter().map(|c| c.1 * c.2).sum();
-            for _ in 0..2 {
-                let off = tangents(n).0 * (rng.normal() * 0.5 * size) + tangents(n).1 * (rng.normal() * 0.5 * size) + n * (0.3 * size * rng.f());
-                let mut c = Cloud::new(at + off, along * rng.range(0.4, 1.2) + n * (0.35 * v * rng.f()), Sym::round(size * rng.range(0.15, 0.3)), area * hides * share / whole * 0.5 * rng.range(0.4, 1.6), of);
-                c.spread.along(along.normalize_or_zero() * (0.2 * size), 1.0);
-                c.sink = sink * rng.range(0.6, 1.5) * [1.0, 1.0, 0.7][k];
-                self.add(tick, c);
-            }
+        let (x, y) = tangents(face);
+        let whole: f64 = CLASS.iter().map(|c| c.1 * c.2).sum();
+        for _ in 0..n {
+            // One size of grain a cloud, each as often as it hides.
+            let mut k = rng.f() * whole;
+            let sink = CLASS.iter().find(|c| { k -= c.1 * c.2; k <= 0.0 }).unwrap_or(&CLASS[0]).0;
+            let off = x * (rng.normal() * 0.5 * size) + y * (rng.normal() * 0.5 * size);
+            let low = (0.25 * size).min(0.02) * rng.range(0.5, 1.3);
+            let mut c = Cloud::new(at + off + face * low, along * rng.range(0.4, 1.2) + face * (0.45 * v * rng.f()), Sym::round(low), area / n as f64 * rng.range(0.4, 1.6), of);
+            // It leaves the face as a thin, torn sheet.
+            c.spread.along(x * (rng.normal() * 0.4 * size) + y * (rng.normal() * 0.4 * size), 1.0);
+            c.spread.along(dir * (0.3 * size), 1.0);
+            c.sink = sink * rng.range(0.6, 1.5);
+            c.riot = 0.05 * libm::sqrt(v);
+            self.add(tick, c);
         }
         self.rng = rng;
     }
@@ -678,7 +691,7 @@ impl Gas {
             let tr = c.spread.trace();
             let r = (tr / 3.0).sqrt();
             // Once wider than a hand it goes over, little by little, to the haze that the air itself carries.
-            let deep = c.area / (2.0 * PI * r * r);
+            let deep = c.area / (2.0 * PI * c.spread.wide());
             let over = 1.0 + 6.0 * full * full;
             if deep < 0.0012 * over || r > 0.22 { w.air.soak(c.at, c.area, 1.5 * r); return false; }
             if r > 0.07 {
@@ -693,7 +706,7 @@ impl Gas {
                 let thin = (0.5 * (tr - var)).max(1e-12);
                 // So does a dense one that has only grown: no eddy leaves smoke smooth.
                 let long = var > 5.0 * thin;
-                if (long || deep > 0.02) && split.len() < room_left {
+                if deep > if long { 0.006 } else { 0.02 } && (c.area > 0.5e-4 || c.riot == 0.0) && split.len() < room_left {
                     let off = if long { axis * (0.72 * var.sqrt()) } else { let a = toss(&mut rng); let b = c.spread.mul(a); b * (0.72 / a.dot(b).sqrt()) };
                     c.spread.along(off, -1.0);
                     c.wide = c.spread.trace();
@@ -853,18 +866,22 @@ pub fn vent(w: &mut World, at: V3, out: V3, v: V3, gun: u32) {
 pub fn sweep(w: &mut World, m: &Muzzle) {
     let gas = m.gas_mass / 0.35e-3;
     let mut rng = Rng::new(w.rng.next());
-    // Overpressure falls off as one over distance; what counts for dust is the brief wind behind the front.
-    let reach = 2.2 * pow(gas, 0.4);
-    for _ in 0..(90.0 * pow(gas, 0.5)).min(220.0) as usize {
-        let d = (toss(&mut rng) + m.dir * 0.4).normalize_or(m.dir);
-        let Some(r) = w.cast(m.pos, d, reach, |_, _| true) else { continue };
+    let rays = (110.0 * (1.0 - w.gas.clouds.len() as f64 / MOST as f64)).max(20.0);
+    for _ in 0..rays as usize {
+        let d = toss(&mut rng);
+        let Some(r) = w.cast(m.pos, d, 1.9 * pow(gas, 0.4), |_, _| true) else { continue };
         if matches!(w.bodies[r.body as usize].tag, crate::body::Tag::Segment { .. } | crate::body::Tag::Gun(_)) || r.normal.length_squared() < 0.5 { continue; }
-        let gust = (0.35 / r.t.max(0.12)).powi(2) * gas;
-        if gust < 0.02 { continue; }
+        // The brief wind behind the front, against that at a third of a metre. Straight ahead the jet itself blows.
+        let gust = (0.35 / r.t.max(0.12)).powi(2) * pow(gas, 0.8) * (0.7 + 0.8 * d.dot(m.dir).max(0.0));
+        // What this ray stands for of the face, and the loose dust on it: a building site has some tens of grams a square
+        // metre lying on everything level, and little on what stands upright.
+        let part = 4.0 * PI * r.t * r.t / (rays * d.dot(r.normal).abs().max(0.25));
+        let lies = 0.05 * (0.06 + 0.94 * r.normal.y.max(0.0));
+        let area = lies * gust.min(1.6) * part * rng.range(0.3, 1.7);
+        if area < 0.4e-4 { continue; }
         let along = (d - r.normal * d.dot(r.normal)).normalize_or_zero();
-        let size = rng.range(0.02, 0.05);
-        let area = 0.35 * r.normal.y.max(0.15) * gust.sqrt().min(1.5) * size * size * rng.range(0.4, 1.6);
         let (at, of) = (m.pos + d * r.t + r.normal * 0.004, w.colliders[r.collider as usize].mat);
-        w.gas.lift(w.tick, at, r.normal, along * (2.6 * gust.sqrt() * rng.range(0.4, 1.3)), size, area, of);
+        let n = if gust > 0.3 { 4 } else { 2 };
+        w.gas.lift(w.tick, at, r.normal, along * (2.8 * gust.min(4.0).sqrt() * rng.range(0.4, 1.3)), (part / PI).sqrt().min(0.25), area, of, n);
     }
 }

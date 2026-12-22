@@ -55,7 +55,7 @@ fn main() {
     let eye = mid - V3::X * (tall * 3.5);
     let (r, u, f) = (V3::Z, V3::Y, V3::X);
     let s = ch as f64 / tall * 3.5 * tall; // pixels per unit of tangent
-    if hit { while w.time() < 2.5 / speed { w.step(); if w.damage.flying.is_empty() { shot(&mut w); } if w.gas.clouds.len() > 0 { break; } } } else { shot(&mut w); }
+    if hit { while w.time() < 2.5 / speed { w.step(); if w.damage.flying.is_empty() { shot(&mut w); } if w.gas.clouds.len() > 0 { break; } } } else { w.step(); shot(&mut w); }
     let t0 = w.time();
     let n = num("n", 1.0) as usize;
     let gap = num("gap", 0.2);
@@ -123,6 +123,13 @@ fn main() {
         let mean = |g: &dyn Fn(&[f32]) -> f64| list.iter().map(|c| g(c) * c[9] as f64).sum::<f64>() / total.max(1e-12);
         let z = mean(&|c| c[2] as f64 - from.z);
         println!("{ms:8.2} ms  {:5} clouds {:4} eddies  {:6.1} cm2  ahead {:6.1} cm (sd {:5.1})  high {:5.1}  wide {:5.1}  each {:5.2} cm  light {lum:6.2} lm s", list.len(), w.gas.stirring(), total * 1e4, z * 100.0, 100.0 * mean(&|c| (c[2] as f64 - from.z - z).powi(2)).sqrt(), 100.0 * mean(&|c| c[1] as f64 - from.y), 100.0 * mean(&|c| (c[0] as f64 * c[0] as f64)).sqrt(), 100.0 * mean(&|c| ((c[3] + c[4] + c[5]) as f64 / 3.0).sqrt()));
+        if num("say", 0.0) > 0.0 {
+            let mut r: Vec<(f64, f64)> = list.iter().filter(|c| c[10] < 0.0).map(|c| { let s: Vec<f64> = c[3..9].iter().map(|v| *v as f64).collect(); (((s[0] * s[1] + s[1] * s[2] + s[2] * s[0] - s[3] * s[3] - s[4] * s[4] - s[5] * s[5]) / 3.0).max(0.0).powf(0.25), c[9] as f64) }).collect();
+            r.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let all: f64 = r.iter().map(|c| c.1).sum();
+            let at = |q: f64| { let mut k = 0.0; r.iter().find(|c| { k += c.1; k >= q * all }).map_or(0.0, |c| c.0 * 100.0) };
+            println!("   smoke {:.1} cm2 in {} clouds, widths cm {:.2} {:.2} {:.2} {:.2} {:.2}", all * 1e4, r.len(), at(0.1), at(0.3), at(0.5), at(0.7), at(0.9));
+        }
         for y in 0..ch { for x in 0..cw {
             let c = img[y * cw + x];
             let d = ((i / cols * ch + y) * cw * cols + i % cols * cw + x) * 3;
