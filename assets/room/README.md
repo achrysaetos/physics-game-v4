@@ -16,11 +16,9 @@ All under `web/public/assets/room/`.
 | `tex/<name>_o.webp` | R occlusion, G roughness, B metalness. |
 | `tex/detail_<name>.webp` | Close-up detail that tiles. R is a brightness ratio halved, G and B a tangent normal xy. |
 | `tex/glass_w_d.webp`, `tex/glass_p_d.webp` | Dirt on the storefront glass and on the glass partition. RGB is its colour, A its coverage. |
-| `light/light.json` | Index of the baked light: units, sun, grid shape, probe boxes. |
+| `light/light.json` | Index of the baked light: units, sun, grid shape. |
 | `light/lightmap.exr` | Light map, 2048 square, half float RGB, DWAA. |
 | `light/grid.bin` | Irradiance grid, little-endian float32. |
-| `light/reflect_<name>.exr` | Six reflection probes, 512 × 256 equirectangular. |
-| `light/street.exr` | The street outside, 2048 × 1024 equirectangular. |
 
 ## Nodes in room.glb
 
@@ -117,17 +115,7 @@ E = c0 + c1 x + c2 y + c3 z + c4 xy + c5 yz + c6 zx + c7 (x² - z²) + c8 (3y² 
 
 The first four alone are the best linear fit. Probes that fall inside a solid copy their neighbours.
 
-### Reflection probes and street
-
-Both are equirectangular. For a picture position u, v in 0..1 with v down, the direction is
-
-```
-φ = (u - 0.5) 2π      θ = (0.5 - v) π      d = (cos θ cos φ, sin θ, cos θ sin φ)
-```
-
-so the middle of the picture looks along +x.
-The reflection probes show the finished room with its props in full light, the sun's direct light included. `light.json` gives each one's `pos`, `boxMin` and `boxMax` for box projection. They are not prefiltered.
-`street.exr` has the sun's disc removed, and is turned so that its sun stands where ours does.
+The renderer photographs its own reflection probes when it starts. The street outside is `web/public/assets/sky/street.webp`, made by `web/tools/street.py`.
 
 ## Rebuild
 
@@ -142,7 +130,7 @@ Blender steps run with `/opt/bl/bin/python`, painting with `/opt/tr/bin/python`.
 | Scanned props | `scans.py` | 1 min |
 | Textures | `paint.py`, or `paint.py <name>…` | 15 min |
 | `room.glb`, `props.glb` | `export.py` | 6 s |
-| Light | `bake.py street grid map reflect` | 1 to 2 h |
+| Light | `bake.py grid map` | 15 min on 4 cores |
 | Stills | `scene.py <samples> <width> <camera>…` | 1 to 10 min each |
 
 After a change of layout, run `layout.py`, `check.py`, `export.py` and `bake.py`. The light map belongs to the exact `room.glb` that was exported with it.

@@ -2,10 +2,10 @@
 import numpy as np
 import tailor as T
 from tailor import Piece, smooth
-from persons import SOLE
+from atlas import unit
 
 TOP = 0.158          # collar height above the floor for a 1.80 m man
-WELT = 0.034
+WELT = [(0, .036), (.28, .034), (.46, .027), (1, .0255)]    # top of the sole along the foot: a heel block and a thinner forefoot
 
 
 def spline(t, pts):
@@ -41,6 +41,10 @@ def outline(m, t, grow):
     return c - med * w, c + lat * w
 
 
+def welt(t):
+    return spline(t, WELT)[:, 0]
+
+
 def ring_params(cols):
     """Angles with the seam at the middle of the heel: 0 heel, 0.5 toe, lateral side first."""
     return np.linspace(0, 1, cols)
@@ -54,10 +58,10 @@ def upper(form, rows=72, cols=128):
     za = m["ankle"][2]
     top = TOP * k
     # front line: up over the toe box, along the vamp, up the tongue
-    front = spline(s, [(0, zt, WELT), (.07, zt + .001, .046), (.15, zt - .004, .062), (.24, zt - .018, .0765),
-                       (.36, zt - .050, .084), (.50, zt - .092, .096), (.64, za + .098, .114), (.78, za + .074, .135),
+    front = spline(s, [(0, zt, WELT[-1][1]), (.07, zt + .001, .037), (.15, zt - .004, .052), (.24, zt - .019, .0665),
+                       (.36, zt - .052, .0765), (.50, zt - .092, .093), (.64, za + .098, .114), (.78, za + .074, .135),
                        (.90, za + .066, .150), (1, za + .062, top + 0.004)])
-    back = spline(s, [(0, zb, WELT), (.15, zb - .004, .046), (.35, zb - .003, .066), (.60, zb + .006, .095),
+    back = spline(s, [(0, zb, WELT[0][1]), (.15, zb - .004, .047), (.35, zb - .003, .066), (.60, zb + .006, .095),
                       (.80, zb + .010, .125), (1, zb + .006, top)])
     a = ring_params(cols) * 2 * np.pi
     t = 0.5 - 0.5 * np.cos(a)
@@ -70,6 +74,7 @@ def upper(form, rows=72, cols=128):
         zk, yk = back[r]
         z = zk + (zf - zk) * t
         y = yk + (yf - yk) * t
+        y += (welt(t) - (WELT[0][1] + (WELT[-1][1] - WELT[0][1]) * t)) * (1 - smooth(s[r], 0, .3))
         # the ring sags between heel and vamp early on, so the sides stay steep
         sag = spline(np.array([s[r]]), [(0, 0), (.2, .006), (.4, .010), (.7, .006), (1, .006)])[0, 0]
         y = y - sag * np.sin(np.pi * t)
@@ -97,10 +102,13 @@ def sole(form, cols=128):
     a = ring_params(cols) * 2 * np.pi
     t = 0.5 - 0.5 * np.cos(a)
     lateral = np.sin(a) >= 0
-    prof = [(WELT + .004, -0.002), (WELT + .005, 0.0035), (WELT + .001, 0.0050), (WELT - .004, 0.0050), (WELT - .0055, 0.0030),
-            (0.020, 0.0030), (0.010, 0.0038), (0.0025, 0.0040), (0.0, 0.0020)]
+    top = welt(t)
+    # (share of the welt height, metres added, how far it stands out)
+    prof = [(1, .004, -.002), (1, .0045, .0030), (1, .0015, .0042), (1, -.0030, .0042), (1, -.0042, .0026),
+            (.55, 0, .0022), (.28, 0, .0030), (0, .0025, .0030), (0, 0, .0012)]
     rows = []
-    for y, g in prof:
+    for f, d, g in prof:
+        y = f * top + d
         L0, L1 = m["back"] - 0.006 - g, m["tip"] + 0.008 + g
         zz = L0 + (L1 - L0) * t
         med, lat = outline(m, t, 0.006)
@@ -109,16 +117,23 @@ def sole(form, cols=128):
         x = c0 + (x - c0) * (1 + 2 * g / 0.1)
         spring = 0.013 * np.clip((zz - m["ball"][2]) / (m["tip"] - m["ball"][2]), 0, 1.1) ** 2
         # the arch clears the ground between the heel block and the ball
-        arch = 0.0095 * T.smooth(t, .285, .305) * (1 - T.smooth(t, .42, .47)) * float(y < .012) * (1 - y / .012)
-        rows.append(np.stack([x, y + arch + spring * (1 if y < WELT - .006 else .55), zz], 1))
+        arch = 0.0095 * T.smooth(t, .285, .305) * (1 - T.smooth(t, .42, .47)) * np.clip(1 - y / .012, 0, 1)
+        rows.append(np.stack([x, y + arch + spring * (1 if f < 1 else .55), zz], 1))
     P = np.array(rows)
     P[:, -1] = P[:, 0]
     return P
 
 
 def solid(form):
-    """The boot as one closed solid (vertices, triangles), for keeping cloth out."""
-    P = np.vstack([sole(form)[::-1], upper(form)[1:]])[:, :-1]
+    """The boot as one closed solid (vertices, triangles), for keeping cloth out. Room is left over the laces and the bow."""
+    U = upper(form)
+    n = np.cross(np.gradient(U, axis=1), np.gradient(U, axis=0))
+    n = unit(n)
+    n *= np.sign(((U - U.mean((0, 1))) * n).sum())
+    mid = (U.shape[1] - 1) // 2
+    across = np.linalg.norm(U - U[:, mid:mid + 1], axis=-1)
+    U = U + n * (LACED * smooth(across, .042, .018) * smooth(np.linspace(0, 1, len(U)), .36, .48)[:, None])[..., None]
+    P = np.vstack([sole(form)[::-1], U[1:]])[:, :-1]
     R, C = P.shape[:2]
     i = np.arange(R * C).reshape(R, C)
     j = np.roll(i, -1, 1)
@@ -129,6 +144,7 @@ def solid(form):
     return v, t
 
 
+LACED = .0085                            # how proud of the tongue the laces and bow stand
 EYELETS = np.linspace(.44, .90, 6)       # rows of eyelets, as the loft parameter
 
 
@@ -204,13 +220,13 @@ def laces(U, N, seed=1):
     a = np.linspace(0, 2 * np.pi, 9)[:, None]
     cords.append((o + .0033 * np.cos(a) * dn + .0028 * np.sin(a) * t, .0022, np.tile(x, (9, 1))))
     for sg in (1, -1):
-        L = .038 + .006 * rng.random()
+        L = .032 + .006 * rng.random()
         out = x * sg * .85 + dn * .55
-        tip = o + out * L - t * .004
+        tip = o + out * L - t * .006
         side = dn * .010
-        p = np.vstack([hermite(o, tip, (out + dn * -.5) * L * 1.2 + t * .02, side * 1.6, 9), hermite(tip, o + dn * .002, side * 1.6, -(out - dn * .35) * L * 1.2 + t * .012, 9)[1:]])
+        p = np.vstack([hermite(o, tip, (out + dn * -.5) * L * 1.2 + t * .008, side * 1.6, 9), hermite(tip, o + dn * .002, side * 1.6, -(out - dn * .35) * L * 1.2 + t * .006, 9)[1:]])
         cords.append((p, .0020, np.tile(t, (len(p), 1))))
-        end = o + dn * (.050 + .01 * rng.random()) + x * sg * .022 + t * .001
-        q = hermite(o, end, x * sg * .03 + t * .02, dn * .05 - t * .01, 10)
+        end = o + dn * (.050 + .01 * rng.random()) + x * sg * .022 - t * .002
+        q = hermite(o, end, x * sg * .03 + t * .008, dn * .05 - t * .01, 10)
         cords.append((q, .0020, np.tile(t, (len(q), 1))))
     return cords

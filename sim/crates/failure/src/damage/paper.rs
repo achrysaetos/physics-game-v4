@@ -277,7 +277,7 @@ impl Job<'_, '_> {
             self.front(Face::Spall(groove), radius * 9.0);
             let fan = self.back_fan(14.0, radius, (0.1, 0.8));
             self.crumbs(fan, GrainKind::Crumb, mat, 24, (0.4e-3, 1.8e-3), 0.0);
-            self.dust(fan, mat, 0.25e-3, 18, 0.02, 0.6);
+            self.dust(fan, mat, 0.25e-3, 30, 0.02, 0.9);
             return;
         }
         let depth = if self.through() { 0.0 } else { self.cx.depth.min(t * 0.92) };
@@ -291,7 +291,7 @@ impl Job<'_, '_> {
         };
         self.front(Face::Punched(punched), r * 4.0);
         let fan = self.back_fan(11.0, r, (0.0, 0.9));
-        self.dust(fan, mat, 0.10e-3, 16, 0.014, 0.55);
+        self.dust(fan, mat, 0.10e-3, 30, 0.014, 0.9);
         self.crumbs(fan, GrainKind::Crumb, mat, 10, (0.3e-3, 1.3e-3), 0.0);
         // A spent bullet still lifts the paper on the far side.
         let near_out = !self.through() && depth > 0.55 * t;
@@ -317,7 +317,7 @@ impl Job<'_, '_> {
             let volume = 0.45 * m::PI * wide * wide * blown.depth;
             self.chips(fan.at(0.05 * speed + 2.0), mat, volume * 0.55, 7, 0.6);
             self.crumbs(fan, GrainKind::Crumb, mat, 46, (0.4e-3, 2.6e-3), 0.0);
-            self.dust(fan, mat, volume * 700.0 * 0.35, 34, 0.022, 0.75);
+            self.dust(fan, mat, volume * 700.0 * 0.35, 64, 0.022, 1.2);
         }
     }
 
