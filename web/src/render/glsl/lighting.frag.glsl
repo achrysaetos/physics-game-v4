@@ -82,6 +82,8 @@ vec2 openness(float z, vec3 n, float nv) {
   }
   return sum.xy / sum.z;
 }
+/** The screen and the capsules measure the same bodies, each missing something: the darker one counts, never both. */
+float darker(float a, float b) { float h = max(0.15 - abs(a - b), 0.0) / 0.15; return max(min(a, b) - 0.0375 * h * h, 0.0); }
 
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
@@ -108,14 +110,13 @@ void main() {
   vec2 sun = texelFetch(uSun, px, 0).rg; float shadow = sun.r;
   vec3 c = evalLight(s, uSunDir, uSunE, shadow, sun.g * 32.0 * uProjInfo.y * dot(s.p - uCam, uCamFwd) * uRes.w);
 
-  vec2 open = openness(linearDepth(depth), s.n, s.nv); float ao = open.x * g4.w, occ = open.y, whole = ao * occ;
+  vec2 open = openness(linearDepth(depth), s.n, s.nv); float ao = open.x * g4.w, whole = darker(ao, open.y);
   vec3 e;
   if (g3.a > 0.5) {
     // The map holds light on the flat wall; the grid says how it changes with the bump. It knows the fixed
     // room's own corners already, so the screen's occlusion only has to add what moves.
     vec3 flat3 = faceNormal(s.p, depth, s.n);
     e = g3.rgb * clamp(giIrradiance(uGi, s.p, s.n) / max(giIrradiance(uGi, s.p, flat3), vec3(1e-5)), 0.5, 2.0);
-    ao = pow(ao, 0.9);
 #ifdef OUTSIDE
   } else e = giIrradiance(uGi, s.p, s.n);
 #else
@@ -151,13 +152,13 @@ void main() {
   }
   vec3 diffuse = s.albedo * (1.0 - s.metal);
   if (s.cls == CLASS_CLOTH) diffuse *= 1.0 + 0.4 * s.params.x * pow(1.0 - s.nv, 3.0);
-  c += diffuse / PI * e * aoMultiBounce(ao, diffuse) * occ;
+  c += diffuse / PI * e * aoMultiBounce(whole, diffuse);
 
   if (uDebug == 1) c = s.albedo * 0.5;
   else if (uDebug == 2) c = s.n * 0.25 + 0.25;
   else if (uDebug == 3) c = vec3(s.rough, s.metal, 0.0) * 0.5;
   else if (uDebug == 4) c = e / PI * 0.5;
-  else if (uDebug == 5) c = vec3(ao * occ) * 0.5;
+  else if (uDebug == 5) c = vec3(whole) * 0.5;
   else if (uDebug == 6) c = vec3(shadow) * 0.5;
-  oColor = vec4(c, whole); oLight = luma(direct + e * ao * occ) / PI;
+  oColor = vec4(c, whole); oLight = luma(direct + e * whole) / PI;
 }

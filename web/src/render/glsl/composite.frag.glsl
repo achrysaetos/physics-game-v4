@@ -65,7 +65,8 @@ void main() {
     }
     sum /= w;
     c = c * sum.a + sum.rgb;
-    c *= held(uAround, vUv, lightThrough(texelFetch(uLight, px, 0).r, sum), log2(max(luma(c), 1e-4)), log2(paper(texelFetch(gAlbedo, px, 0).rgb)));
+    float own = paper(texelFetch(gAlbedo, px, 0).rgb);
+    c *= held(uAround, vUv, lightThrough(texelFetch(uLight, px, 0).r, sum, own), log2(max(luma(c), 1e-4)), log2(own));
   }
   oColor = vec4(c, 1.0);
 }
