@@ -88,6 +88,8 @@ pub struct Breath {
     catch_goal: f32,
     bubbles: Bank<8>,
     rise: [f32; 8],
+    /// A film of fluid bursting, heard through the same airway.
+    pop: f32,
     gurgle: f32,
     gurgle_goal: f32,
     rng: Rng,
@@ -137,6 +139,7 @@ impl Breath {
             catch_goal: 0.0,
             bubbles: Bank::new(),
             rise: [0.0; 8],
+            pop: 0.0,
             gurgle: 0.0,
             gurgle_goal: 0.0,
             rng,
@@ -239,6 +242,7 @@ impl Breath {
         let (dull, snap) = (pole(900.0, dt), 8.0 * hard * hard);
         let kt = pole(9000f32.min(b.top()), dt);
         let ks = 1.0 - (-dt / 0.007).exp();
+        let kp = 1.0 - (-dt / 0.0016).exp();
         let voiced = pa + noise > 0.0 || self.level + self.asp > 1e-7;
         let turb = hiss * loud;
         let hiss_f = 6500f32.min(0.5 * b.top());
@@ -271,7 +275,8 @@ impl Breath {
                 }
                 y += self.teeth.band(white * sharp * self.asp * part);
             }
-            let w = white * (turb * (1.0 - 0.8 * self.gurgle) + 0.3 * self.asp) * part;
+            self.pop -= kp * self.pop;
+            let w = white * (turb * (1.0 - 0.8 * self.gurgle) + self.pop + 0.3 * self.asp) * part;
             for i in 0..PARTS {
                 y += self.air[i].band(w * self.amp[i]);
             }
@@ -350,14 +355,15 @@ impl Breath {
         self.bubbles.tune(b.dt, false);
         let push = (u / 0.6).min(2.0);
         if wet > 0.03 && u > 0.05 {
-            if self.rng.uni() < 26.0 * wet * push * span {
+            if self.rng.uni() < 60.0 * wet * push * span {
                 let i = (self.rng.next() % 8) as usize;
-                let f = self.rng.log_range(300.0, 900.0);
-                let long = self.rng.range(0.03, 0.13);
+                let (f, long) = (self.rng.log_range(250.0, 1000.0), self.rng.log_range(0.015, 0.09));
+                let size = (wet * push).sqrt() * self.rng.spread(0.8) * loud;
                 self.bubbles.set_mode(i, f, 6.9 / long);
                 self.rise[i] = self.rng.range(0.3, 1.0) / long;
                 self.bubbles.im[i] = 0.0;
-                self.bubbles.re[i] = 0.0016 * (wet * push).sqrt() * self.rng.spread(0.7) * loud;
+                self.bubbles.re[i] = 0.0011 * size;
+                self.pop += 0.0035 * size * self.rng.uni().powi(2);
             }
             if self.rng.uni() < 28.0 * span {
                 self.gurgle_goal = (self.rng.uni() * 1.6 - 0.3).clamp(0.0, 1.0) * wet.sqrt();
