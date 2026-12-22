@@ -744,6 +744,9 @@ impl Gym {
         r
     }
 
+    /// Name and length of each clip and its mirror image, as `rows` lays them out.
+    pub fn clips(&self) -> Vec<(String, usize)> { self.tracks.iter().map(|t| (t.name.clone(), t.f.len())).collect() }
+
     /// Mean chance of a fall in each clip, worst first.
     pub fn worst(&self) -> Vec<(String, f32)> {
         let mut v: Vec<(String, f32)> = self.tracks.iter().map(|t| { let n = t.f.len().div_ceil(BIN); (t.name.clone(), self.fail[t.bin0..t.bin0 + n].iter().sum::<f32>() / n as f32) }).collect();
