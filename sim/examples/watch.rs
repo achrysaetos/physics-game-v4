@@ -1,4 +1,5 @@
-//! watch CHECKPOINT CLIPS OUT(.png|.mp4) SECONDS PUSH clip...: the follower in the batch simulator, one row or column per clip.
+//! watch CHECKPOINT CLIPS OUT(.png|.mp4) SECONDS PUSH clip[@SECOND]...: the follower in the batch simulator, one row or
+//! column per clip. HEAPS=1 starts it from the ways limp bodies come to lie.
 #[cfg(not(target_feature = "avx512f"))]
 fn main() { eprintln!("build with RUSTFLAGS=\"-C target-cpu=native\""); }
 
@@ -20,10 +21,13 @@ fn main() {
     let names = &a[6..];
     let mut runs = vec![];
     for n in names {
-        let w: Vec<f32> = clips.iter().map(|c| (c.name == *n) as u32 as f32).collect();
+        let (name, at) = n.split_once('@').map_or((n.as_str(), None), |(a, b)| (a, Some(b.parse::<f64>().unwrap())));
+        let w: Vec<f32> = clips.iter().map(|c| (c.name == *name) as u32 as f32).collect();
         let mut g = Gym::new(16, 1, 1000.0, 5, &clips, &w, &mats);
-        g.task = Task { push, vary: 0.0, hurt: 0.0, load: 0.0, effort: 1.0, hop: 0.0, arms: 0.0, aim: 0.0, jolt: 0.0, fell: 0.0, fade: 0.0, wall: 0.0 };
+        g.task = Task { push, vary: 0.0, hurt: 0.0, load: 0.0, effort: 1.0, hop: 0.0, arms: 0.0, aim: 0.0, jolt: 0.0, fell: 0.0, fade: 0.0, wall: 0.0, fallen: 0.0 };
         g.lesson = mind.lesson();
+        if std::env::var("HEAPS").is_ok() { g.drop(4); g.task.fallen = 1.0; }
+        if let Some(t) = at { g.cue(0, (t * 50.0) as usize); }
         let judge = Judge::new(&g, |_| 1.0, &mut Rng::new(1));
         let mut d = Worker::new(1, 2, 1, 2, &world, &mind, &judge);
         let (mut o, mut p, mut r, mut dn, mut l, mut i, mut act, mut s) = (vec![0f32; 16 * OBS], vec![0f32; 16 * PRI], vec![0f32; 16], vec![0u8; 16], vec![0f32; 16 * PRI], vec![0f32; 16 * INFO], vec![0f32; 16 * OUT], vec![0f32; 16 * STATE]);

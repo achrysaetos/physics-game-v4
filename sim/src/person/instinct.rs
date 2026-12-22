@@ -356,6 +356,9 @@ impl Instinct {
         // Tilt counts for more the faster it goes further.
         let tilt = (1.0 - up.y).max(0.0);
         let sure = ((-v.y - 0.45) / 0.8).clamp(0.0, 1.0) * ((tilt - 0.03) / 0.12).clamp(0.0, 1.0);
+        // Staggering with the weight a long way outside the feet, the hands do not wait for the drop.
+        let far = ((lean.length() - 0.55) / 0.35).clamp(0.0, 1.0) * ((tilt - 0.05) / 0.08).clamp(0.0, 1.0);
+        let sure = sure.max(far);
         self.falling = if self.down && v.length() < 0.5 { 0.0 } else { (self.falling * 0.93).max(sure) };
     }
 
