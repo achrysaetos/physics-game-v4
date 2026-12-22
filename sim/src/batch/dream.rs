@@ -768,7 +768,7 @@ impl Task {
                         0 => { a[l][0] = 0.0; a[l][1] = 0.0; a[l][4] = rows[l][0] + rows[l][7] * (0.35 + h as f32 * DT); a[l][5] = rows[l][2] + rows[l][9] * (0.35 + h as f32 * DT); }
                         1 => { let run = r.f() < 0.2; let (y, v) = (a[l][2] + if run { 0.1 } else { 0.6 } * r.normal() as f32, if run { r.range(2.0, 3.6) } else { r.range(0.3, 1.6) } as f32); a[l][0] = y.sin() * v; a[l][1] = y.cos() * v; }
                         2 => a[l][2] += r.range(-2.5, 2.5) as f32,
-                        _ => a[l][3] = if a[l][3] > 0.0 { 0.0 } else { r.f() as f32 },
+                        _ => a[l][3] = if a[l][3] > 0.0 { 0.0 } else { r.f().sqrt() as f32 },
                     }
                 } }
                 let g = |f: &dyn Fn(usize) -> f32| { let mut x = F::ZERO; for l in 0..L { x.set(l, f(l)); } x };
