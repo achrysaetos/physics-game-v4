@@ -100,7 +100,8 @@ function sound(score, times) {
   for (let i = 0; i + 1 < times.length; i++) { const s = (times[i + 1] - times[i]) * rate; if (!scale.length || Math.abs(scale.at(-1)[1] - s) > 1e-6) scale.push([i / rate, s]); }
   const from = times[0];
   const events = score.events.filter((e) => e[1] >= from).map((e) => [e[0], e[1] - from, ...e.slice(2)]);
-  const doc = { ...score, events, seed: Number(own.seed ?? 1), duration: times.length / rate, scale: scale.length ? scale : 1 };
+  const { ears, ...rest } = score, listener = ears.map((e, i) => [i / rate, ...e]);
+  const doc = { ...rest, listener, events, seed: Number(own.seed ?? 1), duration: times.length / rate, scale: scale.length ? scale : 1 };
   fs.writeFileSync(path.join(out, 'score.json'), JSON.stringify(doc));
   execFileSync('cargo', ['run', '-q', '--release', '--bin', 'render_wav', '--', path.resolve(out, 'score.json'), path.resolve(out, 'sound.wav')], { cwd: path.join(repo, 'sound'), stdio: 'inherit' });
 }
