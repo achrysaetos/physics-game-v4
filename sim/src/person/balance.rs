@@ -111,8 +111,16 @@ impl Balance {
 
     /// Height of the ground the loaded foot stands on, followed as steps go up or down.
     pub(super) fn feel_floor(&self, p: &Person, w: &World) -> f64 {
-        // On a slope or over a kerb the ground just ahead is what counts, and the eyes know it before the feet do.
-        if w.out.is_some() { let (c, v) = p.com(w); let ahead = ground_at(p, w, c + v * 0.2); return self.floor + (ahead - self.floor).clamp(-0.02, 0.02); }
+        // On a slope or over a kerb the ground just ahead is what counts, and the eyes know it before the feet do. A slope
+        // that runs on evenly is met from further off: whoever sets off up it with only the next step in mind trips.
+        if w.out.is_some() {
+            let (c, v) = p.com(w);
+            let at = |s: f64| ground_at(p, w, c + v * s);
+            let far = 0.5f64.min(0.72 / v.length().max(1e-6));
+            let (here, near, end) = (at(0.0), at(0.2), at(far));
+            let ahead = if (here + (end - here) * 0.2 / far - near).abs() < 4e-3 { end } else { near };
+            return self.floor + (ahead - self.floor).clamp(-0.02, 0.02);
+        }
         let sole = p.def.joint(16).y;
         let h = [16, 20].map(|s| w.origin(p.seg[s]).y - sole);
         let l = [p.load[16] + p.load[17], p.load[20] + p.load[21]];
